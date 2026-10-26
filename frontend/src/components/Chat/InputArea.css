@@ -1,0 +1,163 @@
+.input-area {
+  flex-shrink: 0;
+  padding: var(--space-2) var(--space-5) var(--space-3);
+  background: var(--color-bg);
+}
+
+/* 附件预览 */
+.input-area__attachment {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  max-width: 280px;
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-primary-light);
+  border-radius: var(--radius-sm);
+  font-size: 13px;
+  color: var(--color-primary-hover);
+}
+
+.input-area__attachment-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.input-area__attachment button {
+  color: var(--color-primary-hover);
+  font-size: 13px;
+  line-height: 1;
+  padding: 2px;
+}
+
+/* 输入框容器 (工具栏 + textarea + 发送) */
+.input-area__box {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.input-area__box:focus-within {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-lighter);
+}
+
+/* 左侧工具栏 */
+.input-area__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-bottom: var(--space-1);
+}
+
+.input-area__tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--radius-sm);
+  color: var(--color-muted);
+  transition: background 0.15s, color 0.15s;
+}
+
+.input-area__tool-btn:hover:not(:disabled) {
+  background: var(--color-hover);
+  color: var(--color-primary);
+}
+
+.input-area__tool-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* 文本框 */
+.input-area__textarea {
+  flex: 1;
+  resize: none;
+  border: none;
+  outline: none;
+  background: transparent;
+  padding: var(--space-2) 0;
+  font-size: 14px;
+  line-height: 1.5;
+  max-height: 160px;
+  min-height: 38px;
+  color: var(--color-text);
+}
+
+.input-area__textarea::placeholder {
+  color: var(--color-faint);
+}
+
+.input-area__textarea:disabled {
+  opacity: 0.6;
+}
+
+/* 发送按钮 */
+.input-area__send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary);
+  color: #fff;
+  flex-shrink: 0;
+  transition: background 0.15s, transform 0.1s;
+}
+
+.input-area__send:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+}
+
+.input-area__send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.input-area__send:disabled {
+  background: var(--color-border);
+  color: var(--color-faint);
+  cursor: not-allowed;
+}
+
+/* 加载旋转 */
+.input-area__spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid var(--color-border);
+  border-top-color: var(--color-primary);
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+
+.input-area__spinner--light {
+  border-color: rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 底部提示 */
+.input-area__hint {
+  text-align: center;
+  font-size: 11px;
+  color: var(--color-faint);
+  margin-top: var(--space-2);
+}
+
+/* picoclaw 式 focus ring：聚焦时紫色柔光 */
+.input-area__box:focus-within {
+  border-color: rgba(0, 47, 167, 0.45);
+  box-shadow: 0 0 0 2px rgba(0, 47, 167, 0.12), var(--shadow-sm);
+}

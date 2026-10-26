@@ -1,0 +1,141 @@
+import { useMemo } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
+import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
+import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import type { Message } from '../../types'
+import ToolTrace from './ToolTrace'
+import { Icon } from './Sidebar'
+import dayjs from 'dayjs'
+import './MessageItem.css'
+
+/** 代码块渲染组件 */
+function CodeBlock({ inline, className, children }: { inline?: boolean; className?: string; children?: React.ReactNode }) {
+  const match = /language-(\w+)/.exec(className || '')
+  const language = match ? match[1] : ''
+  const codeString = String(children).replace(/\n$/, '')
+
+  if (inline) {
+    return <code className="inline-code">{children}</code>
+  }
+
+  return (
+    <SyntaxHighlighter
+      style={oneLight}
+      language={language || 'text'}
+      PreTag="div"
+      customStyle={{
+        margin: '6px 0',
+        borderRadius: '8px',
+        fontSize: '13px',
+        background: '#f4f6fb',
+        border: '1px solid var(--color-border)',
+      }}
+      codeTagProps={{ style: { color: '#24292f', textShadow: 'none' } }}
+    >
+      {codeString}
+    </SyntaxHighlighter>
+  )
+}
+
+/** 时间戳显示 */
+function Timestamp({ ts }: { ts: number }) {
+  return <span className="message-timestamp">{dayjs(ts).format('HH:mm')}</span>
+}
+
+/** PPT 下载卡片 */
+function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string }) {
+  return (
+    <div className="message-ppt-card">
+      <div className="message-ppt-card__icon"><Icon.Slides /></div>
+      <div className="message-ppt-card__info">
+        <div className="message-ppt-card__label">PPT 文件</div>
+        <div className="message-ppt-card__name">{fileName || '演示文稿'}</div>
+      </div>
+      {fileUrl && (
+        <a href={fileUrl} download={fileName} className="message-ppt-card__download">
+          下载
+        </a>
+      )}
+    </div>
+  )
+}
+
+/** 单条消息渲染，支持文本/图片/音频/PPT/文件，含 Markdown 渲染、代码高亮、时间戳、流式光标。 */
+export default function MessageItem({ message }: { message: Message }) {
+  const isUser = message.role === 'user'
+
+  const markdownComponents = useMemo(() => ({
+    code: CodeBlock,
+  }), [])
+
+  return (
+    <div className={`message-item ${isUser ? 'message-item--user' : 'message-item--assistant'}`}>
+      <div className="message-item__main">
+        {/* 时间线 meta 行（picoclaw 风格）：角色大写标签 + 时间戳 */}
+        <div className="message-item__meta">
+          <span className={`message-item__role ${isUser ? 'message-item__role--user' : 'message-item__role--ai'}`}>
+            {isUser ? 'USER' : 'AI'}
+          </span>
+          <Timestamp ts={message.timestamp} />
+        </div>
+
+        {message.fileName && (
+          <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
+        )}
+
+        {/* 工具调用追踪（仅 assistant 渲染一次） */}
+        {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
+          <ToolTrace toolCalls={message.toolCalls} />
+        )}
+
+        {/* PPT 类型：大纲文本 + 下载卡片（如果有 fileUrl） */}
+        {message.type === 'ppt' && message.fileUrl && (
+          <PptCard fileUrl={message.fileUrl} fileName={message.fileName} />
+        )}
+
+        {/* 媒体内容 */}
+        {message.type === 'image' && message.fileUrl && (
+          <img src={message.fileUrl} alt="生成图片" className="message-media message-media--image" />
+        )}
+        {message.type === 'audio' && message.fileUrl && (
+          <audio src={message.fileUrl} controls className="message-media" />
+        )}
+
+        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本） */}
+        {(message.type === 'text' || message.type === 'file' || message.type === 'ppt') && (
+          <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
+            {isUser ? (
+              /* 用户消息：纯文本 */
+              <span className="message-text">{message.content}</span>
+            ) : (
+              /* Assistant 消息：Markdown 渲染 */
+              <div className="message-text">
+                <ReactMarkdown
+                  remarkPlugins={[remarkGfm]}
+                  components={markdownComponents}
+                >
+                  {message.content}
+                </ReactMarkdown>
+              </div>
+            )}
+            {/* 流式光标 */}
+            {message.isStreaming && <span className="streaming-cursor">▋</span>}
+          </div>
+        )}
+
+        {/* 流式进行中且尚无内容时的占位 */}
+        {message.isStreaming && !message.content && message.type === 'text' && (
+          <span className="message-typing">
+            <span /> <span /> <span />
+          </span>
+        )}
+
+        {/* 错误信息 */}
+        {message.error && (
+          <div className="message-item__error">⚠ {message.error}</div>
+        )}
+      </div>
+    </div>
+  )
+}

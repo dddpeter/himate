@@ -1,0 +1,68 @@
+.message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 1024px;
+  margin: 0 auto;
+  padding: var(--space-3) var(--space-5) var(--space-2);
+}
+
+.message-list--empty {
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 空状态 */
+.empty-hint {
+  text-align: center;
+  padding: var(--space-6) var(--space-5);
+  color: var(--color-muted);
+}
+
+.empty-hint__logo {
+  display: inline-flex;
+  margin-bottom: var(--space-5);
+}
+
+.empty-hint__logo svg {
+  width: 56px;
+  height: 56px;
+}
+
+.empty-hint h2 {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--color-text);
+  margin-bottom: var(--space-2);
+  letter-spacing: -0.02em;
+}
+
+.empty-hint p {
+  font-size: 14px;
+  margin-bottom: var(--space-5);
+  line-height: 1.6;
+}
+
+.empty-hint__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.empty-hint__tags span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-3);
+  font-size: 13px;
+  color: var(--color-text-secondary);
+}
+
+.empty-hint__tags span svg {
+  color: var(--color-primary);
+}

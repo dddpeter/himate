@@ -1,0 +1,93 @@
+# ---------------------------------------------------------------
+# 数字员工 (Spring Boot 3 + LangChain4j + React/Vite) 忽略规则
+# ---------------------------------------------------------------
+
+# ===== Maven / Java =====
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.jks
+*.keystore
+dependency-reduced-pom.xml
+buildNumber.properties
+
+# JVM crash / heap dump
+hs_err_pid*.log
+replay_pid*.log
+*.hprof
+
+# ===== Node / 前端构建产物 =====
+node_modules/
+dist/
+dist-ssr/
+build/
+out/
+*.tsbuildinfo
+.vite/
+.cache/
+.eslintcache
+.stylelintcache
+
+# npm / pnpm / yarn 日志
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.yarn/
+*.log
+logs/
+
+# ===== 本地配置与密钥（绝不提交）=====
+.env
+.env.*
+!.env.example
+application-local.yml
+application-local.yaml
+*-local.properties
+*.pem
+*.key
+secrets/
+
+# ===== IDE / 编辑器 =====
+# Eclipse（mvn eclipse:* 会生成到 backend/ 下）
+.classpath
+.factorypath
+.project
+.settings/
+# IntelliJ IDEA
+.idea/
+*.iml
+*.ipr
+*.iws
+# VS Code：忽略个人调试/状态文件，保留团队共享的配置
+.vscode/*
+!.vscode/settings.json
+!.vscode/extensions.json
+!.vscode/launch.json
+# 其他编辑器
+*.swp
+*.swo
+*~
+.idea_modules/
+
+# ===== 操作系统 =====
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+
+# ===== 工具 / 会话产生的临时数据 =====
+# Playwright MCP 抓取快照与控制台日志
+.playwright-mcp/
+# Qoder / 各类 AI Agent 本地文件
+.qoder/
+# 本地文件存储（storage.local-path 指向仓库内时的兜底）
+data/files/
+backend/uploads/

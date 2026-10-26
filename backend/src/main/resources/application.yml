@@ -1,0 +1,85 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: digital-employee
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
+
+hqai:
+  # HQAI 凭证（在管理后台 → 应用管理 → API密钥 获取；默认空=回退 langchain4j demo 端点）
+  key-id: ${HQAI_KEY_ID:}
+  secret-key: ${HQAI_SECRET_KEY:}
+  # HQAI 透穿（OpenAI 兼容）端点。自定义 HqaiHttpClient 会整体重写 URL 到此地址，
+  # 绕过 LangChain4j 对 baseUrl 强制追加 /chat/completions 的行为。
+  base-url: ${HQAI_BASE_URL:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}
+  llm:
+    model-name: ${HQAI_MODEL_NAME:kimi-k2.6}
+    timeout: 120s
+
+mcp:
+  servers:
+    search:
+      url: ${MCP_SEARCH_URL:http://localhost:3000/mcp}
+      enabled: ${MCP_SEARCH_ENABLED:false}
+    database:
+      url: ${MCP_DATABASE_URL:http://localhost:3001/mcp}
+      enabled: ${MCP_DATABASE_ENABLED:false}
+
+storage:
+  local-path: ${STORAGE_LOCAL_PATH:/data/files}
+
+searxng:
+  enabled: ${SEARXNG_ENABLED:true}
+  base-url: ${SEARXNG_BASE_URL:http://localhost:18080}
+  language: ${SEARXNG_LANGUAGE:zh-CN}
+  max-results: ${SEARXNG_MAX_RESULTS:8}
+
+# 媒体生成（可插拔多 Provider）
+# 新增厂商：在 media.providers.<name> 下加配置块 + 编写 MediaProvider 实现类即可
+media:
+  image:
+    default-provider: ${MEDIA_IMAGE_DEFAULT:sensenova}   # 默认画图 provider
+    download-to-local: ${MEDIA_DOWNLOAD_LOCAL:true}      # 是否将远端图片下载到本地（解决签名 URL 过期）
+  audio:
+    default-provider: ${MEDIA_AUDIO_DEFAULT:}
+  ppt:
+    default-provider: ${MEDIA_PPT_DEFAULT:}
+  providers:
+    sensenova:
+      enabled: ${SENSENOVA_ENABLED:true}
+      priority: ${SENSENOVA_PRIORITY:10}
+      endpoint: ${SENSENOVA_IMAGE_ENDPOINT:https://token.sensenova.cn/v1/images/generations}
+      api-key: ${SENSENOVA_API_KEY:}
+      model: ${SENSENOVA_IMAGE_MODEL:sensenova-u1.5-fast}
+      params:
+        size: ${SENSENOVA_IMAGE_SIZE:2752x1536}
+    # —— 未来扩展示例（取消注释 + 实现 Provider 即可） ——
+    # dall-e:
+    #   enabled: ${DALLE_ENABLED:false}
+    #   priority: 20
+    #   endpoint: https://api.openai.com/v1/images/generations
+    #   api-key: ${OPENAI_API_KEY:}
+    #   model: dall-e-3
+    #   params:
+    #     size: 1024x1024
+    # wanx:                                     # 通义万相
+    #   enabled: ${WANX_ENABLED:false}
+    #   priority: 30
+    #   endpoint: ...
+    #   api-key: ${DASHSCOPE_API_KEY:}
+
+# OpenViking 共享记忆系统（本机 HTTP，dev 模式免鉴权；无用户隔离，共享记忆全员可见）
+openviking:
+  enabled: ${OPENVIKING_ENABLED:false}
+  base-url: ${OPENVIKING_BASE_URL:http://localhost:1933}
+  session-prefix: ${OPENVIKING_SESSION_PREFIX:digital-employee}
+  search-limit: ${OPENVIKING_SEARCH_LIMIT:5}
+
+logging:
+  level:
+    com.example.digitalemployee: INFO
+    dev.langchain4j: INFO

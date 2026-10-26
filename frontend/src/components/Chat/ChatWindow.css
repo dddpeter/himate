@@ -1,0 +1,122 @@
+/* ============================================================
+ * 两栏布局: 侧边栏 + 主聊天区
+ * ============================================================ */
+.app-layout {
+  display: flex;
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+}
+
+.chat-main {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0; /* 防止 flex 子项撑爆 */
+  height: 100%;
+  background: var(--color-bg);
+}
+
+/* ===== 顶栏 ===== */
+.chat-header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  height: 60px;
+  padding: 0 var(--space-5);
+  background: color-mix(in srgb, var(--color-surface) 82%, transparent);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.chat-header__menu {
+  display: none; /* 桌面端默认隐藏,窄屏显示 */
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  color: var(--color-text-secondary);
+  transition: background 0.15s;
+}
+
+.chat-header__menu:hover {
+  background: var(--color-hover);
+}
+
+.chat-header__title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 1;
+  min-width: 0;
+}
+
+.chat-header__title h1 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+  letter-spacing: -0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-header__status {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: 12.5px;
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.chat-header__status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.chat-header__status.idle .chat-header__status-dot {
+  background: var(--color-success);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+}
+
+.chat-header__status.busy .chat-header__status-dot {
+  background: var(--color-warning);
+  box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.15);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+
+/* ===== 消息区 ===== */
+.chat-body {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+/* ===== 响应式: 窄屏侧边栏收起为覆盖层 ===== */
+@media (max-width: 768px) {
+  .chat-header__menu {
+    display: flex;
+  }
+
+  .sidebar {
+    position: absolute;
+    z-index: 50;
+    height: 100%;
+    box-shadow: var(--shadow-lg);
+  }
+
+  .sidebar--collapsed {
+    transform: translateX(-100%);
+    width: var(--sidebar-w);
+  }
+}

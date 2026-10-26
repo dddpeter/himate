@@ -1,0 +1,68 @@
+/** 消息角色 */
+export type Role = 'user' | 'assistant'
+
+/** 消息内容类型 */
+export type MessageType = 'text' | 'file' | 'image' | 'audio' | 'ppt'
+
+/** 工具调用状态 */
+export type ToolStatus = 'running' | 'completed' | 'error'
+
+/** 单条工具调用记录 */
+export interface ToolCall {
+  id: string
+  name: string
+  input: string
+  output?: string
+  status: ToolStatus
+}
+
+/** 聊天消息 */
+export interface Message {
+  id: string
+  role: Role
+  type: MessageType
+  content: string
+  fileName?: string
+  fileUrl?: string
+  timestamp: number
+  toolCalls?: ToolCall[]
+  isStreaming?: boolean
+  /** 流式过程中的错误信息 */
+  error?: string
+}
+
+/** 同步聊天请求 */
+export interface ChatRequest {
+  message: string
+  sessionId?: string
+  filePath?: string
+  fileType?: string
+}
+
+/** 同步聊天响应 */
+export interface ChatResponse {
+  content: string
+  fileUrl?: string
+  mediaType?: string
+  sessionId: string
+}
+
+/** 文件上传响应 */
+export interface UploadResponse {
+  filePath: string
+  fileName: string
+  fileType: string
+}
+
+/** SSE 事件数据载荷 */
+export interface SsePayload {
+  content?: string
+  id?: string
+  name?: string
+  input?: string
+  output?: string
+  type?: string
+  fileUrl?: string
+  sessionId?: string
+  message?: string
+}
