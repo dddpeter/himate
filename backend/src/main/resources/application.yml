@@ -75,7 +75,8 @@ media:
 # OpenViking 共享记忆系统（本机 HTTP，dev 模式免鉴权；无用户隔离，共享记忆全员可见）
 openviking:
   enabled: ${OPENVIKING_ENABLED:false}
-  base-url: ${OPENVIKING_BASE_URL:http://localhost:1933}
+  base-url: ${OPENVIKING_BASE_URL:http://10.16.11.90:1933}
+  api-key: ${OPENVIKING_API_KEY:}
   session-prefix: ${OPENVIKING_SESSION_PREFIX:digital-employee}
   search-limit: ${OPENVIKING_SEARCH_LIMIT:5}
 

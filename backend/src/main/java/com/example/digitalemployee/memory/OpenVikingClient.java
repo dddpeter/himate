@@ -56,19 +56,24 @@ public class OpenVikingClient {
         public void setAbstractText(String v) { this.abstractText = v; }
     }
 
-    public OpenVikingClient(@Value("${openviking.base-url:http://localhost:1933}") String baseUrl,
+    public OpenVikingClient(@Value("${openviking.base-url:http://10.16.11.90:1933}") String baseUrl,
+                            @Value("${openviking.api-key:}") String apiKey,
                             @Value("${openviking.session-prefix:digital-employee}") String sessionPrefix,
                             @Value("${openviking.search-limit:5}") int searchLimit) {
         SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout((int) Duration.ofSeconds(5).toMillis());
         factory.setReadTimeout((int) Duration.ofSeconds(10).toMillis());
-        this.restClient = RestClient.builder()
+        RestClient.Builder builder = RestClient.builder()
                 .baseUrl(baseUrl)
-                .requestFactory(factory)
-                .build();
+                .requestFactory(factory);
+        if (apiKey != null && !apiKey.isBlank()) {
+            builder.defaultHeader("X-API-Key", apiKey);
+        }
+        this.restClient = builder.build();
         this.sessionId = sessionPrefix + "-" + LocalDate.now();
         this.searchLimit = searchLimit;
-        log.info("OpenVikingClient 初始化: base-url={}, session={}, searchLimit={}", baseUrl, sessionId, searchLimit);
+        log.info("OpenVikingClient 初始化: base-url={}, auth={}, session={}, searchLimit={}",
+                baseUrl, apiKey != null && !apiKey.isBlank() ? "api-key" : "none", sessionId, searchLimit);
     }
 
     /** 语义检索共享记忆；失败返回空列表（不抛异常）。 */
