@@ -1,10 +1,11 @@
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import { Prism as SyntaxHighlighter } from 'react-syntax-highlighter'
-import { oneLight } from 'react-syntax-highlighter/dist/esm/styles/prism'
+import SyntaxHighlighter from 'react-syntax-highlighter'
+import { atelierForestDark } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import type { Message } from '../../types'
 import ToolTrace from './ToolTrace'
+import Lightbox from './Lightbox'
 import { Icon } from './Sidebar'
 import dayjs from 'dayjs'
 import './MessageItem.css'
@@ -21,17 +22,17 @@ function CodeBlock({ inline, className, children }: { inline?: boolean; classNam
 
   return (
     <SyntaxHighlighter
-      style={oneLight}
+      style={atelierForestDark}
       language={language || 'text'}
       PreTag="div"
       customStyle={{
         margin: '6px 0',
         borderRadius: '8px',
         fontSize: '13px',
-        background: '#f4f6fb',
+        background: 'rgba(28, 25, 23, 0.75)',
         border: '1px solid var(--color-border)',
       }}
-      codeTagProps={{ style: { color: '#24292f', textShadow: 'none' } }}
+      codeTagProps={{ style: { textShadow: 'none' } }}
     >
       {codeString}
     </SyntaxHighlighter>
@@ -61,9 +62,29 @@ function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string })
   )
 }
 
+/** 媒体渲染：图片（点击灯箱预览）+ 音频 */
+function MessageMedia({ message, onPreview }: { message: Message; onPreview: (url: string) => void }) {
+  return (
+    <>
+      {message.type === 'image' && message.fileUrl && (
+        <img
+          src={message.fileUrl}
+          alt="生成图片"
+          className="message-media message-media--image message-media--zoomable"
+          onClick={() => onPreview(message.fileUrl!)}
+        />
+      )}
+      {message.type === 'audio' && message.fileUrl && (
+        <audio src={message.fileUrl} controls className="message-media" />
+      )}
+    </>
+  )
+}
+
 /** 单条消息渲染，支持文本/图片/音频/PPT/文件，含 Markdown 渲染、代码高亮、时间戳、流式光标。 */
 export default function MessageItem({ message }: { message: Message }) {
   const isUser = message.role === 'user'
+  const [preview, setPreview] = useState<string | null>(null)
 
   const markdownComponents = useMemo(() => ({
     code: CodeBlock,
@@ -94,12 +115,10 @@ export default function MessageItem({ message }: { message: Message }) {
           <PptCard fileUrl={message.fileUrl} fileName={message.fileName} />
         )}
 
-        {/* 媒体内容 */}
-        {message.type === 'image' && message.fileUrl && (
-          <img src={message.fileUrl} alt="生成图片" className="message-media message-media--image" />
-        )}
-        {message.type === 'audio' && message.fileUrl && (
-          <audio src={message.fileUrl} controls className="message-media" />
+        {/* 媒体内容：图片可点击灯箱预览 */}
+        <MessageMedia message={message} onPreview={setPreview} />
+        {preview && (
+          <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
         {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本） */}

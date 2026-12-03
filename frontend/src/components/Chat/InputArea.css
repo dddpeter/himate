@@ -31,22 +31,25 @@
   padding: 2px;
 }
 
-/* 输入框容器 (工具栏 + textarea + 发送) */
+/* 输入框容器 (工具栏 + textarea + 发送)：玻璃拟态 */
 .input-area__box {
   display: flex;
   align-items: flex-end;
   gap: var(--space-2);
   padding: var(--space-2);
-  background: var(--color-surface);
+  background: color-mix(in srgb, var(--color-surface) 78%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.2s;
 }
 
+/* 霓虹 focus：电光蓝柔光 */
 .input-area__box:focus-within {
-  border-color: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-lighter);
+  border-color: rgba(77, 124, 255, 0.55);
+  box-shadow: 0 0 0 3px rgba(77, 124, 255, 0.14), 0 0 28px rgba(77, 124, 255, 0.18);
 }
 
 /* 左侧工具栏 */
@@ -101,7 +104,7 @@
   opacity: 0.6;
 }
 
-/* 发送按钮 */
+/* 发送按钮：渐变辉光 */
 .input-area__send {
   display: inline-flex;
   align-items: center;
@@ -109,14 +112,16 @@
   width: 36px;
   height: 36px;
   border-radius: var(--radius-sm);
-  background: var(--color-primary);
+  background: var(--grad-accent);
   color: #fff;
   flex-shrink: 0;
-  transition: background 0.15s, transform 0.1s;
+  box-shadow: 0 2px 14px rgba(77, 124, 255, 0.35);
+  transition: box-shadow 0.2s, transform 0.1s, filter 0.15s;
 }
 
 .input-area__send:hover:not(:disabled) {
-  background: var(--color-primary-hover);
+  box-shadow: var(--glow-primary-strong);
+  filter: brightness(1.12);
 }
 
 .input-area__send:active:not(:disabled) {
@@ -124,8 +129,9 @@
 }
 
 .input-area__send:disabled {
-  background: var(--color-border);
+  background: var(--color-surface-2);
   color: var(--color-faint);
+  box-shadow: none;
   cursor: not-allowed;
 }
 
@@ -154,10 +160,4 @@
   font-size: 11px;
   color: var(--color-faint);
   margin-top: var(--space-2);
-}
-
-/* picoclaw 式 focus ring：聚焦时紫色柔光 */
-.input-area__box:focus-within {
-  border-color: rgba(0, 47, 167, 0.45);
-  box-shadow: 0 0 0 2px rgba(0, 47, 167, 0.12), var(--shadow-sm);
 }

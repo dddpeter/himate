@@ -1,49 +1,51 @@
-# chat-demo-ep · 数字员工
+# CoMate · 数字员工聊天系统
 
-基于 Spring Boot 3.4 + LangChain4j 1.18 的「数字员工」聊天系统：流式对话、文档问答、联网调研、图片/PPT 生成、OpenViking 共享记忆。
+基于 Spring Boot 3.4 + LangChain4j 1.18 的数字员工 Agent：意图路由 + 流式对话、文档问答、联网调研、图片/PPT 生成、OpenViking 共享记忆。前端 React 18 + Vite，SSE 实时推送。
 
-## 功能总览
+## 核心功能
 
 | 能力 | 说明 | 依赖 |
 |---|---|---|
-| 流式对话 | SSE 逐 token 输出，中文正常 | HQAI 凭证（必需） |
-| 文档问答 | 上传 .pdf/.docx/.pptx/.txt，基于文档内容问答 | 无 |
-| 联网调研 | SearXNG 联网搜索 + 多轮检索，输出带来源标注的结构化报告 | SearXNG（可选） |
-| 图片生成 | SenseNova 文生图，产出本地化 URL | SENSENOVA_API_KEY（可选） |
-| PPT 生成 | LLM 大纲 + Apache POI 渲染 .pptx，可下载 | 无（本地） |
+| 流式对话 | SSE 逐 token 输出，意图路由自动分发 | HQAI 凭证（必需） |
+| 意图分类 | 规则命中 + LLM 兜底（含多轮调图上下文融合），失败自动降级 | 无 |
+| 文档问答 | 上传 .pdf/.docx/.pptx/.txt，基于文档内容问答，支持多轮追问 | 无 |
+| 联网调研 | SearXNG 搜索（去重/截断/缓存）+ 每会话搜索硬预算，输出带来源链接的结构化报告 | SearXNG（可选） |
+| 图片生成 | SenseNova 文生图，b64/URL 双模式，产物本地化 | SENSENOVA_API_KEY（可选） |
+| PPT 生成 | LLM 大纲（防御式解析 + 数量钳制）+ Apache POI 渲染 .pptx | 无（本地） |
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
-| 会话管理 | 前端多会话切换/删除；后端会话记忆文件持久化 | 无 |
-| MCP 工具 | MCP Server 工具接入（tools-mcp 配置） | 无 |
+| 会话管理 | 多会话切换/删除；记忆 JSON 落盘 + TTL 清理；会话级并发互斥 | 无 |
+| 可观测 | 意图遥测（分类分布/兜底率/延迟）、决策链 trace 日志、深度健康自检 | 无 |
+| MCP 工具 | MCP Server 工具接入（StreamableHTTP，fail-fast 工具清单断言） | MCP 服务（可选） |
 
 ## 快速开始
 
-### 1. 后端（backend/）
+### 0. 环境要求
 
-环境：JDK 21（注意：JDK 25 与本项目 Lombok 1.18.36 注解处理器不兼容，须用 21）、Maven 3.9+。
+- JDK 21（注意：JDK 25 与本项目 Lombok 注解处理器不兼容，必须用 21 编译）
+- Maven 3.9+、Node.js 18+
+
+### 1. 后端（backend/）
 
 ```bash
 cd backend
+cp ../.env.example .env   # 按需填写后 source 或逐项 export
 
-# 必需：HQAI 凭证（缺失时启动进入降级模式，聊天不可用）
+# 必需：HQAI 凭证（缺失时启动进入降级模式）
 export HQAI_KEY_ID=<你的应用KeyId>
 export HQAI_SECRET_KEY=<你的SecretKey>
-export HQAI_MODEL_NAME=deepseek-flash   # 须在该凭证授权模型列表内
 
-# 可选：联网调研（不配则调研退化为模型自身知识）
+# 可选：联网调研 / 图片生成 / 共享记忆
 export SEARXNG_BASE_URL=http://<searxng-host>:8080
-
-# 可选：图片生成（不配则画图返回降级文案，图片能力自动下线）
 export SENSENOVA_API_KEY=<你的key>
-
-# 可选：OpenViking 共享记忆（不配则记忆工具不注册）
 export OPENVIKING_ENABLED=true
 export OPENVIKING_BASE_URL=http://localhost:1933
 
 mvn spring-boot:run
-# 默认 8080；GET /api/v1/digital-employee/health 应返回 UP
+# 默认 8080
+# GET /api/v1/comate/health       简单健康检查
+# GET /api/v1/comate/health/deep  依赖自检（LLM/SearXNG/OpenViking/MCP 分项状态）
+# GET /api/v1/comate/metrics      意图遥测快照
 ```
-
-> 历史版本曾在 `application.yml` 中内置演示凭证，现已全部移除，仅从环境变量读取。若在旧版控制台见到已泄漏的 SenseNova key，请在平台侧轮换。
 
 ### 2. 前端（frontend/）
 
@@ -72,43 +74,67 @@ services:
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/digital-employee/health` | 健康检查 |
-| POST | `/api/v1/digital-employee/chat` | 同步聊天 |
-| POST | `/api/v1/digital-employee/chat/stream` | 流式聊天（SSE） |
-| POST | `/api/v1/digital-employee/upload` | 文件上传（≤20MB，白名单 .pdf/.docx/.pptx/.txt） |
-| DELETE | `/api/v1/digital-employee/sessions/{id}` | 删除会话（内存+持久化文件） |
+| GET | `/api/v1/comate/health` | 简单健康检查 |
+| GET | `/api/v1/comate/health/deep` | 深度自检（各依赖独立探活，2s 超时） |
+| GET | `/api/v1/comate/metrics` | 意图遥测（分布/兜底率/解析失败率/延迟） |
+| POST | `/api/v1/comate/chat` | 同步聊天 |
+| POST | `/api/v1/comate/chat/stream` | 流式聊天（SSE） |
+| POST | `/api/v1/comate/upload` | 文件上传（白名单 .pdf/.docx/.pptx/.txt） |
+| DELETE | `/api/v1/comate/sessions/{id}` | 删除会话（记忆文件+预算计数一并清理） |
 
-SSE 事件：`text`（增量 token）/ `tool_call` / `tool_result` / `media`（图片/音频/PPT URL）/ `error` / `done`。
+SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。
+
+## 生产级设计要点
+
+改造依据《Hello-Agents》教程（Datawhale）全 16 章的生产级工程原则，详见 [PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md)：
+
+- **循环硬终止**：研究链路搜索调用按会话计数（默认 8 次，`agent.research.max-searches` 可配），超预算返回降级提示强制 LLM 收敛
+- **防御式解析**：所有 LLM JSON 输出（意图分类、PPT 大纲）走统一解析器——围栏剥离/平衡块抽取/尾逗号与中文引号规范化多级回退，字段长度钳制
+- **搜索治理**：结果 URL 去重、snippet 截断（1200 字符）、查询缓存（5 分钟 TTL）
+- **会话互斥**：同一会话并发请求立即返回 SESSION_BUSY，finally 释放锁
+- **温度分档**：对话 0.5 / 研究·文档 0.2 / 分类 0.0（贪心），`hqai.profiles.*` 配置化
+- **深度健康自检**：SearXNG/OpenViking/MCP 分项探活，MCP 连接成功但工具清单为空即报异常（fail-fast）
+- **可观测**：意图分布、LLM 兜底/解析失败/调用失败计数、分类耗时聚合；意图判定与媒体生成决策链 trace 日志
 
 ## 配置参考（application.yml）
 
 | 键 | 默认 | 说明 |
 |---|---|---|
 | `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证 |
-| `hqai.model-name` | deepseek-flash | 模型名 |
-| `searxng.base-url` | 空 | SearXNG JSON API 地址 |
+| `hqai.llm.model-name` | kimi-k2.6 | 模型名 |
+| `hqai.profiles.*.temperature` | 按链路分档 | 各链路采样温度 |
+| `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算 |
+| `searxng.base-url` | http://localhost:18080 | SearXNG JSON API 地址 |
 | `media.providers.sensenova.api-key` | 空 | SenseNova 凭证 |
 | `storage.local-path` | /data/files | 上传/生成文件与会话记忆根目录 |
 | `openviking.enabled` | false | 共享记忆开关 |
-| `openviking.base-url` | http://localhost:1933 | OpenViking 服务地址 |
+| `openviking.base-url` | http://10.16.11.90:1933 | OpenViking 服务地址 |
 | `openviking.search-limit` | 5 | 单次召回条数 |
 
 ## 测试
 
 ```bash
-cd backend && mvn test   # 12 个用例：OpenViking 契约/降级、MemoryTools 文案、PPT 生成/容错
+cd backend && mvn test   # 30 个用例全绿：解析器防御式解析/预算守卫/搜索治理/OpenViking 契约/PPT 生成与容错等
 ```
 
 ## 架构速览
 
 ```
 React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
-                                 ├─ IntentClassifier（规则路由：聊天/文件/调研/媒体）
+                                 ├─ IntentClassifier（规则 + LLM 兜底 + 遥测）
                                  ├─ AiServices（LangChain4j）
-                                 │   ├─ 工具：MCP / SearXNG / Media / Memory(OpenViking)
+                                 │   ├─ 工具：MCP / SearXNG(预算守卫+治理) / Media / Memory(OpenViking)
                                  │   └─ 记忆：MessageWindowChatMemory + FileChatMemoryStore(JSON 落盘)
+                                 ├─ LlmOutputParser（防御式 JSON 解析）
                                  ├─ MediaProviderRegistry（SenseNova 图片 / 本地 PPT）
+                                 ├─ DependencyHealthChecker（深度自检）
                                  └─ FileStorageService（/files 静态映射）
 ```
 
-详细规划见 [PLAN-V2.md](./PLAN-V2.md)。
+详细规划见 [PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md) / [PLAN-V2.md](./PLAN-V2.md)。
+
+## 已知限制与后续计划
+
+- 记忆遗忘/升格定时任务、MQE 多查询检索扩展：待 OpenViking 侧 API 支持后接入
+- Reflection 评审员循环：成本较高，仅在质量敏感的离线场景考虑
+- 多 agent 拆分：当前单 agent 四链路规模可控，暂不拆分

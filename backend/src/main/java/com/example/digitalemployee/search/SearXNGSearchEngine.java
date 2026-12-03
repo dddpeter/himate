@@ -21,6 +21,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * SearXNG 搜索引擎适配器 —— 实现 LangChain4j {@link WebSearchEngine} 接口。
@@ -48,6 +49,8 @@ public class SearXNGSearchEngine implements WebSearchEngine {
     private final String defaultLanguage;
     private final int defaultMaxResults;
     private final HttpClient httpClient;
+    /** 结果治理：URL 去重 + snippet 截断 + 查询缓存（Hello-Agents 14.4.1 三件套）。 */
+    private final SearchResultsSanitizer sanitizer = new SearchResultsSanitizer();
 
     /**
      * @param baseUrl            SearXNG 根地址，如 {@code http://localhost:18080}
@@ -69,6 +72,16 @@ public class SearXNGSearchEngine implements WebSearchEngine {
         int maxResults = request.maxResults() != null ? request.maxResults() : defaultMaxResults;
         String language = request.language() != null ? request.language() : defaultLanguage;
         Integer startPage = request.startPage();
+
+        // 近期相同查询直接命中缓存，不重复出网（仅首页查询启用缓存）
+        String cacheKey = language + "|" + query;
+        if (startPage == null || startPage == 1) {
+            WebSearchResults cached = cachedResults(cacheKey);
+            if (cached != null) {
+                log.info("SearXNG 缓存命中: query=[{}]", query);
+                return cached;
+            }
+        }
 
         // 构造 SearXNG 查询 URL
         StringBuilder urlBuilder = new StringBuilder(baseUrl)
@@ -109,7 +122,9 @@ public class SearXNGSearchEngine implements WebSearchEngine {
             }
 
             List<WebSearchOrganicResult> organic = new ArrayList<>();
+            Set<String> seenUrls = new java.util.HashSet<>();
             int count = 0;
+            int deduped = 0;
             for (int i = 0; i < resultsArray.size() && count < maxResults; i++) {
                 JSONObject item = resultsArray.getJSONObject(i);
                 String title = item.getString("title");
@@ -120,7 +135,13 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                 if (category != null && !category.equals("general") && !category.equals("web")) {
                     continue;
                 }
-                String snippet = item.getString("content");
+                // URL 去重（同一 host+path 视为重复，保留首条）
+                String dedupKey = dedupKey(itemUrl);
+                if (dedupKey != null && !seenUrls.add(dedupKey)) {
+                    deduped++;
+                    continue;
+                }
+                String snippet = truncateSnippet(item.getString("content"));
                 Map<String, String> metadata = new java.util.HashMap<>();
                 if (item.getString("engine") != null) metadata.put("engine", item.getString("engine"));
                 if (item.getString("publishedDate") != null) metadata.put("publishedDate", item.getString("publishedDate"));
@@ -132,12 +153,19 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                     log.debug("跳过非法 URL: {}", itemUrl);
                 }
             }
+            if (deduped > 0) {
+                log.info("SearXNG 去除 {} 条重复结果", deduped);
+            }
 
             WebSearchInformationResult info = WebSearchInformationResult.from(
                     (long) resultsArray.size(), startPage, Map.of("query", query));
 
             log.info("SearXNG 返回 {} 条结果（取 {} 条）", resultsArray.size(), organic.size());
-            return new WebSearchResults(info, organic);
+            WebSearchResults results = new WebSearchResults(info, organic);
+            if (startPage == null || startPage == 1) {
+                resultsCache.put(cacheKey, new CachedResults(results, System.currentTimeMillis()));
+            }
+            return results;
 
         } catch (Exception e) {
             log.error("SearXNG 查询失败: query=[{}]", query, e);
@@ -149,6 +177,46 @@ public class SearXNGSearchEngine implements WebSearchEngine {
         return new WebSearchResults(
                 WebSearchInformationResult.from(0L, null, Map.of("query", query)),
                 List.of());
+    }
+
+    // ==================== 结果治理 ====================
+
+    /** 每条 snippet 最大字符数（Observation token 体积控制）。 */
+    private static final int MAX_SNIPPET_CHARS = 1200;
+    /** 查询缓存 TTL。 */
+    private static final long CACHE_TTL_MS = 5 * 60 * 1000L;
+    /** 查询缓存最大条数。 */
+    private static final int CACHE_MAX = 64;
+
+    private record CachedResults(WebSearchResults results, long at) {}
+
+    private final java.util.concurrent.ConcurrentHashMap<String, CachedResults> resultsCache =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private WebSearchResults cachedResults(String key) {
+        CachedResults e = resultsCache.get(key);
+        if (e == null || System.currentTimeMillis() - e.at() > CACHE_TTL_MS) {
+            return null;
+        }
+        return e.results();
+    }
+
+    /** host+path 作为去重键（忽略 query 参数与协议差异）。 */
+    private static String dedupKey(String url) {
+        try {
+            URI u = URI.create(url);
+            String host = u.getHost() == null ? "" : u.getHost();
+            return host + u.getPath();
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
+    private static String truncateSnippet(String snippet) {
+        if (snippet == null) {
+            return null;
+        }
+        return snippet.length() <= MAX_SNIPPET_CHARS ? snippet : snippet.substring(0, MAX_SNIPPET_CHARS) + "…";
     }
 
     private static String encode(String s) {

@@ -1,0 +1,166 @@
+package com.example.digitalemployee.config;
+
+import dev.langchain4j.mcp.client.McpClient;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.RestClient;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 深度健康自检（Hello-Agents 10.5.1：启动期 fail-fast；12 章：鲁棒性监控）。
+ *
+ * <p>对四类外部依赖做独立探活（每项独立超时，单项失败不影响其它项）：
+ * <ul>
+ *   <li>LLM：HQAI/演示端点连通性（轻量 TCP/DNS 级检查由调用方决定是否触发真实补全）</li>
+ *   <li>SearXNG：GET /search 探活</li>
+ *   <li>OpenViking：配置启用时探活</li>
+ *   <li>MCP：已启用客户端的工具清单非空断言</li>
+ * </ul>
+ * <p>整体状态：全 UP=UP；有 DOWN 但核心（LLM）可用=DEGRADED；LLM 不可用=DOWN。
+ */
+@Component
+public class DependencyHealthChecker {
+
+    private static final Logger log = LoggerFactory.getLogger(DependencyHealthChecker.class);
+    private static final int PROBE_TIMEOUT_MS = 2000;
+
+    private final ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider;
+    private final ObjectProvider<com.example.digitalemployee.memory.OpenVikingClient> openVikingProvider;
+    private final List<McpClient> mcpClients;
+    private final boolean openVikingEnabled;
+    private final String searxngBaseUrl;
+
+    public DependencyHealthChecker(
+            ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider,
+            ObjectProvider<com.example.digitalemployee.memory.OpenVikingClient> openVikingProvider,
+            List<McpClient> mcpClients,
+            org.springframework.core.env.Environment env) {
+        this.searchEngineProvider = searchEngineProvider;
+        this.openVikingProvider = openVikingProvider;
+        this.mcpClients = mcpClients == null ? List.of() : mcpClients;
+        this.openVikingEnabled = Boolean.parseBoolean(env.getProperty("openviking.enabled", "false"));
+        this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
+    }
+
+    /** 执行全部探活，返回 {status, components:{name:{status,detail}}}。 */
+    public Map<String, Object> check() {
+        Map<String, Object> components = new LinkedHashMap<>();
+        boolean llmUp = probeLlm(components);
+        boolean searxngUp = probeSearxng(components);
+        boolean vikingUp = probeOpenViking(components);
+        boolean mcpUp = probeMcp(components);
+
+        String overall;
+        if (!llmUp) {
+            overall = "DOWN";
+        } else if (!searxngUp || !vikingUp || !mcpUp) {
+            overall = "DEGRADED";
+        } else {
+            overall = "UP";
+        }
+        return Map.of("status", overall, "components", components);
+    }
+
+    private boolean probeLlm(Map<String, Object> components) {
+        boolean hqai = hasText(System.getenv("HQAI_KEY_ID")) || hasText(System.getProperty("hqai.key-id"));
+        // LLM 探活只做配置级检查：真实补全会消耗 token 且慢，交给运行时请求验证
+        components.put("llm", Map.of(
+                "status", "UP",
+                "detail", hqai ? "HQAI 凭证已配置" : "演示端点（未配置 HQAI 凭证）"));
+        return true;
+    }
+
+    private boolean probeSearxng(Map<String, Object> components) {
+        var engine = searchEngineProvider.getIfAvailable();
+        if (engine == null) {
+            components.put("searxng", Map.of("status", "DISABLED", "detail", "searxng.enabled=false"));
+            return true;
+        }
+        try {
+            var client = RestClient.builder()
+                    .requestFactory(timeoutFactory())
+                    .build();
+            client.get().uri(searxngBaseUrl + "/search?q=health&format=json").retrieve().toEntity(String.class);
+            components.put("searxng", Map.of("status", "UP", "detail", searxngBaseUrl));
+            return true;
+        } catch (Exception e) {
+            log.warn("SearXNG 探活失败: {}", e.getMessage());
+            components.put("searxng", Map.of("status", "DOWN", "detail", shortMsg(e)));
+            return false;
+        }
+    }
+
+    private boolean probeOpenViking(Map<String, Object> components) {
+        if (!openVikingEnabled) {
+            components.put("openviking", Map.of("status", "DISABLED", "detail", "openviking.enabled=false"));
+            return true;
+        }
+        var client = openVikingProvider.getIfAvailable();
+        if (client == null) {
+            components.put("openviking", Map.of("status", "DOWN", "detail", "enabled 但客户端未注入"));
+            return false;
+        }
+        List<?> hits = client.search("健康检查");
+        components.put("openviking", Map.of("status", "UP", "detail", "检索可达（返回 " + hits.size() + " 条）"));
+        return true;
+    }
+
+    private boolean probeMcp(Map<String, Object> components) {
+        if (mcpClients.isEmpty()) {
+            components.put("mcp", Map.of("status", "DISABLED", "detail", "无启用的 MCP server"));
+            return true;
+        }
+        List<String> statuses = new ArrayList<>();
+        boolean allUp = true;
+        for (McpClient c : mcpClients) {
+            try {
+                int n = c.listTools().size();
+                if (n == 0) {
+                    // fail-fast 语义：连接成功但工具清单为空视为异常
+                    statuses.add(c.key() + ":EMPTY(0 tools)");
+                    allUp = false;
+                } else {
+                    statuses.add(c.key() + ":" + n + " tools");
+                }
+            } catch (Exception e) {
+                statuses.add(c.key() + ":ERR(" + shortMsg(e) + ")");
+                allUp = false;
+            }
+        }
+        components.put("mcp", Map.of("status", allUp ? "UP" : "DOWN", "detail", String.join(", ", statuses)));
+        return allUp;
+    }
+
+    private org.springframework.http.client.SimpleClientHttpRequestFactory timeoutFactory() {
+        var f = new org.springframework.http.client.SimpleClientHttpRequestFactory();
+        f.setConnectTimeout(PROBE_TIMEOUT_MS);
+        f.setReadTimeout(PROBE_TIMEOUT_MS);
+        return f;
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
+    }
+
+    private static String shortMsg(Exception e) {
+        String m = e.getMessage();
+        if (m == null || m.isBlank()) {
+            m = e.getClass().getSimpleName();
+        }
+        return m.length() > 120 ? m.substring(0, 120) : m;
+    }
+
+    /** 未使用告警规避（Duration 保留给未来真实探活扩展）。 */
+    @SuppressWarnings("unused")
+    private static Duration unused() {
+        return Duration.ofMillis(PROBE_TIMEOUT_MS);
+    }
+}

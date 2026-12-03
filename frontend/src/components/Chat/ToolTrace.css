@@ -1,5 +1,5 @@
 .tool-trace {
-  background: rgba(0, 47, 167, 0.04);
+  background: rgba(77, 124, 255, 0.07);
   border: 1px solid var(--color-border);
   border-radius: 8px;
   overflow: hidden;
@@ -83,18 +83,18 @@
 }
 
 .tool-trace__status--running {
-  background: rgba(180, 83, 9, 0.1);
-  color: #b45309;
+  background: rgba(251, 191, 36, 0.12);
+  color: var(--color-warning);
 }
 
 .tool-trace__status--completed {
-  background: rgba(21, 128, 61, 0.1);
-  color: #15803d;
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--color-success);
 }
 
 .tool-trace__status--error {
-  background: rgba(220, 38, 38, 0.09);
-  color: #dc2626;
+  background: rgba(248, 113, 113, 0.12);
+  color: var(--color-error);
 }
 
 .tool-trace__io {

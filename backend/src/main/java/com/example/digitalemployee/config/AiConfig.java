@@ -46,11 +46,28 @@ public class AiConfig {
     @Value("${hqai.base-url:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}")
     private String hqaiBaseUrl;
 
+    private final org.springframework.core.env.Environment env;
+
+    public AiConfig(org.springframework.core.env.Environment env) {
+        this.env = env;
+    }
+
     @Value("${hqai.llm.model-name:kimi-k2.6}")
     private String modelName;
 
     @Value("${hqai.llm.timeout:120s}")
     private Duration timeout;
+
+    /** 按链路读取温度配置（chat/research/docqa/classify），缺省 0.5。 */
+    public double temperatureOf(String profile) {
+        return switch (profile) {
+            case "chat" -> env.getProperty("hqai.profiles.chat.temperature", Double.class, 0.5);
+            case "research" -> env.getProperty("hqai.profiles.research.temperature", Double.class, 0.2);
+            case "docqa" -> env.getProperty("hqai.profiles.docqa.temperature", Double.class, 0.2);
+            case "classify" -> env.getProperty("hqai.profiles.classify.temperature", Double.class, 0.0);
+            default -> 0.5;
+        };
+    }
 
     /** 是否配置了 HQAI 凭证 */
     private boolean useHqai() {
@@ -64,15 +81,21 @@ public class AiConfig {
     /**
      * 同步聊天模型。
      * <p>HQAI 模式：自定义 {@link HqaiHttpClientBuilder} 在 HTTP 层重写 URL + 注入鉴权，直连 passthrough。
+     * <p>温度取对话档（research/docqa/classify 链路通过 @ModelName 或后续请求级参数覆盖）。
      */
     @Bean
     public OpenAiChatModel chatModel() {
+        double chatTemp = temperatureOf("chat");
+        log.info("LLM 温度分档: chat={} research={} docqa={} classify={}",
+                temperatureOf("chat"), temperatureOf("research"),
+                temperatureOf("docqa"), temperatureOf("classify"));
         if (useHqai()) {
-            log.info("使用 HQAI 透穿接口（自定义 HttpClient 直连）: {} model={}", hqaiBaseUrl, modelName);
+            log.info("使用 HQAI 透穿接口（自定义 HttpClient 直连）: {} model={} temp={}", hqaiBaseUrl, modelName, chatTemp);
             return OpenAiChatModel.builder()
                     .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, keyId, secretKey))
                     .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
                     .modelName(modelName)
+                    .temperature(chatTemp)
                     .timeout(timeout)
                     .build();
         }
@@ -81,6 +104,7 @@ public class AiConfig {
                 .baseUrl("http://langchain4j.dev/demo/openai/v1")
                 .apiKey("demo")
                 .modelName("gpt-4o-mini")
+                .temperature(chatTemp)
                 .timeout(timeout)
                 .build();
     }
@@ -91,11 +115,12 @@ public class AiConfig {
     @Bean
     public OpenAiStreamingChatModel streamingChatModel() {
         if (useHqai()) {
-            log.info("使用 HQAI 透穿接口（流式，自定义 HttpClient 直连）: {} model={}", hqaiBaseUrl, modelName);
+            log.info("使用 HQAI 透穿接口（流式，自定义 HttpClient 直连）: {} model={} temp={}", hqaiBaseUrl, modelName, temperatureOf("chat"));
             return OpenAiStreamingChatModel.builder()
                     .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, keyId, secretKey))
                     .apiKey("hqai")
                     .modelName(modelName)
+                    .temperature(temperatureOf("chat"))
                     .timeout(timeout)
                     .build();
         }

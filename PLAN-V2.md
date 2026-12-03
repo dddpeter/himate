@@ -108,7 +108,7 @@
 ### P2-3 多会话管理（前端）
 - `chatStore`：会话数组持久化 localStorage（id/title/lastMessage/createdAt），`newSession/switchSession/deleteSession`；每会话仅存最近 100 条防 5MB 触顶（评审）
 - `Sidebar`：会话列表区（可折叠）+ 新建按钮；切换时加载对应历史消息（消息体按 sessionId 分键存 localStorage）
-- 删会话同步清理后端：新增 `DELETE /api/v1/digital-employee/sessions/{id}`（删记忆 JSON 文件，评审 F-5）
+- 删会话同步清理后端：新增 `DELETE /api/v1/comate/sessions/{id}`（删记忆 JSON 文件，评审 F-5）
 - **验收**：建两个会话各自对话 → 刷新页面历史完整 → 切换上下文正确 → 删除后前后端数据均消失
 
 ### P2-4 媒体降级文案统一（含 TTS，评审 F-7 修正现状描述）

@@ -78,7 +78,7 @@ public class LocalPptProvider implements MediaProvider {
                 + "要求：5-8 页；每页 3-" + MAX_BULLETS + " 个要点；每个要点不超过 30 字；内容专业凝练。";
     }
 
-    /** 解析 LLM 大纲（容忍 markdown 代码块包裹）。 */
+    /** 解析 LLM 大纲（容忍 markdown 代码块包裹），并对数值边界做 clamp（Hello-Agents 15.3.2）。 */
     private JSONObject parseOutline(String raw) {
         String json = raw.trim();
         int start = json.indexOf('{');
@@ -87,8 +87,20 @@ public class LocalPptProvider implements MediaProvider {
             throw new IllegalArgumentException("大纲无 JSON 结构");
         }
         JSONObject obj = JSON.parseObject(json.substring(start, end + 1));
-        if (obj.getJSONArray("slides") == null || obj.getJSONArray("slides").isEmpty()) {
+        JSONArray slides = obj.getJSONArray("slides");
+        if (slides == null || slides.isEmpty()) {
             throw new IllegalArgumentException("大纲缺少 slides");
+        }
+        // slides 数量上限钳制到 12（LLM 偶发输出超长大纲，渲染与时长失控）；不放大下限——
+        // 数组只能截断不能凭空补齐，单页大纲照样可渲染
+        int clampedCount = Math.min(slides.size(), 12);
+        if (clampedCount != slides.size()) {
+            JSONArray kept = new JSONArray();
+            for (int i = 0; i < clampedCount; i++) {
+                kept.add(slides.getJSONObject(i));
+            }
+            obj.put("slides", kept);
+            log.info("slides 数量钳制: {} → {}", slides.size(), clampedCount);
         }
         return obj;
     }
@@ -129,6 +141,7 @@ public class LocalPptProvider implements MediaProvider {
         titleRun.setFontColor(new Color(31, 78, 121));
 
         List<String> bullets = slideObj.getJSONArray("bullets").toJavaList(String.class);
+        // 每条 bullet 文本钳制到 60 字符（防溢出版面）
         XSLFTextBox bodyBox = slide.createTextBox();
         bodyBox.setAnchor(new Rectangle(100, 140, 760, 360));
         int count = Math.min(bullets.size(), MAX_BULLETS);
@@ -136,7 +149,8 @@ public class LocalPptProvider implements MediaProvider {
             XSLFTextParagraph p = bodyBox.addNewTextParagraph();
             p.setBullet(true);
             XSLFTextRun r = p.addNewTextRun();
-            r.setText(bullets.get(i));
+            String text = bullets.get(i);
+            r.setText(text.length() > 60 ? text.substring(0, 60) + "…" : text);
             r.setFontSize(18.0);
         }
     }

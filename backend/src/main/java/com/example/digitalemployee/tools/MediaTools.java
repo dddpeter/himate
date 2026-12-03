@@ -40,19 +40,47 @@ public class MediaTools {
         this.registry = registry;
     }
 
-    @Tool("根据描述生成图片，返回图片 URL。style 可为 realistic/anime/sketch。")
+    @Tool("根据描述生成图片，返回图片 URL。style 可为 realistic/anime/sketch；size 可为 1:1/16:9/9:16/2:3/3:2/4k，留空则用默认 16:9。")
     public String generateImage(
             @P("图片描述") String description,
-            @P("风格：realistic/anime/sketch") String style) {
-        log.info("画图请求: {} [{}]", description, style);
-        return resolve(generateImageFile(description, style), "图片生成失败");
+            @P("风格：realistic/anime/sketch") String style,
+            @P("尺寸比例：1:1/16:9/9:16/2:3/3:2/4k，可留空") String size) {
+        log.info("画图请求: {} [{}] size={}", description, style, size);
+        return resolve(generateImageFile(description, style, resolveSize(size)), "图片生成失败");
     }
 
-    /** 编排层入口：生成图片，返回原始结果（含 URL/错误信息）。 */
+    /** 编排层入口：生成图片（尺寸用配置默认）。 */
     public MediaResult generateImageFile(String description, String style) {
-        MediaRequest req = new MediaRequest(description, MediaCapability.IMAGE,
-                Map.of("style", style == null ? "" : style));
+        return generateImageFile(description, style, null);
+    }
+
+    /** 编排层入口：生成图片，size 可为 null（用配置默认）或 WxH。 */
+    public MediaResult generateImageFile(String description, String style, String size) {
+        var options = new java.util.HashMap<String, String>();
+        options.put("style", style == null ? "" : style);
+        if (size != null && !size.isBlank()) {
+            options.put("size", size);
+        }
+        MediaRequest req = new MediaRequest(description, MediaCapability.IMAGE, options);
         return registry.generate(req);
+    }
+
+    /**
+     * 从自然语言解析出 SenseNova 建议分辨率（官方 2K/4K 常量，均为 32 倍数）。
+     * 不匹配返回 null，由 provider 用配置默认值。
+     */
+    public static String resolveSize(String message) {
+        if (message == null || message.isBlank()) {
+            return null;
+        }
+        String m = message.toLowerCase();
+        if (m.contains("4k")) return "4096x4096";
+        if (m.contains("1:1") || m.contains("方形") || m.contains("正方")) return "2048x2048";
+        if (m.contains("16:9") || m.contains("横屏") || m.contains("横版") || m.contains("宽屏")) return "2720x1536";
+        if (m.contains("9:16") || m.contains("竖屏") || m.contains("竖版")) return "1536x2720";
+        if (m.contains("2:3") || m.contains("竖幅")) return "1664x2496";
+        if (m.contains("3:2") || m.contains("横幅")) return "2496x1664";
+        return null;
     }
 
     @Tool("文本转语音，返回音频 URL。voiceType 可为 male/female。")

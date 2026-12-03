@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit;
  * 数字员工 REST + SSE 接口。
  */
 @RestController
-@RequestMapping("/api/v1/digital-employee")
+@RequestMapping("/api/v1/comate")
 public class DigitalEmployeeController {
 
     private static final Logger log = LoggerFactory.getLogger(DigitalEmployeeController.class);
@@ -45,9 +45,11 @@ public class DigitalEmployeeController {
     private final FileStorageService fileStorageService;
 
     public DigitalEmployeeController(DigitalEmployeeService service,
-                                     FileStorageService fileStorageService) {
+                                     FileStorageService fileStorageService,
+                                     com.example.digitalemployee.config.DependencyHealthChecker healthChecker) {
         this.service = service;
         this.fileStorageService = fileStorageService;
+        this.healthChecker = healthChecker;
     }
 
     /** 健康检查。 */
@@ -55,8 +57,24 @@ public class DigitalEmployeeController {
     public Map<String, Object> health() {
         return Map.of(
                 "status", "UP",
-                "service", "digital-employee",
+                "service", "comate",
                 "timestamp", System.currentTimeMillis());
+    }
+
+    /** 深度健康自检：LLM/搜索/记忆/MCP 各依赖独立探活。 */
+    private final com.example.digitalemployee.config.DependencyHealthChecker healthChecker;
+
+    @GetMapping("/health/deep")
+    public Map<String, Object> healthDeep() {
+        Map<String, Object> result = new java.util.LinkedHashMap<>(healthChecker.check());
+        result.put("timestamp", System.currentTimeMillis());
+        return result;
+    }
+
+    /** 意图分类遥测快照（Hello-Agents 12 章：生产监控指标）。 */
+    @GetMapping("/metrics")
+    public Map<String, Object> metrics() {
+        return service.intentTelemetrySnapshot();
     }
 
     /** 同步聊天。 */

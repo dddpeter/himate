@@ -1,4 +1,4 @@
-# 数字员工（Digital Employee）实施计划
+# CoMate 实施计划
 
 > 技术栈：Spring Boot 3.4 + Java 21 + LangChain4j 1.18.0（原生 MCP + HQAI 透穿接口）+ SearXNG 搜索 + React 18 + TypeScript + Vite
 > 项目路径：`/works/workspace/ai/chat-demo`
@@ -352,10 +352,10 @@ chat(request)
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| `/api/v1/digital-employee/chat` | POST | 同步聊天 |
-| `/api/v1/digital-employee/chat/stream` | POST (SSE) | 流式聊天，返回 `SseEmitter` |
-| `/api/v1/digital-employee/upload` | POST | 文件上传 |
-| `/api/v1/digital-employee/health` | GET | 健康检查 |
+| `/api/v1/comate/chat` | POST | 同步聊天 |
+| `/api/v1/comate/chat/stream` | POST (SSE) | 流式聊天，返回 `SseEmitter` |
+| `/api/v1/comate/upload` | POST | 文件上传 |
+| `/api/v1/comate/health` | GET | 健康检查 |
 
 ---
 
@@ -402,7 +402,7 @@ Zustand store，管理 `messages` / `isProcessing` / `sessionId`，提供 `addMe
 
 核心逻辑：
 1. 构建 `FormData`（message + file + sessionId）
-2. `fetch` POST `/api/v1/digital-employee/chat/stream`
+2. `fetch` POST `/api/v1/comate/chat/stream`
 3. 读取 `response.body` 可读流，按 `data:` 行解析 SSE
 4. 按 `event` 类型分发：`text`/`tool_call`/`tool_result`/`media`/`done`/`error`
 

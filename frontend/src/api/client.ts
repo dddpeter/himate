@@ -3,7 +3,7 @@ import type { ChatRequest, ChatResponse, UploadResponse } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
-  baseURL: '/api/v1/digital-employee',
+  baseURL: '/api/v1/comate',
   timeout: 120_000,
 })
 

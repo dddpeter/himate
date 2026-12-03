@@ -1,0 +1,72 @@
+/* ============================================================
+ * 灯箱预览 — 暗色玻璃遮罩 + 渐变辉光，主题与全站一致
+ * ============================================================ */
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-5);
+  background: rgba(8, 10, 22, 0.78);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  animation: lightbox-fade 0.18s ease-out;
+}
+
+/* 顶部渐变光条（呼应顶栏） */
+.lightbox::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 0;
+  height: 2px;
+  background: var(--grad-accent);
+  opacity: 0.65;
+}
+
+.lightbox__img {
+  max-width: min(92vw, 1200px);
+  max-height: 86vh;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), var(--glow-primary);
+  animation: lightbox-zoom 0.2s ease-out;
+}
+
+.lightbox__close {
+  position: absolute;
+  top: 18px;
+  right: 22px;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-surface) 70%, transparent);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  font-size: 16px;
+  line-height: 1;
+  transition: box-shadow 0.2s, color 0.15s, border-color 0.15s;
+}
+
+.lightbox__close:hover {
+  color: var(--color-text);
+  border-color: rgba(77, 124, 255, 0.5);
+  box-shadow: var(--glow-primary);
+}
+
+@keyframes lightbox-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes lightbox-zoom {
+  from {
+    transform: scale(0.94);
+    opacity: 0;
+  }
+}

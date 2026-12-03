@@ -46,7 +46,7 @@ class OpenVikingClientTest {
     }
 
     private OpenVikingClient client() {
-        return new OpenVikingClient("http://localhost:" + port, "test", 5);
+        return new OpenVikingClient("http://localhost:" + port, "", "test", 5);
     }
 
     @Test
@@ -67,7 +67,7 @@ class OpenVikingClientTest {
 
     @Test
     void searchDegradesToEmptyOnUnreachableServer() {
-        OpenVikingClient dead = new OpenVikingClient("http://localhost:1", "test", 5);
+        OpenVikingClient dead = new OpenVikingClient("http://localhost:1", "", "test", 5);
         assertTrue(dead.search("anything").isEmpty());
     }
 

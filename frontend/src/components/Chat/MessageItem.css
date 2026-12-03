@@ -8,6 +8,14 @@
   display: block;
   padding: 5px 0 11px;
   max-width: 100%;
+  animation: msg-in 0.18s ease-out;
+}
+
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
 }
 
 .message-item__main {
@@ -50,7 +58,7 @@
 /* ---- 用户消息：轻气泡（accent-soft 底 + 紫细边框）---- */
 .message-item--user .message-bubble {
   background: var(--color-user-bubble);
-  border: 1px solid rgba(0, 47, 167, 0.3);
+  border: 1px solid rgba(77, 124, 255, 0.32);
   border-radius: 12px;
   padding: 9px 14px;
   max-width: 78%;
@@ -141,7 +149,12 @@
 }
 
 .message-text th {
-  background: var(--color-primary-lighter);
+  /* 半透明毛玻璃琥珀金表头 */
+  background: rgba(251, 191, 36, 0.12);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.38);
+  color: oklch(0.87 0.11 85);
   font-weight: 600;
 }
 
@@ -149,7 +162,7 @@
 .inline-code {
   font-family: var(--font-mono);
   font-size: 0.9em;
-  background: rgba(0, 47, 167, 0.06);
+  background: rgba(77, 124, 255, 0.13);
   border: 1px solid var(--color-border-light);
   border-radius: 5px;
   padding: 1px 5px;
@@ -203,18 +216,29 @@
   max-height: 340px;
 }
 
-/* 流式光标 */
+/* 可点击预览的缩略图：hover 辉光提示 */
+.message-media--zoomable {
+  cursor: zoom-in;
+  transition: box-shadow 0.2s, transform 0.2s;
+}
+
+.message-media--zoomable:hover {
+  box-shadow: var(--glow-primary);
+  transform: translateY(-2px);
+}
+
+/* 流式光标：呼吸辉光 */
 .streaming-cursor {
   display: inline-block;
   margin-left: 1px;
   color: var(--color-role-ai);
-  animation: blink 1s step-start infinite;
+  text-shadow: 0 0 8px rgba(52, 211, 153, 0.55);
+  animation: breathe 1.1s ease-in-out infinite;
 }
 
-@keyframes blink {
-  50% {
-    opacity: 0;
-  }
+@keyframes breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
 }
 
 /* 输入中占位（三点） */
@@ -300,13 +324,14 @@
 .message-ppt-card__download {
   font-size: 12.5px;
   color: var(--color-primary);
-  border: 1px solid rgba(0, 47, 167, 0.3);
+  border: 1px solid rgba(77, 124, 255, 0.35);
   border-radius: var(--radius-full);
   padding: 4px 12px;
-  transition: background 0.15s ease;
+  transition: background 0.15s ease, box-shadow 0.15s ease;
 }
 
 .message-ppt-card__download:hover {
   background: var(--color-primary-light);
+  box-shadow: 0 0 14px rgba(77, 124, 255, 0.25);
   text-decoration: none;
 }

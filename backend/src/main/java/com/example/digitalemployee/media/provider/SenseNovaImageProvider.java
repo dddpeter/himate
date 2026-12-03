@@ -29,7 +29,9 @@ import java.util.Set;
  * <p>激活条件：{@code media.providers.sensenova.enabled=true}（默认 true）且配置了 api-key。
  * api-key 缺失时仍注册但 {@link #generate} 返回失败结果，便于在日志中提示配置问题。
  *
- * <p>请求体：{@code {model, prompt, size, n}}；响应体：{@code {data:[{url}]}} 或 {@code {data:[{b64_json}]}}（Base64 PNG，直接落盘本地化）。
+ * <p>请求体：{@code {model, prompt, size, n, watermark, output_format, prompt_extend}}；
+ * 响应体：{@code {data:[{url}]}} 或 {@code {data:[{b64_json}]}}（Base64，直接落盘本地化）。
+ * watermark/output_format/prompt_extend 由 request option 或配置 params 提供。
  */
 @Component
 @ConditionalOnProperty(name = "media.providers.sensenova.enabled", havingValue = "true", matchIfMissing = true)
@@ -76,7 +78,7 @@ public class SenseNovaImageProvider implements MediaProvider {
 
         String prompt = buildPrompt(request);
         String model = request.option("model", cfg.getModel());
-        String size = request.option("size", cfg.param("size", "2752x1536"));
+        String size = request.option("size", cfg.param("size", "2720x1536"));
         String endpoint = cfg.getEndpoint();
 
         JSONObject body = new JSONObject();
@@ -84,6 +86,11 @@ public class SenseNovaImageProvider implements MediaProvider {
         body.put("prompt", prompt);
         body.put("size", size);
         body.put("n", 1);
+        body.put("watermark", Boolean.parseBoolean(
+                request.option("watermark", cfg.param("watermark", "false"))));
+        body.put("output_format", request.option("output-format", cfg.param("output-format", "png")));
+        body.put("prompt_extend", Boolean.parseBoolean(
+                request.option("prompt-extend", cfg.param("prompt-extend", "true"))));
 
         log.info("SenseNova 画图 [model={} size={}]: {}", model, size, prompt);
         try {

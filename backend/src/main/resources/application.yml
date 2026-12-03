@@ -3,7 +3,7 @@ server:
 
 spring:
   application:
-    name: digital-employee
+    name: comate
   servlet:
     multipart:
       max-file-size: 100MB
@@ -15,10 +15,27 @@ hqai:
   secret-key: ${HQAI_SECRET_KEY:}
   # HQAI 透穿（OpenAI 兼容）端点。自定义 HqaiHttpClient 会整体重写 URL 到此地址，
   # 绕过 LangChain4j 对 baseUrl 强制追加 /chat/completions 的行为。
-  base-url: ${HQAI_BASE_URL:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}
+  base-url: "${HQAI_BASE_URL:https://hqai-gw.e-hqins.com/api/v1/ai/chat/\
+    passthrough}"
   llm:
     model-name: ${HQAI_MODEL_NAME:kimi-k2.6}
     timeout: 120s
+  # 链路温度分档（Hello-Agents 3.2.1：事实性 0-0.3 / 对话 0.3-0.7 / 创意 0.7+；分类=0 贪心）
+  profiles:
+    chat:
+      temperature: ${LLM_TEMP_CHAT:0.5}
+    research:
+      temperature: ${LLM_TEMP_RESEARCH:0.2}
+    docqa:
+      temperature: ${LLM_TEMP_DOCQA:0.2}
+    classify:
+      temperature: ${LLM_TEMP_CLASSIFY:0.0}
+
+# Agent 编排参数
+agent:
+  research:
+    # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）
+    max-searches: ${AGENT_RESEARCH_MAX_SEARCHES:8}
 
 mcp:
   servers:
@@ -43,7 +60,8 @@ searxng:
 media:
   image:
     default-provider: ${MEDIA_IMAGE_DEFAULT:sensenova}   # 默认画图 provider
-    download-to-local: ${MEDIA_DOWNLOAD_LOCAL:true}      # 是否将远端图片下载到本地（解决签名 URL 过期）
+    # 是否将远端图片下载到本地（解决签名 URL 过期）
+    download-to-local: ${MEDIA_DOWNLOAD_LOCAL:true}
   audio:
     default-provider: ${MEDIA_AUDIO_DEFAULT:}
   ppt:
@@ -52,11 +70,15 @@ media:
     sensenova:
       enabled: ${SENSENOVA_ENABLED:true}
       priority: ${SENSENOVA_PRIORITY:10}
-      endpoint: ${SENSENOVA_IMAGE_ENDPOINT:https://token.sensenova.cn/v1/images/generations}
+      endpoint: "${SENSENOVA_IMAGE_ENDPOINT:https://token.sensenova.cn/\
+        v1/images/generations}"
       api-key: ${SENSENOVA_API_KEY:}
-      model: ${SENSENOVA_IMAGE_MODEL:sensenova-u1.5-fast}
+      model: ${SENSENOVA_IMAGE_MODEL:sensenova-u1.5-lite}
       params:
-        size: ${SENSENOVA_IMAGE_SIZE:2752x1536}
+        size: ${SENSENOVA_IMAGE_SIZE:2720x1536}
+        # 官方水印：demo 默认关闭；prompt_extend 润色默认开启
+        watermark: ${SENSENOVA_WATERMARK:false}
+        prompt-extend: ${SENSENOVA_PROMPT_EXTEND:true}
     # —— 未来扩展示例（取消注释 + 实现 Provider 即可） ——
     # dall-e:
     #   enabled: ${DALLE_ENABLED:false}
@@ -77,7 +99,7 @@ openviking:
   enabled: ${OPENVIKING_ENABLED:false}
   base-url: ${OPENVIKING_BASE_URL:http://10.16.11.90:1933}
   api-key: ${OPENVIKING_API_KEY:}
-  session-prefix: ${OPENVIKING_SESSION_PREFIX:digital-employee}
+  session-prefix: ${OPENVIKING_SESSION_PREFIX:comate}
   search-limit: ${OPENVIKING_SEARCH_LIMIT:5}
 
 logging:

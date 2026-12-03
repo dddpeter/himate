@@ -8,20 +8,30 @@ import dev.langchain4j.service.V;
 
 /**
  * 流式聊天 AiService 接口。返回 {@link TokenStream} 以逐 token 推送。
+ *
+ * <p>提示词五段式结构与 {@link DigitalEmployeeAssistant} 保持一致（稳定段复用其常量）。
  */
 public interface StreamingAssistant {
 
-    String MEMORY_GUIDE = "你可以使用共享记忆工具：需要历史上下文（过往记录、团队偏好、部署环境、历史决策）时"
-            + "调用 recallSharedMemory 检索；用户明确要求记住某信息或信息具备长期价值时调用 saveSharedMemory 保存。";
-
-    @SystemMessage("你是一名专业的数字员工助手，友好、准确、简洁地回答用户问题。"
-            + "必要时使用工具完成任务。" + MEMORY_GUIDE + "使用中文回答。")
+    /** 通用聊天助手（流式）。 */
+    @SystemMessage(DigitalEmployeeAssistant.ROLE + "\n"
+            + DigitalEmployeeAssistant.CAPABILITIES + "\n"
+            + DigitalEmployeeAssistant.MEMORY_GUIDE + "\n"
+            + "必要时使用工具完成任务。\n"
+            + DigitalEmployeeAssistant.LIMITS
+            + "\n【输出格式】简洁、友好；长内容用列表分段。")
     TokenStream chat(@UserMessage String message, @MemoryId Object sessionId);
 
     /** 文档问答（流式）：注入解析后的文档文本，仅基于文档内容回答。 */
-    @SystemMessage("你是文档分析专家。请仅基于下面提供的文档内容回答问题，"
-            + "如果文档中没有相关信息，请明确说明。"
-            + "\n\n【文档内容】\n{{doc}}")
+    @SystemMessage("""
+            你是文档分析专家。
+            【能力与背景】仅基于下方提供的文档内容回答问题。
+            【硬性限制】
+            - 使用中文回答。
+            - 文档中没有相关信息时，明确说明"文档中未提及"，不要用外部知识填补。
+            【输出格式】先给直接答案，再给文档依据（可引用原文片段）。
+            【文档内容】
+            {{doc}}""")
     TokenStream chatAboutDocument(@V("doc") String documentText,
                                   @UserMessage String message,
                                   @MemoryId Object sessionId);

@@ -1,6 +1,7 @@
 package com.example.digitalemployee.service;
 
 import com.example.digitalemployee.media.MediaResult;
+import com.alibaba.fastjson2.JSONObject;
 import com.example.digitalemployee.model.ChatRequest;
 import com.example.digitalemployee.model.ChatResponse;
 import com.example.digitalemployee.model.Intent;
@@ -20,6 +21,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -61,6 +63,8 @@ public class DigitalEmployeeService {
 
     /** 每个会话独立的聊天记忆窗口（简化实现，未持久化）。 */
     private final ConcurrentHashMap<String, MessageWindowChatMemory> memoryStore = new ConcurrentHashMap<>();
+    /** 当前请求会话 ID 的线程绑定（供工具层读取，如搜索预算守卫）。 */
+    private static final ThreadLocal<String> CURRENT_SESSION_ID = new ThreadLocal<>();
     /** 缓存已构建的同步 AiService 实例（按用途区分），避免每次请求重建。 */
     private volatile DigitalEmployeeAssistant cachedChatAssistant;
     private volatile DigitalEmployeeAssistant cachedResearchAssistant;
@@ -75,6 +79,8 @@ public class DigitalEmployeeService {
     });
     /** memory 最大存活时间（分钟）。 */
     private static final long MEMORY_TTL_MINUTES = 30;
+    /** 研究链路每会话搜索调用硬预算（application.yml 可覆盖）。 */
+    private final int researchMaxSearches;
     /** memory 最后访问时间戳。 */
     private final ConcurrentHashMap<String, Long> memoryLastAccess = new ConcurrentHashMap<>();
 
@@ -95,6 +101,7 @@ public class DigitalEmployeeService {
         this.webSearchTool = webSearchToolProvider.getIfAvailable();
         this.memoryTools = memoryToolsProvider.getIfAvailable();
         this.fileChatMemoryStore = fileChatMemoryStore;
+        this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         // 配置了 HQAI 凭证 → 真实流式（透穿接口原生支持中文）；否则 demo 端点需降级
         String keyId = env.getProperty("hqai.key-id", "");
         this.syncStreamFallback = keyId == null || keyId.isBlank();
@@ -136,22 +143,54 @@ public class DigitalEmployeeService {
 
     // ======================== 同步聊天 ========================
 
+    /** 会话级互斥锁：同一会话同时只处理一个请求，防止并发写坏记忆与状态（第十五章 15.4.2）。 */
+    private final ConcurrentHashMap<String, java.util.concurrent.locks.ReentrantLock> sessionLocks = new ConcurrentHashMap<>();
+
+    /** 尝试获取会话锁；失败返回 false（会话正忙）。 */
+    private boolean tryLockSession(String sessionId) {
+        java.util.concurrent.locks.ReentrantLock lock =
+                sessionLocks.computeIfAbsent(sessionId, k -> new java.util.concurrent.locks.ReentrantLock());
+        return lock.tryLock();
+    }
+
+    private void unlockSession(String sessionId) {
+        java.util.concurrent.locks.ReentrantLock lock = sessionLocks.get(sessionId);
+        if (lock != null && lock.isHeldByCurrentThread()) {
+            lock.unlock();
+        }
+    }
+
     public ChatResponse chat(ChatRequest request) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
-        Intent intent = classifyIntent(request);
-
-        return switch (intent) {
-            case FILE_QA -> handleFileQa(request, sessionId);
-            case RESEARCH -> handleResearch(request, sessionId);
-            case MEDIA_GENERATION -> handleMedia(request, sessionId);
-            case SIMPLE_CHAT -> handleSimpleChat(request, sessionId);
-        };
+        CURRENT_SESSION_ID.set(sessionId);
+        if (!tryLockSession(sessionId)) {
+            CURRENT_SESSION_ID.remove();
+            return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
+        }
+        try {
+            Intent intent = classifyIntent(request);
+            return switch (intent) {
+                case FILE_QA -> handleFileQa(request, sessionId);
+                case RESEARCH -> handleResearch(request, sessionId);
+                case MEDIA_GENERATION -> handleMedia(request, sessionId);
+                case SIMPLE_CHAT -> handleSimpleChat(request, sessionId);
+            };
+        } finally {
+            unlockSession(sessionId);
+            CURRENT_SESSION_ID.remove();
+        }
     }
 
     private ChatResponse handleSimpleChat(ChatRequest request, String sessionId) {
         DigitalEmployeeAssistant assistant = getChatAssistant();
-        String answer = assistant.chat(request.getMessage(), sessionId);
+        String answer;
+        try {
+            answer = assistant.chat(request.getMessage(), sessionId);
+        } catch (RuntimeException e) {
+            log.warn("普通对话失败: {}", e.getMessage());
+            return ChatResponse.error("对话服务暂时不可用：" + e.getMessage(), sessionId);
+        }
         return ChatResponse.text(answer, sessionId);
     }
 
@@ -171,7 +210,7 @@ public class DigitalEmployeeService {
         return cachedChatAssistant;
     }
 
-    /** 懒加载并缓存调研 AiService（带 MCP + SearXNG + 记忆工具）。 */
+    /** 懒加载并缓存调研 AiService（带 MCP + SearXNG + 记忆工具，搜索调用有会话级硬预算）。 */
     private DigitalEmployeeAssistant getResearchAssistant() {
         if (cachedResearchAssistant == null) {
             synchronized (this) {
@@ -181,7 +220,7 @@ public class DigitalEmployeeService {
                             .chatMemoryProvider(id -> memoryFor(id.toString()))
                             .toolProvider(mcpToolProvider)
                             .maxToolCallingRoundTrips(12);
-                    registerSearchTool(builder);
+                    registerSearchToolWithBudget(builder);
                     registerMemoryTools(builder);
                     cachedResearchAssistant = builder.build();
                 }
@@ -190,6 +229,29 @@ public class DigitalEmployeeService {
         return cachedResearchAssistant;
     }
 
+    /**
+     * 注册搜索工具（显式参数名门面 + 会话级预算守卫）。
+     *
+     * <p>不用 {@code tools(webSearchTool)} 直接注册：langchain4j-core 1.18 的
+     * {@code WebSearchTool.searchWeb} 参数名反射回退为 {@code arg0}，deepseek-flash
+     * 实测传参对不上（{@code searchTerms cannot be null or blank}）。
+     * {@link com.example.digitalemployee.tools.GuardedSearchTool} 用 {@code @P(name="query")}
+     * 显式命名，并用 ThreadLocal 把当前会话 ID 传给预算守卫。
+     */
+    private void registerSearchToolWithBudget(AiServices<?> builder) {
+        if (webSearchTool == null) {
+            return;
+        }
+        var guarded = new com.example.digitalemployee.tools.GuardedSearchTool(
+                webSearchTool, researchMaxSearches, CURRENT_SESSION_ID::get);
+        this.searchBudgetGuard = guarded;
+        builder.tools(guarded);
+        log.debug("已注册 GuardedSearchTool + 预算守卫 max={}", researchMaxSearches);
+    }
+
+    /** 缓存文档问答 assistant（修复：原每请求重建）。 */
+    private volatile DigitalEmployeeAssistant cachedDocQaAssistant;
+
     private ChatResponse handleFileQa(ChatRequest request, String sessionId) {
         String text;
         try {
@@ -197,12 +259,24 @@ public class DigitalEmployeeService {
         } catch (Exception e) {
             return ChatResponse.text("文件解析失败: " + e.getMessage(), sessionId);
         }
-        // 文件问答也接入会话记忆，支持多轮追问
-        DigitalEmployeeAssistant assistant = AiServices.builder(DigitalEmployeeAssistant.class)
-                .chatModel(chatModel)
-                .chatMemoryProvider(id -> memoryFor(id.toString()))
-                .build();
-        String answer = assistant.answerAboutDocument(text, request.getMessage());
+        // 文件问答也接入会话记忆，支持多轮追问（缓存实例）
+        if (cachedDocQaAssistant == null) {
+            synchronized (this) {
+                if (cachedDocQaAssistant == null) {
+                    cachedDocQaAssistant = AiServices.builder(DigitalEmployeeAssistant.class)
+                            .chatModel(chatModel)
+                            .chatMemoryProvider(id -> memoryFor(id.toString()))
+                            .build();
+                }
+            }
+        }
+        String answer;
+        try {
+            answer = cachedDocQaAssistant.answerAboutDocument(text, request.getMessage());
+        } catch (RuntimeException e) {
+            log.warn("文档问答失败: {}", e.getMessage());
+            return ChatResponse.error("文档问答失败：" + e.getMessage(), sessionId);
+        }
         return ChatResponse.text(answer, sessionId);
     }
 
@@ -254,14 +328,28 @@ public class DigitalEmployeeService {
 
     private ChatResponse handleMedia(ChatRequest request, String sessionId) {
         String msg = request.getMessage();
-        if (containsAny(msg, "图片", "画", "图", "image")) {
-            return mediaResponse(sessionId, mediaTools.generateImageFile(msg, "realistic"), "已为你生成图片", "图片生成失败");
+        String desc = msg == null ? "" : msg;
+        if (containsAny(msg, IMAGE_KEYS) || imageSticky.containsKey(sessionId)
+                || pendingImagePrompts.containsKey(sessionId)) {
+            // 优先级：LLM 融合描述 > 粘滞拼接 > 原始消息
+            String pending = pendingImagePrompts.remove(sessionId);
+            ImageSticky sticky = imageSticky.get(sessionId);
+            String fullDesc = pending != null ? pending
+                    : (sticky != null && !containsAny(msg, IMAGE_KEYS)
+                            ? sticky.prompt() + "，" + desc : desc);
+            MediaResult r = mediaTools.generateImageFile(fullDesc, "realistic", MediaTools.resolveSize(fullDesc));
+            log.info("[trace] media=image sessionId={} descLen={} success={} providerErr={}",
+                    sessionId, fullDesc.length(), r.success(), r.errorMessage());
+            if (r.success()) {
+                imageSticky.put(sessionId, new ImageSticky(fullDesc, System.currentTimeMillis()));
+            }
+            return mediaResponse(sessionId, r, "已为你生成图片", "图片生成失败");
         }
-        if (containsAny(msg, "语音", "朗读", "tts", "audio")) {
-            return mediaResponse(sessionId, mediaTools.generateSpeechFile(msg, "female"), "已为你生成语音", "语音生成失败");
+        if (containsAny(msg, SPEECH_KEYS)) {
+            return mediaResponse(sessionId, mediaTools.generateSpeechFile(desc, "female"), "已为你生成语音", "语音生成失败");
         }
-        if (containsAny(msg, "ppt", "演示文稿", "幻灯片", "PPT")) {
-            return mediaResponse(sessionId, mediaTools.generatePptFile(msg), "已为你生成 PPT", "PPT 生成失败");
+        if (containsAny(msg, PPT_KEYS)) {
+            return mediaResponse(sessionId, mediaTools.generatePptFile(desc), "已为你生成 PPT", "PPT 生成失败");
         }
         return ChatResponse.text("请明确你要生成的媒体类型：图片、语音或 PPT。", sessionId);
     }
@@ -281,6 +369,25 @@ public class DigitalEmployeeService {
     public void chatStream(ChatRequest request, SseEmitter emitter) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
+        CURRENT_SESSION_ID.set(sessionId);
+        if (!tryLockSession(sessionId)) {
+            CURRENT_SESSION_ID.remove();
+            try {
+                emitter.send(SseEvent.error("该会话正在处理上一个请求，请稍候再发送。", "SESSION_BUSY"));
+                emitter.send(SseEvent.done(sessionId));
+                emitter.complete();
+            } catch (Exception ignored) {}
+            return;
+        }
+        try {
+            doChatStream(request, emitter, sessionId);
+        } finally {
+            unlockSession(sessionId);
+            CURRENT_SESSION_ID.remove();
+        }
+    }
+
+    private void doChatStream(ChatRequest request, SseEmitter emitter, String sessionId) {
         Intent intent = classifyIntent(request);
 
         try {
@@ -312,7 +419,7 @@ public class DigitalEmployeeService {
                                     .chatMemoryProvider(id -> memoryFor(id.toString()))
                                     .toolProvider(mcpToolProvider)
                                     .maxToolCallingRoundTrips(12);
-                            registerSearchTool(builder);
+                            registerSearchToolWithBudget(builder);
                             registerMemoryTools(builder);
                             cachedStreamResearchAssistant = builder.build();
                         }
@@ -326,7 +433,7 @@ public class DigitalEmployeeService {
                     docText = documentTools.parseDocument(request.getFilePath(), request.getFileType());
                 } catch (Exception e) {
                     log.warn("文档解析失败: {}", e.getMessage());
-                    emitter.send(SseEvent.error("文件解析失败: " + e.getMessage()));
+                    emitter.send(SseEvent.error("文件解析失败: " + e.getMessage(), "FILE_PARSE"));
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
                     return;
@@ -343,7 +450,7 @@ public class DigitalEmployeeService {
                 log.error("流式处理失败", e);
             }
             try {
-                emitter.send(SseEvent.error(e.getMessage()));
+                emitter.send(SseEvent.error(e.getMessage(), "UPSTREAM_FAIL"));
             } catch (Exception ignored) {}
             emitter.completeWithError(e);
         }
@@ -435,24 +542,146 @@ public class DigitalEmployeeService {
 
     // ======================== 意图识别（规则） ========================
 
+    /** 调研意图关键词（命中走联网搜索链路）。 */
+    private static final List<String> RESEARCH_KEYS = List.of(
+            "调研", "研究", "分析", "research", "调查", "查一下", "帮我查");
+
+    /** 图片生成意图关键词：覆盖口语化表达，避免单字"图"误伤（如"图神经网络"）。 */
+    private static final List<String> IMAGE_KEYS = List.of(
+            "生成图片", "生成图", "画图", "画一", "画个", "画张", "画只", "帮我画", "给我画",
+            "来一张", "来张", "一张图", "配图", "插画", "海报", "头像", "壁纸", "绘制",
+            "image", "draw", "paint");
+
+    /** 语音合成意图关键词。 */
+    private static final List<String> SPEECH_KEYS = List.of(
+            "语音", "朗读", "tts", "转语音", "读出来", "念出来", "读一遍", "念一遍",
+            "配音", "播报", "audio", "speech", "voice");
+
+    /** PPT 生成意图关键词。 */
+    private static final List<String> PPT_KEYS = List.of(
+            "ppt", "演示文稿", "幻灯片", "做演示", "汇报材料", "slides", "deck", "powerpoint");
+
+    /** 聊天强信号：短句含这些词/符号时即使是图片会话也不粘滞（防止误路由）。 */
+    private static final List<String> CHAT_SIGNAL_KEYS = List.of(
+            "？", "?", "吗", "呢", "什么是", "为什么", "怎么", "如何",
+            "调研", "研究", "查一下", "讲", "说", "聊", "介绍", "推荐", "解释", "翻译", "写");
+
+    /** 图片粘滞窗口：距上次成功生图不超过此时长，短句延续生图意图。 */
+    private static final long IMAGE_STICKY_MS = 5 * 60 * 1000L;
+
+    /** 会话粘滞上下文：最近一次成功生图的 prompt 与时间。 */
+    private record ImageSticky(String prompt, long at) {}
+
+    private final ConcurrentHashMap<String, ImageSticky> imageSticky = new ConcurrentHashMap<>();
+
+    /** LLM 分类出的完整生图描述（sessionId → 融合上下文的 prompt），handleMedia 消费后移除。 */
+    private final ConcurrentHashMap<String, String> pendingImagePrompts = new ConcurrentHashMap<>();
+
+    private volatile IntentClassifier cachedClassifier;
+    private final LlmOutputParser llmOutputParser = new LlmOutputParser();
+    private final IntentTelemetry intentTelemetry = new IntentTelemetry();
+    /** 预算守卫单例（同步/流式研究链路共用），deleteSession 时清理。 */
+    private volatile com.example.digitalemployee.tools.GuardedSearchTool searchBudgetGuard;
+
+    private IntentClassifier getClassifier() {
+        if (cachedClassifier == null) {
+            synchronized (this) {
+                if (cachedClassifier == null) {
+                    cachedClassifier = AiServices.builder(IntentClassifier.class)
+                            .chatModel(chatModel)
+                            .build();
+                }
+            }
+        }
+        return cachedClassifier;
+    }
+
     private Intent classifyIntent(ChatRequest request) {
         if (request.getFilePath() != null && !request.getFilePath().isBlank()) {
+            intentTelemetry.recordIntent("file_qa");
+            log.info("[trace] intent=file_qa reason=带文件路径 sessionId={}", request.getSessionId());
             return Intent.FILE_QA;
         }
-        String msg = request.getMessage() == null ? "" : request.getMessage().toLowerCase();
-        if (containsAny(msg, "调研", "研究", "分析", "research", "调查")) {
+        String msg = request.getMessage() == null ? "" : request.getMessage();
+        if (containsAny(msg, RESEARCH_KEYS)) {
+            intentTelemetry.recordIntent("research(规则)");
+            log.info("[trace] intent=research reason=规则关键词 sessionId={}", request.getSessionId());
             return Intent.RESEARCH;
         }
-        if (containsAny(msg, "生成图片", "画一", "画图", "帮我画", "生成图")) {
+        if (containsAny(msg, IMAGE_KEYS) || containsAny(msg, SPEECH_KEYS) || containsAny(msg, PPT_KEYS)) {
+            intentTelemetry.recordIntent("media(规则)");
+            log.info("[trace] intent=media reason=规则关键词 sessionId={}", request.getSessionId());
             return Intent.MEDIA_GENERATION;
         }
-        if (containsAny(msg, "语音", "朗读", "tts", "转语音")) {
-            return Intent.MEDIA_GENERATION;
+        // 无明确意图：交给 LLM 理解自然语言（常"换个蓝色""帮我把刚才那张改改"）；失败降级短句粘滞
+        return classifyByLlm(request, msg);
+    }
+
+    /** 意图遥测快照（供 metrics 端点）。 */
+    public java.util.Map<String, Object> intentTelemetrySnapshot() {
+        return intentTelemetry.snapshot();
+    }
+
+    /** LLM 兜底意图分类：image 时顺带产出融合上下文的完整生图描述。 */
+    private Intent classifyByLlm(ChatRequest request, String msg) {
+        String sessionId = request.getSessionId();
+        long start = System.currentTimeMillis();
+        intentTelemetry.recordLlmFallback();
+        try {
+            ImageSticky s = imageSticky.get(sessionId);
+            String ctx = s == null ? "（无最近生图上下文）"
+                    : "【最近生成的图片描述】" + s.prompt();
+            String out = getClassifier().classify(ctx + "\n【用户消息】" + msg);
+            intentTelemetry.recordLlmLatency(System.currentTimeMillis() - start);
+            JSONObject j = llmOutputParser.parseLlmJson(out);
+            if (j == null) {
+                log.warn("LLM 意图分类输出无法解析，降级短句粘滞: {}", out);
+                intentTelemetry.recordParseFail();
+                return stickToRecentImage(sessionId, msg)
+                        ? Intent.MEDIA_GENERATION : Intent.SIMPLE_CHAT;
+            }
+            String intent = j.getString("intent");
+            switch (intent == null ? "chat" : intent) {
+                case "image" -> {
+                    // 防御式校验：imagePrompt 非空且长度钳制（防超长 prompt 打爆媒体 API）
+                    String p = LlmOutputParser.validString(j, "imagePrompt", 500);
+                    if (p != null) {
+                        pendingImagePrompts.put(sessionId, p);
+                    }
+                    intentTelemetry.recordIntent("image");
+                    return Intent.MEDIA_GENERATION;
+                }
+                case "tts", "ppt" -> {
+                    intentTelemetry.recordIntent(intent);
+                    return Intent.MEDIA_GENERATION;
+                }
+                case "research" -> {
+                    intentTelemetry.recordIntent("research");
+                    return Intent.RESEARCH;
+                }
+                default -> {
+                    intentTelemetry.recordIntent("chat");
+                    return Intent.SIMPLE_CHAT;
+                }
+            }
+        } catch (Exception e) {
+            intentTelemetry.recordLlmLatency(System.currentTimeMillis() - start);
+            intentTelemetry.recordCallFail();
+            log.warn("LLM 意图分类失败，降级短句粘滞: {}", e.getMessage());
+            if (stickToRecentImage(sessionId, msg)) {
+                return Intent.MEDIA_GENERATION;
+            }
+            return Intent.SIMPLE_CHAT;
         }
-        if (containsAny(msg, "ppt", "演示文稿", "幻灯片", "做演示")) {
-            return Intent.MEDIA_GENERATION;
+    }
+
+    /** 短句无聊天信号且在粘滞窗口内 → 延续上一张图的生成。 */
+    private boolean stickToRecentImage(String sessionId, String msg) {
+        if (sessionId == null || msg.length() > 20 || containsAny(msg, CHAT_SIGNAL_KEYS)) {
+            return false;
         }
-        return Intent.SIMPLE_CHAT;
+        ImageSticky s = imageSticky.get(sessionId);
+        return s != null && System.currentTimeMillis() - s.at() <= IMAGE_STICKY_MS;
     }
 
     // ======================== 工具方法 ========================
@@ -471,12 +700,16 @@ public class DigitalEmployeeService {
                         .build());
     }
 
-    /** 删除会话：清内存缓存 + 删持久化文件。 */
+    /** 删除会话：清内存缓存 + 删持久化文件 + 清理预算计数。 */
     public void deleteSession(String sessionId) {
         memoryStore.remove(sessionId);
         memoryLastAccess.remove(sessionId);
         fileChatMemoryStore.deleteMessages(sessionId);
-        log.info("会话已删除: {}", sessionId);
+        imageSticky.remove(sessionId);
+        pendingImagePrompts.remove(sessionId);
+        if (searchBudgetGuard != null) {
+            searchBudgetGuard.clearSession(sessionId);
+        }        log.info("会话已删除: {}", sessionId);
     }
 
     private static boolean containsAny(String text, String... keywords) {
@@ -485,6 +718,10 @@ public class DigitalEmployeeService {
             if (lower.contains(kw.toLowerCase())) return true;
         }
         return false;
+    }
+
+    private static boolean containsAny(String text, List<String> keywords) {
+        return containsAny(text, keywords.toArray(new String[0]));
     }
 
     /** 判断异常是否为客户端主动断开（Broken pipe / Connection reset 及其中文变体），此类情况降级为 debug 日志。 */

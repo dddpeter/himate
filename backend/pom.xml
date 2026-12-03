@@ -12,10 +12,10 @@
     </parent>
 
     <groupId>com.example</groupId>
-    <artifactId>digital-employee</artifactId>
+    <artifactId>comate</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>digital-employee</name>
-    <description>Digital Employee - LangChain4j + MCP</description>
+    <name>comate</name>
+    <description>CoMate - LangChain4j + MCP</description>
 
     <properties>
         <java.version>21</java.version>

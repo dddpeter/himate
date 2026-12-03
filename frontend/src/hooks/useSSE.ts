@@ -32,6 +32,11 @@ export function useSSE() {
 
   const streamChat = useCallback(
     async (req: ChatRequest) => {
+      // 客户端防重入：上一条流未结束时忽略新请求（Hello-Agents 15.6.1）
+      if (abortRef.current) {
+        console.warn('已有进行中的流式请求，忽略本次提交')
+        return
+      }
       // 先插入一条空的 assistant 消息，流式 token 逐步追加
       const assistantId = addMessage({
         role: 'assistant',
@@ -46,7 +51,7 @@ export function useSSE() {
       abortRef.current = controller
 
       try {
-        const resp = await fetch('/api/v1/digital-employee/chat/stream', {
+        const resp = await fetch('/api/v1/comate/chat/stream', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -111,6 +116,7 @@ export function useSSE() {
               updateMessage(assistantId, {
                 isStreaming: false,
                 error: payload.message ?? '未知错误',
+                errorCode: payload.code ?? 'INTERNAL',
               })
               break
             default:

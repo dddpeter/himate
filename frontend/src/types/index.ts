@@ -29,6 +29,8 @@ export interface Message {
   isStreaming?: boolean
   /** 流式过程中的错误信息 */
   error?: string
+  /** 错误码（INTENT_FAIL/SESSION_BUSY/FILE_PARSE/UPSTREAM_FAIL/INTERNAL） */
+  errorCode?: string
 }
 
 /** 同步聊天请求 */
@@ -65,4 +67,6 @@ export interface SsePayload {
   fileUrl?: string
   sessionId?: string
   message?: string
+  /** 错误事件携带的类型化错误码 */
+  code?: string
 }

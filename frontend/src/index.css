@@ -1,45 +1,51 @@
 /* ============================================================
- * Design Tokens — 亮色 · 克莱因蓝主题（IKB #002FA7）
- * 单列时间线布局保持，色彩体系全面翻亮
+ * Design Tokens — 暗色霓虹 · 电光克莱因蓝主题
+ * 单列时间线布局保持，OKLCH 色彩体系
  * ============================================================ */
 :root {
-  /* ---- 背景层级（亮色）---- */
-  --color-bg: #f7f8fb;            /* 应用底色 */
-  --color-surface: #ffffff;       /* 卡片/输入区 */
-  --color-surface-2: #eef1f7;     /* 次级面/悬浮 */
-  --color-hover: #e6eaf3;         /* hover 态 */
-  --color-sidebar: #f1f3f9;       /* 侧边栏独立面色 */
+  /* ---- 背景层级（深蓝黑三档）---- */
+  --color-bg: oklch(0.155 0.024 262);          /* 应用底色 */
+  --color-surface: oklch(0.205 0.03 262);      /* 卡片/输入区 */
+  --color-surface-2: oklch(0.18 0.026 262);    /* 次级面/悬浮 */
+  --color-hover: oklch(0.25 0.032 262);        /* hover 态 */
+  --color-sidebar: oklch(0.175 0.026 262);     /* 侧边栏独立面色 */
 
-  /* ---- 文本（亮底深字）---- */
-  --color-text: #1a1d26;
-  --color-text-secondary: #3d4457;
-  --color-muted: #5b6478;
-  --color-faint: #8b93a6;
+  /* ---- 文本（暗底亮字，对比度优先）---- */
+  --color-text: oklch(0.95 0.008 260);
+  --color-text-secondary: oklch(0.82 0.014 260);
+  --color-muted: oklch(0.68 0.018 262);
+  --color-faint: oklch(0.56 0.018 262);
 
-  /* ---- 边框（深蓝灰半透明，亮色下保持辨识度）---- */
-  --color-border: rgba(28, 39, 76, 0.14);
-  --color-border-light: rgba(28, 39, 76, 0.08);
+  /* ---- 边框（亮色半透明，暗底保持辨识度）---- */
+  --color-border: rgba(150, 166, 220, 0.16);
+  --color-border-light: rgba(150, 166, 220, 0.09);
 
-  /* ---- accent：克莱因蓝 International Klein Blue ---- */
-  --color-primary: #002fa7;
-  --color-primary-hover: #002490;
-  --color-primary-dark: #00228a;
-  --color-primary-light: rgba(0, 47, 167, 0.12);
-  --color-primary-lighter: rgba(0, 47, 167, 0.07);
+  /* ---- accent：电光克莱因蓝（IKB 血统，暗底提亮）---- */
+  --color-primary: oklch(0.63 0.205 262);      /* ≈ #4d7cff */
+  --color-primary-hover: oklch(0.69 0.195 262);
+  --color-primary-dark: oklch(0.58 0.2 262);
+  --color-primary-light: rgba(77, 124, 255, 0.16);
+  --color-primary-lighter: rgba(77, 124, 255, 0.09);
 
-  /* ---- 角色语义色（亮底可读档位）---- */
-  --color-role-user: #002fa7;     /* 克莱因蓝 */
-  --color-role-ai: #15803d;       /* assistant 绿（深绿） */
-  --color-role-tool: #b45309;     /* 工具琥珀（深琥珀） */
+  /* ---- 渐变与辉光（霓虹特效专用）---- */
+  --grad-accent: linear-gradient(135deg,
+    oklch(0.63 0.205 262), oklch(0.72 0.15 215) 52%, oklch(0.66 0.19 300));
+  --glow-primary: 0 0 22px rgba(77, 124, 255, 0.35);
+  --glow-primary-strong: 0 0 30px rgba(77, 124, 255, 0.5);
 
-  /* ---- 语义色（亮底深一档）---- */
-  --color-success: #15803d;
-  --color-warning: #b45309;
-  --color-error: #dc2626;
-  --color-cta: #ea580c;
+  /* ---- 角色语义色（暗底提亮档）---- */
+  --color-role-user: oklch(0.7 0.185 262);     /* 电光蓝 */
+  --color-role-ai: oklch(0.76 0.165 155);      /* 亮绿 */
+  --color-role-tool: oklch(0.78 0.14 75);      /* 亮琥珀 */
+
+  /* ---- 语义色（暗底可读档）---- */
+  --color-success: oklch(0.76 0.165 155);
+  --color-warning: oklch(0.8 0.135 80);
+  --color-error: oklch(0.68 0.2 25);
+  --color-cta: oklch(0.72 0.165 55);
 
   /* ---- 气泡 ---- */
-  --color-user-bubble: rgba(0, 47, 167, 0.07);
+  --color-user-bubble: rgba(77, 124, 255, 0.1);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;   /* assistant 平铺无气泡（时间线） */
 
@@ -57,11 +63,11 @@
   --radius-lg: 14px;
   --radius-full: 999px;
 
-  /* ---- 阴影（亮色低强度）---- */
-  --shadow-sm: 0 1px 2px rgba(23, 32, 64, 0.05);
-  --shadow: 0 1px 3px rgba(23, 32, 64, 0.07), 0 1px 2px rgba(23, 32, 64, 0.05);
-  --shadow-md: 0 4px 14px rgba(23, 32, 64, 0.09);
-  --shadow-lg: 0 10px 30px rgba(23, 32, 64, 0.14);
+  /* ---- 阴影（暗色深影）---- */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+  --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.55);
 
   /* ---- 字体 ---- */
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI',
@@ -88,11 +94,14 @@ body {
   font-family: var(--font);
   color: var(--color-text);
   background-color: var(--color-bg);
-  /* 亮色 aurora：克莱因蓝/青极淡微光 */
+  /* 暗色 aurora：电光蓝/青/紫光斑 + 极淡网格 */
   background-image:
-    radial-gradient(ellipse 60% 40% at 12% 0%, rgba(0, 47, 167, 0.05), transparent 60%),
-    radial-gradient(ellipse 50% 35% at 88% 8%, rgba(13, 148, 180, 0.04), transparent 55%),
-    radial-gradient(ellipse 55% 45% at 50% 110%, rgba(0, 47, 167, 0.03), transparent 60%);
+    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(77, 124, 255, 0.14), transparent 60%),
+    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(56, 189, 248, 0.1), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(139, 92, 246, 0.11), transparent 60%),
+    linear-gradient(rgba(150, 166, 220, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(150, 166, 220, 0.035) 1px, transparent 1px);
+  background-size: auto, auto, auto, 44px 44px, 44px 44px;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -120,20 +129,20 @@ a:hover {
 }
 
 ::selection {
-  background: rgba(0, 47, 167, 0.16);
+  background: rgba(77, 124, 255, 0.32);
 }
 
-/* 滚动条美化（亮色） */
+/* 滚动条美化（暗色） */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(28, 39, 76, 0.18);
+  background: rgba(150, 166, 220, 0.22);
   border-radius: var(--radius-full);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(28, 39, 76, 0.32);
+  background: rgba(150, 166, 220, 0.38);
 }
 ::-webkit-scrollbar-track {
   background: transparent;

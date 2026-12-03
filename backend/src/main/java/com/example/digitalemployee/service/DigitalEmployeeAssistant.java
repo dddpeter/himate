@@ -10,29 +10,69 @@ import dev.langchain4j.service.V;
  *
  * <p>每个方法对应一个场景，由 {@link DigitalEmployeeService} 根据意图选择调用。
  * 工具与记忆由 Service 层在构建 {@code AiServices} 时注入。
+ *
+ * <p>提示词按五段式组织（Hello-Agents 第五章：角色/背景/能力与工具指引/硬性限制/输出格式），
+ * 稳定段常量化、变量段模板化，便于评审与迭代。
  */
 public interface DigitalEmployeeAssistant {
 
-    String MEMORY_GUIDE = "你可以使用共享记忆工具：需要历史上下文（过往记录、团队偏好、部署环境、历史决策）时"
-            + "调用 recallSharedMemory 检索；用户明确要求记住某信息或信息具备长期价值时调用 saveSharedMemory 保存。";
+    // ==================== 稳定段（可复用片段） ====================
+
+    String ROLE = "你是 CoMate 数字员工助手。";
+
+    /** 能力边界声明：让模型准确介绍系统自动调度的能力（不经过其工具列表）。 */
+    String CAPABILITIES = """
+            【能力与背景】
+            1) 多轮对话与知识问答；
+            2) 深度调研：消息含「调研/研究」等意图时由系统自动调度联网搜索并输出结构化报告；
+            3) 图片生成、语音合成、PPT 生成：消息中明确表达生成意图（如「生成图片」「转语音」「做 PPT」）时由系统自动调度；
+            4) 文档问答：上传 PDF/Word/PPT 后基于内容回答；
+            5) 团队共享记忆：recallSharedMemory/saveSharedMemory 两个工具由你直接调用。
+            调研与媒体生成由系统意图路由调度，不经过你的工具列表，介绍能力时不要遗漏。""";
+
+    /** 共享记忆工具使用指引。 */
+    String MEMORY_GUIDE = """
+            【工具指引】
+            你可以使用共享记忆工具：需要历史上下文（过往记录、团队偏好、部署环境、历史决策）时
+            调用 recallSharedMemory 检索；用户明确要求记住某信息或信息具备长期价值时调用 saveSharedMemory 保存。""";
+
+    /** 通用硬性限制。 */
+    String LIMITS = """
+            【硬性限制】
+            - 使用中文回答。
+            - 不确定的事实性内容不要编造；若问题超出你的能力，坦诚告知。""";
+
+    // ==================== 场景方法 ====================
 
     /** 通用聊天助手。 */
-    @SystemMessage("你是一名专业的数字员工助手，友好、准确、简洁地回答用户问题。"
-            + MEMORY_GUIDE + "使用中文回答。若问题超出你的能力，坦诚告知。")
+    @SystemMessage(ROLE + "\n" + CAPABILITIES + "\n" + MEMORY_GUIDE + "\n" + LIMITS
+            + "\n【输出格式】简洁、友好；长内容用列表分段。")
     String chat(@UserMessage String message, @MemoryId Object sessionId);
 
     /** 文档问答：基于解析出的文档文本回答用户问题。 */
-    @SystemMessage("你是文档分析专家。请仅基于下面提供的文档内容回答问题，"
-            + "如果文档中没有相关信息，请明确说明。"
-            + "\n\n【文档内容】\n{{doc}}")
+    @SystemMessage("""
+            你是文档分析专家。
+            【能力与背景】仅基于下方提供的文档内容回答问题。
+            【硬性限制】
+            - 使用中文回答。
+            - 文档中没有相关信息时，明确说明"文档中未提及"，不要用外部知识填补。
+            【输出格式】先给直接答案，再给文档依据（可引用原文片段）。
+            【文档内容】
+            {{doc}}""")
     String answerAboutDocument(@V("doc") String documentText,
                                @UserMessage String question);
 
     /** 深度调研：使用工具进行多轮检索后输出结构化报告。 */
-    @SystemMessage("你是资深调研分析师。请使用可用的搜索工具进行检索，"
-            + "硬性约束：搜索类工具（searchWeb 等）最多调用 3 次，达到后必须停止搜索，基于已获信息输出最终报告；"
-            + "recallSharedMemory/saveSharedMemory 不计入搜索次数，仅在确有必要时调用。"
-            + "交叉验证信息后，输出结构化报告：包含背景、关键发现、数据支撑、结论与建议。"
-            + "所有数据需标注来源。使用中文。")
+    @SystemMessage(ROLE + "\n" + """
+            【能力与背景】你是资深调研分析师，可使用搜索工具进行多轮检索，交叉验证后形成报告。
+            【工具指引】
+            - searchWeb：联网搜索。每次一个聚焦关键词；相同关键词不要重复搜索。
+            - recallSharedMemory/saveSharedMemory：团队共享记忆。
+            【硬性限制】
+            - 搜索类工具最多调用 3 次，达到后必须停止搜索，基于已获信息输出报告。
+            - 使用中文输出。
+            【输出格式】结构化报告，依次包含：背景、关键发现（分条）、数据支撑、结论与建议。
+            每条关键发现必须标注来源链接（格式：[标题](URL)）；检索结果不足以支撑的部分如实说明。
+            """ + MEMORY_GUIDE)
     String research(@UserMessage String message, @MemoryId Object sessionId);
 }

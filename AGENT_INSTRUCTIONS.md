@@ -1,4 +1,4 @@
-# 数字员工（Digital Employee）编程 Agent 执行指令
+# CoMate 编程 Agent 执行指令
 
 > 项目路径：`/works/workspace/ai/chat-demo`
 > 技术栈：Spring Boot 3 + LangChain4j + MCP Client + React 18 + TypeScript + Vite
@@ -276,10 +276,10 @@ public interface StreamingAssistant {
 
 | 接口 | 方法 | 说明 |
 |------|------|------|
-| POST `/api/v1/digital-employee/chat` | 同步聊天 | 参数：message, file(可选), sessionId(可选) |
-| POST `/api/v1/digital-employee/chat/stream` | 流式聊天 |  produces = text/event-stream，返回 SseEmitter |
-| POST `/api/v1/digital-employee/research` | 深度调研 | 接收 JSON {topic, sessionId} |
-| GET `/api/v1/digital-employee/health` | 健康检查 | 返回 {status: UP} |
+| POST `/api/v1/comate/chat` | 同步聊天 | 参数：message, file(可选), sessionId(可选) |
+| POST `/api/v1/comate/chat/stream` | 流式聊天 |  produces = text/event-stream，返回 SseEmitter |
+| POST `/api/v1/comate/research` | 深度调研 | 接收 JSON {topic, sessionId} |
+| GET `/api/v1/comate/health` | 健康检查 | 返回 {status: UP} |
 
 ---
 
@@ -357,7 +357,7 @@ export interface ToolCall {
 1. setProcessing(true)
 2. 添加用户消息到 store
 3. 创建 AI 消息占位（isStreaming: true）
-4. 构建 FormData，POST 到 `/api/v1/digital-employee/chat/stream`
+4. 构建 FormData，POST 到 `/api/v1/comate/chat/stream`
 5. 读取 response.body 流，按行解析 SSE：
    - `event:text` → appendToMessage
    - `event:tool_call` → addToolCall

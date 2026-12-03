@@ -17,7 +17,7 @@ class MemoryToolsTest {
         boolean saveOk = true;
 
         StubClient() {
-            super("http://localhost:1", "test", 5);
+            super("http://localhost:1", "", "test", 5);
         }
 
         @Override

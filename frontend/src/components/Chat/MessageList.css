@@ -38,6 +38,16 @@
   letter-spacing: -0.02em;
 }
 
+/* 空状态标题渐变文字 */
+@supports (-webkit-background-clip: text) {
+  .empty-hint h2 {
+    background: var(--grad-accent);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+}
+
 .empty-hint p {
   font-size: 14px;
   margin-bottom: var(--space-5);

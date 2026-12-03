@@ -24,7 +24,8 @@ import java.util.Map;
  *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output}}</li>
  *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
  *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
- *   <li>{@code error}       — 错误 {@code {message}}</li>
+ *   <li>{@code error}       — 错误 {@code {message,code}}；code ∈ INTENT_FAIL/SEARCH_BUDGET/
+ *       SESSION_BUSY/FILE_PARSE/UPSTREAM_FAIL/INTERNAL</li>
  * </ul>
  */
 public final class SseEvent {
@@ -61,7 +62,12 @@ public final class SseEvent {
         return of("done", Map.of("sessionId", sessionId));
     }
 
+    /** 错误事件（带类型化错误码，前端按 code 区分提示与重试策略）。 */
     public static SseEmitter.SseEventBuilder error(String message) {
-        return of("error", Map.of("message", message));
+        return error(message, "INTERNAL");
+    }
+
+    public static SseEmitter.SseEventBuilder error(String message, String code) {
+        return of("error", Map.of("message", message == null ? "" : message, "code", code));
     }
 }
