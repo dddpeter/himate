@@ -146,7 +146,7 @@ public class ShellSettings {
         }
         Path real = realPath(target);
         for (Path dir : dirs) {
-            if (real.startsWith(dir)) {
+            if (isUnder(real, dir)) {
                 return real;
             }
         }
@@ -158,11 +158,18 @@ public class ShellSettings {
     public boolean isAllowed(Path target) {
         Path real = realPath(target);
         for (Path dir : dirs) {
-            if (real.startsWith(dir)) {
+            if (isUnder(real, dir)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 路径段级归一化比较，避免前缀相同但非子目录（如 C:\\Users-evil）被误放行。 */
+    private static boolean isUnder(Path child, Path parent) {
+        Path c = child.toAbsolutePath().normalize();
+        Path p = parent.toAbsolutePath().normalize();
+        return c.startsWith(p);
     }
 
     // ==================== 内部：解析与持久化 ====================

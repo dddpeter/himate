@@ -101,3 +101,6 @@ backend/uploads/
 
 # ===== 打包产物（build-package.sh 生成）=====
 backend/src/main/resources/static/
+
+# zcode (other AI agent) local plans
+.zcode/

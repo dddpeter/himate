@@ -34,6 +34,7 @@ public class DependencyHealthChecker {
     private final ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider;
     private final ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider;
     private final top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings;
+    private final ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider;
     private final McpManager mcpManager;
     private final String searxngBaseUrl;
 
@@ -41,11 +42,13 @@ public class DependencyHealthChecker {
             ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider,
             ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider,
             top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings,
+            ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider,
             McpManager mcpManager,
             org.springframework.core.env.Environment env) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
         this.sharedMemorySettings = sharedMemorySettings;
+        this.couponSettingsProvider = couponSettingsProvider;
         this.mcpManager = mcpManager;
         this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
@@ -57,11 +60,12 @@ public class DependencyHealthChecker {
         boolean searxngUp = probeSearxng(components);
         boolean vikingUp = probeOpenViking(components);
         boolean mcpUp = probeMcp(components);
+        boolean couponUp = probeCoupon(components);
 
         String overall;
         if (!llmUp) {
             overall = "DOWN";
-        } else if (!searxngUp || !vikingUp || !mcpUp) {
+        } else if (!searxngUp || !vikingUp || !mcpUp || !couponUp) {
             overall = "DEGRADED";
         } else {
             overall = "UP";
@@ -111,6 +115,31 @@ public class DependencyHealthChecker {
         List<?> hits = client.search("健康检查");
         components.put("openviking", Map.of("status", "UP", "detail", "检索可达（返回 " + hits.size() + " 条）"));
         return true;
+    }
+
+    /**
+     * 领券场景探针（PLAN-MEITUAN-COUPON）：配置级检查——脚本目录存在 / python 可配置 /
+     * token 文件在位。总闸关闭时 DISABLED（视为健康，不算降级）。
+     */
+    private boolean probeCoupon(Map<String, Object> components) {
+        var settings = couponSettingsProvider.getIfAvailable();
+        if (settings == null || !settings.enabled()) {
+            components.put("coupon", Map.of("status", "DISABLED", "detail", "领券功能未开启（场景中心可开启）"));
+            return true;
+        }
+        List<String> problems = new ArrayList<>();
+        if (!java.nio.file.Files.isDirectory(settings.skillDir())) {
+            problems.add("技能脚本目录缺失（M0 未迁移）: " + settings.skillDir());
+        }
+        if (!settings.authFileExists()) {
+            problems.add("本地无认证凭证（首用需在聊天里完成登录）");
+        }
+        if (problems.isEmpty()) {
+            components.put("coupon", Map.of("status", "UP", "detail", "脚本与凭证在位"));
+            return true;
+        }
+        components.put("coupon", Map.of("status", "DOWN", "detail", String.join("; ", problems)));
+        return false;
     }
 
     private boolean probeMcp(Map<String, Object> components) {

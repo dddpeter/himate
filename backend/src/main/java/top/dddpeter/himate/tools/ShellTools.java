@@ -10,6 +10,8 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Map;
+import java.util.HashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -109,6 +111,8 @@ public class ShellTools {
         try {
             ProcessBuilder pb = new ProcessBuilder(shellCommand(command))
                     .directory(workDir.toFile());
+            pb.environment().clear();
+            pb.environment().putAll(safeEnv());
             process = pb.start();
             process.getOutputStream().close();
 
@@ -154,6 +158,25 @@ public class ShellTools {
             history.append(command, mode, -1, System.currentTimeMillis() - started, false, "执行失败：" + msg);
             return "执行失败：" + msg;
         }
+    }
+
+    /** 子进程环境：只保留 PATH、系统路径与用户目录，剔除 API Key/Token 等凭证。 */
+    static Map<String, String> safeEnv() {
+        Map<String, String> env = new HashMap<>();
+        for (Map.Entry<String, String> entry : System.getenv().entrySet()) {
+            String key = entry.getKey();
+            String upper = key.toUpperCase();
+            if (upper.contains("KEY") || upper.contains("TOKEN")
+                    || upper.contains("SECRET") || upper.contains("PASSWORD")) {
+                continue;
+            }
+            if (key.equals("PATH") || key.equals("HOME") || key.equals("USERPROFILE")
+                    || key.equals("SYSTEMROOT") || key.equals("SYSTEMDRIVE")
+                    || key.equals("TEMP") || key.equals("TMP") || key.equals("COMSPEC")) {
+                env.put(key, entry.getValue());
+            }
+        }
+        return env;
     }
 
     /** 子进程被强杀后，管道可能被子进程的子进程继续持有：限时读取，拿不到就返回空。 */

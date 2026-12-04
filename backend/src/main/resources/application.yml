@@ -1,5 +1,6 @@
 server:
   port: 8080
+  address: ${SERVER_ADDRESS:127.0.0.1}   # 默认仅监听本机，局域网部署需显式设置 SERVER_ADDRESS=0.0.0.0
 
 spring:
   application:
@@ -65,6 +66,16 @@ mcp:
 skills:
   dirs: ${SKILLS_DIRS:~/.agents/skills,~/.himate/skills}
 
+# 美团领券场景（PLAN-MEITUAN-COUPON）：聊天触发领券，无定时任务/推送。
+# 总闸默认关闭（骨架期脚本未到位）；场景中心改过的项以 SQLite app_config 为准。
+# token 绑设备，只读本地原文件（技能 Critical Rule #9），不迁移不复制。
+coupon:
+  enabled: ${COUPON_ENABLED:false}
+  skill-dir: ${COUPON_SKILL_DIR:~/.agents/skills/meituan-coupon}
+  auth-file: ${COUPON_AUTH_FILE:~/.xiaomei-workspace/skills_local_cache/.shared/mt_auth_tokens.json}
+  script-timeout-seconds: ${COUPON_SCRIPT_TIMEOUT:30}
+  python: ${COUPON_PYTHON:python}
+
 storage:
   local-path: ${STORAGE_LOCAL_PATH:/data/files}
 
@@ -126,6 +137,8 @@ openviking:
 # 目录：默认 ~/.himate/logs，可用环境变量 HIMATE_LOG_DIR 或管理界面「设置 → 运行环境」切换
 #（界面保存在 SQLite，保存后即时生效；env 一旦被界面覆盖就不再生效）
 himate:
+  api:
+    local-only: ${HIMATE_API_LOCAL_ONLY:true}   # 管理端点默认仅允许本机/回环访问
   log:
     dir: ${HIMATE_LOG_DIR:}
 

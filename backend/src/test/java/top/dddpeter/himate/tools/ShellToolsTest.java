@@ -88,6 +88,19 @@ class ShellToolsTest {
         return System.getProperty("os.name", "").toLowerCase().contains("win");
     }
 
+    // ==================== 环境隔离 ====================
+
+    @Test
+    void 子进程环境剔除敏感凭证() {
+        Map<String, String> env = ShellTools.safeEnv();
+        assertTrue(env.keySet().stream().noneMatch(k -> {
+            String u = k.toUpperCase();
+            return u.contains("KEY") || u.contains("TOKEN") || u.contains("SECRET") || u.contains("PASSWORD");
+        }), "敏感变量不得进子进程：" + env.keySet());
+        // PATH 必须保留，否则子进程找不到命令
+        assertTrue(env.containsKey("PATH") || env.containsKey("Path"), "PATH 应保留");
+    }
+
     // ==================== 门禁 ====================
 
     @Test

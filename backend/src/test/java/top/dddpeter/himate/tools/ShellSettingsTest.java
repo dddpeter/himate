@@ -153,6 +153,19 @@ class ShellSettingsTest {
     }
 
     @Test
+    void 同名前缀的兄弟目录不被当作子目录() throws Exception {
+        // 回归：C:\Users 与 C:\Users-x 这类「前缀相同」的路径必须按路径段比较，不能按字符串前缀
+        Path allowed = Files.createDirectories(tempDir.resolve("work"));
+        Path lookalike = Files.createDirectories(tempDir.resolve("work-evil"));
+        ShellSettings s = settings(tempDir);
+        s.setDirs(List.of(allowed.toString()));
+
+        assertFalse(s.isAllowed(lookalike), "work-evil 不是 work 的子目录");
+        assertThrows(IllegalArgumentException.class, () -> s.resolveCwd(lookalike.toString()));
+        assertEquals(allowed.toRealPath(), s.resolveCwd(allowed.toString()));
+    }
+
+    @Test
     void 相对路径按当前进程目录解析() throws Exception {
         Path allowed = Files.createDirectories(tempDir.resolve("rel"));
         ShellSettings s = settings(tempDir);

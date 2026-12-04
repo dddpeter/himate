@@ -62,17 +62,8 @@ public class ShellConfirmService {
         }
     }
 
-    /** 已完成但需要展示的最近记录（供界面显示拒绝/过期回执）。 */
-    private static final int KEEP_DONE = 20;
-
     private final AtomicInteger seq = new AtomicInteger();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
-    private final Map<String, Long> done = new LinkedHashMap<>() {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
-            return size() > KEEP_DONE;
-        }
-    };
 
     /** 登记一条待确认命令，返回确认 id。 */
     public String request(String command) {
@@ -100,7 +91,6 @@ public class ShellConfirmService {
             return false;
         } finally {
             pending.remove(id);
-            done.put(id, System.currentTimeMillis());
         }
     }
 

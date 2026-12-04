@@ -5,6 +5,11 @@ rem Server port. Default 8080. Use another port (e.g. 8090) while a dev instance
 rem still occupies 8080; switch back to 8080 after stopping the dev instance.
 set "SERVER_PORT=8080"
 
+rem Listen address. Default 127.0.0.1 (this machine only).
+rem Only set 0.0.0.0 if you really need LAN access -- management APIs have no login,
+rem so an exposed instance can be driven by anyone on the same network.
+rem set "SERVER_ADDRESS=0.0.0.0"
+
 rem JDK 21 path. Leave empty to use java from PATH. Set explicitly for multi-JDK machines.
 rem set "JAVA_HOME=D:\devsoft\jdk-21"
 
