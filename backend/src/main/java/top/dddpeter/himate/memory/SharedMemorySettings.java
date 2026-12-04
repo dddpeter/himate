@@ -17,6 +17,10 @@ import top.dddpeter.himate.db.SessionMetaStore;
  * 也无需重建 assistant 缓存。
  *
  * <p>apiKey 永不回显、不落日志；{@link #describe()} 只暴露 hasApiKey 标记。
+ *
+ * <p><b>存储说明</b>：apiKey 目前以明文序列化进 SQLite {@code app_config}（{@code shared_memory.openviking}）。
+ * 本机单用户场景下视为可接受的取舍；请把 {@code db/himate.db} 当敏感文件看待（支持整库拷贝/备份），
+ * 不要上传到共享位置。后续若要增强，可改为机器绑定密钥加密后落库。
  */
 @Component
 public class SharedMemorySettings {

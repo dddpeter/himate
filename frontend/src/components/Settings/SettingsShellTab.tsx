@@ -115,6 +115,14 @@ export default function SettingsShellTab() {
 
   const changeMode = async (mode: string) => {
     if (busy) return
+    // 自动模式等于把本机命令执行权交给模型，切过去前做一次明确确认
+    if (mode === 'auto') {
+      const ok = window.confirm(
+        '「自动」模式会跳过逐条确认，模型通过黑名单后直接在本机执行命令。\n' +
+        '黑名单只挡常见破坏性命令，不是沙箱。确定切换？',
+      )
+      if (!ok) return
+    }
     setBusy(true)
     const r = await setShellMode(mode)
     setBusy(false)
@@ -234,7 +242,8 @@ export default function SettingsShellTab() {
             </div>
             <p className="settings-hint">
               关闭 = 一律拒绝；需确认 = 每条命令弹待确认、由你放行；自动 = 通过黑名单即执行。
-              危险命令（删除/格式化/关机/管道执行远程脚本等）任何模式都会被拦。
+              黑名单只挡常见破坏性命令（删除/格式化/关机/管道执行远程脚本等），
+              属于辅助拦截而非沙箱——不确定就留在「需确认」。
             </p>
           </div>
 

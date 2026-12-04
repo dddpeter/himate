@@ -69,7 +69,12 @@ class RuntimeInfoServiceTest {
         top.dddpeter.himate.config.McpManager mcp = mock(top.dddpeter.himate.config.McpManager.class);
         when(mcp.configPaths()).thenReturn(Map.of("user", tempDir.resolve("mcp.json").toString()));
 
-        return new RuntimeInfoService(env, memoryStore, fileStorage, shell, logSettings, skills, mcp);
+        // 库路径现在从真实数据源 URL 解析，给一个指向 @TempDir 的 mock
+        org.springframework.jdbc.datasource.SimpleDriverDataSource dataSource =
+                mock(org.springframework.jdbc.datasource.SimpleDriverDataSource.class);
+        when(dataSource.getUrl()).thenReturn("jdbc:sqlite:" + tempDir.resolve("himate.db").toAbsolutePath());
+
+        return new RuntimeInfoService(env, memoryStore, fileStorage, shell, logSettings, skills, mcp, dataSource);
     }
 
     @Test

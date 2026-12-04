@@ -88,6 +88,22 @@ class LogDirSettingsTest {
     }
 
     @Test
+    void 系统目录被拒绝() {
+        String systemRoot = System.getenv("SystemRoot");
+        org.junit.jupiter.api.Assumptions.assumeTrue(systemRoot != null && !systemRoot.isBlank());
+        Path systemTemp = Path.of(systemRoot, "Temp");
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> LogDirSettings.assertNotSystemDir(systemTemp));
+        assertTrue(e.getMessage().contains("系统目录"));
+    }
+
+    @Test
+    void 临时目录可用() {
+        org.junit.jupiter.api.Assertions.assertDoesNotThrow(
+                () -> LogDirSettings.assertNotSystemDir(tempDir));
+    }
+
+    @Test
     void 空值恢复默认目录() throws Exception {
         LogDirSettings s = settings(null);
         s.save(tempDir.resolve("tmp-logs").toString());

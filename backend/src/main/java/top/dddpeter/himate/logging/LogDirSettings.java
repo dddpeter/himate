@@ -72,6 +72,7 @@ public class LogDirSettings {
      */
     public Path save(String raw) {
         Path resolved = LogPaths.normalize(raw);
+        assertNotSystemDir(resolved);
         ensureUsable(resolved);
         store.putConfig(CONFIG_KEY, resolved.toString());
         this.current = resolved;
@@ -88,6 +89,60 @@ public class LogDirSettings {
         this.source = "db";
         log.info("日志目录已恢复默认: {}", resolved);
         return resolved;
+    }
+
+    /**
+     * 拒绝把日志写到系统目录：既避免脏写，也避免配合管理面泄漏做可写探测。
+     *
+     * <p>允许范围：用户目录、应用数据目录、其他数据盘路径；拒绝盘符根、
+     * Windows/Program Files/ProgramData 与类 Unix 系统目录。
+     */
+    static void assertNotSystemDir(Path dir) {
+        Path target = dir.toAbsolutePath().normalize();
+        for (Path blocked : systemDirs()) {
+            if (target.startsWith(blocked)) {
+                throw new IllegalArgumentException("不允许写入系统目录：" + target);
+            }
+        }
+        if (target.getParent() == null) {
+            throw new IllegalArgumentException("不允许使用磁盘根目录：" + target);
+        }
+    }
+
+    private static java.util.List<Path> systemDirs() {
+        java.util.List<Path> list = new java.util.ArrayList<>();
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        if (windows) {
+            // 不依赖 env：有些启动方式（如 git-bash 继承）会丢 ProgramFiles 等变量
+            Path root = Path.of(System.getProperty("user.home")).getRoot();
+            addIfPresent(list, System.getenv("SystemRoot"));
+            addIfPresent(list, System.getenv("windir"));
+            if (root != null) {
+                addIfPresent(list, root.resolve("Windows").toString());
+                addIfPresent(list, root.resolve("Program Files").toString());
+                addIfPresent(list, root.resolve("Program Files (x86)").toString());
+                addIfPresent(list, root.resolve("ProgramData").toString());
+            }
+            addIfPresent(list, System.getenv("ProgramFiles"));
+            addIfPresent(list, System.getenv("ProgramFiles(x86)"));
+            addIfPresent(list, System.getenv("ProgramData"));
+        } else {
+            for (String unix : new String[]{"/etc", "/bin", "/sbin", "/usr", "/boot", "/proc", "/sys", "/dev", "/root"}) {
+                list.add(Path.of(unix).toAbsolutePath().normalize());
+            }
+        }
+        return list;
+    }
+
+    private static void addIfPresent(java.util.List<Path> list, String raw) {
+        if (raw == null || raw.isBlank()) {
+            return;
+        }
+        try {
+            list.add(Path.of(raw).toAbsolutePath().normalize());
+        } catch (Exception ignored) {
+            // 非本平台路径（如 Unix 上的 ProgramFiles）直接跳过
+        }
     }
 
     /** 目录可用性校验：存在则必须是目录，且能创建与写入临时文件。 */
