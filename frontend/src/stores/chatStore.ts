@@ -1,12 +1,26 @@
 import { create } from 'zustand'
 import type { Message, ToolCall } from '../types'
 import { splitThink } from '../utils/splitThink'
+import {
+  fetchActiveStreams,
+  fetchServerSessions,
+  fetchSessionMessages,
+  getConfig,
+  pushSessionMessages,
+  putConfig,
+  putSessionMeta,
+  type ActiveStream,
+} from '../api/client'
 
 /** 生成简单唯一 ID */
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
 
 const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
+/** 正在生成的会话表：sessionId → 开始时间戳（跨标签页共享，驱动侧边栏"聊天中"动效） */
+const STREAMING_KEY = 'chat-demo-streaming'
+/** streaming 标记的过期时间：标签页崩溃残留的标记最多保留 10 分钟 */
+const STREAMING_TTL_MS = 10 * 60 * 1000
 
 export interface SessionMeta {
   id: string
@@ -59,16 +73,28 @@ function loadMessages(sessionId: string): Message[] {
 
 interface ChatState {
   messages: Message[]
-  isProcessing: boolean
   sessionId: string
   sessions: SessionMeta[]
+  /** 每会话的消息缓存（后台会话的流式输出继续写入这里，切回即见） */
+  messagesBySession: Record<string, Message[]>
+  /** 各会话生成中的计数（含当前会话；任一>0 时全局 isProcessing=true） */
+  busySessions: Record<string, number>
+  /** 兼容保留：任一会话生成中即 true（全局动效用） */
+  isProcessing: boolean
+  /** 正在生成中的会话集合（本浏览器实时），值为开始时间戳 */
+  streamingSessions: Record<string, number>
+  /** 服务端活跃流列表（跨浏览器"聊天中"动效与自动接入），轮询刷新 */
+  activeStreams: ActiveStream[]
 
-  addMessage: (msg: Partial<Message> & { role: Message['role'] }) => string
-  updateMessage: (id: string, patch: Partial<Message>) => void
-  appendToMessage: (id: string, text: string) => void
-  addToolCall: (messageId: string, tool: ToolCall) => void
-  updateToolCall: (messageId: string, toolId: string, patch: Partial<ToolCall>) => void
+  addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
+  updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
+  addToolCall: (messageId: string, tool: ToolCall, targetSessionId?: string) => void
+  updateToolCall: (messageId: string, toolId: string, patch: Partial<ToolCall>, targetSessionId?: string) => void
   setProcessing: (v: boolean) => void
+  /** 标记/清除某会话的"生成中"状态（跨标签页可见） */
+  setSessionStreaming: (sessionId: string, streaming: boolean) => void
+  /** 轮询服务端活跃流列表（跨浏览器动效数据源） */
+  refreshActiveStreams: () => Promise<void>
   /** 用首条用户消息更新会话标题 */
   touchSession: (userText: string) => void
   newSession: () => void
@@ -82,15 +108,142 @@ function persistMessages(sessionId: string, messages: Message[]) {
   lsSet(MSGS_KEY_PREFIX + sessionId, messages)
 }
 
+/** 服务端副本防抖推送队列（sessionId → 最新消息快照） */
+const pendingPushes = new Map<string, Message[]>()
+let pushTimer: ReturnType<typeof setTimeout> | undefined
+
+/** 本地落盘 + 调度服务端副本推送（600ms 合并，跨浏览器同步）。 */
+function persistAndSync(sessionId: string, messages: Message[]) {
+  persistMessages(sessionId, messages)
+  pendingPushes.set(sessionId, messages)
+  if (pushTimer) return
+  pushTimer = setTimeout(() => {
+    pushTimer = undefined
+    for (const [sid, msgs] of pendingPushes) void pushSessionMessages(sid, msgs)
+    pendingPushes.clear()
+  }, 600)
+}
+
+/** 按 id 合并两端的消息（跨标签页同步用）：同 id 优先非流式/内容更完整的版本，按时间排序。 */
+function mergeMessages(a: Message[], b: Message[]): Message[] {
+  const map = new Map<string, Message>()
+  for (const m of [...a, ...b]) {
+    const prev = map.get(m.id)
+    if (!prev) {
+      map.set(m.id, m)
+      continue
+    }
+    const better = prev.isStreaming !== m.isStreaming
+      ? (m.isStreaming ? prev : m)
+      : (m.content.length >= prev.content.length ? m : prev)
+    map.set(m.id, better)
+  }
+  return [...map.values()].sort((x, y) => x.timestamp - y.timestamp)
+}
+
+/** 节流拉起的消息同步（storage 事件每 token 触发一次，250ms 合并刷新） */
+let msgSyncTimer: ReturnType<typeof setTimeout> | undefined
+
 export const useChatStore = create<ChatState>((set, get) => {
   const init = initSessions()
+  const streamingInit = Object.fromEntries(
+    Object.entries(lsGet<Record<string, number>>(STREAMING_KEY, {}))
+      .filter(([, ts]) => Date.now() - ts < STREAMING_TTL_MS),
+  )
+
+  // 跨标签页同步：storage 事件只在"非写入方"标签页触发
+  if (typeof window !== 'undefined') {
+    window.addEventListener('storage', (e) => {
+      if (e.key === SESSIONS_KEY) {
+        const saved = lsGet<{ list: SessionMeta[]; activeId: string }>(SESSIONS_KEY, { list: [], activeId: '' })
+        set({ sessions: saved.list })
+      } else if (e.key === STREAMING_KEY) {
+        set({ streamingSessions: streamingInitClean() })
+      } else if (e.key === MSGS_KEY_PREFIX + get().sessionId) {
+        if (msgSyncTimer) return
+        msgSyncTimer = setTimeout(() => {
+          msgSyncTimer = undefined
+          const sid = get().sessionId
+          set({ messages: mergeMessages(get().messages, loadMessages(sid)) })
+        }, 250)
+      }
+    })
+  }
+
+  function streamingInitClean(): Record<string, number> {
+    const raw = lsGet<Record<string, number>>(STREAMING_KEY, {})
+    return Object.fromEntries(Object.entries(raw).filter(([, ts]) => Date.now() - ts < STREAMING_TTL_MS))
+  }
+
+  // 从服务端副本拉取并合并（跨浏览器历史同步；本地与服务端按 id 合并取更完整版本）
+  async function hydrateFromServer(sessionId: string) {
+    const remote = await fetchSessionMessages(sessionId)
+    if (!remote || !Array.isArray(remote)) return
+    // 期间会话可能已切换：仅在仍停留在该会话时合并
+    if (get().sessionId !== sessionId) return
+    const merged = mergeMessages(get().messages, remote as Message[])
+    set({ messages: merged })
+  }
+  void hydrateFromServer(init.activeId)
+
+  // 服务端历史会话合并（SQLite）：union by id 取较新版本，按更新时间倒序；
+  // 并采纳服务端记录的最近活跃会话（跨浏览器打开时定位到上次聊天的会话）
+  void (async () => {
+    const remote = await fetchServerSessions()
+    let merged = get().sessions
+    if (remote.length > 0) {
+      const byId = new Map<string, SessionMeta>()
+      for (const m of get().sessions) {
+        byId.set(m.id, m)
+      }
+      for (const r of remote) {
+        const local = byId.get(r.id)
+        if (!local || r.updated_at > local.updatedAt) {
+          byId.set(r.id, { id: r.id, title: r.title, updatedAt: r.updated_at })
+        }
+      }
+      merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
+      set({ sessions: merged })
+    }
+    const serverActive = await getConfig('activeSessionId')
+    if (serverActive && serverActive !== get().sessionId && merged.some((s) => s.id === serverActive)) {
+      set({ sessionId: serverActive, messages: loadMessages(serverActive) })
+      lsSet(SESSIONS_KEY, { list: merged, activeId: serverActive })
+      void hydrateFromServer(serverActive)
+    }
+  })()
+
   return {
     messages: loadMessages(init.activeId),
-    isProcessing: false,
     sessionId: init.activeId,
     sessions: init.list,
+    messagesBySession: {},
+    busySessions: {},
+    isProcessing: false,
+    streamingSessions: streamingInit,
+    activeStreams: [],
 
-    addMessage: (msg) => {
+    setSessionStreaming: (sessionId, streaming) => {
+      const raw = lsGet<Record<string, number>>(STREAMING_KEY, {})
+      if (streaming) {
+        raw[sessionId] = Date.now()
+      } else {
+        delete raw[sessionId]
+      }
+      lsSet(STREAMING_KEY, raw)
+      set({ streamingSessions: streamingInitClean() })
+    },
+
+    refreshActiveStreams: async () => {
+      const streams = await fetchActiveStreams()
+      set({ activeStreams: streams })
+    },
+
+    /**
+     * 消息路由写入：targetSessionId 缺省=当前会话（同步 UI）；
+     * 指定其他会话时只更新后台缓存，切回该会话时由 switchSession 恢复。
+     */
+    addMessage: (msg, targetSessionId) => {
       const id = msg.id ?? uid()
       const full: Message = {
         id,
@@ -104,38 +257,55 @@ export const useChatStore = create<ChatState>((set, get) => {
         isStreaming: msg.isStreaming,
         error: msg.error,
       }
-      const next = [...get().messages, full]
-      set({ messages: next })
-      persistMessages(get().sessionId, next)
+      const sid = targetSessionId ?? get().sessionId
+      if (sid === get().sessionId) {
+        const next = [...get().messages, full]
+        set({ messages: next })
+        persistAndSync(sid, next)
+      } else {
+        const cache = get().messagesBySession[sid] ?? loadMessages(sid)
+        const next = [...cache, full]
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+        persistAndSync(sid, next)
+      }
       return id
     },
 
-    updateMessage: (id, patch) => {
-      const next = get().messages.map((m) => (m.id === id ? { ...m, ...patch } : m))
-      set({ messages: next })
-      persistMessages(get().sessionId, next)
+    updateMessage: (id, patch, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.map((m) => (m.id === id ? { ...m, ...patch } : m))
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
     },
 
-    appendToMessage: (id, text) => {
-      const next = get().messages.map((m) =>
-        m.id === id ? { ...m, content: m.content + text } : m,
-      )
-      set({ messages: next })
-      persistMessages(get().sessionId, next)
-    },
-
-    addToolCall: (messageId, tool) => {
-      const next = get().messages.map((m) =>
+    addToolCall: (messageId, tool, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.map((m) =>
         m.id === messageId
           ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] }
           : m,
       )
-      set({ messages: next })
-      persistMessages(get().sessionId, next)
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
     },
 
-    updateToolCall: (messageId, toolId, patch) => {
-      const next = get().messages.map((m) =>
+    updateToolCall: (messageId, toolId, patch, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.map((m) =>
         m.id === messageId
           ? {
               ...m,
@@ -145,70 +315,105 @@ export const useChatStore = create<ChatState>((set, get) => {
             }
           : m,
       )
-      set({ messages: next })
-      persistMessages(get().sessionId, next)
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
     },
 
-    setProcessing: (v) => set({ isProcessing: v }),
+    setProcessing: (v) => {
+      // v=true → 当前会话开始生成；v=false → 清当前会话的生成计数。
+      // 计数制让同一会话的流/观看叠加时状态不互相踩踏
+      const sid = get().sessionId
+      const busy = get().busySessions
+      const next = { ...busy }
+      if (v) {
+        next[sid] = (next[sid] ?? 0) + 1
+      } else {
+        const n = (next[sid] ?? 0) - 1
+        if (n <= 0) delete next[sid]; else next[sid] = n
+      }
+      set({ busySessions: next, isProcessing: Object.keys(next).length > 0 })
+    },
 
     touchSession: (userText) => {
       const { sessionId, sessions } = get()
       const title = userText?.trim()
       if (!title) return
+      const now = Date.now()
       const list = sessions.map((s) =>
         s.id === sessionId
-          ? { ...s, title: s.title === '新会话' ? title.slice(0, 20) : s.title, updatedAt: Date.now() }
+          ? { ...s, title: s.title === '新会话' ? title.slice(0, 20) : s.title, updatedAt: now }
           : s,
       )
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: sessionId })
+      // 同步会话元数据到服务端库
+      const meta = list.find((s) => s.id === sessionId)
+      void putSessionMeta(sessionId, meta?.title ?? '新会话', now)
     },
 
     newSession: () => {
-      const { sessionId, sessions, messages } = get()
-      persistMessages(sessionId, messages)
-      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now() }
+      const { sessionId, messages, sessions, messagesBySession } = get()
+      persistAndSync(sessionId, messages)
+      const now = Date.now()
+      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: now }
       const list = [fresh, ...sessions]
-      set({ sessions: list, sessionId: fresh.id, messages: [] })
+      // 旧会话转入后台缓存（若它仍在生成，流会继续写入缓存）
+      set({
+        sessions: list,
+        sessionId: fresh.id,
+        messages: [],
+        messagesBySession: { ...messagesBySession, [sessionId]: messages },
+      })
       lsSet(SESSIONS_KEY, { list, activeId: fresh.id })
+      void putSessionMeta(fresh.id, fresh.title, now, now)
+      void putConfig('activeSessionId', fresh.id)
     },
 
     switchSession: (id) => {
       if (id === get().sessionId) return
-      const { sessionId, messages, sessions } = get()
-      persistMessages(sessionId, messages)
-      set({ sessionId: id, messages: loadMessages(id) })
+      const { sessionId, messages, sessions, messagesBySession } = get()
+      // 先把当前会话（含后台缓存）存入缓存表，再装载目标会话（缓存优先，其次 localStorage）
+      const cache = { ...messagesBySession, [sessionId]: messages }
+      const target = cache[id] ?? loadMessages(id)
+      const { [id]: _dropped, ...rest } = cache
+      set({ sessionId: id, messages: target, messagesBySession: rest })
       const list = sessions.map((s) => (s.id === id ? { ...s, updatedAt: Date.now() } : s))
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: id })
+      // 跨浏览器历史同步：合并服务端副本
+      void hydrateFromServer(id)
+      void putConfig('activeSessionId', id)
     },
 
     removeSession: (id) => {
-      const { sessions, sessionId, messages } = get()
+      const { sessions, sessionId, messagesBySession } = get()
       const list = sessions.filter((s) => s.id !== id)
       lsDel(MSGS_KEY_PREFIX + id)
+      const { [id]: _removed, ...restCache } = messagesBySession
       if (list.length === 0) {
         // 删空后重建首个会话；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now() }
-        set({ sessions: [fresh], sessionId: fresh.id, messages: [] })
+        set({ sessions: [fresh], sessionId: fresh.id, messages: [], messagesBySession: restCache })
         lsSet(SESSIONS_KEY, { list: [fresh], activeId: fresh.id })
         return
       }
       if (id === sessionId) {
-        // 修复：切换前先把被删会话的当前消息落盘过（此处 id 已被删除，无需再 persist）
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id) })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
+        void hydrateFromServer(target.id)
       } else {
-        // 修复：删除非当前会话时，当前会话消息可能在上次切换后有新增，先落盘
-        persistMessages(sessionId, messages)
-        set({ sessions: list })
+        set({ sessions: list, messagesBySession: restCache })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },
 
     clearMessages: () => {
-      persistMessages(get().sessionId, [])
+      persistAndSync(get().sessionId, [])
       set({ messages: [] })
     },
   }

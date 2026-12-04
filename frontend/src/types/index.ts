@@ -46,6 +46,10 @@ export interface ChatRequest {
   sessionId?: string
   filePath?: string
   fileType?: string
+  /** 前端生成的用户消息 id（观看端复用同一 id，多窗口合并去重） */
+  clientUserMessageId?: string
+  /** 前端生成的 assistant 消息 id（用途同上） */
+  clientAssistantId?: string
 }
 
 /** 同步聊天响应 */
@@ -76,4 +80,9 @@ export interface SsePayload {
   message?: string
   /** 错误事件携带的类型化错误码 */
   code?: string
+  /** notice(watching)：发起端用户消息 id 与内容（观看端复用） */
+  userMessageId?: string
+  userMessage?: string
+  /** notice(watching)：发起端 assistant 消息 id（观看端复用） */
+  assistantId?: string
 }

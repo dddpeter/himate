@@ -4,11 +4,20 @@
  * ============================================================ */
 
 .message-item {
-  /* 单列时间线：全宽、左对齐，无 avatar 列 */
+  /* 单列时间线：全宽、左对齐，无 avatar 列；头像尺寸/间距供缩进计算，窄屏统一缩小 */
+  --avatar-size: 36px;
+  --avatar-gap: 10px;
   display: block;
   padding: 5px 0 11px;
   max-width: 100%;
   animation: msg-in 0.18s ease-out;
+}
+
+@media (max-width: 768px) {
+  .message-item {
+    --avatar-size: 26px;
+    --avatar-gap: 8px;
+  }
 }
 
 @keyframes msg-in {
@@ -26,11 +35,16 @@
   max-width: 100%;
 }
 
+/* 内容（气泡/文件/工具轨迹/错误等）与 meta 行角色名左对齐：缩进 = 头像 + 间距 */
+.message-item__main > :not(.message-item__meta) {
+  margin-left: calc(var(--avatar-size) + var(--avatar-gap));
+}
+
 /* ---- meta 行：picoclaw msg-meta ---- */
 .message-item__meta {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--avatar-gap);
   margin-bottom: 2px;
 }
 
@@ -39,16 +53,16 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 36px;
-  height: 36px;
+  width: var(--avatar-size);
+  height: var(--avatar-size);
   border-radius: 50%;
   flex-shrink: 0;
   overflow: hidden;
 }
 
 .message-item__avatar--ai svg {
-  width: 34px;
-  height: 34px;
+  width: calc(var(--avatar-size) - 2px);
+  height: calc(var(--avatar-size) - 2px);
 }
 
 .message-item__avatar--user {
@@ -65,7 +79,6 @@
 .message-item__role {
   font-size: 11px;
   font-weight: 700;
-  text-transform: uppercase;
   letter-spacing: 0.8px;
 }
 
@@ -97,11 +110,12 @@
   color: var(--color-text);
 }
 
-/* ---- assistant：平铺无气泡，markdown 全宽（空白交由 markdown 排版）---- */
+/* ---- assistant：浅底气泡（与用户气泡呼应，markdown 全宽排版）---- */
 .message-item--assistant .message-bubble {
-  background: transparent;
-  border: none;
-  padding: 0;
+  background: var(--color-assistant-bubble);
+  border: 1px solid rgba(148, 163, 184, 0.14);
+  border-radius: 12px;
+  padding: 9px 14px;
   white-space: normal;
 }
 

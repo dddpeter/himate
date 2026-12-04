@@ -1,7 +1,57 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { deleteSession, health } from '../../api/client'
 import './Sidebar.css'
+
+/** 相对时间：刚刚 / n 分钟前 / n 小时前 / 昨天 / n 天前 / M/D */
+function relTime(ts: number): string {
+  const mins = Math.floor((Date.now() - ts) / 60_000)
+  if (mins < 1) return '刚刚'
+  if (mins < 60) return `${mins} 分钟前`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours} 小时前`
+  const days = Math.floor(hours / 24)
+  if (days === 1) return '昨天'
+  if (days < 7) return `${days} 天前`
+  return new Date(ts).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+}
+
+/** 会话"正在聊天"动效：渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）。 */
+function LiveIndicator() {
+  const gradId = useId()
+  return (
+    <svg
+      className="sidebar__session-live"
+      width="14"
+      height="14"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+    >
+      <defs>
+        <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="var(--color-cyan)" />
+          <stop offset="100%" stopColor="var(--color-cyan)" stopOpacity="0.15" />
+        </linearGradient>
+      </defs>
+      {/* 底环：淡色轨道 */}
+      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.4" />
+      {/* 旋转弧：渐变缺口光弧 */}
+      <circle
+        className="sidebar__session-live-arc"
+        cx="12"
+        cy="12"
+        r="9"
+        stroke={`url(#${gradId})`}
+        strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeDasharray="40 17"
+      />
+      {/* 中心呼吸核 */}
+      <circle className="sidebar__session-live-core" cx="12" cy="12" r="2.6" fill="var(--color-cyan)" />
+    </svg>
+  )
+}
 
 /** 极简线性图标 (遵循 UI/UX 规范: 不用 emoji 作结构图标)。 */
 const Icon = {
@@ -66,9 +116,15 @@ interface SidebarProps {
 
 /** 左侧边栏: 品牌区 + 新会话 + 会话列表 + 快捷入口 + 底部。 */
 export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
-  const { newSession, switchSession, removeSession, sessionId, sessions, isProcessing } = useChatStore()
+  const { newSession, switchSession, removeSession, sessionId, sessions, busySessions, streamingSessions, activeStreams } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+
+  // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）
+  const liveSessionIds = new Set<string>([
+    ...Object.keys(streamingSessions),
+    ...activeStreams.map((s) => s.sessionId),
+  ])
 
   // 服务健康轮询（30s；失败也反映真实状态而非硬编码"在线"）
   useEffect(() => {
@@ -86,7 +142,9 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
   }, [])
 
   const handleDelete = (id: string) => {
-    // 二次确认防误触；确认后前端移除 + 通知后端清理记忆
+    // 二次确认防误触；正在生成的会话不允许删除（后台流还挂着）
+    if (busySessions[id]) return
+    // 确认后前端移除 + 通知后端清理记忆
     if (confirmDelete !== id) {
       setConfirmDelete(id)
       return
@@ -109,7 +167,6 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
         type="button"
         className="sidebar__new"
         onClick={newSession}
-        disabled={isProcessing}
         title="新会话"
       >
         <Icon.Plus />
@@ -129,10 +186,15 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                 type="button"
                 className="sidebar__session-btn"
                 onClick={() => switchSession(s.id)}
-                disabled={isProcessing}
                 title={s.title}
               >
-                <span className="sidebar__session-title">{s.title}</span>
+                <span className="sidebar__session-title-wrap">
+                  {liveSessionIds.has(s.id) && <LiveIndicator />}
+                  <span className="sidebar__session-title">{s.title}</span>
+                </span>
+                {confirmDelete !== s.id && (
+                  <span className="sidebar__session-time">{relTime(s.updatedAt)}</span>
+                )}
               </button>
               {sessions.length > 1 && (
                 confirmDelete === s.id ? (
@@ -147,8 +209,8 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                     type="button"
                     className="sidebar__session-del"
                     onClick={() => handleDelete(s.id)}
-                    disabled={isProcessing}
-                    title="删除会话"
+                    disabled={!!busySessions[s.id]}
+                    title={busySessions[s.id] ? '会话正在生成中，无法删除' : '删除会话'}
                   >
                     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                       <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
@@ -171,7 +233,6 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
               type="button"
               className="sidebar__nav-item"
               onClick={() => onQuick(a.prompt)}
-              disabled={isProcessing}
             >
               <span className="sidebar__nav-icon">{a.icon}</span>
               <span>{a.label}</span>

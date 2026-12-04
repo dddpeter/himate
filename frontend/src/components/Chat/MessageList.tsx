@@ -6,7 +6,8 @@ import './MessageList.css'
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。 */
 export default function MessageList() {
-  const { messages, isProcessing } = useChatStore()
+  const { messages, streamingSessions, sessionId } = useChatStore()
+  const currentStreaming = !!streamingSessions[sessionId]
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
   const lastLen = useRef(0)
@@ -18,10 +19,10 @@ export default function MessageList() {
     lastCount.current = messages.length
     lastLen.current = streamLen
     // 新消息到达或流式内容增长时滚动；工具调用更新不抢滚动
-    if (countChanged || (isProcessing && contentGrew)) {
+    if (countChanged || (currentStreaming && contentGrew)) {
       bottomRef.current?.scrollIntoView({ behavior: countChanged ? 'smooth' : 'auto', block: 'end' })
     }
-  }, [messages, isProcessing])
+  }, [messages, currentStreaming])
 
   if (messages.length === 0) {
     return (

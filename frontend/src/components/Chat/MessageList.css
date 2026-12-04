@@ -6,6 +6,12 @@
   padding: var(--space-3) var(--space-5) var(--space-2);
 }
 
+@media (max-width: 768px) {
+  .message-list {
+    margin: 0 10px;
+  }
+}
+
 .message-list--empty {
   flex: 1;
   align-items: center;

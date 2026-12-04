@@ -26,6 +26,9 @@
   --color-primary-dark: oklch(0.58 0.2 262);
   --color-primary-light: rgba(77, 124, 255, 0.16);
   --color-primary-lighter: rgba(77, 124, 255, 0.09);
+  --color-cyan: #22d3ee;                       /* 青蓝（活跃会话动效主色） */
+  --color-cyan-soft: rgba(34, 211, 238, 0.16); /* 青蓝弱化（底轨/辅助） */
+  --color-assistant-bubble: rgba(148, 163, 184, 0.08); /* AI 气泡底 */
 
   /* ---- 渐变与辉光（霓虹特效专用）---- */
   --grad-accent: linear-gradient(135deg,

@@ -11,6 +11,9 @@ import userAvatar from '../../assets/user-avatar.jpg'
 import dayjs from 'dayjs'
 import './MessageItem.css'
 
+/** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
+const EMPTY_REPLY = '(回复为空)'
+
 /** 思考过程块（前端从原始流剥离 think 标签内容，默认折叠）。 */
 function ThinkingBlock({ steps, streaming }: { steps: NonNullable<Message['thinking']>; streaming?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -158,7 +161,7 @@ export default function MessageItem({ message }: { message: Message }) {
             {isUser ? <img src={userAvatar} alt="我" /> : <Icon.Logo />}
           </span>
           <span className={`message-item__role ${isUser ? 'message-item__role--user' : 'message-item__role--ai'}`}>
-            {isUser ? 'USER' : 'AI'}
+            {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
         </div>
@@ -195,14 +198,18 @@ export default function MessageItem({ message }: { message: Message }) {
               /* 用户消息：纯文本 */
               <span className="message-text">{message.content}</span>
             ) : (
-              /* Assistant 消息：Markdown 渲染 */
+              /* Assistant 消息：Markdown 渲染；已结束但内容为空时显示占位（覆盖历史空消息/被取消的流） */
               <div className="message-text">
-                <ReactMarkdown
-                  remarkPlugins={[remarkGfm]}
-                  components={markdownComponents}
-                >
-                  {message.content}
-                </ReactMarkdown>
+                {message.content ? (
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm]}
+                    components={markdownComponents}
+                  >
+                    {message.content}
+                  </ReactMarkdown>
+                ) : (
+                  !message.isStreaming && !message.error && EMPTY_REPLY
+                )}
               </div>
             )}
             {/* 流式光标 */}

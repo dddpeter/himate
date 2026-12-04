@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useChatStore } from '../../stores/chatStore'
+import { useChatStore, uid } from '../../stores/chatStore'
 import { useSSE } from '../../hooks/useSSE'
 import { uploadFile } from '../../api/client'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
@@ -17,8 +17,26 @@ export default function InputArea() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const { isProcessing, addMessage, sessionId, touchSession } = useChatStore()
-  const { streamChat, abort } = useSSE()
+  const { isProcessing, addMessage, sessionId, touchSession, activeStreams, busySessions } = useChatStore()
+  const { streamChat, watchSession, abort } = useSSE()
+  // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
+  const currentBusy = isProcessing && !!busySessions[sessionId]
+
+  // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
+  // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）
+  const watchedRef = useRef<Map<string, number>>(new Map())
+  useEffect(() => {
+    if (isProcessing) return
+    const target = activeStreams.find((s) => s.sessionId === sessionId)
+    if (!target) {
+      watchedRef.current.delete(sessionId)
+      return
+    }
+    // 仅当本窗口未在该会话上跑流/观看时才自动接入
+    if (watchedRef.current.get(sessionId) === target.startedAt || busySessions[sessionId]) return
+    watchedRef.current.set(sessionId, target.startedAt)
+    void watchSession(sessionId)
+  }, [activeStreams, sessionId, isProcessing, busySessions, watchSession])
 
   // 监听侧边栏快捷填充事件
   useEffect(() => {
@@ -33,9 +51,12 @@ export default function InputArea() {
 
   const send = async () => {
     const message = text.trim()
-    if ((!message && !attached) || isProcessing) return
+    if (!message && !attached) return
 
+    // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重
+    const userMsgId = uid()
     addMessage({
+      id: userMsgId,
       role: 'user',
       content: message,
       fileName: attached?.name,
@@ -53,7 +74,17 @@ export default function InputArea() {
       sessionId,
       filePath: reqAttached?.path,
       fileType: reqAttached?.type,
+      clientUserMessageId: userMsgId,
     })
+  }
+
+  /** steer 模式：处理中有输入→打断当前流并发送新消息；无输入→按钮即停止。 */
+  const handleSendClick = () => {
+    if (currentBusy && !text.trim() && !attached) {
+      abort()
+      return
+    }
+    send()
   }
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
@@ -103,7 +134,7 @@ export default function InputArea() {
             type="button"
             className="input-area__tool-btn"
             onClick={() => fileRef.current?.click()}
-            disabled={uploading || isProcessing}
+            disabled={uploading}
             title="上传文档"
             aria-label="上传文档"
           >
@@ -115,7 +146,6 @@ export default function InputArea() {
               type="button"
               className="input-area__tool-btn"
               onClick={() => { setText(a.prompt); textareaRef.current?.focus() }}
-              disabled={isProcessing}
               title={a.label}
               aria-label={a.label}
             >
@@ -132,18 +162,23 @@ export default function InputArea() {
           rows={1}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={handleKeyDown}
-          disabled={isProcessing}
         />
 
         <button
           type="button"
           className="input-area__send"
-          onClick={isProcessing ? abort : send}
-          disabled={!isProcessing && (!text.trim() && !attached)}
-          aria-label={isProcessing ? '停止' : '发送'}
+          onClick={handleSendClick}
+          disabled={!currentBusy && !text.trim() && !attached}
+          aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}
         >
-          {isProcessing ? (
-            <span className="input-area__spinner input-area__spinner--light" />
+          {currentBusy ? (
+            text.trim() || attached ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
+              </svg>
+            ) : (
+              <span className="input-area__spinner input-area__spinner--light" />
+            )
           ) : (
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />

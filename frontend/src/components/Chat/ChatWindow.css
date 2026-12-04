@@ -116,9 +116,23 @@
 }
 
 /* ===== 响应式: 窄屏侧边栏收起为覆盖层 ===== */
+.sidebar-backdrop {
+  display: none;
+}
+
 @media (max-width: 768px) {
   .chat-header__menu {
     display: flex;
+  }
+
+  .sidebar-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 40; /* 侧边栏 z-index 50 之下 */
+    background: rgba(0, 0, 0, 0.45);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
   }
 
   .sidebar {

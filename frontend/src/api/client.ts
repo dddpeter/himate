@@ -56,3 +56,82 @@ export async function health(): Promise<boolean> {
     return false
   }
 }
+
+export interface ActiveStream {
+  sessionId: string
+  startedAt: number
+  userMessage: string
+}
+
+/** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）；失败返回空 */
+export async function fetchActiveStreams(): Promise<ActiveStream[]> {
+  try {
+    const { data } = await http.get<ActiveStream[]>('/chat/streams/active')
+    return Array.isArray(data) ? data : []
+  } catch {
+    return []
+  }
+}
+
+/** 拉取会话消息的服务端副本；失败返回 null（保持本地数据） */
+export async function fetchSessionMessages(sessionId: string): Promise<unknown[] | null> {
+  try {
+    const { data } = await http.get<{ messages: unknown[] }>(`/sessions/${sessionId}/messages`)
+    return Array.isArray(data.messages) ? data.messages : []
+  } catch {
+    return null
+  }
+}
+
+/** 全量保存会话消息的服务端副本（防抖推送；失败静默，本地仍是主存储） */
+export async function pushSessionMessages(sessionId: string, messages: unknown[]): Promise<void> {
+  try {
+    await http.put(`/sessions/${sessionId}/messages`, { messages })
+  } catch { /* ignore */ }
+}
+
+export interface SessionMetaDto {
+  id: string
+  title: string
+  created_at: number
+  updated_at: number
+}
+
+/** 服务端历史会话列表（SQLite）；失败返回空 */
+export async function fetchServerSessions(): Promise<SessionMetaDto[]> {
+  try {
+    const { data } = await http.get<{ sessions: SessionMetaDto[] }>('/sessions')
+    return Array.isArray(data.sessions) ? data.sessions : []
+  } catch {
+    return []
+  }
+}
+
+/** 新增/更新会话元数据（失败静默） */
+export async function putSessionMeta(
+  sessionId: string,
+  title: string,
+  updatedAt: number,
+  createdAt: number = updatedAt,
+): Promise<void> {
+  try {
+    await http.put(`/sessions/${sessionId}`, { title, updatedAt, createdAt })
+  } catch { /* ignore */ }
+}
+
+/** 读取键值配置；失败返回 null */
+export async function getConfig(key: string): Promise<string | null> {
+  try {
+    const { data } = await http.get<{ value: string }>(`/config/${key}`)
+    return data.value || null
+  } catch {
+    return null
+  }
+}
+
+/** 写入键值配置（失败静默） */
+export async function putConfig(key: string, value: string): Promise<void> {
+  try {
+    await http.put(`/config/${key}`, { value })
+  } catch { /* ignore */ }
+}
