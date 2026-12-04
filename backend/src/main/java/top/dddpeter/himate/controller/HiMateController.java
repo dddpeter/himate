@@ -14,6 +14,7 @@ import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.io.IOException;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -29,6 +30,10 @@ import java.util.concurrent.TimeUnit;
 public class HiMateController {
 
     private static final Logger log = LoggerFactory.getLogger(HiMateController.class);
+    /** 会话展示消息的服务端副本（跨浏览器同步）。 */
+    private final top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore;
+    /** 会话元数据 + 键值配置（SQLite）。 */
+    private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
     /** 流式响应专用线程池（有界），避免高并发下 OOM。 */
     private final ExecutorService SSE_EXECUTOR = new ThreadPoolExecutor(
             4, 32, 60L, TimeUnit.SECONDS,
@@ -46,10 +51,14 @@ public class HiMateController {
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
-                                     top.dddpeter.himate.config.DependencyHealthChecker healthChecker) {
+                                     top.dddpeter.himate.config.DependencyHealthChecker healthChecker,
+                                     top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
+                                     top.dddpeter.himate.db.SessionMetaStore sessionMetaStore) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
+        this.sessionMessageStore = sessionMessageStore;
+        this.sessionMetaStore = sessionMetaStore;
     }
 
     /** 健康检查。 */
@@ -117,11 +126,84 @@ public class HiMateController {
     }
 
     /**
+     * 接入正在运行的会话流（多窗口同步观看）：后开窗口实时观看流式输出。
+     * 无进行中的流时直接推 done 收尾。
+     */
+    @PostMapping(value = "/chat/stream/join", produces = "text/event-stream;charset=UTF-8")
+    public SseEmitter joinStream(@RequestBody ChatRequest request) {
+        log.info("joinStream: sessionId={}", request.getSessionId());
+        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);
+        SSE_EXECUTOR.execute(() -> {
+            try {
+                service.joinStream(request.getSessionId(), emitter);
+            } catch (Exception e) {
+                emitter.completeWithError(e);
+            }
+        });
+        return emitter;
+    }
+
+    /**
      * 删除指定会话（清空服务端记忆 + 持久化文件）。
      */
     @DeleteMapping("/sessions/{sessionId}")
     public Map<String, String> deleteSession(@PathVariable String sessionId) {
         service.deleteSession(sessionId);
+        return Map.of("status", "ok");
+    }
+
+    /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）。 */
+    @GetMapping("/chat/streams/active")
+    public List<Map<String, Object>> activeStreams() {
+        return service.activeStreams();
+    }
+
+    /** 拉取会话消息的服务端副本（跨浏览器历史同步）。 */
+    @GetMapping("/sessions/{sessionId}/messages")
+    public Map<String, Object> getSessionMessages(@PathVariable String sessionId) {
+        return Map.of("messages", sessionMessageStore.load(sessionId));
+    }
+
+    /** 全量保存会话消息的服务端副本（前端防抖推送，幂等覆盖）。 */
+    @PutMapping("/sessions/{sessionId}/messages")
+    public Map<String, String> putSessionMessages(@PathVariable String sessionId,
+                                                  @RequestBody Map<String, Object> body) {
+        Object messages = body.get("messages");
+        if (!(messages instanceof List<?> list)) {
+            throw new IllegalArgumentException("messages 必须为数组");
+        }
+        sessionMessageStore.save(sessionId, List.copyOf(list));
+        return Map.of("status", "ok");
+    }
+
+    /** 历史会话列表（服务端库，跨浏览器可见）。 */
+    @GetMapping("/sessions")
+    public Map<String, Object> listSessions() {
+        return Map.of("sessions", sessionMetaStore.listSessions());
+    }
+
+    /** 新增/更新会话元数据（前端会话创建/重命名/排序时推送）。 */
+    @PutMapping("/sessions/{sessionId}")
+    public Map<String, String> putSession(@PathVariable String sessionId,
+                                          @RequestBody Map<String, Object> body) {
+        String title = String.valueOf(body.getOrDefault("title", "新会话"));
+        long createdAt = body.get("createdAt") instanceof Number n ? n.longValue() : System.currentTimeMillis();
+        long updatedAt = body.get("updatedAt") instanceof Number n ? n.longValue() : System.currentTimeMillis();
+        sessionMetaStore.upsertSession(sessionId, title, createdAt, updatedAt);
+        return Map.of("status", "ok");
+    }
+
+    /** 读取键值配置（如最近活跃会话）。 */
+    @GetMapping("/config/{key}")
+    public Map<String, Object> getConfig(@PathVariable String key) {
+        String value = sessionMetaStore.getConfig(key);
+        return value == null ? Map.of("value", "") : Map.of("value", value);
+    }
+
+    /** 写入键值配置。 */
+    @PutMapping("/config/{key}")
+    public Map<String, String> putConfig(@PathVariable String key, @RequestBody Map<String, Object> body) {
+        sessionMetaStore.putConfig(key, String.valueOf(body.getOrDefault("value", "")));
         return Map.of("status", "ok");
     }
 

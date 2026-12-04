@@ -70,4 +70,13 @@ public final class SseEvent {
     public static SseEmitter.SseEventBuilder error(String message, String code) {
         return of("error", Map.of("message", message == null ? "" : message, "code", code));
     }
+
+    /** 通知事件：观看模式（携带发起端消息 id，观看端复用同一 id 保证合并去重）。 */
+    public static SseEmitter.SseEventBuilder watching(String userMessageId, String assistantId, String userMessage) {
+        return of("notice", Map.of(
+                "type", "watching",
+                "userMessageId", userMessageId == null ? "" : userMessageId,
+                "assistantId", assistantId == null ? "" : assistantId,
+                "userMessage", userMessage == null ? "" : userMessage));
+    }
 }

@@ -19,4 +19,10 @@ public class ChatRequest {
 
     /** 已上传文件类型：pdf / word / ppt */
     private String fileType;
+
+    /** 前端生成的用户消息 id（可选；观看端复用同一 id 保证多窗口合并去重） */
+    private String clientUserMessageId;
+
+    /** 前端生成的 assistant 消息 id（可选；用途同上） */
+    private String clientAssistantId;
 }
