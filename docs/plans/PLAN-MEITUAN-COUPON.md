@@ -1,8 +1,8 @@
 # PLAN-MEITUAN-COUPON · 美团领券能力接入计划
 
-> 版本：v1.2（2026-12-04） · 前置：PLAN-V3（技能系统已上线）
+> 版本：v1.4（2026-12-04） · 前置：PLAN-V3（技能系统已上线）
 >
-> **v1.2：M1/M2/M3/M5 骨架已实现并通过测试（228 用例全绿 + 前端构建通过）；M0 待技能脚本迁移后联调校准（代码内 TODO(SCRIPT)/TODO(COPY) 标记）。**
+> **v1.4 决策反转：执行引擎去 Python 化，Java 原生 HTTP 直调美团接口（CouponApiClient + CouponAuthStore），技能目录已卸载。263 用例全绿。剩余：真实登录认证与首次领券联调（需用户在聊天里完成，token 绑设备）。**
 >
 > **v1.1 拍板（2026-12-04）：只做聊天触发领券（含首次认证引导），不做定时自动领券，不接飞书等任何外部推送。**
 >
@@ -19,7 +19,7 @@
 | HiMate SkillRegistry | 已扫描 `~/.agents/skills` | 只读指令，**无脚本执行能力**——本计划补的就是执行层 |
 | 意图路由 IntentClassifier | 规则 + LLM 兜底四条链 | 新增 COUPON 意图族 |
 
-**明确不做**（v1.1 追加前两条）：~~定时自动领券~~；~~飞书/OpenViking 等外部推送~~；Java 原生实现美团协议（认证链复杂且已有人类验证过的实现）；把 token 迁入 HiMate 存储（违反技能 Critical Rule #9「token 仅存本地原文件」）。
+**明确不做**（v1.1 追加前两条；v1.4 反转第三条）：~~定时自动领券~~；~~飞书/OpenViking 等外部推送~~；~~Java 原生实现美团协议~~（v1.0 前提「认证链复杂」被证伪——读完全部脚本后确认协议为 5 个无签名 HTTPS POST + 本地 MD5，见 §9）；token 迁入 HiMate 托管上传（仍然只存本地文件，Rule #9 不变）。
 
 ## 1. 关键风险（先说最要命的）
 
@@ -139,3 +139,75 @@ HiMateService.onToolExecuted 通用解析信封发 `scene` SSE 事件（经 Stre
 - `TODO(SCRIPT)`：脚本 CLI 签名与输出字段名（code/is_first_issue/coupons/user_token/phone_masked/redirect_url 均为按 PLAN 假设）
 - `TODO(COPY)`：话术逐条对齐技能 `references/response-copy.md`（当前按场景 A–E 语义占位）
 - M0：迁移 `~/.agents/skills/meituan-coupon/` 到本机 + `pip install requests` + 首次聊天内登录认证
+
+
+## 8. M0 校准记录（v1.3 · 2026-12-04，按真实脚本 v1.0.34）
+
+### 真实契约 vs 骨架假设的差异（已全部校准）
+
+| 契约点 | 真实脚本行为 | 骨架假设（已纠正） |
+|---|---|---|
+| 认证存储 | auth.py 经 skill_cache_cli.py 管理，嵌套 key `meituan-c-user-auth`，支持 legacy 迁移 | 直接读扁平 JSON（❌ 已改：身份一律从 token-verify 输出获取，不自己读文件） |
+| 成败判定 | JSON `success` 字段是唯一依据；issue.py 业务错误分支（4010 等）exit 0 | exit code 判定（❌ 不可靠） |
+| 错误码字段 | 业务错误在 `error`（ALREADY_RECEIVED…）；认证失效在 `reason`（no_token / token_expired_or_invalid） | 假设 `code` 字段 |
+| token-verify | success=true 仅表示脚本执行成功，真实有效性看 `valid`；valid=true 时输出携带 user_token/phone_masked | 假设 valid 即 success |
+| 券明细字段 | format_coupon：name / discount_amount / use_condition / valid_start / valid_end / jump_url | 假设 name/amount/expiry |
+| query.py | 必须传 `--dates`（YYYYMMDD 或区间，含首尾）；输出 records[]（redeem_code + coupons[]），脚本内部已做 token→phone 维度兜底 | 假设无 dates 参数 |
+| 协议流 | auth-flow 约定「用户输入手机号即视为同意」→ send-sms 前自动 terms-accept；terms-accept/decline 是独立子命令 | 假设 terms 只读 |
+| 安全验证 | 20010 输出 `redirect_url` 字段；验证完成后**重发 send-sms**（无需重新输手机号） | 假设一次性 |
+| Python 依赖 | 脚本实际用 **httpx**（SKILL.md 写 requests 不准确）；本机 httpx 0.28.1 已在位 | requests |
+
+### token 安全的补强（Critical Rule #10 审计）
+
+token-verify 输出中的 user_token 是运行时才可知的，`runScript` 的入参脱敏覆盖不到——`tokenVerify()`
+对 raw 做**二次脱敏**（输出 token → «REDACTED»）；`CouponResult.toString()` 对 userToken 字段脱敏。
+验收项「grep 不到完整 user_token」在日志/异常/记录三层均成立。
+
+### 有意偏差（HiMate 侧，均已记录）
+
+1. **跳过「领券后询问定时领券」**：SKILL.md 要求发券成功后 cron-status 提醒——v1.1 已拍板 HiMate 不做定时，跳过（Hermes 侧 cron 不受影响）。
+2. **场景 D 兑换码单日归属**：query.py 输出 records[] 不含单日日期，话术的「（日期）领取」退化为查询范围表述；券明细完整展示。
+3. **登录成功话术**：技能未定义（auth-flow 只说重新 token-verify），自拟「认证成功！现在可以直接说「帮我领美团券」了。」
+4. **ShellTools 双通道**：技能装进 `~/.agents/skills/` 后 SKILL.md 会进聊天技能清单，模型理论上可经本地命令工具直调脚本绕过 CouponTools 的门禁/脱敏/落库——`agent.shell.allowed` 默认 false（工具不可见）即天然阻断；若未来开启本地命令，需在 ShellGuard 里把 meituan-coupon 脚本列入敏感命令确认。
+
+### 剩余待办（用户侧）
+
+- 聊天里对 HiMate 说「帮我领美团券」→ 走协议确认 + 手机号 + 验证码完成本机首次认证（token 绑设备，不可迁移）
+- 首次真实领券联调：核对券明细展示 / 落库 / 场景卡渲染与官方话术一致性
+- 场景中心打开总闸（`coupon.enabled` 默认 false）
+
+
+## 9. v1.4 执行引擎去 Python 化（2026-12-04）
+
+### 决策反转的理由
+
+v1.0「明确不做 Java 原生实现」的前提是「认证链复杂且已有人类验证过的实现」——该判断基于
+Hermes 侧转述，写于读到脚本之前。M0 逐行核对 auth.py/issue.py/query.py/common.py 后证实：
+
+- 全部 5 个接口均为**普通 HTTPS POST + JSON**，无签名、无加密头；
+- device_token 与领券码都是**本地 MD5**（`MessageDigest` 一行）；
+- 本地历史存储为纯 JSON 文件（Windows 下连文件锁都没有）。
+
+协议复杂度远低于预期，前提不成立，用户拍板（2026-12-04）改为 Java 原生。
+
+### 新架构
+
+| 组件 | 职责 | 替代 |
+|---|---|---|
+| `CouponApiClient` | 5 端点 HTTP 直调（JDK HttpClient 零新依赖）+ 响应映射（错误码表/format_coupon/redirectUrl 与脚本逐项对齐），产出同一 `CouponResult` | CouponScriptRunner（进程封装，已删） |
+| `CouponAuthStore` | `~/.himate/coupon/auth.json`：user_token/device_token/phone_masked/terms_accepted，原子写，device_token 一次生成永不覆盖，logout 仅清 token（auth.py 同语义） | skill_cache_cli + xiaomei-workspace 共享文件 |
+| `coupon_records.redeem_code` 列 | 当日码复用 + 查询接口入参 + 领取日期对应（比脚本 JSON 历史更规范，且**不绑 token**——重新登录后历史天然可查，phone 维度兜底不再需要） | mt_ods_coupon_history.json 双维度文件 |
+
+上层（CouponTools 话术流/CouponAuthService 状态机/CouponController/前端卡片面板）零逻辑改动。
+
+### 收益与代价
+
+- 收益：部署不再依赖 python/httpx（单 jar 全搞定）；测试改本地 HttpServer mock（无子进程、无外呼、更快）；错误处理进 JVM；**技能目录卸载消除「模型看 SKILL.md 用 bash 直调脚本」双通道**（v1.3 偏差 #4 随之关闭）
+- 代价：美团改协议需自行跟进（原本可蹭 Hermes 技能更新，但两者本就独立部署，实际收益有限）；「人类验证过的实现」保险失效，Java 版需自己的首次联调（token 绑设备，认证本来就要重做）
+
+### 剩余待办（用户侧，不变）
+
+- 聊天里对 HiMate 说「帮我领美团券」→ 协议确认 + 手机号 + 验证码完成本机首次认证
+- 首次真实领券联调：核对券明细展示 / 落库 / 场景卡渲染与官方话术一致性
+- 场景中心打开总闸（`coupon.enabled` 默认 false）
+- 配置迁移提示：`coupon.skill-dir/auth-file/python` 三个旧配置键已废弃（app_config 存量键无害），新增 `coupon.sub-channel-code`（默认带技能 config.json 的渠道码值）
