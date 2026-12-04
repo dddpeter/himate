@@ -2,7 +2,7 @@
 # ===== Loomy / 本地 Agent 技能缓存 =====
 .loomy-skill-*/
 loomy-skills/
-l Agent (Spring Boot 3 + LangChain4j + React/Vite) 忽略规则
+# HiMate Agent (Spring Boot 3 + LangChain4j + React/Vite) 忽略规则
 # ---------------------------------------------------------------
 
 # ===== Maven / Java =====
