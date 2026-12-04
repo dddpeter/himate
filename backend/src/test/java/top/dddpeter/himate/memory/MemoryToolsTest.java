@@ -64,4 +64,17 @@ class MemoryToolsTest {
         MemoryTools tools = new MemoryTools(client);
         assertTrue(tools.saveSharedMemory("团队偏好 A").contains("保存失败"));
     }
+
+    @Test
+    void disabledRuntimeReturnsEnableHintForBothTools() {
+        StubClient client = new StubClient() {
+            @Override
+            public boolean isEnabled() {
+                return false;
+            }
+        };
+        MemoryTools tools = new MemoryTools(client);
+        assertEquals(MemoryTools.NOT_ENABLED, tools.recallSharedMemory("任何问题"));
+        assertEquals(MemoryTools.NOT_ENABLED, tools.saveSharedMemory("任何内容"));
+    }
 }

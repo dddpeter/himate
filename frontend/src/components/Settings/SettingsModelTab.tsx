@@ -50,6 +50,7 @@ export default function SettingsModelTab() {
     setTestResult(null)
     if (!view) {
       setForm({ ...EMPTY_FORM })
+      setEditingMask('') // 新建无已存 key，清掉上次编辑残留的掩码，placeholder 回到 sk-...
       return
     }
     // 编辑：从视图重建表单（apiKey 不回填明文——留空表示保留原值，placeholder 显示掩码；

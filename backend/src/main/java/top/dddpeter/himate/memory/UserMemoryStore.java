@@ -22,9 +22,9 @@ public class UserMemoryStore {
     private static final Logger log = LoggerFactory.getLogger(UserMemoryStore.class);
 
     /** USER.md 上限（用户画像应短小精炼）。 */
-    static final int MAX_USER_BYTES = 8 * 1024;
+    public static final int MAX_USER_BYTES = 8 * 1024;
     /** MEMORY.md 上限（长期记忆防膨胀）。 */
-    static final int MAX_MEMORY_BYTES = 16 * 1024;
+    public static final int MAX_MEMORY_BYTES = 16 * 1024;
 
     private final Path userMd;
     private final Path memoryMd;

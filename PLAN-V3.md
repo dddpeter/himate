@@ -52,6 +52,10 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 ### R2 记忆管理（D4，范围较原 F2 扩大：本机 + 共享两层）
 
+> **状态（2026-12-04）：已落地。** 后端 `MemoryController`（本机两层 GET/PUT + `/memories` 检索/删除代理 + `/memory/shared/config` 配置读写与连通性测试）+ 前端「设置 → 记忆」Tab（共享记忆开关 + 表单 + 回显）。
+>
+> 共享记忆连接信息存 SQLite `app_config`（键 `shared_memory.openviking`，env 仅作首次默认值），由 `SharedMemorySettings` 持有快照、`OpenVikingClient` 每次调用取当前配置——**改完即生效，无需重启，也不需要重建 assistant 缓存**（`MemoryTools` 取消启动期条件装配，改在调用时判断开关）。保存不做连通验证（可用「测试连接」单独验证）；apiKey 永不回显。OpenViking delete 契约未实测，服务不可用时检索返回空、删除降级只读（永不抛异常）。记忆由 AssistantRegistry 每请求即时读取，管理界面修改后下一轮对话立即生效。
+
 | 层 | 端点 | 内容 |
 |----|------|------|
 | 本机画像 | `GET/PUT /memory/user-profile` | 读写 `~/.himate/USER.md`（复用 UserMemoryStore 的 8KB 钳制） |
@@ -131,7 +135,7 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 |----|------|------|
 | D1-D2 | R1 后端：ModelFactory + AssistantRegistry + ChatRequest.modelId + KV 档案 + 流式开关按档案化 + 单测 | 不重启切模型 |
 | D3 | 设置抽屉骨架 + 模型 Tab + 聊天页模型下拉 | R1 可用 |
-| D4 | R2：本机记忆 GET/PUT + OpenViking delete 实测（失败降级只读）+ 记忆 Tab | 记忆可视可管 |
+| D4 | ✅ R2：本机记忆 GET/PUT + OpenViking delete 实测（失败降级只读）+ 记忆 Tab | 记忆可视可管 |
 | D5-D6 | R3：McpManager.reload + DelegatingToolProvider + MCP Tab | MCP 免重启生效 |
 | D7-D8 | R4：disabled_skills + SkillRegistry 过滤 + SkillController + Tab | 技能可启停可重扫 |
 | D9 | R5 后端：ShellTools + 三层安全门 + 单测 | 命令可执行 |

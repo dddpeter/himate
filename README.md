@@ -13,7 +13,10 @@
 | 图片生成 | SenseNova 文生图，b64/URL 双模式，产物本地化 | SENSENOVA_API_KEY（可选） |
 | PPT 生成 | LLM 大纲（防御式解析 + 数量钳制）+ Apache POI 渲染 .pptx | 无（本地） |
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
-| 会话管理 | 多会话切换/删除；记忆 JSON 落盘 + TTL 清理；会话级并发互斥 | 无 |
+| 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
+| 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
+| 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
+| Agent Skills | 目录式技能（SKILL.md），清单注入 system message，模型按需读取正文 | 技能目录（可选） |
 | 可观测 | 意图遥测（分类分布/兜底率/延迟）、决策链 trace 日志、深度健康自检 | 无 |
 | MCP 工具 | MCP Server 工具接入（StreamableHTTP，fail-fast 工具清单断言） | MCP 服务（可选） |
 
@@ -92,7 +95,22 @@ services:
 | POST | `/api/v1/himate/chat` | 同步聊天 |
 | POST | `/api/v1/himate/chat/stream` | 流式聊天（SSE） |
 | POST | `/api/v1/himate/upload` | 文件上传（白名单 .pdf/.docx/.pptx/.txt） |
-| DELETE | `/api/v1/himate/sessions/{id}` | 删除会话（记忆文件+预算计数一并清理） |
+| DELETE | `/api/v1/himate/sessions/{id}` | 删除会话（记忆文件+预算计数+SQLite 行级联清理） |
+| GET/PUT | `/api/v1/himate/sessions` | 会话列表读取/覆盖（前端双轨同步） |
+| GET/PUT | `/api/v1/himate/sessions/{id}/messages` | 会话消息读取/覆盖 |
+| POST | `/api/v1/himate/chat/stream/join` | 观看窗口接入活跃会话流（SSE） |
+| GET | `/api/v1/himate/chat/streams/active` | 活跃流列表（多窗口自动接入） |
+| GET/PUT | `/api/v1/himate/config/{key}` | app_config KV 读写 |
+| GET/POST | `/api/v1/himate/model-profiles` | 模型档案列表/新增 |
+| DELETE | `/api/v1/himate/model-profiles/{id}` | 删除模型档案 |
+| POST | `/api/v1/himate/model-profiles/test` | 模型档案连通性测试 |
+| POST | `/api/v1/himate/model-catalog/discover` | 端点发现（导入向导） |
+| GET/PUT | `/api/v1/himate/memory/user-profile` | 用户画像（USER.md）读写，8KB 钳制 |
+| GET/PUT | `/api/v1/himate/memory/longterm` | 长期记忆（MEMORY.md）读写，16KB 钳制 |
+| GET/PUT | `/api/v1/himate/memory/shared/config` | 共享记忆连接配置（开关/地址/密钥/前缀/条数）；配置落 SQLite，保存即生效；apiKey 只回显 hasApiKey |
+| POST | `/api/v1/himate/memory/shared/config/test` | 只验证连通性不保存（界面「测试连接」） |
+| GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |
+| DELETE | `/api/v1/himate/memories?uri=` | 删除共享记忆（契约未实测，失败降级只读） |
 
 SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。
 
@@ -118,11 +136,15 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 | `llm.max-tokens` | 4096 | Anthropic 协议必填参数上限 |
 | `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证（llm 未配置时的回退） |
 | `hqai.llm.model-name` | kimi-k2.6 | 模型名 |
-| `hqai.profiles.*.temperature` | 按链路分档 | 各链路采样温度 |
+| `agent.profiles.chat/research/docqa/classify.temperature` | 0.5/0.2/0.2/0.0 | 各链路采样温度 |
+| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆自动压缩 token 阈值（估算，≈4 字符/token） |
+| `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
+| `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
+| `skills.dirs` | ~/.agents/skills,~/.himate/skills | Agent Skills 扫描目录 |
 | `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算 |
 | `searxng.base-url` | http://localhost:18080 | SearXNG JSON API 地址 |
 | `media.providers.sensenova.api-key` | 空 | SenseNova 凭证 |
-| `storage.local-path` | /data/files | 上传/生成文件与会话记忆根目录 |
+| `storage.local-path` | /data/files | 上传/生成文件根目录（会话元数据已迁 SQLite，用户记忆在 ~/.himate） |
 | `openviking.enabled` | false | 共享记忆开关 |
 | `openviking.base-url` | http://10.16.11.90:1933 | OpenViking 服务地址 |
 | `openviking.search-limit` | 5 | 单次召回条数 |
@@ -130,7 +152,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 ## 测试
 
 ```bash
-cd backend && mvn test   # 30 个用例全绿：解析器防御式解析/预算守卫/搜索治理/OpenViking 契约/PPT 生成与容错等
+cd backend && mvn test   # 79 用例 / 17 测试类全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错等
 ```
 
 ## 架构速览
@@ -138,19 +160,28 @@ cd backend && mvn test   # 30 个用例全绿：解析器防御式解析/预算�
 ```
 React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
                                  ├─ IntentClassifier（规则 + LLM 兜底 + 遥测）
-                                 ├─ AiServices（LangChain4j）
-                                 │   ├─ 工具：MCP / SearXNG(预算守卫+治理) / Media / Memory(OpenViking)
-                                 │   └─ 记忆：MessageWindowChatMemory + FileChatMemoryStore(JSON 落盘)
+                                 ├─ AssistantRegistry（模型档案 × 链路 × 同步/流式，动态构建缓存）
+                                 │   ├─ 工具：MCP(mcp.json) / SearXNG(预算守卫+治理) / Media /
+                                 │   │        Memory(OpenViking) / UserMemory / Skills
+                                 │   └─ 记忆：AutoCompactingChatMemory（token 阈值自动摘要）
+                                 │           + FileChatMemoryStore(JSON 落盘)
                                  ├─ LlmOutputParser（防御式 JSON 解析）
+                                 ├─ StreamHub（多窗口同步观看）
+                                 ├─ SessionMetaStore（SQLite 会话/消息/配置收口）
+                                 ├─ ModelProfileCatalog + ModelFactory（三协议动态建模）
+                                 ├─ SkillRegistry（目录式 Agent Skills）
                                  ├─ MediaProviderRegistry（SenseNova 图片 / 本地 PPT）
                                  ├─ DependencyHealthChecker（深度自检）
                                  └─ FileStorageService（/files 静态映射）
 ```
 
-详细规划见 [PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md) / [PLAN-V2.md](./PLAN-V2.md)。
+详细规划见 [PLAN-V3.md](./PLAN-V3.md)（平台化 · 当前）/ [PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md) / [PLAN-V2.md](./PLAN-V2.md)。
 
 ## 已知限制与后续计划
 
+- 单机天花板：SQLite + 本地文件存储无横向扩展；无鉴权体系，共享记忆全员可见
+- 遥测为进程内存量：重启归零，接 Micrometer/Prometheus 后可持久化
+- PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 PLAN-V3.md）
 - 记忆遗忘/升格定时任务、MQE 多查询检索扩展：待 OpenViking 侧 API 支持后接入
 - Reflection 评审员循环：成本较高，仅在质量敏感的离线场景考虑
 - 多 agent 拆分：当前单 agent 四链路规模可控，暂不拆分

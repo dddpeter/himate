@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, ChatResponse, DiscoverResult, ModelProfile, ModelProfilesResponse, UploadResponse } from '../types'
+import type { ChatRequest, ChatResponse, DiscoverResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, UploadResponse } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -188,5 +188,91 @@ export async function discoverEndpointModels(baseUrl: string, apiKey: string): P
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '发现请求失败' }
+  }
+}
+
+
+// ==================== 记忆管理 ====================
+
+type MemoryFileKind = 'user-profile' | 'longterm'
+
+/** 读取本机记忆文件（USER.md / MEMORY.md）；失败返回 null（UI 显示加载失败） */
+export async function fetchMemoryFile(file: MemoryFileKind): Promise<MemoryFileState | null> {
+  try {
+    const { data } = await http.get<MemoryFileState>(`/memory/${file}`)
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 保存本机记忆文件（整体覆盖写）；不抛错，ok:false 时携带服务端原因（如超上限） */
+export async function saveMemoryFile(
+  file: MemoryFileKind,
+  content: string,
+): Promise<{ ok: boolean; error?: string; bytes?: number }> {
+  try {
+    const { data } = await http.put<{ ok: boolean; error?: string; bytes?: number }>(`/memory/${file}`, { content })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
+  }
+}
+
+/** 共享记忆检索（query 为空只取启用状态）；失败返回 null */
+export async function searchSharedMemories(query: string, limit = 8): Promise<SharedMemoriesResponse | null> {
+  try {
+    const { data } = await http.get<SharedMemoriesResponse>('/memories', {
+      params: { query, limit },
+    })
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 删除一条共享记忆；契约未实测，失败时 ok:false + 服务端原因（降级只读） */
+export async function deleteSharedMemory(uri: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { data } = await http.delete<{ ok: boolean; error?: string }>('/memories', {
+      params: { uri },
+    })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '删除失败' }
+  }
+}
+
+/** 读取共享记忆连接配置（回显用；失败返回 null） */
+export async function fetchSharedMemoryConfig(): Promise<SharedMemoryConfig | null> {
+  try {
+    const { data } = await http.get<SharedMemoryConfig>('/memory/shared/config')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 保存共享记忆配置（直接落库生效，不做连通验证）；不抛错 */
+export async function saveSharedMemoryConfig(
+  input: SharedMemoryConfigInput,
+): Promise<SharedMemoryConfigResult> {
+  try {
+    const { data } = await http.put<SharedMemoryConfigResult>('/memory/shared/config', input)
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
+  }
+}
+
+/** 只验证共享记忆连通性（不保存）；不抛错 */
+export async function testSharedMemory(
+  input: SharedMemoryConfigInput,
+): Promise<SharedMemoryConfigResult> {
+  try {
+    const { data } = await http.post<SharedMemoryConfigResult>('/memory/shared/config/test', input)
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '连接测试失败' }
   }
 }

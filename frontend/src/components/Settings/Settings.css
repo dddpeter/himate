@@ -12,7 +12,9 @@
   top: 0;
   right: 0;
   height: 100vh;
-  width: min(420px, 92vw);
+  height: 100dvh; /* 移动端地址栏/软键盘收起时可视高度变化，优先 dvh */
+  width: min(680px, 94vw);
+  max-width: 100vw;
   background: var(--color-surface);
   border-left: 1px solid var(--color-border);
   z-index: 61;
@@ -56,7 +58,10 @@
   gap: 4px;
   padding: 0 14px;
   border-bottom: 1px solid var(--color-border-light);
+  overflow-x: auto; /* 窄屏 Tab 溢出时可横向滑动，不折行 */
+  scrollbar-width: none;
 }
+.settings-tabs::-webkit-scrollbar { display: none; }
 
 .settings-tab-btn {
   border: none;
@@ -67,6 +72,8 @@
   cursor: pointer;
   border-radius: 6px 6px 0 0;
   border-bottom: 2px solid transparent;
+  flex: none; /* 横向溢出时保持原宽，交给容器滚动 */
+  white-space: nowrap;
 }
 .settings-tab-btn:hover { color: var(--color-text-secondary); }
 .settings-tab-btn.active {
@@ -262,3 +269,184 @@
   padding: 1px 5px;
 }
 .settings-row input[type="checkbox"] { width: auto; accent-color: var(--color-primary); }
+
+
+/* ==================== 记忆 Tab ==================== */
+
+.settings-memory { gap: 12px; }
+
+.settings-memory__card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 10px;
+}
+
+.settings-memory__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-memory__title { font-size: 13.5px; font-weight: 600; color: var(--color-text); }
+.settings-memory__meta { font-size: 11.5px; color: var(--color-faint); }
+.settings-memory__meta--over { color: oklch(0.72 0.16 25); }
+.settings-memory__path { margin: 0; font-size: 11px; color: var(--color-faint); font-family: ui-monospace, monospace; }
+
+.settings-memory__area {
+  width: 100%;
+  min-height: 120px;
+  max-height: 260px;
+  resize: vertical;
+  padding: 8px 10px;
+  font-size: 12.5px;
+  line-height: 1.6;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: var(--color-text);
+  background: var(--color-panel, var(--color-bg));
+  border: 1px solid var(--color-border-light);
+  border-radius: 8px;
+  box-sizing: border-box;
+}
+.settings-memory__area:focus { outline: none; border-color: var(--color-primary); }
+.settings-memory__area:disabled { opacity: 0.6; cursor: not-allowed; }
+
+.settings-memory__actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+
+.settings-memory__search { display: flex; gap: 8px; }
+.settings-memory__search input { flex: 1; }
+
+.settings-memory__hits { display: flex; flex-direction: column; gap: 6px; margin: 0; padding: 0; list-style: none; }
+
+.settings-memory__hit {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 8px;
+}
+
+.settings-memory__hit-main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.settings-memory__abstract { font-size: 12.5px; color: var(--color-text-secondary); line-height: 1.55; word-break: break-word; }
+.settings-memory__score { font-size: 11px; color: var(--color-faint); flex: none; }
+.settings-memory__empty { margin: 0; font-size: 12px; color: var(--color-muted); }
+
+/* hidden 切换 Tab 时防止组件自身 display 样式覆盖 UA 的 display:none */
+.settings-drawer__body [hidden] { display: none !important; }
+
+/* ===== 响应式：窄屏（手机/窄窗口）抽屉占满视口 ===== */
+@media (max-width: 768px) {
+  .settings-drawer {
+    width: 100vw;
+    border-left: none;
+    animation: none; /* 全宽时滑入动画无意义，避免闪动 */
+  }
+
+  .settings-drawer__header { padding: 14px 14px 10px; }
+
+  .settings-tabs { padding: 0 10px; }
+
+  /* 触屏点击目标放大 */
+  .settings-tab-btn { padding: 9px 12px; font-size: 13.5px; }
+
+  .settings-drawer__body {
+    padding: 12px;
+    /* 兼顾 iPhone 底部安全区 */
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+
+/* ==================== 开关与连接表单 ==================== */
+
+.settings-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  flex: none;
+  /* 按钮复位 */
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  font: inherit;
+}
+
+.settings-switch:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; border-radius: 999px; }
+
+.settings-switch__track {
+  position: relative;
+  width: 34px;
+  height: 19px;
+  border-radius: 999px;
+  background: var(--color-border);
+  transition: background 0.15s ease;
+  flex: none;
+}
+
+.settings-switch__thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--color-surface);
+  transition: transform 0.15s ease;
+}
+
+.settings-switch--on .settings-switch__track { background: var(--color-primary); }
+.settings-switch--on .settings-switch__thumb { transform: translateX(15px); }
+
+.settings-switch__label { font-size: 12px; color: var(--color-muted); white-space: nowrap; }
+.settings-switch--on .settings-switch__label { color: var(--color-primary); }
+
+.settings-shared__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-shared__row {
+  display: flex;
+  gap: 8px;
+}
+
+.settings-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+  min-width: 0;
+}
+
+.settings-field--narrow { flex: 0 0 96px; }
+
+.settings-field > span { font-size: 11.5px; color: var(--color-muted); }
+
+.settings-field input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 6px;
+  outline: none;
+}
+
+.settings-field input:focus { border-color: var(--color-primary); }
+.settings-field input::placeholder { color: var(--color-faint); }
+
+@media (max-width: 768px) {
+  .settings-shared__row { flex-direction: column; }
+  .settings-field--narrow { flex: 1; }
+}

@@ -33,19 +33,20 @@ public class DependencyHealthChecker {
 
     private final ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider;
     private final ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider;
+    private final top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings;
     private final McpClients mcpClients;
-    private final boolean openVikingEnabled;
     private final String searxngBaseUrl;
 
     public DependencyHealthChecker(
             ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider,
             ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider,
+            top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings,
             McpClients mcpClients,
             org.springframework.core.env.Environment env) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
+        this.sharedMemorySettings = sharedMemorySettings;
         this.mcpClients = mcpClients;
-        this.openVikingEnabled = Boolean.parseBoolean(env.getProperty("openviking.enabled", "false"));
         this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
 
@@ -98,8 +99,8 @@ public class DependencyHealthChecker {
     }
 
     private boolean probeOpenViking(Map<String, Object> components) {
-        if (!openVikingEnabled) {
-            components.put("openviking", Map.of("status", "DISABLED", "detail", "openviking.enabled=false"));
+        if (!sharedMemorySettings.enabled()) {
+            components.put("openviking", Map.of("status", "DISABLED", "detail", "共享记忆未启用（设置 → 记忆 可开启）"));
             return true;
         }
         var client = openVikingProvider.getIfAvailable();

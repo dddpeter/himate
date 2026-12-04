@@ -164,3 +164,60 @@ export interface SsePayload {
   cachedTokens?: number
   contextWindow?: number
 }
+
+
+/** 记忆文件状态（USER.md / MEMORY.md，服务端返回） */
+export interface MemoryFileState {
+  content: string
+  exists: boolean
+  bytes: number
+  maxBytes: number
+}
+
+/** 团队共享记忆命中（OpenViking 代理） */
+export interface SharedMemoryHit {
+  uri: string
+  score: number
+  abstract: string
+}
+
+/** 共享记忆检索响应（enabled=false 或服务不可用时 memories 为空） */
+export interface SharedMemoriesResponse {
+  enabled: boolean
+  memories: SharedMemoryHit[]
+}
+
+/**
+ * 共享记忆连接配置（服务端回显；apiKey 永不回显，只给 hasApiKey）。
+ * source: db=管理界面保存过 / env=环境变量默认值 / fixed=测试模式
+ */
+export interface SharedMemoryConfig {
+  enabled: boolean
+  source: string
+  baseUrl: string
+  sessionPrefix: string
+  searchLimit: number
+  hasApiKey: boolean
+}
+
+/** 配置保存/测试的请求体（apiKey 留空表示沿用已保存密钥） */
+export interface SharedMemoryConfigInput {
+  enabled?: boolean
+  baseUrl: string
+  apiKey?: string
+  sessionPrefix?: string
+  searchLimit?: number
+}
+
+/** 配置保存/测试结果：ok=false 时 error 为可读原因 */
+export interface SharedMemoryConfigResult {
+  ok: boolean
+  error?: string
+  message?: string
+  enabled?: boolean
+  source?: string
+  baseUrl?: string
+  sessionPrefix?: string
+  searchLimit?: number
+  hasApiKey?: boolean
+}
