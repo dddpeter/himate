@@ -1,4 +1,4 @@
-# CoMate · 数字员工聊天系统
+# HiMate · AI 数字员工
 
 基于 Spring Boot 3.4 + LangChain4j 1.18 的数字员工 Agent：意图路由 + 流式对话、文档问答、联网调研、图片/PPT 生成、OpenViking 共享记忆。前端 React 18 + Vite，SSE 实时推送。
 
@@ -6,7 +6,7 @@
 
 | 能力 | 说明 | 依赖 |
 |---|---|---|
-| 流式对话 | SSE 逐 token 输出，意图路由自动分发 | HQAI 凭证（必需） |
+| 流式对话 | SSE 逐 token 输出，意图路由自动分发 | 任意 OpenAI 兼容 / Anthropic 协议凭证（`llm.api-key`） |
 | 意图分类 | 规则命中 + LLM 兜底（含多轮调图上下文融合），失败自动降级 | 无 |
 | 文档问答 | 上传 .pdf/.docx/.pptx/.txt，基于文档内容问答，支持多轮追问 | 无 |
 | 联网调研 | SearXNG 搜索（去重/截断/缓存）+ 每会话搜索硬预算，输出带来源链接的结构化报告 | SearXNG（可选） |
@@ -30,9 +30,21 @@
 cd backend
 cp ../.env.example .env   # 按需填写后 source 或逐项 export
 
-# 必需：HQAI 凭证（缺失时启动进入降级模式）
-export HQAI_KEY_ID=<你的应用KeyId>
-export HQAI_SECRET_KEY=<你的SecretKey>
+# 模型接入（三选一，优先级：通用模式 > HQAI > demo 端点）
+# 方式一：OpenAI 兼容协议（OpenAI / DeepSeek / Kimi / vLLM / OneAPI / 硅基流动等）
+export LLM_PROVIDER=openai            # 默认值，可省略
+export LLM_API_KEY=<你的key>
+export LLM_MODEL=deepseek-chat        # 必填
+export LLM_BASE_URL=https://api.deepseek.com   # 可选，留空用 OpenAI 官方
+
+# 方式二：Anthropic 协议（Claude / Anthropic 兼容网关）
+# export LLM_PROVIDER=anthropic
+# export LLM_API_KEY=<你的key>
+# export LLM_MODEL=claude-sonnet-4-5   # 必填；LLM_BASE_URL 留空用官方
+
+# 方式三：HQAI 网关（公司内网，X-API-Key/X-Secret-Key 鉴权）
+# export HQAI_KEY_ID=<你的应用KeyId>
+# export HQAI_SECRET_KEY=<你的SecretKey>
 
 # 可选：联网调研 / 图片生成 / 共享记忆
 export SEARXNG_BASE_URL=http://<searxng-host>:8080
@@ -42,9 +54,9 @@ export OPENVIKING_BASE_URL=http://localhost:1933
 
 mvn spring-boot:run
 # 默认 8080
-# GET /api/v1/comate/health       简单健康检查
-# GET /api/v1/comate/health/deep  依赖自检（LLM/SearXNG/OpenViking/MCP 分项状态）
-# GET /api/v1/comate/metrics      意图遥测快照
+# GET /api/v1/himate/health       简单健康检查
+# GET /api/v1/himate/health/deep  依赖自检（LLM/SearXNG/OpenViking/MCP 分项状态）
+# GET /api/v1/himate/metrics      意图遥测快照
 ```
 
 ### 2. 前端（frontend/）
@@ -74,13 +86,13 @@ services:
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/v1/comate/health` | 简单健康检查 |
-| GET | `/api/v1/comate/health/deep` | 深度自检（各依赖独立探活，2s 超时） |
-| GET | `/api/v1/comate/metrics` | 意图遥测（分布/兜底率/解析失败率/延迟） |
-| POST | `/api/v1/comate/chat` | 同步聊天 |
-| POST | `/api/v1/comate/chat/stream` | 流式聊天（SSE） |
-| POST | `/api/v1/comate/upload` | 文件上传（白名单 .pdf/.docx/.pptx/.txt） |
-| DELETE | `/api/v1/comate/sessions/{id}` | 删除会话（记忆文件+预算计数一并清理） |
+| GET | `/api/v1/himate/health` | 简单健康检查 |
+| GET | `/api/v1/himate/health/deep` | 深度自检（各依赖独立探活，2s 超时） |
+| GET | `/api/v1/himate/metrics` | 意图遥测（分布/兜底率/解析失败率/延迟） |
+| POST | `/api/v1/himate/chat` | 同步聊天 |
+| POST | `/api/v1/himate/chat/stream` | 流式聊天（SSE） |
+| POST | `/api/v1/himate/upload` | 文件上传（白名单 .pdf/.docx/.pptx/.txt） |
+| DELETE | `/api/v1/himate/sessions/{id}` | 删除会话（记忆文件+预算计数一并清理） |
 
 SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。
 
@@ -100,7 +112,11 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 
 | 键 | 默认 | 说明 |
 |---|---|---|
-| `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证 |
+| `llm.provider` | openai | 通用模式协议：`openai`（OpenAI 兼容）/ `anthropic` |
+| `llm.api-key` / `llm.model` | 空 | 通用模式凭证与模型名；api-key 配置后优先生效 |
+| `llm.base-url` | 官方默认 | 自定义端点（vLLM/OneAPI/网关等） |
+| `llm.max-tokens` | 4096 | Anthropic 协议必填参数上限 |
+| `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证（llm 未配置时的回退） |
 | `hqai.llm.model-name` | kimi-k2.6 | 模型名 |
 | `hqai.profiles.*.temperature` | 按链路分档 | 各链路采样温度 |
 | `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算 |
