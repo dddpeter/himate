@@ -78,7 +78,7 @@ public class ModelProfileCatalog {
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** 新增或更新（无 id 自动生成）。 */
+    /** 新增或更新（无 id 自动生成）。更新时 apiKey/baseUrl/maxTokens/streaming/reasoning/contextWindow 为 null = 保留原值。 */
     public ModelProfile upsert(ModelProfile profile) {
         if (profile.getId() == null || profile.getId().isBlank()) {
             profile.setId(UUID.randomUUID().toString());
@@ -87,6 +87,27 @@ public class ModelProfileCatalog {
                 "SELECT COUNT(*) FROM model_providers WHERE id = ?", Long.class, profile.getId());
         long now = System.currentTimeMillis();
         if (existing != null && existing > 0) {
+            ModelProfile old = findById(profile.getId());
+            if (old != null) {
+                if (profile.getApiKey() == null) {
+                    profile.setApiKey(old.getApiKey());
+                }
+                if (profile.getBaseUrl() == null) {
+                    profile.setBaseUrl(old.getBaseUrl());
+                }
+                if (profile.getMaxTokens() == null) {
+                    profile.setMaxTokens(old.getMaxTokens());
+                }
+                if (profile.getStreaming() == null) {
+                    profile.setStreaming(old.getStreaming());
+                }
+                if (profile.getReasoning() == null) {
+                    profile.setReasoning(old.getReasoning());
+                }
+                if (profile.getContextWindow() == null) {
+                    profile.setContextWindow(old.getContextWindow());
+                }
+            }
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
                         model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,

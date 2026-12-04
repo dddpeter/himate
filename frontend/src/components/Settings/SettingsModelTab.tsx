@@ -52,7 +52,8 @@ export default function SettingsModelTab() {
       setForm({ ...EMPTY_FORM })
       return
     }
-    // 编辑：从视图重建表单（apiKey 不回填明文——留空表示保留原值，placeholder 显示掩码）
+    // 编辑：从视图重建表单（apiKey 不回填明文——留空表示保留原值，placeholder 显示掩码；
+    // streaming/reasoning/contextWindow 必须回填，否则保存会把后端原值重置为默认）
     setForm({
       id: view.id,
       name: view.name,
@@ -61,6 +62,9 @@ export default function SettingsModelTab() {
       apiKey: '',
       model: view.model ?? '',
       maxTokens: view.maxTokens,
+      streaming: view.streaming,
+      reasoning: view.reasoning,
+      contextWindow: view.contextWindow,
     })
     setEditingMask(view.apiKeyMasked ?? '')
   }
@@ -87,7 +91,19 @@ export default function SettingsModelTab() {
 
   const setDefault = async (p: ModelProfileView) => {
     if (!p.id) return
-    await saveModelProfile({ id: p.id, name: p.name, protocol: p.protocol, baseUrl: p.baseUrl, apiKey: undefined, model: p.model ?? '', maxTokens: p.maxTokens }, true)
+    // 全量字段回传（apiKey 除外，后端留空保留语义）——缺字段会被后端 upsert 用默认值覆盖
+    await saveModelProfile({
+      id: p.id,
+      name: p.name,
+      protocol: p.protocol,
+      baseUrl: p.baseUrl,
+      apiKey: undefined,
+      model: p.model ?? '',
+      maxTokens: p.maxTokens,
+      streaming: p.streaming,
+      reasoning: p.reasoning,
+      contextWindow: p.contextWindow,
+    }, true)
     await reload()
   }
 

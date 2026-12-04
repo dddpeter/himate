@@ -87,9 +87,39 @@ class ModelProfileCatalogTest {
         ModelProfile loaded = catalog.list().get(0);
         assertEquals(8192, loaded.getMaxTokens());
 
+        // 更新语义：null 字段保留原值（防止前端部分字段更新把其余配置重置）
         loaded.setMaxTokens(null);
         catalog.upsert(loaded);
-        assertNull(catalog.list().get(0).getMaxTokens());
+        assertEquals(8192, catalog.list().get(0).getMaxTokens());
+    }
+
+    @Test
+    void nullFieldsPreservedOnUpdate() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile p = profile("mix");
+        p.setBaseUrl("https://api.example.com/v1");
+        p.setMaxTokens(4096);
+        p.setStreaming(false);
+        p.setReasoning(true);
+        p.setContextWindow(131072L);
+        catalog.upsert(p);
+
+        // 只改名称，其余留 null → 全部保留
+        ModelProfile rename = new ModelProfile();
+        rename.setId(p.getId());
+        rename.setName("mix-renamed");
+        rename.setProtocol("openai");
+        rename.setModel("deepseek-chat");
+        catalog.upsert(rename);
+
+        ModelProfile after = catalog.findById(p.getId());
+        assertEquals("mix-renamed", after.getName());
+        assertEquals("https://api.example.com/v1", after.getBaseUrl());
+        assertEquals(4096, after.getMaxTokens());
+        assertFalse(after.streamingEnabled());
+        assertTrue(after.reasoningEnabled());
+        assertEquals(131072L, after.getContextWindow());
+        assertEquals("sk-test", after.getApiKey());
     }
 
     @Test
