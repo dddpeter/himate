@@ -4,7 +4,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Service;
-import top.dddpeter.himate.db.DbConfig;
 import top.dddpeter.himate.logging.LogDirSettings;
 import top.dddpeter.himate.memory.UserMemoryStore;
 import top.dddpeter.himate.skills.SkillRegistry;
@@ -42,6 +41,7 @@ public class RuntimeInfoService {
     private final LogDirSettings logDirSettings;
     private final SkillRegistry skillRegistry;
     private final top.dddpeter.himate.config.McpManager mcpManager;
+    private final org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource;
 
     /** 进程启动时间（Bean 创建时刻，与 Spring 启动基本同期）。 */
     private final long startedAt = System.currentTimeMillis();
@@ -52,7 +52,8 @@ public class RuntimeInfoService {
                               ShellSettings shellSettings,
                               LogDirSettings logDirSettings,
                               SkillRegistry skillRegistry,
-                              top.dddpeter.himate.config.McpManager mcpManager) {
+                              top.dddpeter.himate.config.McpManager mcpManager,
+                              org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
         this.env = env;
         this.userMemoryStore = userMemoryStore;
         this.fileStorageService = fileStorageService;
@@ -60,6 +61,7 @@ public class RuntimeInfoService {
         this.logDirSettings = logDirSettings;
         this.skillRegistry = skillRegistry;
         this.mcpManager = mcpManager;
+        this.appDataSource = appDataSource;
     }
 
     /** 完整快照（app / java / os / paths 四段）。 */
@@ -117,7 +119,7 @@ public class RuntimeInfoService {
 
     private Map<String, Object> pathsInfo() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("db", fileEntry(DbConfig.defaultDbFile()));
+        m.put("db", fileEntry(dbFile()));
         m.put("memoryDir", dirEntry(userMemoryStore.userPath().getParent()));
         m.put("userProfile", textFileEntry(userMemoryStore.userPath()));
         m.put("longTermMemory", textFileEntry(userMemoryStore.memoryPath()));
@@ -184,6 +186,13 @@ public class RuntimeInfoService {
     }
 
     // ==================== 路径描述 ====================
+
+    /** 实际在用的库文件：从数据源 JDBC URL 反解（去掉 jdbc:sqlite: 前缀），保证与真实连接一致。 */
+    private Path dbFile() {
+        String url = appDataSource.getUrl();
+        String raw = url.startsWith("jdbc:sqlite:") ? url.substring("jdbc:sqlite:".length()) : url;
+        return Path.of(raw);
+    }
 
     private static long lastModified(Path p) {
         try {

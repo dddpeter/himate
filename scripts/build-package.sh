@@ -18,10 +18,10 @@ mkdir -p backend/src/main/resources/static
 cp -r frontend/dist/. backend/src/main/resources/static/
 
 echo "==> 3/4 后端 fat jar（跳过测试）"
-# pom 固定 finalName=himate：运行中的实例（java -jar target/himate-0.0.1-SNAPSHOT.jar）锁住旧名 jar，
+# pom 固定 finalName=himate-app：运行实例（开发 supervisor 用 target/himate.jar）锁住同名 jar，
 # 独立产物名避开 Windows 文件锁，打包不打断运行中的服务
 (cd backend && mvn -q -DskipTests package)
-JAR=backend/target/himate.jar
+JAR=backend/target/himate-app.jar
 
 echo "==> 4/4 组装安装包"
 rm -rf "$STAGE"

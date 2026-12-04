@@ -96,8 +96,8 @@
     </dependencies>
 
     <build>
-        <!-- 固定产物名（himate.jar）：与运行中的 target/himate-0.0.1-SNAPSHOT.jar 解耦，打包不打断服务 -->
-        <finalName>himate</finalName>
+        <!-- 固定产物名（himate-app.jar）：与运行实例占用的 target/himate.jar 解耦，打包不打断服务 -->
+        <finalName>himate-app</finalName>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>
