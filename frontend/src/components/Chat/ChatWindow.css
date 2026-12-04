@@ -147,3 +147,37 @@
     width: var(--sidebar-w);
   }
 }
+
+/* 顶栏模型下拉与设置按钮 */
+.chat-header__model {
+  margin-left: auto;
+  background: transparent;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  padding: 4px 8px;
+  max-width: 160px;
+  cursor: pointer;
+  outline: none;
+}
+.chat-header__model:hover,
+.chat-header__model:focus { border-color: var(--color-primary); color: var(--color-text); }
+.chat-header__model option { background: var(--color-surface); color: var(--color-text); }
+
+.chat-header__settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+.chat-header__settings:hover {
+  color: var(--color-primary);
+  background: var(--color-primary-lighter);
+}

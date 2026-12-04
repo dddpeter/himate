@@ -19,6 +19,8 @@ const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
 /** 正在生成的会话表：sessionId → 开始时间戳（跨标签页共享，驱动侧边栏"聊天中"动效） */
 const STREAMING_KEY = 'chat-demo-streaming'
+/** 当前选用的模型档案 id（纯 UI 状态；空串=服务端默认模型） */
+const ACTIVE_MODEL_KEY = 'himate-active-model'
 /** streaming 标记的过期时间：标签页崩溃残留的标记最多保留 10 分钟 */
 const STREAMING_TTL_MS = 10 * 60 * 1000
 
@@ -85,6 +87,9 @@ interface ChatState {
   streamingSessions: Record<string, number>
   /** 服务端活跃流列表（跨浏览器"聊天中"动效与自动接入），轮询刷新 */
   activeStreams: ActiveStream[]
+  /** 当前选用的模型档案 id；空串=服务端默认模型 */
+  activeModelId: string
+  setActiveModelId: (id: string) => void
 
   addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
   updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
@@ -222,6 +227,12 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
+    activeModelId: lsGet<string>(ACTIVE_MODEL_KEY, ''),
+
+    setActiveModelId: (id) => {
+      lsSet(ACTIVE_MODEL_KEY, id)
+      set({ activeModelId: id })
+    },
 
     setSessionStreaming: (sessionId, streaming) => {
       const raw = lsGet<Record<string, number>>(STREAMING_KEY, {})

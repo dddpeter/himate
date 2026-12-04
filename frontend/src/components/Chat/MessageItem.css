@@ -96,6 +96,35 @@
   font-family: var(--font-mono);
 }
 
+/* ---- meta 行尾 token 用量徽章 ---- */
+.message-item__meta-end {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.message-usage {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.message-usage__model {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.message-usage__cache {
+  color: var(--color-success);
+}
+
 /* ---- 用户消息：轻气泡（accent-soft 底 + 紫细边框）---- */
 .message-item--user .message-bubble {
   background: var(--color-user-bubble);

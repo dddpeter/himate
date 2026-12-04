@@ -17,7 +17,7 @@ export default function InputArea() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const { isProcessing, addMessage, sessionId, touchSession, activeStreams, busySessions } = useChatStore()
+  const { isProcessing, addMessage, sessionId, touchSession, activeStreams, busySessions, activeModelId } = useChatStore()
   const { streamChat, watchSession, abort } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
@@ -75,6 +75,7 @@ export default function InputArea() {
       filePath: reqAttached?.path,
       fileType: reqAttached?.type,
       clientUserMessageId: userMsgId,
+      modelId: activeModelId || undefined,
     })
   }
 

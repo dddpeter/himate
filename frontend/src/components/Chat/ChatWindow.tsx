@@ -3,6 +3,9 @@ import { useChatStore } from '../../stores/chatStore'
 import Sidebar, { Icon } from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
+import ContextRing from './ContextRing'
+import SettingsDrawer from '../Settings/SettingsDrawer'
+import ModelPicker from '../ModelPicker/ModelPicker'
 import './ChatWindow.css'
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
@@ -15,6 +18,21 @@ export default function ChatWindow() {
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  // 模型选择器刷新版本号：抽屉关闭 / open-settings 事件后 +1
+  const [pickerVersion, setPickerVersion] = useState(0)
+  const [initialVersion] = useState(() => 1)
+
+  // ModelPicker「管理模型档案」派发的 open-settings 事件 → 打开设置抽屉
+  useEffect(() => {
+    const open = () => setDrawerOpen(true)
+    window.addEventListener('open-settings', open)
+    return () => window.removeEventListener('open-settings', open)
+  }, [])
+  // 抽屉关闭后刷新档案列表（模型选择器保持最新）
+  useEffect(() => {
+    if (!drawerOpen) setPickerVersion((v) => v + 1)
+  }, [drawerOpen])
 
   // 跨过断点时自动收起/展开，与 CSS 覆盖层模式保持同步
   useEffect(() => {
@@ -73,10 +91,26 @@ export default function ChatWindow() {
             <h1>{sessionTitle}</h1>
           </div>
           <span className={`chat-header__status ${busy ? 'busy' : 'idle'}`}>
-            <span className="chat-header__status-dot" />
+            <ContextRing />
             {busy ? '正在思考...' : '在线'}
           </span>
+          <ModelPicker refresh={{ version: initialVersion + pickerVersion }} />
+          <button
+            type="button"
+            className="chat-header__settings"
+            onClick={() => setDrawerOpen(true)}
+            title="设置"
+            aria-label="设置"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+          </button>
         </header>
+
+        {/* 设置抽屉 */}
+        {drawerOpen && <SettingsDrawer onClose={() => setDrawerOpen(false)} />}
 
         {/* 消息列表 */}
         <div className="chat-body">

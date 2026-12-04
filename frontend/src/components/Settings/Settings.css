@@ -1,0 +1,264 @@
+/* 设置抽屉与内容（暗色 · 克莱因蓝 · 纯净少元素） */
+
+.settings-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 60;
+}
+
+.settings-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  width: min(420px, 92vw);
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  animation: settings-slide-in 0.18s ease-out;
+}
+
+@keyframes settings-slide-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.settings-drawer__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 12px;
+}
+
+.settings-drawer__header h2 {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.settings-drawer__close {
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+.settings-drawer__close:hover { color: var(--color-text); background: var(--color-hover); }
+
+.settings-tabs {
+  display: flex;
+  gap: 4px;
+  padding: 0 14px;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.settings-tab-btn {
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: 13px;
+  padding: 7px 10px;
+  cursor: pointer;
+  border-radius: 6px 6px 0 0;
+  border-bottom: 2px solid transparent;
+}
+.settings-tab-btn:hover { color: var(--color-text-secondary); }
+.settings-tab-btn.active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+}
+
+.settings-drawer__body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+/* 内容区 */
+
+.settings-tab { display: flex; flex-direction: column; gap: 10px; }
+
+.settings-hint {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--color-muted);
+}
+
+.settings-error { margin: 4px 0; font-size: 12.5px; color: oklch(0.72 0.16 25); }
+.settings-ok { margin: 4px 0; font-size: 12.5px; color: var(--color-role-ai); }
+
+.settings-new { align-self: flex-start; }
+
+.settings-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 10px;
+}
+
+.settings-item__main { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.settings-item__title { font-size: 13.5px; color: var(--color-text); }
+.settings-item__meta { font-size: 12px; color: var(--color-faint); }
+.settings-item__actions { display: flex; gap: 6px; flex-shrink: 0; }
+
+.settings-btn {
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+.settings-btn:hover { background: var(--color-hover); color: var(--color-text); }
+.settings-btn:disabled { opacity: 0.5; cursor: default; }
+.settings-btn--primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+}
+.settings-btn--primary:hover { background: var(--color-primary-hover); }
+.settings-btn--danger:hover { border-color: oklch(0.65 0.18 25); color: oklch(0.72 0.16 25); }
+
+.settings-form { display: flex; flex-direction: column; gap: 10px; }
+.settings-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.settings-form input,
+.settings-form select {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  font-size: 13px;
+  padding: 8px 10px;
+  outline: none;
+}
+.settings-form input:focus,
+.settings-form select:focus { border-color: var(--color-primary); }
+
+.settings-form__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 4px;
+}
+.settings-form__spacer { flex: 1; }
+
+/* 默认档案徽标 */
+.settings-item__badge {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--color-primary);
+  background: var(--color-primary-light);
+  border-radius: 5px;
+  padding: 1px 5px;
+  margin-left: 6px;
+  vertical-align: 1px;
+}
+.settings-item--default {
+  border-color: rgba(77, 124, 255, 0.35);
+}
+
+/* 导入向导与高级设置 */
+.settings-list--scroll {
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.settings-row {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  border: 1px solid var(--color-border-light);
+  background: var(--color-bg);
+  color: var(--color-text-secondary);
+  padding: 8px 10px;
+  border-radius: 9px;
+  cursor: pointer;
+  text-align: left;
+}
+.settings-row:hover { border-color: var(--color-primary); color: var(--color-text); }
+.settings-row__title {
+  font-size: 13px;
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.settings-row__meta {
+  font-size: 11.5px;
+  color: var(--color-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-form__filter {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  font-size: 13px;
+  padding: 8px 10px;
+  outline: none;
+}
+.settings-form__filter:focus { border-color: var(--color-primary); }
+
+.settings-check {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+}
+.settings-check input { width: auto; }
+
+.settings-link {
+  border: none;
+  background: transparent;
+  color: var(--color-primary);
+  font-size: 12.5px;
+  cursor: pointer;
+  padding: 0;
+}
+.settings-link:hover { text-decoration: underline; }
+
+/* 发现列表标签 */
+.settings-row__tag {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--color-muted);
+  background: var(--color-hover);
+  border-radius: 5px;
+  padding: 1px 5px;
+}
+.settings-row input[type="checkbox"] { width: auto; accent-color: var(--color-primary); }

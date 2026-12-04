@@ -72,6 +72,34 @@ function Timestamp({ ts }: { ts: number }) {
   return <span className="message-timestamp">{dayjs(ts).format('HH:mm')}</span>
 }
 
+/** token 用量格式化：1234 → 1.2k */
+function fmtTokens(n?: number): string {
+  if (n == null) return '-'
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+}
+
+/** assistant 气泡头部行尾的 token 用量徽章：模型 · 输入/输出 · 缓存占比。 */
+function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
+  const cachePct = usage.inputTokens && usage.cachedTokens != null && usage.cachedTokens > 0
+    ? Math.round((usage.cachedTokens / usage.inputTokens) * 100)
+    : null
+  return (
+    <span
+      className="message-usage"
+      title={`输入 ${usage.inputTokens ?? '-'} · 输出 ${usage.outputTokens ?? '-'} · 缓存 ${usage.cachedTokens ?? '-'} tokens`}
+    >
+      <span className="message-usage__model">{usage.model}</span>
+      <span className="message-usage__sep">·</span>
+      <span className="message-usage__tokens">{fmtTokens(usage.inputTokens)}/{fmtTokens(usage.outputTokens)}</span>
+      {cachePct != null && (
+        <span className="message-usage__cache" title={`缓存命中 ${usage.cachedTokens} / 输入 ${usage.inputTokens} tokens`}>
+          {cachePct}%
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** PPT 下载卡片 */
 function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string }) {
   return (
@@ -164,6 +192,9 @@ export default function MessageItem({ message }: { message: Message }) {
             {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
+          {!isUser && message.usage && (
+            <span className="message-item__meta-end"><UsageBadge usage={message.usage} /></span>
+          )}
         </div>
 
         {message.fileName && (

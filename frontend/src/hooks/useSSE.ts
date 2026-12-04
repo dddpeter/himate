@@ -125,6 +125,15 @@ export function useSSE() {
             }, sid)
           }
           break
+        case 'usage':
+          updateMessage(ids.assistantId, { usage: {
+            model: payload.model ?? 'default',
+            inputTokens: payload.inputTokens,
+            outputTokens: payload.outputTokens,
+            cachedTokens: payload.cachedTokens,
+            contextWindow: payload.contextWindow,
+          } }, sid)
+          break
         case 'done':
           applySplit(true)
           updateMessage(ids.assistantId, { isStreaming: false }, sid)

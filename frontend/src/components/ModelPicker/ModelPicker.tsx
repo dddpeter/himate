@@ -1,0 +1,128 @@
+import { useEffect, useRef, useState } from 'react'
+import { useChatStore } from '../../stores/chatStore'
+import { fetchModelProfiles } from '../../api/client'
+import type { ModelProfileView } from '../../types'
+import './ModelPicker.css'
+
+const PROTOCOL_LABEL: Record<string, string> = {
+  openai: 'OpenAI 兼容',
+  anthropic: 'Anthropic',
+  hqai: 'HQAI 网关',
+  demo: '演示端点',
+}
+
+export interface ModelPickerRefresh {
+  version: number
+}
+
+/** 顶栏模型选择器：下拉卡片列出全部档案（协议/模型名/默认标记），底部直达设置。
+ *  refresh.version 变化时重新拉取（设置抽屉关闭后触发）。
+ */
+export default function ModelPicker({ refresh }: { refresh: ModelPickerRefresh }) {
+  const { activeModelId, setActiveModelId } = useChatStore()
+  const [open, setOpen] = useState(false)
+  const [profiles, setProfiles] = useState<ModelProfileView[]>([])
+  const [defaultId, setDefaultId] = useState('')
+  const boxRef = useRef<HTMLDivElement>(null)
+
+  const load = () => {
+    void fetchModelProfiles().then((r) => {
+      if (r) {
+        setProfiles(r.profiles)
+        setDefaultId(r.defaultId)
+      }
+    })
+  }
+  useEffect(load, [refresh.version])
+
+  // 点击外部关闭
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+        setOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [open])
+
+  // 当前选中（默认档案 id 或空=默认）
+  const currentId = activeModelId || defaultId
+  const current = profiles.find((p) => p.id === currentId)
+  const currentLabel = current ? current.name : '默认模型'
+
+  const choose = (id: string) => {
+    setActiveModelId(id === defaultId ? '' : id)
+    setOpen(false)
+  }
+
+  return (
+    <div className="model-picker" ref={boxRef}>
+      <button
+        type="button"
+        className="model-picker__trigger"
+        onClick={() => setOpen((v) => !v)}
+        title={current?.model || '服务端默认模型'}
+        aria-label="选择模型"
+        aria-expanded={open}
+      >
+        <span className="model-picker__name">{currentLabel}</span>
+        <svg className="model-picker__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+
+      {open && (
+        <div className="model-picker__menu" role="listbox">
+          <ul className="model-picker__list">
+            {profiles.length === 0 && (
+              <li className="model-picker__empty">暂无档案，去设置里添加</li>
+            )}
+            {profiles.map((p) => (
+              <li key={p.id}>
+                <button
+                  type="button"
+                  className={`model-picker__option ${p.id === currentId ? 'selected' : ''}`}
+                  role="option"
+                  aria-selected={p.id === currentId}
+                  onClick={() => choose(p.id)}
+                >
+                  <span className="model-picker__option-main">
+                    <span className="model-picker__option-name">
+                      {p.name}
+                      {p.isDefault && <em className="model-picker__badge">默认</em>}
+                    </span>
+                    <span className="model-picker__option-meta">
+                      {PROTOCOL_LABEL[p.protocol] ?? p.protocol}
+                      {p.model ? ` · ${p.model}` : ''}
+                    </span>
+                  </span>
+                  {p.id === currentId && (
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="20 6 9 17 4 12" />
+                    </svg>
+                  )}
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button
+            type="button"
+            className="model-picker__manage"
+            onClick={() => {
+              setOpen(false)
+              window.dispatchEvent(new CustomEvent('open-settings'))
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            管理模型档案
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}

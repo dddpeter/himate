@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, ChatResponse, UploadResponse } from '../types'
+import type { ChatRequest, ChatResponse, DiscoverResult, ModelProfile, ModelProfilesResponse, UploadResponse } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -134,4 +134,59 @@ export async function putConfig(key: string, value: string): Promise<void> {
   try {
     await http.put(`/config/${key}`, { value })
   } catch { /* ignore */ }
+}
+
+// ==================== 模型档案 ====================
+
+/** 档案列表（apiKey 脱敏 + 默认档案标注）；失败返回 null（UI 降级为仅"默认模型"） */
+export async function fetchModelProfiles(): Promise<ModelProfilesResponse | null> {
+  try {
+    const { data } = await http.get<ModelProfilesResponse>('/model-profiles')
+    return Array.isArray(data?.profiles) ? data : { profiles: [], defaultId: '' }
+  } catch {
+    return null
+  }
+}
+
+/** 新增/更新档案；失败抛错（错误信息已由拦截器提取）。apiKey 留空时保留原值（更新语义）。 */
+export async function saveModelProfile(profile: ModelProfile, setDefault = false): Promise<string> {
+  const { data } = await http.post<{ status: string; id: string }>('/model-profiles', {
+    ...profile,
+    apiKey: profile.apiKey || undefined,
+    setDefault,
+  })
+  return data.id
+}
+
+/** 删除档案；失败静默 */
+export async function deleteModelProfile(id: string): Promise<void> {
+  try {
+    await http.delete(`/model-profiles/${id}`)
+  } catch { /* ignore */ }
+}
+
+export interface ModelTestResult {
+  ok: boolean
+  reply?: string
+  error?: string
+}
+
+/** 档案连通性测试（最小请求，15s 服务端超时） */
+export async function testModelProfile(profile: ModelProfile): Promise<ModelTestResult> {
+  const { data } = await http.post<ModelTestResult>('/model-profiles/test', profile)
+  return data
+}
+
+// ==================== OpenAI 兼容端点模型发现（后端代理） ====================
+
+/** 从用户填写的 OpenAI 兼容端点拉取模型清单；网络/HTTP 错误返回 ok:false */
+export async function discoverEndpointModels(baseUrl: string, apiKey: string): Promise<DiscoverResult> {
+  try {
+    const { data } = await http.post<DiscoverResult>('/model-catalog/discover', { baseUrl, apiKey }, {
+      timeout: 30_000,
+    })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '发现请求失败' }
+  }
 }
