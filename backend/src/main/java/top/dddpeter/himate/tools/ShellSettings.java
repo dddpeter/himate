@@ -1,0 +1,295 @@
+package top.dddpeter.himate.tools;
+
+import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.SessionMetaStore;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * 本地命令设置：总闸、运行模式、允许的工作目录，全部存 SQLite {@code app_config}。
+ *
+ * <p>yml（{@code agent.shell.*}）只作为**首次默认值**；一旦管理界面写过就以库里的为准。
+ * 所有读取都取当前值，因此开关/目录改动下一轮对话即生效，无需重启。
+ *
+ * <p>目录约束语义：模型指定的 {@code cwd} 必须落在允许目录（含子目录）内；
+ * 未指定时用默认工作目录（{@code agent.shell.cwd} → {@code storage.local-path} → 用户目录），
+ * 默认目录在初始化时自动并入允许列表。注意这是**工作目录**约束，不是文件系统沙箱——
+ * 命令自身仍可访问其他路径，写操作请配合运行模式（需确认）。
+ */
+@Component
+public class ShellSettings {
+
+    private static final Logger log = LoggerFactory.getLogger(ShellSettings.class);
+
+    public static final String KEY_ENABLED = "tools.shell.enabled";
+    public static final String KEY_MODE = "tools.shell.mode";
+    public static final String KEY_DIRS = "tools.shell.dirs";
+
+    public static final Set<String> MODES = Set.of("off", "confirm", "auto");
+    public static final String DEFAULT_MODE = "confirm";
+
+    private final SessionMetaStore store;
+    private final ObjectMapper json = new ObjectMapper();
+    private final Path defaultCwd;
+
+    private volatile boolean enabled;
+    private volatile String mode;
+    private volatile List<Path> dirs;
+
+    public ShellSettings(SessionMetaStore store, ShellProperties properties, Environment env) {
+        this.store = store;
+        this.enabled = Boolean.parseBoolean(readStored(KEY_ENABLED, String.valueOf(properties.isAllowed())));
+        this.mode = normalizeMode(readStored(KEY_MODE, properties.getMode()));
+        this.defaultCwd = resolveDefaultCwd(properties, env);
+        this.dirs = loadDirs(properties);
+        log.info("本地命令设置: enabled={} mode={} dirs={} cwd={}",
+                enabled, mode, dirs, defaultCwd);
+    }
+
+    // ==================== 总闸 ====================
+
+    /** 总闸：关闭时工具对模型不可见（工具内部也会再拦一次）。 */
+    public boolean enabled() {
+        return enabled;
+    }
+
+    /** 开关总闸并持久化。 */
+    public boolean setEnabled(boolean next) {
+        this.enabled = next;
+        persist(KEY_ENABLED, String.valueOf(next));
+        log.info("本地命令总闸切换为: {}", next);
+        return next;
+    }
+
+    // ==================== 运行模式 ====================
+
+    public String mode() {
+        return mode;
+    }
+
+    /** 修改模式并持久化；非法值抛 IllegalArgumentException。 */
+    public String setMode(String next) {
+        String normalized = normalizeMode(next);
+        if (!MODES.contains(normalized)) {
+            throw new IllegalArgumentException("非法模式：" + next + "（可选 off/confirm/auto）");
+        }
+        this.mode = normalized;
+        persist(KEY_MODE, normalized);
+        log.info("本地命令模式切换为: {}", normalized);
+        return normalized;
+    }
+
+    // ==================== 允许目录 ====================
+
+    /** 当前允许目录（已归一化的绝对路径，按用户顺序）。 */
+    public List<Path> dirs() {
+        return dirs;
+    }
+
+    /** 默认工作目录（未指定 cwd 时使用）。 */
+    public Path defaultCwd() {
+        return defaultCwd;
+    }
+
+    /**
+     * 替换允许目录列表（整体覆盖）。
+     *
+     * @param raw 用户输入的路径（支持 {@code ~} 前缀），至少一项
+     * @return 归一化后可展示的目录列表
+     * @throws IllegalArgumentException 路径为空/不存在/非目录/列表为空
+     */
+    public List<String> setDirs(List<String> raw) {
+        if (raw == null || raw.isEmpty()) {
+            throw new IllegalArgumentException("至少保留一个允许目录");
+        }
+        List<Path> resolved = resolveDirs(raw);
+        if (resolved.isEmpty()) {
+            throw new IllegalArgumentException("至少保留一个允许目录");
+        }
+        this.dirs = List.copyOf(resolved);
+        persistDirs();
+        log.info("本地命令允许目录更新为: {}", resolved);
+        return resolved.stream().map(Path::toString).toList();
+    }
+
+    /** 新增一个允许目录（已存在则幂等）。 */
+    public List<String> addDir(String raw) {
+        List<String> next = new ArrayList<>(dirs.stream().map(Path::toString).toList());
+        next.add(raw);
+        return setDirs(next);
+    }
+
+    /**
+     * 校验模型指定的工作目录。
+     *
+     * @param raw 相对/绝对路径或 null（null → 默认工作目录）
+     * @return 可直接交给 ProcessBuilder 的目录
+     * @throws IllegalArgumentException 目录不存在、不是目录、或不在允许列表内
+     */
+    public Path resolveCwd(String raw) {
+        Path target = (raw == null || raw.isBlank()) ? defaultCwd : expand(raw);
+        if (!Files.exists(target)) {
+            throw new IllegalArgumentException("工作目录不存在：" + target);
+        }
+        if (!Files.isDirectory(target)) {
+            throw new IllegalArgumentException("不是目录：" + target);
+        }
+        Path real = realPath(target);
+        for (Path dir : dirs) {
+            if (real.startsWith(dir)) {
+                return real;
+            }
+        }
+        throw new IllegalArgumentException("工作目录不在允许范围内：" + real
+                + "（可在 设置 → 本地工具 中添加允许目录）");
+    }
+
+    /** 判断某路径是否落在允许目录内（供界面提示/测试使用）。 */
+    public boolean isAllowed(Path target) {
+        Path real = realPath(target);
+        for (Path dir : dirs) {
+            if (real.startsWith(dir)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // ==================== 内部：解析与持久化 ====================
+
+    private List<Path> loadDirs(ShellProperties properties) {
+        String stored = readStored(KEY_DIRS, null);
+        List<Path> result = new ArrayList<>();
+        if (stored != null && !stored.isBlank()) {
+            try {
+                List<String> raw = json.readValue(stored, new TypeReference<List<String>>() {
+                });
+                result.addAll(resolveDirs(raw));
+            } catch (Exception e) {
+                log.warn("允许目录解析失败，回退默认值: {}", e.getMessage());
+                result.clear();
+            }
+        }
+        if (result.isEmpty()) {
+            // 首次初始化：默认目录 + 默认工作目录，保证开箱即可执行
+            result.addAll(defaultDirs());
+            Path defaultReal = realPath(defaultCwd);
+            if (result.stream().noneMatch(defaultReal::startsWith)) {
+                result.add(defaultReal);
+            }
+        }
+        // 用户显式保存过的列表保持原样：移除默认目录后重启不会被偷偷加回
+        return List.copyOf(result);
+    }
+
+    /** 首次默认允许目录：{@code ~/.himate}（应用数据）与用户目录。 */
+    private List<Path> defaultDirs() {
+        List<Path> list = new ArrayList<>();
+        String home = System.getProperty("user.home");
+        for (String raw : List.of(home + "/.himate", home)) {
+            try {
+                list.add(realPath(expand(raw)));
+            } catch (Exception e) {
+                log.warn("默认允许目录不可用: {} {}", raw, e.getMessage());
+            }
+        }
+        return list;
+    }
+
+    private List<Path> resolveDirs(List<String> raw) {
+        LinkedHashSet<Path> set = new LinkedHashSet<>();
+        for (String item : raw) {
+            if (item == null || item.isBlank()) {
+                continue;
+            }
+            Path target = expand(item);
+            if (!Files.exists(target)) {
+                throw new IllegalArgumentException("目录不存在：" + target);
+            }
+            if (!Files.isDirectory(target)) {
+                throw new IllegalArgumentException("不是目录：" + target);
+            }
+            set.add(realPath(target));
+        }
+        return List.copyOf(set);
+    }
+
+    /** 展开 {@code ~} 并绝对化归一化（不解析符号链接）。 */
+    private static Path expand(String raw) {
+        String home = System.getProperty("user.home");
+        String s = raw.trim();
+        if (s.equals("~")) {
+            s = home;
+        } else if (s.startsWith("~/") || s.startsWith("~\\")) {
+            s = home + s.substring(1);
+        }
+        return Path.of(s).toAbsolutePath().normalize();
+    }
+
+    /** 解析符号链接后的真实路径；不存在时退回归一化路径。 */
+    private static Path realPath(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (Exception e) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
+    private static Path resolveDefaultCwd(ShellProperties properties, Environment env) {
+        String raw = properties.getCwd();
+        if (raw == null || raw.isBlank()) {
+            raw = env.getProperty("storage.local-path", "");
+        }
+        if (raw != null && !raw.isBlank()) {
+            Path p = expand(raw);
+            try {
+                Files.createDirectories(p);
+                return realPath(p);
+            } catch (Exception e) {
+                log.warn("默认工作目录创建失败，回退用户目录: {}", e.getMessage());
+            }
+        }
+        return realPath(Path.of(System.getProperty("user.home")));
+    }
+
+    private void persistDirs() {
+        try {
+            List<String> values = dirs.stream().map(Path::toString).toList();
+            persist(KEY_DIRS, json.writeValueAsString(values));
+        } catch (Exception e) {
+            log.warn("允许目录保存失败: {}", e.getMessage());
+        }
+    }
+
+    private void persist(String key, String value) {
+        try {
+            store.putConfig(key, value);
+        } catch (Exception e) {
+            log.warn("本地命令设置保存失败: key={} error={}", key, e.getMessage());
+        }
+    }
+
+    private String readStored(String key, String fallback) {
+        try {
+            String v = store.getConfig(key);
+            return v == null || v.isBlank() ? fallback : v;
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    private static String normalizeMode(String raw) {
+        String v = raw == null ? "" : raw.trim().toLowerCase();
+        return v.isEmpty() ? DEFAULT_MODE : v;
+    }
+}

@@ -349,13 +349,12 @@ public class AssistantRegistry {
     }
 
     /**
-     * 本地命令工具：总闸（agent.shell.allowed）关闭时完全不注册，模型看不到该工具；
-     * 打开后运行时再按 off/confirm/auto 三档（{@code ShellModeStore}）逐次判断。
+     * 本地命令工具：始终注册，总闸与 off/confirm/auto 三档（{@code ShellSettings}）
+     * 都在调用时读取当前值——总闸关闭时工具本身返回「未开启」，避免缓存 assistant 需要重建。
      */
     private void registerShellTools(AiServices<?> builder) {
-        if (shellTools != null && shellTools.enabled()) {
-            builder.tools(shellTools);
-        }
+        // 始终注册：总闸在工具内部按当前值判断，管理界面开关后已缓存的 assistant 也即时生效
+        builder.tools(shellTools);
     }
 
     // ==================== 会话记忆窗口 ====================

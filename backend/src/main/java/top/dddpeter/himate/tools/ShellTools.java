@@ -9,7 +9,6 @@ import org.springframework.stereotype.Component;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -17,12 +16,13 @@ import java.util.concurrent.TimeUnit;
 /**
  * 本地命令执行工具（PLAN-V3 R5）。
  *
- * <p>三层安全门：①{@code agent.shell.allowed} 总闸（关闭时本 Bean 不注册，模型看不到）
+ * <p>三层安全门：①总闸 {@code agent.shell.allowed}/管理界面开关（关闭时调用直接拒绝）
  * ②运行模式 off/confirm/auto（SQLite 存储，可在管理界面切换）③{@link ShellGuard} 黑名单。
  *
- * <p>硬约束：超时钳制 {@code max-timeout-seconds}（默认 120s）且到点强杀；
- * 工作目录锁死在 storage.local-path（不可由模型指定）；stdout/stderr 各截断
- * {@code max-output-bytes}；每次执行写 {@link ShellHistoryStore} 环形历史。
+ * <p>硬约束：超时钳制 {@code max-timeout-seconds}（默认 120s）且到点连同子孙进程强杀；
+ * 工作目录必须落在 {@link ShellSettings} 的允许目录内（默认 {@code ~/.himate} 与用户目录，
+ * 可在管理界面追加）；stdout/stderr 各截断 {@code max-output-bytes}；
+ * 每次执行写 {@link ShellHistoryStore} 环形历史。
  */
 @Component
 public class ShellTools {
@@ -32,46 +32,52 @@ public class ShellTools {
     private final ShellProperties properties;
     private final ShellGuard guard;
     private final ShellConfirmService confirmService;
-    private final ShellModeStore modeStore;
+    private final ShellSettings settings;
     private final ShellHistoryStore history;
-    private final Path cwd;
 
     public ShellTools(ShellProperties properties,
                       ShellGuard guard,
                       ShellConfirmService confirmService,
-                      ShellModeStore modeStore,
-                      ShellHistoryStore history,
-                      org.springframework.core.env.Environment env) {
+                      ShellSettings settings,
+                      ShellHistoryStore history) {
         this.properties = properties;
         this.guard = guard;
         this.confirmService = confirmService;
-        this.modeStore = modeStore;
+        this.settings = settings;
         this.history = history;
-        this.cwd = resolveCwd(properties, env);
     }
 
-    /** 总闸是否打开（关闭时 AssistantRegistry 不注册本工具，模型不可见）。 */
+    /** 总闸是否打开（关闭时工具调用直接返回未开启提示，无需重建 assistant 缓存）。 */
     public boolean enabled() {
-        return properties.isAllowed();
+        return settings.enabled();
     }
 
-    /** 实际工作目录（工作目录锁死的落点）。 */
+    /** 默认工作目录（未指定 cwd 时使用）。 */
     public Path cwd() {
-        return cwd;
+        return settings.defaultCwd();
     }
 
     @Tool("在本机执行一条 shell 命令并返回 exitCode/stdout/stderr。"
             + "仅在用户明确要求执行本地命令，或完成当前任务确实需要本机环境时调用；"
-            + "命令会在固定工作目录下执行，工作目录不可指定，危险命令（删除/格式化/关机等）会被拒绝。"
+            + "工作目录默认是应用数据目录，可用 cwd 参数指定（但必须落在管理界面允许的目录内，"
+            + "默认允许 ~/.himate 与用户目录）；危险命令（删除/格式化/关机等）会被拒绝。"
             + "confirm 模式下会请求用户确认，被拒绝时不要重试同一命令，改换其他方案。")
     public String executeCommand(@P("要执行的完整 shell 命令") String command,
-                                 @P("超时秒数，可省略；服务端会钳制到上限") Integer timeoutSeconds) {
-        if (!properties.isAllowed()) {
-            return "本地命令能力未开启（agent.shell.allowed=false）。";
+                                 @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
+                                 @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd) {
+        if (!settings.enabled()) {
+            return "本地命令能力未开启（可在 设置 → 本地工具 打开开关）。";
         }
-        String mode = modeStore.mode();
+        String mode = settings.mode();
         if ("off".equals(mode)) {
             return "本地命令当前为关闭状态（设置 → 本地工具 可切换为「需确认」或「自动」）。";
+        }
+        Path workDir;
+        try {
+            workDir = settings.resolveCwd(cwd);
+        } catch (IllegalArgumentException e) {
+            history.append(command, mode, -1, 0, false, "目录校验失败：" + e.getMessage());
+            return e.getMessage();
         }
         ShellGuard.Verdict verdict = guard.check(command);
         if (!verdict.allowed()) {
@@ -87,17 +93,22 @@ public class ShellTools {
                 return "用户未确认执行该命令（拒绝或超时），不要重试同一命令，请改用其他方式或询问用户。";
             }
         }
-        return run(command, timeoutSeconds, mode);
+        return run(command, timeoutSeconds, mode, workDir);
     }
 
-    private String run(String command, Integer timeoutSeconds, String mode) {
+    /** 两参重载：不指定工作目录（用默认目录）。 */
+    public String executeCommand(String command, Integer timeoutSeconds) {
+        return executeCommand(command, timeoutSeconds, null);
+    }
+
+    private String run(String command, Integer timeoutSeconds, String mode, Path workDir) {
         int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
                 timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
         long started = System.currentTimeMillis();
         Process process = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(shellCommand(command))
-                    .directory(cwd.toFile());
+                    .directory(workDir.toFile());
             process = pb.start();
             process.getOutputStream().close();
 
@@ -127,6 +138,7 @@ public class ShellTools {
             StringBuilder sb = new StringBuilder();
             sb.append(finished ? "exitCode: " + process.exitValue() : "执行超时（>" + limit + "s）已被强制终止");
             sb.append("\ndurationMs: ").append(duration);
+            sb.append("\ncwd: ").append(workDir);
             if (out.truncated || err.truncated) {
                 sb.append("\n注意：输出超过 ").append(properties.getMaxOutputBytes()).append(" 字节，已截断");
             }
@@ -190,25 +202,5 @@ public class ShellTools {
         return os.contains("win")
                 ? new String[]{"cmd.exe", "/c", command}
                 : new String[]{"sh", "-c", command};
-    }
-
-    /** 工作目录锁死：优先 agent.shell.cwd，其次 storage.local-path；不存在则用当前目录。 */
-    private static Path resolveCwd(ShellProperties properties, org.springframework.core.env.Environment env) {
-        String raw = properties.getCwd();
-        if (raw == null || raw.isBlank()) {
-            raw = env.getProperty("storage.local-path", "");
-        }
-        String home = System.getProperty("user.home");
-        if (raw != null && !raw.isBlank()) {
-            String expanded = raw.startsWith("~") ? home + raw.substring(1) : raw;
-            Path p = Path.of(expanded);
-            try {
-                Files.createDirectories(p);
-                return p.toAbsolutePath().normalize();
-            } catch (Exception e) {
-                log.warn("本地命令工作目录创建失败，回退用户目录: {}", e.getMessage());
-            }
-        }
-        return Path.of(home).toAbsolutePath().normalize();
     }
 }

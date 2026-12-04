@@ -12,19 +12,21 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import top.dddpeter.himate.tools.ShellConfirmService;
 import top.dddpeter.himate.tools.ShellHistoryStore;
-import top.dddpeter.himate.tools.ShellModeStore;
 import top.dddpeter.himate.tools.ShellProperties;
+import top.dddpeter.himate.tools.ShellSettings;
 import top.dddpeter.himate.tools.ShellTools;
 
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * 本地命令管理端点（PLAN-V3 R5）：状态总览、切换运行模式、确认回执、执行历史。
+ * 本地命令管理端点（PLAN-V3 R5）：总闸开关、允许目录、运行模式、确认回执、执行历史。
  *
- * <p>确认流程：模型发起命令 → 后端阻塞等待 → 本页「待确认」列表展示 → 用户放行/拒绝 →
- * 工具继续或返回「未确认」。超时（默认 120s）自动拒绝。
+ * <p>总闸与允许目录都存 SQLite，改完即时生效（{@link ShellSettings} 每轮取当前值，
+ * 不依赖 assistant 缓存重建）。确认流程：模型发起命令 → 后端阻塞等待 →
+ * 本页「待确认」列表展示 → 用户放行/拒绝 → 工具继续或返回「未确认」，超时自动拒绝。
  */
 @RestController
 @RequestMapping("/api/v1/himate")
@@ -33,31 +35,33 @@ public class ShellController {
     private static final Logger log = LoggerFactory.getLogger(ShellController.class);
 
     private final ShellProperties properties;
-    private final ShellModeStore modeStore;
+    private final ShellSettings settings;
     private final ShellConfirmService confirmService;
     private final ShellHistoryStore historyStore;
     private final ShellTools shellTools;
 
     public ShellController(ShellProperties properties,
-                           ShellModeStore modeStore,
+                           ShellSettings settings,
                            ShellConfirmService confirmService,
                            ShellHistoryStore historyStore,
                            ShellTools shellTools) {
         this.properties = properties;
-        this.modeStore = modeStore;
+        this.settings = settings;
         this.confirmService = confirmService;
         this.historyStore = historyStore;
         this.shellTools = shellTools;
     }
 
-    /** 本地命令总览：总闸、模式、工作目录、待确认列表。 */
+    /** 本地命令总览：总闸、允许目录、模式、默认工作目录、待确认列表。 */
     @GetMapping("/tools/shell")
     public Map<String, Object> status() {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("allowed", properties.isAllowed());
-        m.put("mode", modeStore.mode());
+        m.put("allowed", settings.enabled());
+        m.put("mode", settings.mode());
         m.put("modes", List.of("off", "confirm", "auto"));
-        m.put("cwd", shellTools.cwd().toString());
+        m.put("cwd", settings.defaultCwd().toString());
+        m.put("dirs", settings.dirs().stream().map(Path::toString).toList());
+        m.put("defaultDirs", defaultDirHints());
         m.put("maxTimeoutSeconds", properties.getMaxTimeoutSeconds());
         m.put("confirmTimeoutSeconds", properties.getConfirmTimeoutSeconds());
         m.put("maxOutputBytes", properties.getMaxOutputBytes());
@@ -65,18 +69,51 @@ public class ShellController {
         return m;
     }
 
-    /** 切换运行模式（off/confirm/auto）。 */
+    /** 开关总闸（即时生效；关闭后模型调用工具会被直接拒绝）。 */
+    @PutMapping("/tools/shell/enabled")
+    public Map<String, Object> setEnabled(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("enabled");
+        if (raw == null) {
+            return Map.of("ok", false, "error", "缺少 enabled 参数");
+        }
+        boolean next = Boolean.parseBoolean(String.valueOf(raw));
+        if (next && "off".equals(settings.mode())) {
+            // 打开总闸时若模式仍是 off，顺手切到「需确认」，避免开了却什么都执行不了
+            settings.setMode("confirm");
+        }
+        settings.setEnabled(next);
+        log.info("本地命令总闸经管理界面切换: enabled={}", next);
+        return Map.of("ok", true, "enabled", next);
+    }
+
+    /** 允许目录列表（整体替换；路径支持 ~ 前缀，必须已存在）。 */
+    @PutMapping("/tools/shell/dirs")
+    public Map<String, Object> setDirs(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("dirs");
+        if (!(raw instanceof List<?> list)) {
+            return Map.of("ok", false, "error", "缺少 dirs 数组");
+        }
+        List<String> dirs = list.stream()
+                .filter(java.util.Objects::nonNull)
+                .map(String::valueOf)
+                .toList();
+        try {
+            List<String> saved = settings.setDirs(dirs);
+            return Map.of("ok", true, "dirs", saved);
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        }
+    }
+
+    /** 切换运行模式（off/confirm/auto），与总闸无关。 */
     @PutMapping("/tools/shell/mode")
     public Map<String, Object> setMode(@RequestBody Map<String, Object> body) {
         Object raw = body == null ? null : body.get("mode");
         if (raw == null) {
             return Map.of("ok", false, "error", "缺少 mode 参数");
         }
-        if (!properties.isAllowed()) {
-            return Map.of("ok", false, "error", "总闸未打开（agent.shell.allowed=false），需改配置并重启");
-        }
         try {
-            String mode = modeStore.setMode(String.valueOf(raw));
+            String mode = settings.setMode(String.valueOf(raw));
             return Map.of("ok", true, "mode", mode, "message", "已切换为 " + mode);
         } catch (IllegalArgumentException e) {
             return Map.of("ok", false, "error", e.getMessage());
@@ -101,5 +138,11 @@ public class ShellController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("items", historyStore.recent(limit));
         return m;
+    }
+
+    /** 首次默认允许目录提示（前端展示"推荐加入"，不参与校验）。 */
+    private List<String> defaultDirHints() {
+        String home = System.getProperty("user.home");
+        return List.of(home + "/.himate", home);
     }
 }

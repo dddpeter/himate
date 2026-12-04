@@ -107,7 +107,7 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 ### R5 本地命令执行（D9-D10）
 
-> **状态（2026-12-04）：已落地（SSE confirm 改为管理界面轮询确认，见下）。** 三层安全门：①`agent.shell.allowed` 总闸（关闭时 `ShellTools` 不注册，模型不可见）②`ShellModeStore` 运行模式 off/confirm/auto（SQLite，运行时可切）③`ShellGuard` 黑名单（12 条内置 + yml 可追加）。硬约束：超时钳制 120s 且到点连子孙进程强杀、工作目录锁死 `storage.local-path`、stdout/stderr 各截断 8KB、历史写 `shell_history`（环形 200）。confirm 交互：工具线程阻塞等待，前端「设置 → 本地工具」轮询待确认列表放行/拒绝，超时自动拒绝。端点 `GET /tools/shell`、`PUT /tools/shell/mode`、`POST /tools/shell/{confirmId}`、`GET /tools/shell/history`。
+> **状态（2026-12-04）：已落地，并按实际使用反馈加强。** 三层安全门：①总闸（yml `agent.shell.allowed` 作首次默认，改由 `ShellSettings` 存 SQLite，**管理界面开关即时生效**；工具始终注册、调用时判断，已缓存 assistant 无需重建）②运行模式 off/confirm/auto（SQLite，运行时可切）③`ShellGuard` 黑名单（12 条内置 + yml 可追加）。目录约束：`executeCommand(command, timeoutSeconds, cwd)` 的 cwd 必须落在允许目录内（超集匹配、`..` 与符号链接归一化），默认允许 `~/.himate` 与用户目录，可在「设置 → 本地工具」增删（须已存在）；约束的是工作目录，不是文件系统沙箱。硬约束：超时钳制 120s 且到点连子孙进程强杀、stdout/stderr 各截断 8KB、历史写 `shell_history`（环形 200）。confirm 交互：工具线程阻塞等待，前端轮询待确认列表放行/拒绝，超时自动拒绝。端点 `GET /tools/shell`、`PUT /tools/shell/enabled`、`PUT /tools/shell/dirs`、`PUT /tools/shell/mode`、`POST /tools/shell/{confirmId}`、`GET /tools/shell/history`。
 >
 > 与 v3.0 存档差异：确认走管理界面轮询而非 SSE `confirm_request`（不侵入流式管线，避免工具线程与会话流的耦合）。
 

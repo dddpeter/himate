@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchShellHistory, fetchShellStatus, setShellMode, settleShellConfirm } from '../../api/client'
+import {
+  fetchShellHistory,
+  fetchShellStatus,
+  setShellDirs,
+  setShellEnabled,
+  setShellMode,
+  settleShellConfirm,
+} from '../../api/client'
 import type { ShellHistoryItem, ShellStatus } from '../../types'
 
 const MODE_LABEL: Record<string, string> = {
@@ -9,10 +16,10 @@ const MODE_LABEL: Record<string, string> = {
 }
 
 /**
- * 本地工具 Tab（PLAN-V3 R5）：总闸状态、运行模式切换、待确认命令回执、执行历史。
+ * 本地工具 Tab（PLAN-V3 R5）：总闸开关、允许目录管理、运行模式切换、待确认命令回执、执行历史。
  *
- * <p>confirm 模式下工具线程会阻塞等待回执（后端最长 120s），这里定时轮询待确认列表，
- * 放行/拒绝后立刻回读，避免模型那边超时。
+ * <p>总闸与允许目录都存后端 SQLite，保存后下一轮对话即时生效（工具每次调用取当前值）。
+ * confirm 模式下工具线程会阻塞等待回执（后端最长 120s），这里定时轮询待确认列表。
  */
 export default function SettingsShellTab() {
   const [status, setStatus] = useState<ShellStatus | null>(null)
@@ -21,6 +28,11 @@ export default function SettingsShellTab() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+
+  // 允许目录的编辑态（baseline = 服务端已保存，draft = 编辑中）
+  const [dirBaseline, setDirBaseline] = useState<string[]>([])
+  const [dirDraft, setDirDraft] = useState<string[]>([])
+  const [dirInput, setDirInput] = useState('')
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async () => {
@@ -31,6 +43,8 @@ export default function SettingsShellTab() {
     }
     setLoadError(null)
     setStatus(s)
+    setDirBaseline(s.dirs)
+    setDirDraft(s.dirs)
   }, [])
 
   const loadHistory = useCallback(async () => {
@@ -55,54 +69,120 @@ export default function SettingsShellTab() {
     }
   }, [status?.allowed, status?.mode, load])
 
+  const flash = (text: string) => {
+    setMsg(text)
+    setError(null)
+  }
+
+  const fail = (text: string) => {
+    setError(text)
+    setMsg(null)
+  }
+
+  /** 切总闸：打开时后端会自动把 off 模式拉回 confirm。 */
+  const toggleEnabled = async () => {
+    if (busy || !status) return
+    setBusy(true)
+    const next = !status.allowed
+    const r = await setShellEnabled(next)
+    setBusy(false)
+    if (!r.ok) {
+      fail(r.error || '切换失败')
+      return
+    }
+    flash(next ? '总闸已开启，模型下一轮对话即可使用本地命令' : '总闸已关闭，模型调用会被拒绝')
+    await load()
+  }
+
   const changeMode = async (mode: string) => {
     if (busy) return
     setBusy(true)
-    setError(null)
-    setMsg(null)
     const r = await setShellMode(mode)
     setBusy(false)
     if (!r.ok) {
-      setError(r.error || '切换失败')
+      fail(r.error || '切换失败')
       return
     }
-    setMsg(r.message || '已切换')
+    flash(r.message || '已切换')
+    await load()
+  }
+
+  const addDraft = () => {
+    const value = dirInput.trim()
+    if (!value) return
+    if (dirDraft.includes(value)) {
+      fail('该目录已在列表中')
+      return
+    }
+    setDirDraft([...dirDraft, value])
+    setDirInput('')
+    setMsg(null)
+    setError(null)
+  }
+
+  const removeDraft = (dir: string) => {
+    setDirDraft(dirDraft.filter((d) => d !== dir))
+  }
+
+  const saveDirs = async () => {
+    if (busy) return
+    if (!dirDraft.length) {
+      fail('至少保留一个允许目录')
+      return
+    }
+    setBusy(true)
+    const r = await setShellDirs(dirDraft)
+    setBusy(false)
+    if (!r.ok) {
+      fail(r.error || '保存失败')
+      return
+    }
+    flash(`已保存 ${r.dirs?.length ?? dirDraft.length} 个允许目录`)
     await load()
   }
 
   const settle = async (id: string, approve: boolean) => {
-    setError(null)
     const r = await settleShellConfirm(id, approve)
     if (!r.ok) {
-      setError(r.error || '回执失败')
+      fail(r.error || '回执失败')
     } else if (!approve) {
-      setMsg('已拒绝该命令')
+      flash('已拒绝该命令')
     }
     await load()
     if (approve) void loadHistory()
   }
 
+  const dirsDirty = dirDraft.join('\n') !== dirBaseline.join('\n')
+
   return (
     <div className="settings-tab settings-skill">
       <div className="settings-skill__bar">
-        <span className="settings-memory__meta">
-          {status === null
-            ? '加载中…'
-            : status.allowed
-              ? `模式：${MODE_LABEL[status.mode] || status.mode}`
-              : '总闸未开启'}
-        </span>
+        <div className="settings-shell__switch-row">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!status?.allowed}
+            aria-label="本地命令总闸"
+            className={`settings-switch ${status?.allowed ? 'settings-switch--on' : ''}`}
+            disabled={busy || !status}
+            onClick={() => void toggleEnabled()}
+          >
+            <span className="settings-switch__track">
+              <span className="settings-switch__thumb" />
+            </span>
+          </button>
+          <span className="settings-memory__meta">
+            {status === null
+              ? '加载中…'
+              : status.allowed
+                ? `总闸已开启 · 模式：${MODE_LABEL[status.mode] || status.mode}`
+                : '总闸已关闭（模型不可执行命令）'}
+          </span>
+        </div>
         <button type="button" className="settings-btn" onClick={() => { void load(); void loadHistory() }}>
           刷新
         </button>
       </div>
-
-      <p className="settings-hint">
-        三层安全门：总闸 <code>agent.shell.allowed</code>（关闭时模型完全看不到该工具）→
-        运行模式（关闭 / 需确认 / 自动）→ 危险命令黑名单。工作目录固定为{' '}
-        <code>{status?.cwd || '—'}</code>，超时 {status?.maxTimeoutSeconds ?? '—'}s 强杀，输出各截断{' '}
-        {status?.maxOutputBytes ?? '—'} 字节。
-      </p>
 
       {loadError && (
         <p className="settings-error">
@@ -111,26 +191,100 @@ export default function SettingsShellTab() {
         </p>
       )}
 
-      {status && !status.allowed && (
-        <p className="settings-hint">
-          总闸未开启：在配置里设置 <code>agent.shell.allowed=true</code> 并重启后端后，此页可切换运行模式。
-        </p>
-      )}
+      {status && (
+        <>
+          <div className="settings-memory__card">
+            <div className="settings-memory__head">
+              <span className="settings-memory__title">运行模式</span>
+              <span className="settings-memory__meta">
+                {status.allowed ? '每次调用取当前值' : '总闸关闭时不会执行'}
+              </span>
+            </div>
+            <div className="settings-shell__modes">
+              {status.modes.map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`settings-btn ${status.mode === m ? 'settings-btn--primary' : ''}`}
+                  disabled={busy || status.mode === m}
+                  onClick={() => void changeMode(m)}
+                >
+                  {MODE_LABEL[m] || m}
+                </button>
+              ))}
+            </div>
+            <p className="settings-hint">
+              关闭 = 一律拒绝；需确认 = 每条命令弹待确认、由你放行；自动 = 通过黑名单即执行。
+              危险命令（删除/格式化/关机/管道执行远程脚本等）任何模式都会被拦。
+            </p>
+          </div>
 
-      {status?.allowed && (
-        <div className="settings-shell__modes">
-          {status.modes.map((m) => (
-            <button
-              key={m}
-              type="button"
-              className={`settings-btn ${status.mode === m ? 'settings-btn--primary' : ''}`}
-              disabled={busy || status.mode === m}
-              onClick={() => void changeMode(m)}
-            >
-              {MODE_LABEL[m] || m}
-            </button>
-          ))}
-        </div>
+          <div className="settings-memory__card">
+            <div className="settings-memory__head">
+              <span className="settings-memory__title">允许的工作目录</span>
+              <span className="settings-memory__meta">
+                {dirDraft.length} 个{dirsDirty ? ' · 未保存' : ''}
+              </span>
+            </div>
+            <ul className="settings-skill__list">
+              {dirDraft.map((dir) => (
+                <li key={dir} className="settings-skill__item">
+                  <div className="settings-skill__main">
+                    <code className="settings-shell__cmd">{dir}</code>
+                    {dir === status.cwd && <span className="settings-memory__meta">默认工作目录</span>}
+                  </div>
+                  <div className="settings-shell__actions">
+                    <button
+                      type="button"
+                      className="settings-btn settings-btn--danger"
+                      disabled={busy || dirDraft.length <= 1}
+                      onClick={() => removeDraft(dir)}
+                    >
+                      移除
+                    </button>
+                  </div>
+                </li>
+              ))}
+              {!dirDraft.length && <li className="settings-hint">暂无允许目录，请至少保留一个。</li>}
+            </ul>
+
+            <div className="settings-shell__dir-input">
+              <label className="settings-field">
+                <input
+                  placeholder="绝对路径，支持 ~ 前缀，例如 ~/projects"
+                  value={dirInput}
+                  onChange={(e) => setDirInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      addDraft()
+                    }
+                  }}
+                />
+              </label>
+              <button type="button" className="settings-btn" disabled={busy || !dirInput.trim()} onClick={addDraft}>
+                添加
+              </button>
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary"
+                disabled={busy || !dirsDirty}
+                onClick={() => void saveDirs()}
+              >
+                保存目录
+              </button>
+            </div>
+            <p className="settings-hint">
+              默认允许 <code>{status.defaultDirs[0]}</code>（应用数据）与{' '}
+              <code>{status.defaultDirs[1]}</code>（用户目录）；目录必须已存在。
+              约束的是<b>工作目录</b>，不是文件系统沙箱——命令自身仍可访问其他路径，涉及写操作建议用「需确认」模式。
+            </p>
+            <p className="settings-hint">
+              默认工作目录 <code>{status.cwd}</code>，超时 {status.maxTimeoutSeconds}s 强杀，
+              输出各截断 {status.maxOutputBytes} 字节。
+            </p>
+          </div>
+        </>
       )}
 
       {error && <p className="settings-error">{error}</p>}

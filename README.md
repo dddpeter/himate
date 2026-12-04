@@ -117,7 +117,9 @@ services:
 | POST | `/api/v1/himate/skills/rescan` | 重新扫描技能目录 |
 | GET | `/api/v1/himate/mcp` | MCP server 列表（连接状态/工具清单） |
 | POST | `/api/v1/himate/mcp/reload` | 热重载 mcp.json（免重启） |
-| GET | `/api/v1/himate/tools/shell` | 本地命令状态（总闸/模式/工作目录/待确认） |
+| GET | `/api/v1/himate/tools/shell` | 本地命令状态（总闸/模式/允许目录/默认工作目录/待确认） |
+| PUT | `/api/v1/himate/tools/shell/enabled` | 开关总闸（SQLite，即时生效，无需重启） |
+| PUT | `/api/v1/himate/tools/shell/dirs` | 整体替换允许工作目录（默认 `~/.himate` + 用户目录，路径须已存在） |
 | PUT | `/api/v1/himate/tools/shell/mode` | 切换模式 off/confirm/auto |
 | POST | `/api/v1/himate/tools/shell/{confirmId}` | 待确认命令回执（放行/拒绝） |
 | GET | `/api/v1/himate/tools/shell/history` | 本地命令执行历史 |

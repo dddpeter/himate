@@ -356,6 +356,26 @@ export async function setShellMode(mode: string): Promise<ShellResult> {
   }
 }
 
+/** 开关本地命令总闸（即时生效）；不抛错 */
+export async function setShellEnabled(enabled: boolean): Promise<ShellResult> {
+  try {
+    const { data } = await http.put<ShellResult>('/tools/shell/enabled', { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+/** 整体替换允许目录列表；不抛错，失败时携带服务端原因 */
+export async function setShellDirs(dirs: string[]): Promise<ShellResult> {
+  try {
+    const { data } = await http.put<ShellResult>('/tools/shell/dirs', { dirs })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
+  }
+}
+
 /** 确认/拒绝待执行的命令；不抛错 */
 export async function settleShellConfirm(confirmId: string, approve: boolean): Promise<ShellResult> {
   try {

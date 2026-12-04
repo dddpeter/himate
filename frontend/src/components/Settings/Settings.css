@@ -533,3 +533,29 @@
 }
 
 .settings-shell__actions { display: flex; gap: 6px; flex: none; }
+
+
+/* ===== 本地工具 Tab：总闸开关行 / 允许目录输入 ===== */
+
+.settings-shell__switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.settings-shell__switch-row .settings-memory__meta {
+  white-space: normal; /* 窄屏状态文案可换行 */
+}
+
+.settings-shell__dir-input {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.settings-shell__dir-input .settings-field {
+  flex: 1 1 180px;
+  margin: 0;
+}

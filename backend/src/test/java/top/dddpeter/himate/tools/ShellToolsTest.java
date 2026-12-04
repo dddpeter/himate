@@ -10,6 +10,7 @@ import top.dddpeter.himate.db.SessionMetaStore;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Driver;
 import java.util.Map;
@@ -19,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ShellTools 单测（四维度）：
- * 总闸/模式门、黑名单拦截、输出截断、超时强杀、历史写库与环形修剪。
+ * ShellTools 单测（五维度）：
+ * 总闸/模式门、黑名单拦截、工作目录范围、输出截断、超时强杀、历史写库与环形修剪。
  *
  * <p>执行类用例只依赖本机 shell 的 echo/ping，避免引入外部依赖。
  */
@@ -41,16 +42,33 @@ class ShellToolsTest {
         return p;
     }
 
-    private ShellTools tools(ShellProperties p) throws Exception {
-        MockEnvironment env = new MockEnvironment();
-        SessionMetaStore store = new SessionMetaStore(null) {
+    private SessionMetaStore memoryStore() {
+        return new SessionMetaStore(null) {
             private final java.util.Map<String, String> kv = new java.util.HashMap<>();
-            @Override public String getConfig(String key) { return kv.get(key); }
-            @Override public void putConfig(String key, String value) { kv.put(key, value); }
+
+            @Override
+            public String getConfig(String key) {
+                return kv.get(key);
+            }
+
+            @Override
+            public void putConfig(String key, String value) {
+                kv.put(key, value);
+            }
         };
-        ShellModeStore modeStore = new ShellModeStore(store, p);
-        return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(), modeStore,
-                new ShellHistoryStore(jdbc(), p), env);
+    }
+
+    private ShellSettings settings(ShellProperties p) {
+        return new ShellSettings(memoryStore(), p, new MockEnvironment());
+    }
+
+    private ShellTools tools(ShellProperties p) throws Exception {
+        return tools(p, settings(p));
+    }
+
+    private ShellTools tools(ShellProperties p, ShellSettings s) throws Exception {
+        return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(), s,
+                new ShellHistoryStore(jdbc(), p));
     }
 
     private JdbcTemplate jdbc() throws Exception {
@@ -63,7 +81,7 @@ class ShellToolsTest {
     }
 
     private static String echoCmd(String text) {
-        return isWindows() ? "echo " + text : "echo " + text;
+        return "echo " + text;
     }
 
     private static boolean isWindows() {
@@ -75,7 +93,7 @@ class ShellToolsTest {
     @Test
     void 总闸关闭时拒绝执行() throws Exception {
         ShellTools t = tools(props(false, "auto"));
-        assertFalse(t.enabled(), "总闸关闭时 enabled=false，AssistantRegistry 不注册该工具");
+        assertFalse(t.enabled(), "总闸关闭时 enabled=false");
         assertTrue(t.executeCommand("echo hi", 1).contains("未开启"));
     }
 
@@ -93,6 +111,19 @@ class ShellToolsTest {
         assertTrue(out.contains("安全策略拒绝"));
     }
 
+    @Test
+    void 总闸可在运行时切换且立即生效() throws Exception {
+        ShellProperties p = props(false, "auto");
+        ShellSettings s = settings(p);
+        ShellTools t = tools(p, s);
+
+        assertTrue(t.executeCommand("echo hi", 1).contains("未开启"));
+        s.setEnabled(true);
+        String out = t.executeCommand(echoCmd("toggled"), 3);
+        assertTrue(out.contains("exitCode: 0"), "开闸后应可执行，实际: " + out);
+        assertTrue(out.contains("toggled"));
+    }
+
     // ==================== 执行 ====================
 
     @Test
@@ -105,9 +136,57 @@ class ShellToolsTest {
     }
 
     @Test
-    void 工作目录锁死在配置目录() throws Exception {
+    void 默认工作目录为配置目录() throws Exception {
         ShellTools t = tools(props(true, "auto"));
-        assertEquals(tempDir.toAbsolutePath().normalize(), t.cwd());
+        assertEquals(tempDir.toRealPath(), t.cwd());
+    }
+
+    @Test
+    void 指定允许目录内的cwd可执行() throws Exception {
+        Path allowed = Files.createDirectories(tempDir.resolve("allowed"));
+        ShellProperties p = props(true, "auto");
+        ShellSettings s = settings(p);
+        s.setDirs(java.util.List.of(allowed.toString()));
+        ShellTools t = tools(p, s);
+
+        String out = t.executeCommand(echoCmd("nested"), 3, allowed.toString());
+        assertTrue(out.contains("exitCode: 0"), "允许目录内应可执行，实际: " + out);
+        assertTrue(out.contains("cwd: " + allowed.toRealPath()), "应回显实际 cwd，实际: " + out);
+    }
+
+    @Test
+    void 允许目录外的cwd被拒绝执行() throws Exception {
+        Path allowed = Files.createDirectories(tempDir.resolve("allowed"));
+        Path other = Files.createDirectories(tempDir.resolve("other"));
+        ShellProperties p = props(true, "auto");
+        ShellSettings s = settings(p);
+        s.setDirs(java.util.List.of(allowed.toString()));
+        ShellTools t = tools(p, s);
+
+        String out = t.executeCommand(echoCmd("nope"), 3, other.toString());
+        assertTrue(out.contains("不在允许范围"), "越界目录应被拒绝，实际: " + out);
+        assertFalse(out.contains("exitCode"), "不应真的执行");
+    }
+
+    @Test
+    void 用父目录穿越绕过会被归一化拒绝() throws Exception {
+        Path allowed = Files.createDirectories(tempDir.resolve("allowed"));
+        Path other = Files.createDirectories(tempDir.resolve("other"));
+        ShellProperties p = props(true, "auto");
+        ShellSettings s = settings(p);
+        s.setDirs(java.util.List.of(allowed.toString()));
+        ShellTools t = tools(p, s);
+
+        String out = t.executeCommand(echoCmd("traverse"), 3, allowed + "/../other");
+        assertTrue(out.contains("不在允许范围"), ".. 穿越应被归一化拦截，实际: " + out);
+        assertTrue(other.toFile().exists());
+    }
+
+    @Test
+    void 不存在的cwd被拒绝() throws Exception {
+        ShellTools t = tools(props(true, "auto"));
+        String out = t.executeCommand(echoCmd("ghost"), 3, tempDir.resolve("no-such-dir").toString());
+        assertTrue(out.contains("工作目录不存在"), "实际: " + out);
     }
 
     @Test

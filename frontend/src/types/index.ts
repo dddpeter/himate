@@ -282,6 +282,10 @@ export interface ShellStatus {
   allowed: boolean
   mode: 'off' | 'confirm' | 'auto'
   modes: string[]
+  /** 当前允许的工作目录（绝对路径） */
+  dirs: string[]
+  /** 推荐加入的默认目录（~/.himate 与用户目录），仅展示提示 */
+  defaultDirs: string[]
   cwd: string
   maxTimeoutSeconds: number
   confirmTimeoutSeconds: number
@@ -307,5 +311,8 @@ export interface ShellResult {
   error?: string
   message?: string
   mode?: string
+  enabled?: boolean
+  /** 保存后的允许目录列表 */
+  dirs?: string[]
   items?: ShellHistoryItem[]
 }
