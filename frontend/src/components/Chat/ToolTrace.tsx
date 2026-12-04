@@ -13,8 +13,13 @@ export default function ToolTrace({ toolCalls }: { toolCalls: ToolCall[] }) {
         className="tool-trace__header"
         onClick={() => setOpen((v) => !v)}
       >
-        <span className="tool-trace__icon">🔧</span>
-        <span>工具调用 ({toolCalls.length})</span>
+        <span className="tool-trace__icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 4a4 4 0 0 0-4 4 4 4 0 0 0-2 7 4 4 0 0 0 3 5h6a4 4 0 0 0 3-5 4 4 0 0 0-2-7 4 4 0 0 0-4-4z" />
+            <path d="M9 14h.01M15 14h.01M10 17.5h4" />
+          </svg>
+        </span>
+        <span>思考过程 ({toolCalls.length})</span>
         <span className={`tool-trace__arrow ${open ? 'open' : ''}`}>▾</span>
       </button>
 
@@ -30,10 +35,10 @@ export default function ToolTrace({ toolCalls }: { toolCalls: ToolCall[] }) {
                 </span>
               </div>
               {tc.input && (
-                <pre className="tool-trace__io tool-trace__io--in">入参: {tc.input}</pre>
+                <pre className="tool-trace__io tool-trace__io--in">{tc.input}</pre>
               )}
               {tc.output && (
-                <pre className="tool-trace__io tool-trace__io--out">结果: {tc.output}</pre>
+                <pre className="tool-trace__io tool-trace__io--out">{tc.output}</pre>
               )}
             </li>
           ))}

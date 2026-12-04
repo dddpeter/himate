@@ -10,6 +10,27 @@ import { Icon } from './Sidebar'
 import dayjs from 'dayjs'
 import './MessageItem.css'
 
+/** 思考过程块（前端从原始流剥离 think 标签内容，默认折叠）。 */
+function ThinkingBlock({ steps, streaming }: { steps: NonNullable<Message['thinking']>; streaming?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const text = steps.map((s) => s.text).join('')
+  return (
+    <div className="tool-trace">
+      <button type="button" className="tool-trace__header" onClick={() => setOpen((v) => !v)}>
+        <span className="tool-trace__icon">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 4a4 4 0 0 0-4 4 4 4 0 0 0-2 7 4 4 0 0 0 3 5h6a4 4 0 0 0 3-5 4 4 0 0 0-2-7 4 4 0 0 0-4-4z" />
+            <path d="M9 14h.01M15 14h.01M10 17.5h4" />
+          </svg>
+        </span>
+        <span>{streaming ? '深度思考中…' : '已深度思考'}</span>
+        <span className={`tool-trace__arrow ${open ? 'open' : ''}`}>▾</span>
+      </button>
+      {open && <pre className="tool-trace__io tool-trace__io--in tool-trace__thinking">{text}</pre>}
+    </div>
+  )
+}
+
 /** 代码块渲染组件。
  *
  * react-markdown v10 已移除 code 组件的 inline prop（v9 起废弃）：
@@ -140,6 +161,11 @@ export default function MessageItem({ message }: { message: Message }) {
 
         {message.fileName && (
           <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
+        )}
+
+        {/* 思考过程（前端从原始流剥离 think 标签内容，独立于工具轨迹） */}
+        {!isUser && message.thinking && message.thinking.length > 0 && (
+          <ThinkingBlock steps={message.thinking} streaming={message.isStreaming && !message.content} />
         )}
 
         {/* 工具调用追踪（仅 assistant 渲染一次） */}

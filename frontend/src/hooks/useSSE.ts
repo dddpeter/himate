@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { useChatStore, uid } from '../stores/chatStore'
+import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, SsePayload } from '../types'
 
 /** 从 /files/xxx.ext 提取文件名（供 PPT 卡片展示与下载名）。 */
@@ -22,7 +23,6 @@ function extractFileName(url: string): string | undefined {
 export function useSSE() {
   const {
     addMessage,
-    appendToMessage,
     updateMessage,
     addToolCall,
     updateToolCall,
@@ -79,6 +79,15 @@ export function useSSE() {
         const reader = resp.body.getReader()
         const decoder = new TextDecoder('utf-8')
         let buffer = ''
+        // 累积的原始文本（含 think 标签），每次事件全量重拆出思考与正文
+        let raw = ''
+        const applySplit = (final: boolean) => {
+          const { thinking, content } = splitThink(raw, final)
+          updateMessage(assistantId, {
+            content,
+            thinking: thinking ? [{ id: `${assistantId}-think`, text: thinking }] : [],
+          })
+        }
 
         // 完整事件可能跨 chunk，按 \n\n 分割
         const handleEvent = (event: string, data: string) => {
@@ -91,7 +100,10 @@ export function useSSE() {
           }
           switch (event) {
             case 'text':
-              if (payload.content) appendToMessage(assistantId, payload.content)
+              if (payload.content) {
+                raw += payload.content
+                applySplit(false)
+              }
               break
             case 'tool_call': {
               const toolId = payload.id ?? uid()
@@ -122,6 +134,7 @@ export function useSSE() {
               }
               break
             case 'done':
+              applySplit(true)
               updateMessage(assistantId, { isStreaming: false })
               break
             case 'error':
@@ -161,7 +174,8 @@ export function useSSE() {
             handleEvent(eventName, dataLines.join('\n'))
           }
         }
-        // 兜底：流结束时若仍在 streaming，关闭标记
+        // 兜底：流结束时若仍在 streaming，关闭标记并做最终拆分
+        applySplit(true)
         updateMessage(assistantId, { isStreaming: false })
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
@@ -181,7 +195,6 @@ export function useSSE() {
     },
     [
       addMessage,
-      appendToMessage,
       updateMessage,
       addToolCall,
       updateToolCall,

@@ -16,6 +16,12 @@ export interface ToolCall {
   status: ToolStatus
 }
 
+/** 模型思考片段（reasoning 模型 think 标签内内容） */
+export interface ThinkingStep {
+  id: string
+  text: string
+}
+
 /** 聊天消息 */
 export interface Message {
   id: string
@@ -26,6 +32,7 @@ export interface Message {
   fileUrl?: string
   timestamp: number
   toolCalls?: ToolCall[]
+  thinking?: ThinkingStep[]
   isStreaming?: boolean
   /** 流式过程中的错误信息 */
   error?: string

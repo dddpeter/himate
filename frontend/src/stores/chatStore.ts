@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type { Message, ToolCall } from '../types'
+import { splitThink } from '../utils/splitThink'
 
 /** 生成简单唯一 ID */
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
@@ -42,9 +43,18 @@ function initSessions(): { list: SessionMeta[]; activeId: string } {
   return state
 }
 
-/** 从 localStorage 恢复当前会话消息 */
+/** 从 localStorage 恢复当前会话消息；旧数据把 think 原文存在 content 里，加载时拆分迁移 */
 function loadMessages(sessionId: string): Message[] {
-  return lsGet<Message[]>(MSGS_KEY_PREFIX + sessionId, [])
+  const msgs = lsGet<Message[]>(MSGS_KEY_PREFIX + sessionId, [])
+  let changed = false
+  const migrated = msgs.map((m) => {
+    if (m.role !== 'assistant' || !m.content?.includes('<' + 'think>')) return m
+    const { thinking, content } = splitThink(m.content, true)
+    changed = true
+    return { ...m, content, thinking: thinking ? [{ id: `${m.id}-think`, text: thinking }] : [] }
+  })
+  if (changed) lsSet(MSGS_KEY_PREFIX + sessionId, migrated)
+  return migrated
 }
 
 interface ChatState {
