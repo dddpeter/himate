@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react'
-import { useChatStore, uid } from '../stores/chatStore'
+import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
 import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, SsePayload } from '../types'
 
@@ -191,6 +191,8 @@ export function useSSE() {
         updateMessage(ids.assistantId, { content: EMPTY_REPLY }, sid)
       }
     }
+    // 终态立即推服务端：常驻 600ms 防抖可能因切会话/刷新丢失，导致库里留下流式中间态
+    flushMessagePushes()
     return watching
   }
 

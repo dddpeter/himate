@@ -62,6 +62,29 @@ class StreamHub {
         send(SseEvent.text(token));
     }
 
+    /**
+     * 确保已广播文本以空行结尾（工具轮次之间的段落分隔）。
+     *
+     * <p>多轮工具调用时，每轮 LLM 输出的旁白末尾通常不带换行（因为紧跟 tool call），
+     * 框架把各轮文本直接拼接后会出现「上一轮收尾：下一轮开头」糊成一句。
+     * 在工具执行边界补一次分隔，已有空行时不重复补。
+     */
+    void ensureParagraphBreak() {
+        int len = replayBuffer.length();
+        if (len == 0) {
+            return;
+        }
+        if (replayBuffer.charAt(len - 1) == '\n') {
+            // 已以换行结尾：单换行补成空行，空行则不动
+            if (len >= 2 && replayBuffer.charAt(len - 2) == '\n') {
+                return;
+            }
+            broadcastText("\n");
+            return;
+        }
+        broadcastText("\n\n");
+    }
+
     /** 广播任意事件；发送失败的订阅者移除。 */
     void send(SseEmitter.SseEventBuilder event) {
         for (SseEmitter subscriber : subscribers) {

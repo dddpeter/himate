@@ -441,7 +441,10 @@ public class HiMateService {
                     }
                 })
                 .beforeToolExecution(before -> {
-                    // 工具调用开始
+                    // 工具调用开始：先在上一轮旁白后补段落分隔（多轮文本会被框架直接拼接）
+                    try {
+                        hub.ensureParagraphBreak();
+                    } catch (Exception ignored) {}
                     try {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
                         String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();

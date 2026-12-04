@@ -7,6 +7,7 @@ import {
   fetchSessionMessages,
   getConfig,
   pushSessionMessages,
+  pushSessionMessagesBeacon,
   putConfig,
   putSessionMeta,
   type ActiveStream,
@@ -63,14 +64,24 @@ function initSessions(): { list: SessionMeta[]; activeId: string } {
 function loadMessages(sessionId: string): Message[] {
   const msgs = lsGet<Message[]>(MSGS_KEY_PREFIX + sessionId, [])
   let changed = false
-  const migrated = msgs.map((m) => {
-    if (m.role !== 'assistant' || !m.content?.includes('<' + 'think>')) return m
-    const { thinking, content } = splitThink(m.content, true)
-    changed = true
-    return { ...m, content, thinking: thinking ? [{ id: `${m.id}-think`, text: thinking }] : [] }
+  const restored = msgs.map((m) => {
+    let next = m
+    // 旧数据把 think 原文存在 content 里，加载时拆分迁移
+    if (next.role === 'assistant' && next.content?.includes('<' + 'think>')) {
+      const { thinking, content } = splitThink(next.content, true)
+      next = { ...next, content, thinking: thinking ? [{ id: `${next.id}-think`, text: thinking }] : [] }
+      changed = true
+    }
+    // 落盘历史不该带流式态：上次没收到 done 就关页面会残留 isStreaming。
+    // 真正在跑的流由 streamingSessions 标记并在进入会话时重新 join，不依赖这个字段。
+    if (next.isStreaming) {
+      next = { ...next, isStreaming: false }
+      changed = true
+    }
+    return next
   })
-  if (changed) lsSet(MSGS_KEY_PREFIX + sessionId, migrated)
-  return migrated
+  if (changed) lsSet(MSGS_KEY_PREFIX + sessionId, restored)
+  return restored
 }
 
 interface ChatState {
@@ -127,6 +138,28 @@ function persistAndSync(sessionId: string, messages: Message[]) {
     for (const [sid, msgs] of pendingPushes) void pushSessionMessages(sid, msgs)
     pendingPushes.clear()
   }, 600)
+}
+
+/** 立即推送所有待推消息（流结束/页面隐藏时调用，避免终态被防抖吞掉）。 */
+export function flushMessagePushes(useBeacon = false) {
+  if (pushTimer) {
+    clearTimeout(pushTimer)
+    pushTimer = undefined
+  }
+  const entries = [...pendingPushes]
+  pendingPushes.clear()
+  for (const [sid, msgs] of entries) {
+    if (useBeacon) pushSessionMessagesBeacon(sid, msgs)
+    else void pushSessionMessages(sid, msgs)
+  }
+}
+
+// 页面隐藏/卸载时兜底推送：浏览器会中断普通请求，这里走 keepalive
+if (typeof window !== 'undefined') {
+  window.addEventListener('pagehide', () => flushMessagePushes(true))
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') flushMessagePushes(true)
+  })
 }
 
 /** 按 id 合并两端的消息（跨标签页同步用）：同 id 优先非流式/内容更完整的版本，按时间排序。 */
