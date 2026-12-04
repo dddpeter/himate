@@ -133,7 +133,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 
 ## 生产级设计要点
 
-改造依据《Hello-Agents》教程（Datawhale）全 16 章的生产级工程原则，详见 [PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md)：
+改造依据《Hello-Agents》教程（Datawhale）全 16 章的生产级工程原则，详见 [PLAN-PRODUCTION.md](./docs/plans/PLAN-PRODUCTION.md)：
 
 - **循环硬终止**：研究链路搜索调用按会话计数（默认 8 次，`agent.research.max-searches` 可配），超预算返回降级提示强制 LLM 收敛
 - **防御式解析**：所有 LLM JSON 输出（意图分类、PPT 大纲）走统一解析器——围栏剥离/平衡块抽取/尾逗号与中文引号规范化多级回退，字段长度钳制
@@ -192,7 +192,7 @@ React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
                                  └─ FileStorageService（/files 静态映射）
 ```
 
-详细规划见 [PLAN-V3.md](./PLAN-V3.md)（平台化 · 当前）/ [PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md) / [PLAN-V2.md](./PLAN-V2.md)。
+详细规划见 [PLAN-V3.md](./docs/plans/PLAN-V3.md)（平台化 · 当前）/ [PLAN-PRODUCTION.md](./docs/plans/PLAN-PRODUCTION.md) / [PLAN-V2.md](./docs/plans/PLAN-V2.md)。
 
 ## 已知限制与后续计划
 
@@ -200,7 +200,7 @@ React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
 - 管理端点默认只监听 `127.0.0.1`（`server.address`，可用 `SERVER_ADDRESS` 覆盖）并叠加回环来源过滤（`himate.api.local-only`）：局域网访问需同时放开这两处，否则一律 403。这样做的前提是同源前端 + 本机单用户；多用户/公网部署必须自行加鉴权
 - 本地命令黑名单只是辅助拦截，不是沙箱：变量拼接/引号拆分等写法可以绕过，真正的隔离交给容器或受限账户；需要安全兜底时用「需确认」模式
 - 遥测为进程内存量：重启归零，接 Micrometer/Prometheus 后可持久化
-- PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 PLAN-V3.md）
+- PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 docs/plans/PLAN-V3.md）
 - 记忆遗忘/升格定时任务、MQE 多查询检索扩展：待 OpenViking 侧 API 支持后接入
 - Reflection 评审员循环：成本较高，仅在质量敏感的离线场景考虑
 - 多 agent 拆分：当前单 agent 四链路规模可控，暂不拆分

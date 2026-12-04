@@ -4,7 +4,7 @@
 >
 > 旧名 CoMate（v1.0，2026-12-03）已随平台化演进更名 HiMate；本文档已按 v3 现状全面修订。
 >
-> 配套文档：[README.md](./README.md)（使用指南）、[PLAN-V3.md](./PLAN-V3.md)（平台化计划与现状盘点）、[PLAN-PRODUCTION.md](./PLAN-PRODUCTION.md)、[PLAN-V2.md](./PLAN-V2.md)
+> 配套文档：[README.md](./README.md)（使用指南）、[PLAN-V3.md](./docs/plans/PLAN-V3.md)（平台化计划与现状盘点）、[PLAN-PRODUCTION.md](./docs/plans/PLAN-PRODUCTION.md)、[PLAN-V2.md](./docs/plans/PLAN-V2.md)
 
 ## 1. 项目定位
 
