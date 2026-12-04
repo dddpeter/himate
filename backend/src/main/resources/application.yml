@@ -19,6 +19,9 @@ agent:
   research:
     # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）
     max-searches: ${AGENT_RESEARCH_MAX_SEARCHES:8}
+  # 会话记忆自动压缩：估算 token 超阈值时把旧轮次摘要成一条消息（保留最近 8 条原文）
+  memory:
+    compact-threshold-tokens: ${AGENT_MEMORY_COMPACT_TOKENS:24000}
   # 链路温度分档（Hello-Agents 3.2.1：事实性 0-0.3 / 对话 0.3-0.7 / 创意 0.7+；分类=0 贪心）
   profiles:
     chat:

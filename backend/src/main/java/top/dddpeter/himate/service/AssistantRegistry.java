@@ -2,7 +2,6 @@ package top.dddpeter.himate.service;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -14,6 +13,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.config.AiConfig;
 import top.dddpeter.himate.config.ModelFactory;
+import top.dddpeter.himate.memory.AutoCompactingChatMemory;
 import top.dddpeter.himate.memory.FileChatMemoryStore;
 import top.dddpeter.himate.memory.MemoryTools;
 import top.dddpeter.himate.model.ModelProfile;
@@ -24,6 +24,7 @@ import top.dddpeter.himate.tools.GuardedSearchTool;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -67,14 +68,22 @@ public class AssistantRegistry {
     /** assistant 缓存：key = profileId|family|mode。 */
     private final ConcurrentHashMap<String, Object> cache = new ConcurrentHashMap<>();
 
-    /** 每会话聊天记忆窗口（20 条，落盘）。 */
-    private final ConcurrentHashMap<String, MessageWindowChatMemory> memoryStore = new ConcurrentHashMap<>();
+    /** 每会话聊天记忆窗口（自动压缩，落盘）。 */
+    private final ConcurrentHashMap<String, AutoCompactingChatMemory> memoryStore = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> memoryLastAccess = new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "memory-cleanup");
         t.setDaemon(true);
         return t;
     });
+    /** 记忆压缩线程池（单线程串行，摘要请求不并发打模型）。 */
+    private final ExecutorService compactExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "memory-compact");
+        t.setDaemon(true);
+        return t;
+    });
+    /** 触发压缩的估算 token 阈值（application.yml 可覆盖）。 */
+    private final double compactThresholdTokens;
 
     /** 搜索预算守卫单例（同步/流式研究链路共用）。 */
     private volatile GuardedSearchTool searchBudgetGuard;
@@ -103,10 +112,12 @@ public class AssistantRegistry {
         this.skillTools = skillTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
-        log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={}",
+        this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
+        log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
                 memoryTools != null ? "on" : "off",
-                skillRegistry.list().size());
+                skillRegistry.list().size(),
+                (int) compactThresholdTokens);
         cleanupScheduler.scheduleAtFixedRate(this::cleanupExpiredMemory, 10, 10, TimeUnit.MINUTES);
     }
 
@@ -184,6 +195,7 @@ public class AssistantRegistry {
     @jakarta.annotation.PreDestroy
     public void shutdown() {
         cleanupScheduler.shutdownNow();
+        compactExecutor.shutdownNow();
     }
 
     // ==================== 构建逻辑 ====================
@@ -331,14 +343,17 @@ public class AssistantRegistry {
 
     // ==================== 会话记忆窗口 ====================
 
-    private MessageWindowChatMemory memoryFor(String id) {
+    private AutoCompactingChatMemory memoryFor(String id) {
         memoryLastAccess.put(id, System.currentTimeMillis());
-        return memoryStore.computeIfAbsent(id,
-                k -> MessageWindowChatMemory.builder()
-                        .id(k)
-                        .maxMessages(20)
-                        .chatMemoryStore(fileChatMemoryStore)
-                        .build());
+        return memoryStore.computeIfAbsent(id, k -> {
+            AutoCompactingChatMemory memory = new AutoCompactingChatMemory(
+                    k,
+                    ref -> new AutoCompactingChatMemory.ModelProfileRef(defaultProfile(), modelFactory::chatModelOf),
+                    compactThresholdTokens,
+                    compactExecutor::submit);
+            memory.bindStore(fileChatMemoryStore);
+            return memory;
+        });
     }
 
     /** 清理超过 TTL 未访问的会话记忆窗口，防止内存泄漏。 */
