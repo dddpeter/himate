@@ -29,11 +29,14 @@ public class CouponController {
 
     private final CouponSettings settings;
     private final CouponAuthService auth;
+    private final CouponAuthStore store;
     private final CouponRecordStore records;
 
-    public CouponController(CouponSettings settings, CouponAuthService auth, CouponRecordStore records) {
+    public CouponController(CouponSettings settings, CouponAuthService auth,
+                            CouponAuthStore store, CouponRecordStore records) {
         this.settings = settings;
         this.auth = auth;
+        this.store = store;
         this.records = records;
     }
 
@@ -43,7 +46,9 @@ public class CouponController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("enabled", settings.enabled());
         m.put("authState", auth.state().name());
-        m.put("tokenFileExists", settings.authFileExists());
+        m.put("tokenFileExists", store.hasToken());
+        m.put("phoneMasked", store.phoneMasked());
+        m.put("termsAccepted", store.termsAccepted());
         m.put("todayClaimed", records.hasTodaySuccess());
         m.put("pendingPhoneMasked", auth.pendingPhoneMasked());
         if (auth.state() == CouponAuthService.State.VERIFY_REQUIRED) {

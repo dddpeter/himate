@@ -7,16 +7,19 @@ import org.springframework.stereotype.Component;
 import java.util.regex.Pattern;
 
 /**
- * 美团登录认证聊天流状态机（PLAN-MEITUAN-COUPON M3）。
+ * 美团登录认证聊天流状态机（PLAN-MEITUAN-COUPON M3，v1.4 Java 原生引擎）。
  *
- * <p>本机无 Hermes 侧 token（绑设备不可迁移），首用认证是必经路径。单机单用户，
- * 状态机全局唯一、内存态即可——真正的认证事实源是 token 文件（重启后 check() 重新校验）。
+ * <p>本机 token 绑设备+账号，首用认证是必经路径。单机单用户，状态机全局唯一、内存态即可——
+ * 认证事实源是 {@link CouponAuthStore}（重启后 check() 重新校验）。
  *
  * <p>红线：
  * <ul>
  *   <li><b>登录只能用户主动发起</b>（Critical Rule #12）：send-sms 只在用户聊天
  *       主动提供手机号后调用，任何系统侧消息不得触发；</li>
- *   <li>SMS 安全验证只取脚本输出的 {@code redirect_url}（Critical Rule #13）。</li>
+ *   <li>SMS 安全验证只取接口输出的 {@code data.redirectUrl}（Critical Rule #13）；</li>
+ *   <li>auth-flow 约定「用户输入手机号即视为同意协议」——发码前本地落 terms_accepted（无需远程调用）；</li>
+ *   <li>send-sms 必须用完整 11 位手机号（Critical Rule #14）；device_token 一次生成永不覆盖
+ *       （服务端把 token 绑定到该设备号）。</li>
  * </ul>
  */
 @Component
@@ -30,27 +33,29 @@ public class CouponAuthService {
         UNAUTHENTICATED,
         /** 验证码已发送，等待用户回复。 */
         SMS_SENT,
-        /** 需浏览器完成 SMS 安全验证（持有 redirect_url）。 */
+        /** 需浏览器完成 SMS 安全验证（持有 redirectUrl）。 */
         VERIFY_REQUIRED,
         /** 已认证（token 校验通过）。 */
         AUTHENTICATED
     }
 
-    /** 中国大陆手机号（登录入口校验）。 */
+    /** 中国大陆手机号（Critical Rule #14：send-sms 必须完整 11 位）。 */
     private static final Pattern PHONE = Pattern.compile("^1\\d{10}$");
 
-    private final CouponScriptRunner runner;
+    private final CouponApiClient client;
+    private final CouponAuthStore store;
 
     private volatile State state = State.UNAUTHENTICATED;
     /** 流程中收集的手机号（明文只驻内存，展示一律用脱敏形式）。 */
     private volatile String pendingPhone = "";
-    /** SMS 安全验证链接（Critical Rule #13：只取脚本输出的 redirect_url）。 */
+    /** SMS 安全验证链接（Critical Rule #13：只取接口输出的 redirectUrl 字段）。 */
     private volatile String redirectUrl = "";
     /** 最近一次结果码（诊断/状态面板）。 */
     private volatile String lastCode = "";
 
-    public CouponAuthService(CouponScriptRunner runner) {
-        this.runner = runner;
+    public CouponAuthService(CouponApiClient client, CouponAuthStore store) {
+        this.client = client;
+        this.store = store;
     }
 
     // ==================== 查询 ====================
@@ -67,47 +72,87 @@ public class CouponAuthService {
         return lastCode;
     }
 
-    /** 当前流程中手机号的脱敏形式（如 138****1234；无流程时为空）。 */
+    /** 当前流程中手机号的脱敏形式（如 138****5678；无流程时回退存储里的脱敏号）。 */
     public String pendingPhoneMasked() {
-        return mask(pendingPhone);
+        String masked = CouponAuthStore.mask(pendingPhone);
+        return masked.isBlank() ? store.phoneMasked() : masked;
+    }
+
+    /**
+     * 校验当前认证。返回结果码：
+     * AUTHENTICATED / NO_TOKEN / TOKEN_INVALID / NETWORK_ERROR / API_ERROR(n) 透传。
+     */
+    public String check() {
+        String token = store.userToken();
+        if (token == null || token.isBlank()) {
+            this.state = State.UNAUTHENTICATED;
+            this.lastCode = "NO_TOKEN";
+            return "NO_TOKEN";
+        }
+        CouponResult r = client.tokenVerify(token);
+        this.lastCode = r.success() ? "OK" : r.errorCode();
+        if (r.success()) {
+            this.state = State.AUTHENTICATED;
+            return "AUTHENTICATED";
+        }
+        this.state = State.UNAUTHENTICATED;
+        if (r.isTokenInvalid()) {
+            // 服务端确认过期：清掉本地 user_token（device_token 保留——auth.py 20005 同语义）
+            store.logout();
+            return "TOKEN_INVALID";
+        }
+        return r.errorCode().isBlank() ? "SCRIPT_ERROR" : r.errorCode();
     }
 
     // ==================== 登录流转 ====================
 
     /**
-     * 发送验证码（用户聊天主动发起时才可调用）。返回结果码：
-     * SMS_SENT / VERIFY_REQUIRED / TERMS_REQUIRED / INVALID_PHONE / SCRIPT_ERROR。
+     * 发送验证码（用户聊天主动发起时才可调用）。
+     * 协议未接受时本地落 terms_accepted（用户输入手机号即视为同意——auth-flow 约定，无需远程调用）。
+     *
+     * @return SMS_SENT / VERIFY_REQUIRED / INVALID_PHONE / 其他错误码透传
+     *         （SMS_VERIFY_CODE_EXIST / CLAW_USER_NOT_REGISTERED / SMS_MOBILE_DAILY_LIMIT / 网络类等）
      */
     public String startLogin(String phone) {
         String p = phone == null ? "" : phone.trim();
         if (!PHONE.matcher(p).matches()) {
             return "INVALID_PHONE";
         }
+        // 用户输入手机号即视为同意协议（auth-flow 第 3 步；协议状态本地持久化）
+        if (!store.termsAccepted()) {
+            store.setTermsAccepted(true);
+        }
         this.pendingPhone = p;
-        CouponResult r = runner.sendSms(p);
-        this.lastCode = r.errorCode();
+        // device_token 一次生成永不覆盖（服务端绑定 token 到该设备号）
+        String deviceToken = store.ensureDeviceToken(p);
+        CouponResult r = client.sendSms(p, deviceToken);
+        this.lastCode = r.success() ? "OK" : r.errorCode();
         log.info("领券登录: 发送验证码 stage={} success={}", r.errorCode(), r.success());
         if (r.success()) {
             this.state = State.SMS_SENT;
             this.redirectUrl = "";
             return "SMS_SENT";
         }
-        // TODO(SCRIPT): SMS_SECURITY_VERIFY_REQUIRED 时脚本输出 redirect_url，字段名待联调校准
-        String url = extractRedirectUrl(r.raw());
-        if ("SMS_SECURITY_VERIFY_REQUIRED".equals(r.errorCode()) && url != null && !url.isBlank()) {
+        if ("SMS_SECURITY_VERIFY_REQUIRED".equals(r.errorCode())) {
             this.state = State.VERIFY_REQUIRED;
-            this.redirectUrl = url;
+            this.redirectUrl = r.redirectUrl();
             return "VERIFY_REQUIRED";
         }
-        if ("TERMS_REQUIRED".equals(r.errorCode())) {
-            this.state = State.UNAUTHENTICATED;
-            return "TERMS_REQUIRED";
+        return r.errorCode().isBlank() ? "SCRIPT_ERROR" : r.errorCode();
+    }
+
+    /** 安全验证完成后再发验证码（无需用户重新输入手机号——auth-flow 登录流程约定）。 */
+    public String resendAfterVerify() {
+        if (pendingPhone.isBlank()) {
+            return "NOT_IN_FLOW";
         }
-        return "SCRIPT_ERROR";
+        return startLogin(pendingPhone);
     }
 
     /**
-     * 提交验证码。返回结果码：AUTHENTICATED / SCRIPT_ERROR / NOT_IN_FLOW。
+     * 提交验证码。成功后写 token 并重新校验（auth-flow 约定）。
+     *
+     * @return AUTHENTICATED / NOT_IN_FLOW / 其他错误码透传（SMS_VERIFY_CODE_ERROR / 网络类等）
      */
     public String verify(String code) {
         if (state != State.SMS_SENT || pendingPhone.isBlank()) {
@@ -117,60 +162,16 @@ public class CouponAuthService {
         if (c.isBlank()) {
             return "SCRIPT_ERROR";
         }
-        CouponResult r = runner.verifySms(pendingPhone, c);
-        this.lastCode = r.errorCode();
+        String deviceToken = store.deviceToken();
+        CouponResult r = client.verifySms(pendingPhone, c, deviceToken);
+        this.lastCode = r.success() ? "OK" : r.errorCode();
         log.info("领券登录: 提交验证码 success={}", r.success());
-        if (r.success()) {
-            this.state = State.AUTHENTICATED;
-            this.redirectUrl = "";
-            return "AUTHENTICATED";
+        if (!r.success()) {
+            return r.errorCode().isBlank() ? "SCRIPT_ERROR" : r.errorCode();
         }
-        return "SCRIPT_ERROR";
-    }
-
-    /**
-     * 校验当前认证（token-verify）。返回结果码：
-     * AUTHENTICATED / NO_TOKEN / TOKEN_INVALID / TERMS_REQUIRED / SCRIPT_ERROR。
-     * 认证通过会推进状态机（token 文件是事实源）。
-     */
-    public String check() {
-        CouponResult r = runner.tokenVerify();
-        this.lastCode = r.success() ? "OK" : r.errorCode();
-        if (r.success()) {
-            this.state = State.AUTHENTICATED;
-            return "AUTHENTICATED";
-        }
-        this.state = State.UNAUTHENTICATED;
-        return r.isTokenInvalid() ? r.errorCode() : (r.errorCode().isBlank() ? "SCRIPT_ERROR" : r.errorCode());
-    }
-
-    /** 协议（terms）检查。返回结果码：TERMS_OK / TERMS_REQUIRED / NO_TOKEN / SCRIPT_ERROR。 */
-    public String checkTerms() {
-        CouponResult r = runner.termsCheck();
-        this.lastCode = r.success() ? "OK" : r.errorCode();
-        if (r.success()) {
-            return "TERMS_OK";
-        }
-        return "TERMS_REQUIRED".equals(r.errorCode()) ? "TERMS_REQUIRED"
-                : (r.isTokenInvalid() ? r.errorCode() : "SCRIPT_ERROR");
-    }
-
-    // ==================== 内部 ====================
-
-    /** TODO(SCRIPT): 从脚本输出提取 redirect_url（raw 已脱敏，URL 不含 token 可保留）。 */
-    private static String extractRedirectUrl(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        java.util.regex.Matcher m = Pattern.compile("https?://\\S+").matcher(raw);
-        return m.find() ? m.group() : "";
-    }
-
-    /** 手机号脱敏：138****1234。 */
-    public static String mask(String phone) {
-        if (phone == null || phone.length() != 11) {
-            return "";
-        }
-        return phone.substring(0, 3) + "****" + phone.substring(7);
+        store.saveLogin(r.userToken(), CouponAuthStore.mask(pendingPhone), deviceToken);
+        // 按 auth-flow 再校验一次确认可用
+        String check = check();
+        return "AUTHENTICATED".equals(check) ? "AUTHENTICATED" : check;
     }
 }

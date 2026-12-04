@@ -35,6 +35,7 @@ public class DependencyHealthChecker {
     private final ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider;
     private final top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings;
     private final ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider;
+    private final ObjectProvider<top.dddpeter.himate.coupon.CouponAuthStore> couponAuthStoreProvider;
     private final McpManager mcpManager;
     private final String searxngBaseUrl;
 
@@ -43,12 +44,14 @@ public class DependencyHealthChecker {
             ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider,
             top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings,
             ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider,
+            ObjectProvider<top.dddpeter.himate.coupon.CouponAuthStore> couponAuthStoreProvider,
             McpManager mcpManager,
             org.springframework.core.env.Environment env) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
         this.sharedMemorySettings = sharedMemorySettings;
         this.couponSettingsProvider = couponSettingsProvider;
+        this.couponAuthStoreProvider = couponAuthStoreProvider;
         this.mcpManager = mcpManager;
         this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
@@ -118,24 +121,25 @@ public class DependencyHealthChecker {
     }
 
     /**
-     * 领券场景探针（PLAN-MEITUAN-COUPON）：配置级检查——脚本目录存在 / python 可配置 /
-     * token 文件在位。总闸关闭时 DISABLED（视为健康，不算降级）。
+     * 领券场景探针（PLAN-MEITUAN-COUPON，v1.4 Java 原生引擎）：配置级检查——
+     * 渠道码已配置 / 本地认证文件在位。总闸关闭时 DISABLED（视为健康，不算降级）。
      */
     private boolean probeCoupon(Map<String, Object> components) {
         var settings = couponSettingsProvider.getIfAvailable();
+        var store = couponAuthStoreProvider.getIfAvailable();
         if (settings == null || !settings.enabled()) {
             components.put("coupon", Map.of("status", "DISABLED", "detail", "领券功能未开启（场景中心可开启）"));
             return true;
         }
         List<String> problems = new ArrayList<>();
-        if (!java.nio.file.Files.isDirectory(settings.skillDir())) {
-            problems.add("技能脚本目录缺失（M0 未迁移）: " + settings.skillDir());
+        if (settings.subChannelCode().isBlank()) {
+            problems.add("渠道码未配置（coupon.sub-channel-code）");
         }
-        if (!settings.authFileExists()) {
+        if (store == null || !store.hasToken()) {
             problems.add("本地无认证凭证（首用需在聊天里完成登录）");
         }
         if (problems.isEmpty()) {
-            components.put("coupon", Map.of("status", "UP", "detail", "脚本与凭证在位"));
+            components.put("coupon", Map.of("status", "UP", "detail", "配置与凭证在位"));
             return true;
         }
         components.put("coupon", Map.of("status", "DOWN", "detail", String.join("; ", problems)));

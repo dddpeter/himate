@@ -32,16 +32,25 @@ public class CouponRecordStore {
         this.jdbc = jdbc;
     }
 
-    /** 追加一条记录（单条券；一次领到多张时逐条落）。 */
-    public void append(String status, String errorCode, CouponResult.CouponView coupon, long durationMs) {
+    /** 追加一条记录（单条券；一次领到多张时逐条落；redeemCode 用于当日码复用与查询）。 */
+    public void append(String status, String errorCode, CouponResult.CouponView coupon,
+                       long durationMs, String redeemCode) {
         try {
+            String expiry = "";
+            if (coupon != null) {
+                expiry = coupon.validEnd().isBlank()
+                        ? coupon.validStart()
+                        : (coupon.validStart().isBlank() ? coupon.validEnd() : coupon.validStart() + "~" + coupon.validEnd());
+            }
             jdbc.update("""
-                    INSERT INTO coupon_records (claim_date, coupon_name, amount, expiry, status, error_code, duration_ms, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
-                    today(), coupon == null ? "（未知券）" : coupon.name(),
+                    INSERT INTO coupon_records (claim_date, coupon_name, amount, expiry, status, error_code, duration_ms, redeem_code, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    today(),
+                    coupon == null ? "（未知券）" : coupon.name(),
                     coupon == null ? "" : coupon.amount(),
-                    coupon == null ? "" : coupon.expiry(),
-                    status, errorCode == null ? "" : errorCode, durationMs, System.currentTimeMillis());
+                    expiry,
+                    status, errorCode == null ? "" : errorCode, durationMs,
+                    redeemCode == null ? "" : redeemCode, System.currentTimeMillis());
         } catch (Exception e) {
             log.warn("领券记录写入失败（不影响执行结果）: {}", e.getMessage());
         }
@@ -49,7 +58,54 @@ public class CouponRecordStore {
 
     /** 脚本级记录（无券明细，如失败/异常）。 */
     public void appendSimple(String status, String errorCode, long durationMs) {
-        append(status, errorCode, null, durationMs);
+        append(status, errorCode, null, durationMs, "");
+    }
+
+    /**
+     * 当日已成功落库的领券码（issue.py「每天一码复用」语义：存在即复用且 is_first_issue=false；
+     * 不存在则新生成）。同时作为 phone 维度兜底的天然替代——本表不绑 token，重新登录后历史仍可查。
+     */
+    public String todayRedeemCode() {
+        try {
+            return jdbc.queryForObject(
+                    "SELECT redeem_code FROM coupon_records WHERE claim_date = ? AND status = 'SUCCESS' AND redeem_code != '' "
+                            + "ORDER BY id DESC LIMIT 1",
+                    String.class, today());
+        } catch (Exception empty) {
+            return "";
+        }
+    }
+
+    /** 近 N 天全部领券码（去重保序，查询接口入参）。 */
+    public List<String> recentRedeemCodes(int days) {
+        List<String> codes = new java.util.ArrayList<>();
+        for (Map<String, Object> row : recentCodeDates(days)) {
+            codes.add(String.valueOf(row.get("redeemCode")));
+        }
+        return codes;
+    }
+
+    /** 近 N 天「领券码 → 领取日期」对应（场景 D 话术按码分行展示）。 */
+    public List<Map<String, Object>> recentCodeDates(int days) {
+        int safe = Math.max(1, Math.min(90, days));
+        String since = LocalDate.now(ZONE).minusDays(safe - 1L).format(DATE_FMT);
+        try {
+            return jdbc.query("""
+                    SELECT redeem_code, MIN(claim_date) AS claim_date
+                    FROM coupon_records
+                    WHERE claim_date >= ? AND status = 'SUCCESS' AND redeem_code != ''
+                    GROUP BY redeem_code
+                    ORDER BY claim_date DESC, redeem_code""",
+                    (rs, i) -> {
+                        Map<String, Object> m = new LinkedHashMap<>();
+                        m.put("redeemCode", rs.getString("redeem_code"));
+                        m.put("claimDate", rs.getString("claim_date"));
+                        return m;
+                    }, since);
+        } catch (Exception e) {
+            log.warn("查询领券码对应关系失败: {}", e.getMessage());
+            return List.of();
+        }
     }
 
     /** 今日（Asia/Shanghai 自然日）是否已有成功/已领记录。 */

@@ -4,11 +4,10 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * 美团领券场景的配置（PLAN-MEITUAN-COUPON）。
+ * 美团领券场景的配置（PLAN-MEITUAN-COUPON v1.4：Java 原生执行引擎）。
  *
  * <p>yml 只提供首次默认值；用户在场景中心改过的项以 SQLite（{@code app_config}）为准，
- * 见 {@link CouponSettings}。总闸 {@link #enabled} 默认关闭——骨架期脚本未到位，
- * 关闭时 CouponTools 对模型返回引导文案而不是执行。
+ * 见 {@link CouponSettings}。总闸 {@link #enabled} 默认关闭。
  */
 @Component
 @ConfigurationProperties(prefix = "coupon")
@@ -16,14 +15,14 @@ public class CouponProperties {
 
     /** 总闸：false 时工具返回「功能未开启」引导文案（场景中心可开）。 */
     private boolean enabled = false;
-    /** meituan-coupon 技能目录（含 auth.py / issue.py / query.py）。 */
-    private String skillDir = "~/.agents/skills/meituan-coupon";
-    /** 认证 token 文件（绑设备，只读本地原文件，不迁移不复制——技能 Critical Rule #9）。 */
-    private String authFile = "~/.xiaomei-workspace/skills_local_cache/.shared/mt_auth_tokens.json";
-    /** 单次脚本执行超时秒数（超时杀进程）。 */
-    private int scriptTimeoutSeconds = 30;
-    /** python 解释器命令（Windows 通常是 python，Linux/macOS 可能是 python3）。 */
-    private String python = "python";
+    /** 渠道码（技能 config.json 的 subChannelCode，接口必填）。 */
+    private String subChannelCode = "";
+    /** 渠道追踪参数（技能 config.json 的 lch，拼在券跳转链接后）。 */
+    private String lch = "";
+    /** 美团接口基址（脚本 BASE_URL）。 */
+    private String baseUrl = "https://peppermall.meituan.com";
+    /** 单次 HTTP 超时秒数。 */
+    private int timeoutSeconds = 20;
 
     public boolean isEnabled() {
         return enabled;
@@ -33,35 +32,35 @@ public class CouponProperties {
         this.enabled = enabled;
     }
 
-    public String getSkillDir() {
-        return skillDir;
+    public String getSubChannelCode() {
+        return subChannelCode;
     }
 
-    public void setSkillDir(String skillDir) {
-        this.skillDir = skillDir;
+    public void setSubChannelCode(String subChannelCode) {
+        this.subChannelCode = subChannelCode;
     }
 
-    public String getAuthFile() {
-        return authFile;
+    public String getLch() {
+        return lch;
     }
 
-    public void setAuthFile(String authFile) {
-        this.authFile = authFile;
+    public void setLch(String lch) {
+        this.lch = lch;
     }
 
-    public int getScriptTimeoutSeconds() {
-        return scriptTimeoutSeconds;
+    public String getBaseUrl() {
+        return baseUrl;
     }
 
-    public void setScriptTimeoutSeconds(int scriptTimeoutSeconds) {
-        this.scriptTimeoutSeconds = scriptTimeoutSeconds;
+    public void setBaseUrl(String baseUrl) {
+        this.baseUrl = baseUrl;
     }
 
-    public String getPython() {
-        return python;
+    public int getTimeoutSeconds() {
+        return timeoutSeconds;
     }
 
-    public void setPython(String python) {
-        this.python = python;
+    public void setTimeoutSeconds(int timeoutSeconds) {
+        this.timeoutSeconds = timeoutSeconds;
     }
 }

@@ -66,15 +66,15 @@ mcp:
 skills:
   dirs: ${SKILLS_DIRS:~/.agents/skills,~/.himate/skills}
 
-# 美团领券场景（PLAN-MEITUAN-COUPON）：聊天触发领券，无定时任务/推送。
-# 总闸默认关闭（骨架期脚本未到位）；场景中心改过的项以 SQLite app_config 为准。
-# token 绑设备，只读本地原文件（技能 Critical Rule #9），不迁移不复制。
+# 美团领券场景（PLAN-MEITUAN-COUPON，v1.4 Java 原生执行引擎——无 Python 依赖）：
+# 聊天触发领券，无定时任务/推送。总闸默认关闭；场景中心改过的项以 SQLite app_config 为准。
+# 认证存 ~/.himate/coupon/auth.json（token 绑账号+设备，不迁移不复制，仅存本地）。
 coupon:
   enabled: ${COUPON_ENABLED:false}
-  skill-dir: ${COUPON_SKILL_DIR:~/.agents/skills/meituan-coupon}
-  auth-file: ${COUPON_AUTH_FILE:~/.xiaomei-workspace/skills_local_cache/.shared/mt_auth_tokens.json}
-  script-timeout-seconds: ${COUPON_SCRIPT_TIMEOUT:30}
-  python: ${COUPON_PYTHON:python}
+  sub-channel-code: ${COUPON_SUB_CHANNEL:aa85910f65974cefb58bf4fd12165671}   # 技能 config.json 的 subChannelCode
+  lch: ${COUPON_LCH:}
+  base-url: ${COUPON_BASE_URL:https://peppermall.meituan.com}
+  timeout-seconds: ${COUPON_TIMEOUT:20}
 
 storage:
   local-path: ${STORAGE_LOCAL_PATH:/data/files}

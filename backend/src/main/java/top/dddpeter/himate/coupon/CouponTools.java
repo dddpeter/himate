@@ -8,88 +8,112 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 /**
- * 领券工具（PLAN-MEITUAN-COUPON M2）：聊天触发领券的模型可调用面。
+ * 领券工具（PLAN-MEITUAN-COUPON M2，v1.4 Java 原生执行引擎）：
+ * 聊天触发领券的模型可调用面。
  *
  * <p><b>场景信封协议</b>：工具返回 JSON {@code {"copy":"话术","scene":{"type":"...","data":{...}}}}——
- * {@code copy} 是模型回复用户的全部内容（Critical Rule #1 话术即全部输出）；
- * {@code scene} 由编排层（HiMateService.onToolExecuted）解析后发 scene SSE 事件，
- * 前端按场景注册表渲染卡片。无卡片的纯文案回复可省略 scene。
+ * {@code copy} 是模型回复用户的全部内容（Critical Rule #1 话术即全部输出，文案来自
+ * CouponCopy 的官方原文）；{@code scene} 由编排层（HiMateService.onToolExecuted）解析后发
+ * scene SSE 事件，前端按场景注册表渲染卡片。无卡片的纯文案回复可省略 scene。
  *
  * <p>始终注册、调用时读总闸（{@link CouponSettings#enabled()}，ShellTools 同款），
  * 关闭时返回引导文案，避免缓存 assistant 需要重建。
  *
  * <p>执行红线（技能 Critical Rules）：
- * #5 每次触发必须实际执行脚本，禁止凭记忆答「已领过」；
- * #6 发券失败立即终止不查记录（ALREADY_RECEIVED 是唯一例外——查记录并告知「今天已领取」）；
- * #8 每天一码，issue.py 自动复用当日码；
- * #12 登录只能用户主动发起（send-sms 仅在用户主动提供手机号后调用）。
+ * #5 每次触发必须实际执行（HTTP 真实调用），禁止凭记忆答「已领过」；
+ * #6 发券失败立即终止不查询（ALREADY_RECEIVED 是唯一例外——查当天记录并明确告知「今天已领取」）；
+ * #7 is_first_issue 首次/重复话术必须区分（当日码复用即 false——issue.py 同语义）；
+ * #8 每天一码（redeemCode = MD5(token_手机脱敏_日期)，当日复用）；
+ * #12 登录只能用户主动发起。
+ *
+ * <p>技能 SKILL.md 的「领券后询问定时自动领券」步骤在 HiMate 侧跳过——v1.1 已拍板不做定时领券。
  */
 @Component
 public class CouponTools {
 
     private static final Logger log = LoggerFactory.getLogger(CouponTools.class);
 
+    /** 查询记录的默认天数（近 15 天，与场景中心记录面板一致）。 */
+    private static final int QUERY_DAYS = 15;
+    private static final DateTimeFormatter QUERY_DATE_FMT = DateTimeFormatter.ofPattern("yyyyMMdd");
+    private static final ZoneId ZONE = ZoneId.of("Asia/Shanghai");
+
     private final CouponSettings settings;
-    private final CouponScriptRunner runner;
+    private final CouponApiClient client;
+    private final CouponAuthStore store;
     private final CouponAuthService auth;
     private final CouponRecordStore records;
 
-    public CouponTools(CouponSettings settings, CouponScriptRunner runner,
+    public CouponTools(CouponSettings settings, CouponApiClient client, CouponAuthStore store,
                        CouponAuthService auth, CouponRecordStore records) {
         this.settings = settings;
-        this.runner = runner;
+        this.client = client;
+        this.store = store;
         this.auth = auth;
         this.records = records;
     }
 
     // ==================== 领券 ====================
 
-    @Tool("领取今日美团外卖券。用户表达领券/领红包/领优惠意图（如「帮我领美团券」）时调用。"
-            + "每次调用都会真实执行领券脚本，禁止在未调用的情况下回答已领取。")
+    @Tool("领取今日美团外卖券。用户表达领券/领红包/领优惠意图（如「帮我领美团券」「领取美团权益」）时调用。"
+            + "每次调用都会真实执行领券请求，禁止在未调用的情况下回答已领取。")
     public String claimCoupon() {
         if (!settings.enabled()) {
             return envelope(CouponCopy.DISABLED, null);
         }
         long start = System.currentTimeMillis();
-        // 1. 认证前置：token 无效立即引导登录，不发短信、不继续
+        // 1. 认证前置
         String authCode = auth.check();
         if (!"AUTHENTICATED".equals(authCode)) {
             return authNeededEnvelope(authCode);
         }
-        String termsCode = auth.checkTerms();
-        if ("TERMS_REQUIRED".equals(termsCode)) {
-            return envelope(CouponCopy.TERMS_REQUIRED, scene("coupon.auth_needed",
-                    JSONObject.of("expired", false, "terms", true)));
+        // 2. 协议前置（本地状态）
+        if (!store.termsAccepted()) {
+            return envelope(CouponCopy.TERMS_NOTICE,
+                    scene("coupon.auth_needed", JSONObject.of("expired", false, "termsAccepted", false)));
         }
-        // 2. 领券（每天一码，脚本复用当日码——Critical Rule #8）
-        CouponResult r = runner.issue(runner.readUserToken(), runner.readPhoneMasked());
+        // 3. 每天一码：当日已有码复用（is_first_issue=false），否则新生成（issue.py 同语义）
+        String token = store.userToken();
+        String masked = store.phoneMasked();
+        String today = LocalDate.now(ZONE).format(QUERY_DATE_FMT);
+        String existing = records.todayRedeemCode();
+        String redeemCode = existing.isBlank()
+                ? CouponAuthStore.md5(token + "_" + masked + "_" + today)
+                : existing;
+        boolean firstIssue = existing.isBlank();
+        CouponResult r = client.issue(settings.subChannelCode(), token, redeemCode, firstIssue);
         long cost = System.currentTimeMillis() - start;
         if (r.success()) {
-            recordCoupon("SUCCESS", "", r, cost);
+            recordCoupon("SUCCESS", "", r, cost, redeemCode);
+            String copy = r.isFirstIssue()
+                    ? String.format(CouponCopy.CLAIMED_FIRST, r.coupons().size(), CouponCopy.couponLines(r.coupons()))
+                    : String.format(CouponCopy.CLAIMED_AGAIN, CouponCopy.couponLines(r.coupons()));
             log.info("领券成功: first={} coupons={} cost={}ms", r.isFirstIssue(), r.coupons().size(), cost);
-            return envelope(
-                    String.format(r.isFirstIssue() ? CouponCopy.CLAIMED_FIRST : CouponCopy.CLAIMED_AGAIN,
-                            CouponCopy.couponLines(r.coupons())),
-                    scene("coupon.claimed", JSONObject.of(
-                            "status", r.isFirstIssue() ? "first" : "again",
-                            "items", couponsJson(r.coupons()))));
+            return envelope(copy, scene("coupon.claimed", JSONObject.of(
+                    "status", r.isFirstIssue() ? "first" : "again",
+                    "items", couponsJson(r.coupons()))));
         }
         if (r.isAlreadyReceived()) {
-            // Critical Rule #6 唯一例外：已领时查记录并明确告知「今天已领取」，不冒充新领
-            CouponResult q = runner.queryByToken(runner.readUserToken());
+            // Critical Rule #6 唯一例外：查当天记录（发查一体接口），明确告知「今天已领取的券」而非新领
+            CouponResult q = client.query(settings.subChannelCode(), token, List.of(redeemCode));
             List<CouponResult.CouponView> items = q.success() ? q.coupons() : List.of();
-            recordCoupon("ALREADY", "ALREADY_RECEIVED", null, cost);
-            return envelope(String.format(CouponCopy.ALREADY_RECEIVED, CouponCopy.couponLines(items)),
-                    scene("coupon.already", JSONObject.of("items", couponsJson(items))));
+            recordCoupon("ALREADY", "ALREADY_RECEIVED", null, cost, redeemCode);
+            String copy = CouponCopy.claimFailure(r);
+            if (!items.isEmpty()) {
+                copy = copy + "\n\n以下是今天已领取的券：\n\n" + CouponCopy.couponLines(items);
+            }
+            return envelope(copy, scene("coupon.already", JSONObject.of("items", couponsJson(items))));
         }
-        // Critical Rule #6：发券失败立即终止，不查记录、不编造
-        recordCoupon("FAILED", r.errorCode(), null, cost);
-        return envelope(String.format(CouponCopy.CLAIM_FAILED, reasonOf(r.errorCode())),
-                scene("coupon.failed", JSONObject.of("errorCode", r.errorCode(),
-                        "reason", reasonOf(r.errorCode()))));
+        // Critical Rule #6：发券失败立即终止，不查询、不编造
+        recordCoupon("FAILED", r.errorCode(), null, cost, redeemCode);
+        String reason = CouponCopy.claimFailure(r);
+        return envelope(reason, scene("coupon.failed", JSONObject.of("errorCode", r.errorCode(), "reason", reason)));
     }
 
     // ==================== 查询 ====================
@@ -103,25 +127,31 @@ public class CouponTools {
         if (!"AUTHENTICATED".equals(authCode)) {
             return authNeededEnvelope(authCode);
         }
-        // 双维度兜底：token 维度优先，空则 phone 维度
-        CouponResult r = runner.queryByToken(runner.readUserToken());
-        if (!r.success() || r.coupons().isEmpty()) {
-            String masked = runner.readPhoneMasked();
-            if (!masked.isBlank()) {
-                r = runner.queryByPhone(masked);
-            }
+        String dateRange = queryDateRange();
+        List<String> codes = records.recentRedeemCodes(QUERY_DAYS);
+        if (codes.isEmpty()) {
+            return envelope(String.format(CouponCopy.RECORDS_EMPTY, dateRange),
+                    scene("coupon.records", JSONObject.of("items", new JSONArray(), "dateRange", dateRange)));
         }
+        CouponResult r = client.query(settings.subChannelCode(), store.userToken(), codes);
         if (!r.success()) {
-            return envelope(String.format(CouponCopy.CLAIM_FAILED, reasonOf(r.errorCode())),
-                    scene("coupon.failed", JSONObject.of("errorCode", r.errorCode(),
-                            "reason", reasonOf(r.errorCode()))));
+            String reason = CouponCopy.claimFailure(r);
+            return envelope(reason, scene("coupon.failed", JSONObject.of("errorCode", r.errorCode(), "reason", reason)));
         }
-        if (r.coupons().isEmpty()) {
-            return envelope(CouponCopy.RECORDS_EMPTY, scene("coupon.records",
-                    JSONObject.of("items", new JSONArray())));
+        // 场景 D：按「领券码 → 领取日期」分行（本地记录知道每个码的日期，比脚本输出更完整）
+        StringBuilder block = new StringBuilder();
+        for (var row : records.recentCodeDates(QUERY_DAYS)) {
+            String code = String.valueOf(row.get("redeemCode"));
+            if (block.length() > 0) {
+                block.append("\n\n");
+            }
+            block.append("📅 兑换码：")
+                    .append(code.length() > 8 ? code.substring(0, 8) + "..." : code)
+                    .append("（").append(row.get("claimDate")).append(" 领取）\n")
+                    .append(CouponCopy.couponLines(r.coupons()));
         }
-        return envelope(String.format(CouponCopy.RECORDS, CouponCopy.couponLines(r.coupons())),
-                scene("coupon.records", JSONObject.of("items", couponsJson(r.coupons()))));
+        return envelope(String.format(CouponCopy.RECORDS_FOUND, dateRange, block),
+                scene("coupon.records", JSONObject.of("items", couponsJson(r.coupons()), "dateRange", dateRange)));
     }
 
     // ==================== 认证聊天流（M3） ====================
@@ -142,13 +172,11 @@ public class CouponTools {
         }
         String code = auth.startLogin(phone);
         return switch (code) {
-            case "SMS_SENT" -> envelope(String.format(CouponCopy.SMS_SENT, CouponAuthService.mask(phone)),
-                    scene("coupon.sms_sent", JSONObject.of("phoneMasked", CouponAuthService.mask(phone))));
-            case "VERIFY_REQUIRED" -> envelope(String.format(CouponCopy.SMS_SECURITY_VERIFY, auth.redirectUrl()),
-                    scene("coupon.verify_required", JSONObject.of("redirectUrl", auth.redirectUrl())));
-            case "TERMS_REQUIRED" -> envelope(CouponCopy.TERMS_REQUIRED, null);
+            case "SMS_SENT" -> envelope(String.format(CouponCopy.SMS_SENT, CouponAuthStore.mask(phone)),
+                    scene("coupon.sms_sent", JSONObject.of("phoneMasked", CouponAuthStore.mask(phone))));
+            case "VERIFY_REQUIRED" -> verifyRequiredEnvelope();
             case "INVALID_PHONE" -> envelope("手机号格式不对，请回复 11 位手机号（例如 13812345678）。", null);
-            default -> envelope(String.format(CouponCopy.CLAIM_FAILED, "验证码发送失败"), null);
+            default -> envelope(CouponCopy.authFailure(CouponResult.fail(code, "")), null);
         };
     }
 
@@ -165,18 +193,65 @@ public class CouponTools {
         if ("NOT_IN_FLOW".equals(result)) {
             return envelope("当前没有进行中的登录流程。如需绑定，请回复你的 11 位手机号。", null);
         }
-        return envelope("验证码不对或已过期，请重新回复短信里的验证码；"
-                + "若需要重发，请再回复一次手机号。", null);
+        if ("SMS_SECURITY_VERIFY_REQUIRED".equals(result)) {
+            return verifyRequiredEnvelope();
+        }
+        return envelope(CouponCopy.authFailure(CouponResult.fail(result, "")), null);
+    }
+
+    /** 用户回复「继续」且处于安全验证状态后调用：重新发送验证码（无需重新输入手机号——auth-flow 约定）。 */
+    @Tool("安全验证完成后重新发送美团登录验证码。仅在上一轮要求用户完成浏览器安全验证、用户回复已完成/继续时调用。")
+    public String resendCouponSms() {
+        if (!settings.enabled()) {
+            return envelope(CouponCopy.DISABLED, null);
+        }
+        String code = auth.resendAfterVerify();
+        if ("SMS_SENT".equals(code)) {
+            return envelope(String.format(CouponCopy.SMS_SENT, auth.pendingPhoneMasked()),
+                    scene("coupon.sms_sent", JSONObject.of("phoneMasked", auth.pendingPhoneMasked())));
+        }
+        if ("VERIFY_REQUIRED".equals(code)) {
+            return verifyRequiredEnvelope();
+        }
+        if ("NOT_IN_FLOW".equals(code)) {
+            return envelope("当前没有进行中的登录流程。如需绑定，请回复你的 11 位手机号。", null);
+        }
+        return envelope(CouponCopy.authFailure(CouponResult.fail(code, "")), null);
     }
 
     // ==================== 场景信封构建 ====================
 
-    /** 认证缺失/失效统一出口：区分从未登录与已失效，给不同话术与卡片。 */
+    /**
+     * 认证缺失/失效统一出口（SKILL.md 快速路径顺序：terms 未接受 → 协议声明原文；
+     * 已接受但无 token / token 失效 → 登录引导原文，区分表述）。网络类失败不误导登录。
+     */
     private String authNeededEnvelope(String authCode) {
+        if ("NETWORK_ERROR".equals(authCode) || authCode.startsWith("API_ERROR")
+                || "SCRIPT_ERROR".equals(authCode) || "TIMEOUT".equals(authCode)) {
+            String reason = CouponCopy.claimFailure(CouponResult.fail(
+                    "NETWORK_ERROR".equals(authCode) ? "NETWORK_ERROR" : "TIMEOUT", ""));
+            return envelope(reason, scene("coupon.failed", JSONObject.of("errorCode", authCode, "reason", reason)));
+        }
+        boolean termsAccepted = store.termsAccepted();
         boolean expired = "TOKEN_INVALID".equals(authCode);
-        return envelope(expired ? CouponCopy.AUTH_EXPIRED : CouponCopy.AUTH_NEEDED,
-                scene("coupon.auth_needed", JSONObject.of("expired", expired)));
+        String copy = !termsAccepted ? CouponCopy.TERMS_NOTICE
+                : (expired ? CouponCopy.LOGIN_EXPIRED : CouponCopy.LOGIN_PROMPT);
+        return envelope(copy, scene("coupon.auth_needed", JSONObject.of(
+                "expired", expired,
+                "termsAccepted", termsAccepted)));
     }
+
+    /** 安全验证卡（redirectUrl 为空时按 auth-flow 原文提示获取失败）。 */
+    private String verifyRequiredEnvelope() {
+        String url = auth.redirectUrl();
+        if (url == null || url.isBlank()) {
+            return envelope(CouponCopy.SMS_SECURITY_VERIFY_LINK_FAIL, null);
+        }
+        return envelope(String.format(CouponCopy.SMS_SECURITY_VERIFY, url),
+                scene("coupon.verify_required", JSONObject.of("redirectUrl", url)));
+    }
+
+    // ==================== 信封与解析工具 ====================
 
     /**
      * 信封组装。copy 是模型回复的全部内容；scene 可为 null（纯文案，无卡片）。
@@ -199,40 +274,40 @@ public class CouponTools {
         return s;
     }
 
+    /** 当天已领券明细已由查询接口覆盖（ALREADY 分支），此占位移除。 */
+
+    /** 查询日期范围表述（与 CouponRecordStore 查询窗口一致）。 */
+    private static String queryDateRange() {
+        LocalDate end = LocalDate.now(ZONE);
+        return end.minusDays(QUERY_DAYS - 1L).format(QUERY_DATE_FMT) + "~" + end.format(QUERY_DATE_FMT);
+    }
+
+    /** 券明细 → 信封 data.items（对齐 format_coupon 字段）。 */
     private static JSONArray couponsJson(List<CouponResult.CouponView> coupons) {
         JSONArray arr = new JSONArray();
         if (coupons == null) {
             return arr;
         }
         for (CouponResult.CouponView c : coupons) {
-            arr.add(JSONObject.of("name", c.name(), "amount", c.amount(), "expiry", c.expiry()));
+            arr.add(JSONObject.of("name", c.name(), "amount", c.amount(),
+                    "useCondition", c.useCondition(), "validStart", c.validStart(),
+                    "validEnd", c.validEnd(), "jumpUrl", c.jumpUrl()));
         }
         return arr;
     }
 
     /** 落执行记录（每张券一条；失败/已领落单条脚本级记录）。 */
-    private void recordCoupon(String status, String errorCode, CouponResult r, long cost) {
+    private void recordCoupon(String status, String errorCode, CouponResult r, long cost, String redeemCode) {
         try {
             if (r != null && !r.coupons().isEmpty()) {
                 for (CouponResult.CouponView c : r.coupons()) {
-                    records.append(status, errorCode, c, cost);
+                    records.append(status, errorCode, c, cost, redeemCode);
                 }
             } else {
-                records.appendSimple(status, errorCode, cost);
+                records.append(status, errorCode, null, cost, redeemCode);
             }
         } catch (Exception e) {
             log.warn("领券记录落库失败（不影响主流程）: {}", e.getMessage());
         }
-    }
-
-    /** 错误码的用户可读原因（TODO(COPY): 待 response-copy.md 校准措辞）。 */
-    private static String reasonOf(String errorCode) {
-        return switch (errorCode == null ? "" : errorCode) {
-            case "TIMEOUT" -> "脚本执行超时";
-            case "PARSE_FAIL" -> "脚本输出异常";
-            case "TERMS_REQUIRED" -> "需要先同意美团活动协议";
-            case "SCRIPT_ERROR" -> "脚本执行失败";
-            default -> "服务异常（" + (errorCode == null ? "" : errorCode) + "）";
-        };
     }
 }
