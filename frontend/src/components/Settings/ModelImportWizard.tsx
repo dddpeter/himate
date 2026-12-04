@@ -2,8 +2,6 @@ import { useState } from 'react'
 import { discoverEndpointModels } from '../../api/client'
 import type { DiscoveredModel, ModelProfile } from '../../types'
 
-const DEFAULT_MAX_TOKENS = 32768
-
 /** 从用户填写的 OpenAI 兼容端点导入模型：填 baseUrl+key → 发现模型 → 勾选（可多选批量导入）。 */
 export default function ModelImportWizard({ onPick, onImport, onCancel }: {
   /** 单选导入 */
@@ -48,7 +46,9 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
     baseUrl: baseUrl.trim(),
     apiKey: apiKey.trim(),
     model: m.id,
-    maxTokens: DEFAULT_MAX_TOKENS,
+    // 端点自报优先；拿不到就留空，交给服务端/用户在设置里确定——
+    // 写死一个数会与模型真实能力不符（例如实际 96K 输出被记成 32K）
+    maxTokens: m.maxTokens && m.maxTokens > 0 ? m.maxTokens : undefined,
     contextWindow: m.contextWindow && m.contextWindow > 0 ? m.contextWindow : undefined,
     streaming: true,
     reasoning: false,
@@ -99,7 +99,7 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
       {models && models.length > 0 && (
         <>
           <p className="settings-hint">
-            发现 {models.length} 个模型，勾选后导入（maxTokens 默认 {DEFAULT_MAX_TOKENS}，导入后可改）：
+            发现 {models.length} 个模型，勾选后导入（额度由端点自报，拿不到则留空，导入后可改）：
             <button type="button" className="settings-link" onClick={() => setChecked(new Set(models.map((m) => m.id)))}>全选</button>
             {' · '}
             <button type="button" className="settings-link" onClick={() => setChecked(new Set())}>清空</button>

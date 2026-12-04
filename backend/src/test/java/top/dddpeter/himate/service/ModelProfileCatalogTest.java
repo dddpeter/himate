@@ -139,4 +139,41 @@ class ModelProfileCatalogTest {
         // KV 已删除
         assertNull(metaStore.getConfig("model_profiles"));
     }
+
+    @Test
+    void 额度字段三态_null继承_正数写入_零清除() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile created = profile("glm");
+        created.setContextWindow(200000L);
+        created.setMaxTokens(96000);
+        ModelProfile saved = catalog.upsert(created);
+
+        // null = 不修改，沿用旧值
+        ModelProfile patch = profile("glm");
+        patch.setId(saved.getId());
+        patch.setApiKey(null);
+        ModelProfile afterNull = catalog.upsert(patch);
+        assertEquals(200000L, afterNull.getContextWindow(), "null 应保留原值");
+        assertEquals(96000, afterNull.getMaxTokens(), "null 应保留原值");
+
+        // 0 = 显式清除（用户把填错的额度改回留空）
+        ModelProfile clear = profile("glm");
+        clear.setId(saved.getId());
+        clear.setApiKey(null);
+        clear.setContextWindow(0L);
+        clear.setMaxTokens(0);
+        ModelProfile afterClear = catalog.upsert(clear);
+        assertNull(afterClear.getContextWindow(), "0 应清除为 null");
+        assertNull(afterClear.getMaxTokens(), "0 应清除为 null");
+
+        // 正数 = 写入新值（覆盖清除后的 null）
+        ModelProfile reset = profile("glm");
+        reset.setId(saved.getId());
+        reset.setApiKey(null);
+        reset.setContextWindow(128000L);
+        reset.setMaxTokens(8192);
+        ModelProfile afterReset = catalog.upsert(reset);
+        assertEquals(128000L, afterReset.getContextWindow());
+        assertEquals(8192, afterReset.getMaxTokens());
+    }
 }

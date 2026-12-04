@@ -93,7 +93,10 @@ export interface ModelProfileView {
 export interface DiscoveredModel {
   id: string
   ownedBy?: string
+  /** 端点自报的上下文窗口（部分网关不返回，此时为空，可在设置里手填） */
   contextWindow?: number
+  /** 端点自报的最大输出 tokens（多数网关不返回） */
+  maxTokens?: number
 }
 
 /** 端点模型发现响应 */

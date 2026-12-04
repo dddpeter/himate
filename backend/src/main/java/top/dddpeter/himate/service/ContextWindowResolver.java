@@ -102,9 +102,8 @@ public class ContextWindowResolver {
             String shortName = model.contains("/") ? model.substring(model.lastIndexOf('/') + 1) : model;
             for (com.fasterxml.jackson.databind.JsonNode n : root.path("data")) {
                 String id = n.path("id").asText();
-                long ctx = n.hasNonNull("context_length") ? n.get("context_length").asLong()
-                        : n.path("context_window").asLong(0);
-                if (ctx <= 0) {
+                Long ctx = top.dddpeter.himate.model.ModelCatalogParser.contextWindow(n);
+                if (ctx == null || ctx <= 0) {
                     continue;
                 }
                 if (model.equals(id)) {

@@ -176,9 +176,10 @@ public class ModelProfileController {
                 Map<String, Object> m = new java.util.LinkedHashMap<>();
                 m.put("id", n.path("id").asText());
                 m.put("ownedBy", n.path("owned_by").asText(""));
-                long ctx = n.hasNonNull("context_length") ? n.get("context_length").asLong()
-                        : n.path("context_window").asLong(0);
-                m.put("contextWindow", ctx);
+                // 别名探测（context_length / context_window / max_input_tokens 等）；
+                // 拿不到就留空，交给用户在设置里手填，不猜测
+                m.put("contextWindow", top.dddpeter.himate.model.ModelCatalogParser.contextWindow(n));
+                m.put("maxTokens", top.dddpeter.himate.model.ModelCatalogParser.maxOutputTokens(n));
                 models.add(m);
             }
             models.sort(java.util.Comparator.comparing(a -> String.valueOf(a.get("id"))));

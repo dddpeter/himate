@@ -88,6 +88,10 @@ public class ModelProfileCatalog {
         long now = System.currentTimeMillis();
         if (existing != null && existing > 0) {
             ModelProfile old = findById(profile.getId());
+            // 额度字段的三态约定：null=不修改（沿用旧值），0 或负数=显式清除，正数=写入。
+            // 没有 0 这档时，用户把填错的上下文窗口改回"留空"会被静默忽略、清不掉。
+            boolean clearMaxTokens = profile.getMaxTokens() != null && profile.getMaxTokens() <= 0;
+            boolean clearContextWindow = profile.getContextWindow() != null && profile.getContextWindow() <= 0;
             if (old != null) {
                 if (profile.getApiKey() == null) {
                     profile.setApiKey(old.getApiKey());
@@ -95,7 +99,7 @@ public class ModelProfileCatalog {
                 if (profile.getBaseUrl() == null) {
                     profile.setBaseUrl(old.getBaseUrl());
                 }
-                if (profile.getMaxTokens() == null) {
+                if (profile.getMaxTokens() == null && !clearMaxTokens) {
                     profile.setMaxTokens(old.getMaxTokens());
                 }
                 if (profile.getStreaming() == null) {
@@ -104,9 +108,15 @@ public class ModelProfileCatalog {
                 if (profile.getReasoning() == null) {
                     profile.setReasoning(old.getReasoning());
                 }
-                if (profile.getContextWindow() == null) {
+                if (profile.getContextWindow() == null && !clearContextWindow) {
                     profile.setContextWindow(old.getContextWindow());
                 }
+            }
+            if (clearMaxTokens) {
+                profile.setMaxTokens(null);
+            }
+            if (clearContextWindow) {
+                profile.setContextWindow(null);
             }
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,

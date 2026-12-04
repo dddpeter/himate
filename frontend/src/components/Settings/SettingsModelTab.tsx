@@ -100,10 +100,12 @@ export default function SettingsModelTab() {
       baseUrl: p.baseUrl,
       apiKey: undefined,
       model: p.model ?? '',
-      maxTokens: p.maxTokens,
+      // 额度三态：留空要能清掉旧值，发 0 表示「显式清除」（后端把 <=0 落成 null）；
+      // 直接发 undefined 会被后端当成「不修改」而保留原值
+      maxTokens: p.maxTokens && p.maxTokens > 0 ? p.maxTokens : 0,
       streaming: p.streaming,
       reasoning: p.reasoning,
-      contextWindow: p.contextWindow,
+      contextWindow: p.contextWindow && p.contextWindow > 0 ? p.contextWindow : 0,
     }, true)
     await reload()
   }
@@ -153,12 +155,14 @@ export default function SettingsModelTab() {
                 模型名
                 <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="deepseek-chat" />
               </label>
-              {form.protocol === 'anthropic' && (
-                <label>
-                  Max Tokens（默认 32768，可按模型上限调整）
-                  <input type="number" value={form.maxTokens ?? ''} onChange={(e) => setForm({ ...form, maxTokens: e.target.value ? Number(e.target.value) : undefined })} placeholder="32768" />
-                </label>
-              )}
+              <label>
+                Max Tokens（最大输出；留空用服务端默认）
+                <input type="number" value={form.maxTokens ?? ''} onChange={(e) => setForm({ ...form, maxTokens: e.target.value ? Number(e.target.value) : undefined })} placeholder="留空=默认" />
+              </label>
+              <label>
+                上下文窗口（tokens；留空则按端点 /models 探测，探测不到显示为估算）
+                <input type="number" value={form.contextWindow ?? ''} onChange={(e) => setForm({ ...form, contextWindow: e.target.value ? Number(e.target.value) : undefined })} placeholder="如 128000" />
+              </label>
             </>
           )}
           {error && <p className="settings-error">{error}</p>}
@@ -177,9 +181,6 @@ export default function SettingsModelTab() {
               onChange={(e) => setForm({ ...form, reasoning: e.target.checked })} />
             推理模型（输出思考过程，前端渲染为可折叠思考块）
           </label>
-          {form.contextWindow != null && form.contextWindow > 0 && (
-            <p className="settings-hint">上下文窗口：{form.contextWindow.toLocaleString()} tokens（来自模型库，仅展示）</p>
-          )}
           <div className="settings-form__actions">
             <button type="button" className="settings-btn" onClick={test} disabled={testing}>
               {testing ? '测试中…' : '测试连接'}
