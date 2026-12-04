@@ -175,13 +175,13 @@ MediaTools ──▶ MediaProviderRegistry ──▶ MediaProvider 实现
 
 | 层 | 实现 | 作用域 |
 |---|---|---|
-| 会话记忆 | `AutoCompactingChatMemory`（token 超阈值自动摘要压缩，见 5.6）+ 底层 `MessageWindowChatMemory(20 条)` 兜底 + `FileChatMemoryStore` JSON 落盘（进程内读缓存） | 单会话多轮上下文 |
+| 会话记忆 | `AutoCompactingChatMemory`（全文估算 token 超阈值同步摘要压缩 + 检查点归档可回溯，见 5.6）+ 200 条硬上限兜底 + `FileChatMemoryStore` JSON 落盘（进程内读缓存）+ SQLite `memory_checkpoints` 原文归档 | 单会话多轮上下文 |
 | 本机用户记忆 | `UserMemoryStore`：`~/.himate/USER.md`（用户画像）与 `~/.himate/MEMORY.md`（跨会话长期记忆），设大小上限防膨胀，追加超限时提示模型精简合并；`UserMemoryTools` 工具暴露；管理界面经 `MemoryController` 读写 | 单机跨会话 |
 | 共享记忆 | `OpenVikingClient`（语义检索 `POST /api/v1/search/search`、写入 `POST /api/v1/sessions/{sid}/messages`）+ `MemoryTools` 工具暴露 | 跨会话团队知识 |
 
 OpenViking 客户端错误策略：任何失败不抛异常——search 返回空列表、save 返回 false，由调用方降级，绝不污染工具链。
 
-**会话记忆生命周期**：记忆窗口与 assistant 由 `AssistantRegistry` 统一持有；30 分钟未访问的缓存条目由调度线程清理（`MEMORY_TTL_MINUTES=30`），落盘文件保留。压缩走独立单线程 `memory-compact` 执行器，会话级单飞。
+**会话记忆生命周期**：记忆窗口与 assistant 由 `AssistantRegistry` 统一持有；30 分钟未访问的缓存条目由调度线程清理（`MEMORY_TTL_MINUTES=30`），落盘文件保留。压缩在记忆对象的 `add()` 内同步触发（估算超阈值即执行，会话级单飞），原文归档进 SQLite 检查点表，会话删除时级联清理。
 
 ### 4.7 db — SQLite 存储底座
 
@@ -226,7 +226,11 @@ Agent 循环失控（无限搜索）靠**工具层硬约束**而非系统提示�
 
 ### 5.6 会话记忆：自动压缩替代硬丢窗口
 
-`AutoCompactingChatMemory` 按顺序保留全部消息，估算 token（≈4 字符/token，200 条硬上限兜底）超 `agent.memory.compact-threshold-tokens`（默认 24000）时，把旧轮次**异步摘要**成一条 AiMessage 塞回头部，尾部保留最近 8 条原文。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩。并发语义：压缩每会话单飞（AtomicBoolean 去重）；压缩期间新增消息写回时重算边界不丢失；摘要失败静默跳过（下轮再触发）；工具调用序列（AiMessage + toolRequests）不跨压缩边界切开。长期事实另由 UserMemoryTools / OpenViking 链路承接，三层互补。
+`AutoCompactingChatMemory` 按顺序保留全部消息，按全文估算 token（≈4 字符/token，工具结果与工具调用参数全额计入——agent 会话里工具输出占大头，漏算会让阈值永远够不着；200 条硬上限兜底）超 `agent.memory.compact-threshold-tokens`（默认 24000）时，在下一次模型调用前**同步**压缩：把旧轮次摘要成一条 AiMessage 塞回头部，尾部保留最近 8 条原文（边界避开孤儿 tool result）。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩。
+
+**检查点归档**：每次压缩（含硬裁剪）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`）；摘要消息注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次压缩（宁可不压缩也不丢原文）；摘要失败退避 60 秒再试，窗口保持完整。超长历史分块摘要（每块 ≤6 万字符，最多首块+最近 3 块，中间块只归档），不再静默丢弃最旧部分。
+
+并发语义：压缩在 `add()` 内同步执行、每会话单飞（AtomicBoolean 去重）；压缩期间新增消息写回时重算边界不丢失；工具调用序列（AiMessage + toolRequests）不跨压缩边界切开。压缩进度经 SSE `notice`（compacting / compacted / compaction_failed）推给前端顶栏提示；usage 事件携带 `contextTokens`（记忆窗口当前估算体量），前端上下文环按它计算占用——`inputTokens` 是一轮内多次模型调用的累计值，不能当占用率用。长期事实另由 UserMemoryTools / OpenViking 链路承接，三层互补。
 
 ### 5.7 SSE 的工程细节
 

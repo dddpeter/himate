@@ -32,13 +32,34 @@ export interface ThinkingStep {
   text: string
 }
 
-/** 单轮回复的 token 用量（SSE usage 事件；cachedTokens/contextWindow 服务端拿不到时不带） */
+/** 单轮回复的 token 用量（SSE usage 事件；cachedTokens/contextWindow/contextTokens 服务端拿不到时不带） */
 export interface UsageInfo {
   model: string
   inputTokens?: number
   outputTokens?: number
   cachedTokens?: number
   contextWindow?: number
+  /**
+   * 本轮结束时模型实际看到的上下文体量（服务端记忆窗口估算）。
+   * inputTokens 是一轮内多次模型调用（工具循环）的累计值，带工具轮次时远大于真实上下文，
+   * "上下文占用"只能按 contextTokens 算。
+   */
+  contextTokens?: number
+}
+
+/** 上下文自动压缩进度（notice 事件 type=compacting/compacted/compaction_failed） */
+export interface CompactionNotice {
+  type: 'compacting' | 'compacted' | 'compaction_failed'
+  /** 压缩前的消息条数 / 估算 token */
+  messageCount?: number
+  estTokens?: number
+  /** 压缩后保留的消息条数 / 估算 token */
+  keptCount?: number
+  estTokensAfter?: number
+  /** 本次归档的检查点序号（失败时为 0） */
+  checkpointSeq?: number
+  /** 本地接收时刻（兜底过期用） */
+  receivedAt: number
 }
 
 /** 聊天消息 */
@@ -184,6 +205,14 @@ export interface SsePayload {
   outputTokens?: number
   cachedTokens?: number
   contextWindow?: number
+  /** usage 事件：服务端记忆窗口当前的估算 token（上下文占用按它算） */
+  contextTokens?: number
+  /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
+  messageCount?: number
+  keptCount?: number
+  estTokens?: number
+  estTokensAfter?: number
+  checkpointSeq?: number
   /** scene 事件：场景卡数据（type 复用上面的 type 字段携带场景类型） */
   data?: Record<string, unknown>
 }

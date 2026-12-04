@@ -62,7 +62,10 @@ class AssistantRegistryTest {
                 skillRegistry, mock(SkillTools.class),
                 mock(top.dddpeter.himate.tools.ShellTools.class),
                 mock(top.dddpeter.himate.coupon.CouponTools.class),
-                mock(FileChatMemoryStore.class), new MockEnvironment());
+                mock(FileChatMemoryStore.class),
+                mock(top.dddpeter.himate.memory.MemoryCheckpointStore.class),
+                mock(top.dddpeter.himate.memory.HistoryRecallTools.class),
+                new MockEnvironment());
     }
 
     private top.dddpeter.himate.model.ModelProfile profile(String id) {

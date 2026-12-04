@@ -113,6 +113,20 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_shell_history_created ON shell_history(created_at)");
+        // 会话记忆压缩的检查点：被移出上下文窗口的原始消息整段归档（供 recallHistory 回溯）
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS memory_checkpoints (
+                    session_id    TEXT NOT NULL,
+                    seq           INTEGER NOT NULL,            -- 会话内递增
+                    kind          TEXT NOT NULL DEFAULT 'COMPACT', -- COMPACT=摘要压缩 / HARD_TRIM=硬裁剪
+                    created_at    INTEGER NOT NULL DEFAULT 0,
+                    message_count INTEGER NOT NULL DEFAULT 0,
+                    est_tokens    INTEGER NOT NULL DEFAULT 0,  -- 归档片段的估算 token
+                    summary       TEXT,                        -- 对应的摘要（硬裁剪为 NULL）
+                    messages      TEXT NOT NULL,               -- 原始消息 JSON（ChatMessageSerializer）
+                    PRIMARY KEY (session_id, seq)
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_session ON memory_checkpoints(session_id, seq)");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -126,8 +140,6 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_coupon_records_date ON coupon_records(claim_date)");
-        // 领券码列（v1.4 Java 原生执行引擎：当日码复用与查询接口都靠它；旧库补列幂等）
-        addColumnIfMissing(jdbc, "ALTER TABLE coupon_records ADD COLUMN redeem_code TEXT NOT NULL DEFAULT ''");
         // 旧表补列（已有库升级）：只有「列已存在」可忽略，其余（磁盘满/库锁）必须留痕
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");

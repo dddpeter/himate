@@ -11,14 +11,14 @@ const CIRC = 2 * Math.PI * R
 const ESTIMATED_WINDOW = 128_000
 
 /** token 数人性化格式：13447 → 13.4k，1048576 → 1.0M，999 以下原样。 */
-function fmtTokens(n: number): string {
+export function fmtTokens(n: number): string {
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
   if (n >= 1_000) return `${(n / 1000).toFixed(1)}k`
   return String(n)
 }
 
 /**
- * 顶栏在线状态：环形图显示当前会话上下文占用（最近一轮输入 token / 上下文窗口）。
+ * 顶栏在线状态：环形图显示当前会话上下文占用（记忆窗口体量 / 上下文窗口）。
  * 悬停显示明细；流式期间跟随最新消息实时更新（usage 在 done 前到达，无需等流结束）。
  */
 export default function ContextRing() {
@@ -39,13 +39,16 @@ export default function ContextRing() {
 
   const estimated = !usage?.contextWindow
   const windowTokens = usage?.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : ESTIMATED_WINDOW
-  const used = usage?.inputTokens ?? 0
+  // 上下文占用按服务端记忆窗口的体量算：inputTokens 是一轮内多次模型调用（工具循环）的累计值，
+  // 带 agentic 轮次时能到真实上下文的十几倍，不能当占用率用；旧消息没有 contextTokens 才回退
+  const used = usage?.contextTokens ?? usage?.inputTokens ?? 0
   const ratio = Math.min(used / windowTokens, 1)
   const pct = Math.round(ratio * 100)
   // 占用越高颜色越暖：绿 → 黄 → 红
   const color = ratio > 0.85 ? 'var(--color-error, #ef4444)' : ratio > 0.6 ? 'var(--color-warning, #fbbf24)' : 'var(--color-success)'
-  const cachedPct = used > 0 && usage?.cachedTokens != null
-    ? Math.round((usage.cachedTokens / used) * 100)
+  // 缓存命中率仍按本轮输入算（contextTokens 是窗口体量，与缓存口径无关）
+  const cachedPct = usage?.inputTokens && usage.inputTokens > 0 && usage.cachedTokens != null
+    ? Math.round((usage.cachedTokens / usage.inputTokens) * 100)
     : null
 
   // streaming 中给进度条加呼吸动画
@@ -73,6 +76,12 @@ export default function ContextRing() {
           <b>上下文 {pct}%</b> · {fmtTokens(used)} / {fmtTokens(windowTokens)} tokens{estimated && '（估算）'}
           {usage.outputTokens != null && <> · 上轮输出 {fmtTokens(usage.outputTokens)}</>}
           {cachedPct != null && <> · 缓存 {cachedPct}%</>}
+          {usage.contextTokens != null && usage.inputTokens != null && usage.inputTokens !== usage.contextTokens && (
+            <>
+              <br />
+              <i>本轮累计输入 {fmtTokens(usage.inputTokens)}（含工具循环的各次调用）</i>
+            </>
+          )}
           <br />
           <i>{usage.model}</i>
         </span>

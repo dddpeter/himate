@@ -16,7 +16,7 @@
 | 技能启停 | 目录式技能逐项启用/禁用 + 重新扫描；禁用不进入提示与工具 | 无 |
 | MCP 管理 | mcp.json 热重载、server 连接状态与工具清单可视化 | MCP 服务（可选） |
 | 本地命令 | 三层安全门（总闸/模式/黑名单）+ 确认回执 + 执行历史 | 需 `agent.shell.allowed=true` |
-| 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
+| 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
 | Agent Skills | 目录式技能（SKILL.md），清单注入 system message，模型按需读取正文 | 技能目录（可选） |
@@ -154,7 +154,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 | `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证（llm 未配置时的回退） |
 | `hqai.llm.model-name` | kimi-k2.6 | 模型名 |
 | `agent.profiles.chat/research/docqa/classify.temperature` | 0.5/0.2/0.2/0.0 | 各链路采样温度 |
-| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆自动压缩 token 阈值（估算，≈4 字符/token） |
+| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆自动压缩 token 阈值（全文估算 ≈4 字符/token，含工具输出与调用参数；超限在下一次模型调用前同步压缩，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
 | `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
 | `skills.dirs` | ~/.agents/skills,~/.himate/skills | Agent Skills 扫描目录 |

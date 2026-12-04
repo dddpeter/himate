@@ -1,0 +1,119 @@
+package top.dddpeter.himate.memory;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.Content;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
+
+/**
+ * 聊天消息 → 纯文本的统一渲染（token 估算、摘要 transcript、检查点检索共用）。
+ *
+ * <p>工具结果是 agent 会话里体积最大的部分（实测占八成）：任何"按消息算体量"的地方都必须把
+ * {@code 工具名 + 全文} 和工具调用参数算进去。只按消息类型记固定开销的话，估算值会比实际低一个
+ * 数量级，压缩阈值永远够不着。
+ */
+public final class ChatMessageText {
+
+    /** 摘要 transcript 的单条上限：预算要摊到更多消息上，不能被一条超大工具输出吃光。 */
+    static final int CAP_TOOL_RESULT = 1_500;
+    static final int CAP_AI_TEXT = 4_000;
+    static final int CAP_TOOL_ARGS = 600;
+    static final int CAP_USER = 8_000;
+
+    private ChatMessageText() {}
+
+    /** 全文（不截断）：token 估算与归档检索用。 */
+    public static String fullText(ChatMessage m) {
+        if (m instanceof SystemMessage sm) {
+            return sm.text();
+        }
+        if (m instanceof UserMessage um) {
+            return userText(um);
+        }
+        if (m instanceof AiMessage am) {
+            return aiText(am);
+        }
+        if (m instanceof ToolExecutionResultMessage tr) {
+            return toolResultText(tr);
+        }
+        return String.valueOf(m);
+    }
+
+    /** 摘要 transcript 的一行：带角色标签，超长部分截断并注明原始长度。 */
+    public static String transcriptLine(ChatMessage m) {
+        if (m instanceof SystemMessage sm) {
+            return "[system] " + cut(sm.text(), CAP_USER);
+        }
+        if (m instanceof UserMessage um) {
+            return "[user] " + cut(userText(um), CAP_USER);
+        }
+        if (m instanceof AiMessage am) {
+            StringBuilder sb = new StringBuilder("[assistant] ");
+            sb.append(cut(am.text(), CAP_AI_TEXT));
+            for (ToolExecutionRequest req : am.toolExecutionRequests()) {
+                sb.append("\n[调用工具 ").append(req.name()).append("] ").append(cut(req.arguments(), CAP_TOOL_ARGS));
+            }
+            return sb.toString();
+        }
+        if (m instanceof ToolExecutionResultMessage tr) {
+            return "[工具结果 " + tr.toolName() + "] " + cut(tr.text(), CAP_TOOL_RESULT);
+        }
+        return "[" + m.type() + "]";
+    }
+
+    /** 角色标签（检索结果里标注片段出处）。 */
+    public static String label(ChatMessage m) {
+        if (m instanceof SystemMessage) {
+            return "system";
+        }
+        if (m instanceof UserMessage) {
+            return "用户";
+        }
+        if (m instanceof AiMessage am) {
+            return am.hasToolExecutionRequests() ? "助手（发起工具调用）" : "助手";
+        }
+        if (m instanceof ToolExecutionResultMessage tr) {
+            return "工具结果 " + tr.toolName();
+        }
+        return String.valueOf(m.type());
+    }
+
+    private static String userText(UserMessage um) {
+        StringBuilder sb = new StringBuilder();
+        for (Content c : um.contents()) {
+            if (c instanceof TextContent tc && tc.text() != null) {
+                sb.append(tc.text()).append('\n');
+            }
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    private static String aiText(AiMessage am) {
+        StringBuilder sb = new StringBuilder();
+        if (am.text() != null) {
+            sb.append(am.text());
+        }
+        for (ToolExecutionRequest req : am.toolExecutionRequests()) {
+            sb.append("\n[调用工具 ").append(req.name()).append("] ").append(req.arguments());
+        }
+        return sb.toString();
+    }
+
+    private static String toolResultText(ToolExecutionResultMessage tr) {
+        return "[" + tr.toolName() + "]\n" + (tr.text() == null ? "" : tr.text());
+    }
+
+    private static String cut(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        if (s.length() <= max) {
+            return s;
+        }
+        return s.substring(0, max) + "…[截断，共 " + s.length() + " 字符]";
+    }
+}

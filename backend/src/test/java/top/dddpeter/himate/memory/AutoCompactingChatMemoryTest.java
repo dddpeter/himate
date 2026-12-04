@@ -1,5 +1,6 @@
 package top.dddpeter.himate.memory;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
@@ -8,7 +9,13 @@ import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.model.chat.ChatModel;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
+import org.springframework.jdbc.datasource.SimpleDriverDataSource;
+import top.dddpeter.himate.db.DbConfig;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.UnaryOperator;
@@ -16,29 +23,53 @@ import java.util.function.UnaryOperator;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
- * AutoCompactingChatMemory 核心行为测试：压缩触发、摘要写回、工具序列边界、失败降级。
- * 摘要模型用 fake ChatModel，线程池同步执行（run 直接跑），不依赖真实模型。
+ * AutoCompactingChatMemory 核心行为测试：压缩触发、同步写回、检查点归档、分块摘要、
+ * 工具序列边界、失败退避。摘要模型用 fake ChatModel；检查点用临时 SQLite。
  */
 class AutoCompactingChatMemoryTest {
 
-    /** 同步执行压缩任务的 fake executor。 */
-    private static AutoCompactingChatMemory.CompactExecutor syncExecutor() {
-        return Runnable::run;
+    @TempDir
+    Path tempDir;
+
+    /** 记录收到的 prompt 的 fake 摘要模型；reply 为 null 模拟空摘要。 */
+    static class FakeSummaryModel implements ChatModel {
+        final List<String> prompts = new ArrayList<>();
+        private final String reply;
+        FakeSummaryModel(String reply) { this.reply = reply; }
+        @Override public String chat(String prompt) { prompts.add(prompt); return reply; }
     }
 
-    private static AutoCompactingChatMemory newMemory(String summary, List<ChatMessage> seed) {
-        ChatModel fakeModel = new ChatModel() {
-            @Override
-            public String chat(String prompt) {
-                return summary;
-            }
-        };
+    /** 被测对象三件套：记忆 + fake 模型 + 收到的进度事件。 */
+    private record Fixture(AutoCompactingChatMemory memory, FakeSummaryModel model,
+                           List<AutoCompactingChatMemory.CompactionEvent> events) {}
+
+    private record Db(SimpleDriverDataSource ds, JdbcTemplate jdbc) {}
+
+    private Db newDb(boolean withSchema) {
+        var ds = new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
+        var jdbc = new JdbcTemplate(ds);
+        if (withSchema) {
+            DbConfig.initSchema(jdbc);
+        }
+        return new Db(ds, jdbc);
+    }
+
+    private static MemoryCheckpointStore newStore(Db db) {
+        return new MemoryCheckpointStore(db.jdbc(), new DataSourceTransactionManager(db.ds()),
+                new ObjectMapper());
+    }
+
+    private static Fixture fixture(String summary, List<ChatMessage> seed, MemoryCheckpointStore store,
+                                   double threshold) {
+        FakeSummaryModel model = new FakeSummaryModel(summary);
         UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
                 ref -> new AutoCompactingChatMemory.ModelProfileRef(
-                        new top.dddpeter.himate.model.ModelProfile(), p -> fakeModel);
-        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 1, syncExecutor());
+                        new top.dddpeter.himate.model.ModelProfile(), p -> model);
+        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, threshold, store, events::add);
         m.bindStore(new InMemoryStore(seed));
-        return m;
+        return new Fixture(m, model, events);
     }
 
     /** 简易内存 store。 */
@@ -62,15 +93,32 @@ class AutoCompactingChatMemoryTest {
         return msgs;
     }
 
+    /** system 之后跟 count 对「工具调用 + 工具结果」，参数/结果各带独立标记。 */
+    private static List<ChatMessage> toolRounds(int count, int argsChars, int resultChars) {
+        List<ChatMessage> msgs = new ArrayList<>();
+        msgs.add(SystemMessage.from("sys"));
+        for (int i = 0; i < count; i++) {
+            ToolExecutionRequest req = ToolExecutionRequest.builder().id("t" + i).name("executeCommand")
+                    .arguments("{\"command\":\"ARGS-" + i + "\"" + "a".repeat(argsChars) + "}").build();
+            msgs.add(AiMessage.from(List.of(req)));
+            msgs.add(ToolExecutionResultMessage.from("t" + i, "executeCommand",
+                    "MARKER-" + i + " " + "x".repeat(resultChars)));
+        }
+        return msgs;
+    }
+
+    private static List<String> phases(Fixture f) {
+        return f.events().stream().map(AutoCompactingChatMemory.CompactionEvent::phase).toList();
+    }
+
     @Test
     void compactsOldMessagesIntoSummaryAndKeepsRecent() {
         List<ChatMessage> seed = bigHistory(6); // system + 12 条
-        AutoCompactingChatMemory m = newMemory("这是摘要。", seed);
+        Fixture f = fixture("这是摘要。", seed, newStore(newDb(true)), 1);
 
-        // 触发：add 一条新消息（同步压缩）
-        m.add(UserMessage.from("新问题"));
+        f.memory().add(UserMessage.from("新问题"));
 
-        List<ChatMessage> msgs = m.messages();
+        List<ChatMessage> msgs = f.memory().messages();
         assertInstanceOf(SystemMessage.class, msgs.get(0), "system 保持在首位");
         assertInstanceOf(AiMessage.class, msgs.get(1), "摘要 AiMessage 紧随 system");
         assertTrue(((AiMessage) msgs.get(1)).text().contains("【历史对话摘要】"));
@@ -99,10 +147,10 @@ class AutoCompactingChatMemoryTest {
         }
         seed.add(ToolExecutionResultMessage.from(req, "结果"));
 
-        AutoCompactingChatMemory m = newMemory("摘要", seed);
-        m.add(UserMessage.from("触发"));
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("触发"));
 
-        List<ChatMessage> msgs = m.messages();
+        List<ChatMessage> msgs = f.memory().messages();
         // 写回边界遇到 tool result 会向前扩，摘要消息之后第一条不能是孤儿 ToolExecutionResultMessage
         for (int i = 2; i < msgs.size(); i++) {
             if (msgs.get(i) instanceof ToolExecutionResultMessage tr) {
@@ -118,11 +166,11 @@ class AutoCompactingChatMemoryTest {
     @Test
     void failedSummaryKeepsWindowIntact() {
         List<ChatMessage> seed = bigHistory(6);
-        AutoCompactingChatMemory m = newMemory(null, seed); // 模型返回 null → 跳过压缩
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 模型返回 null → 压缩失败
 
-        m.add(UserMessage.from("新问题"));
+        f.memory().add(UserMessage.from("新问题"));
 
-        assertEquals(seed.size() + 1, m.messages().size(), "摘要失败时窗口不裁剪");
+        assertEquals(seed.size() + 1, f.memory().messages().size(), "摘要失败时窗口不裁剪");
     }
 
     @Test
@@ -131,10 +179,10 @@ class AutoCompactingChatMemoryTest {
         seed.add(SystemMessage.from("sys"));
         seed.add(UserMessage.from("hi"));
         seed.add(AiMessage.from("hello"));
-        AutoCompactingChatMemory m = newMemory("摘要", seed);
-        m.add(UserMessage.from("again"));
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("again"));
         // 条数 ≤ KEEP_RECENT+2，即使 token 估算超阈值也不压缩
-        assertEquals(4, m.messages().size());
+        assertEquals(4, f.memory().messages().size());
     }
 
     @Test
@@ -142,9 +190,9 @@ class AutoCompactingChatMemoryTest {
         List<ChatMessage> seed = new ArrayList<>();
         seed.add(SystemMessage.from("旧 system"));
         seed.add(UserMessage.from("hi"));
-        AutoCompactingChatMemory m = newMemory("摘要", seed);
-        m.add(SystemMessage.from("新 system"));
-        List<ChatMessage> msgs = m.messages();
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(SystemMessage.from("新 system"));
+        List<ChatMessage> msgs = f.memory().messages();
         assertEquals(2, msgs.size());
         assertEquals("新 system", ((SystemMessage) msgs.get(0)).text());
     }
@@ -156,11 +204,191 @@ class AutoCompactingChatMemoryTest {
         for (int i = 0; i < AutoCompactingChatMemory.HARD_MAX_MESSAGES + 20; i++) {
             seed.add(UserMessage.from("m" + i));
         }
-        AutoCompactingChatMemory m = newMemory(null, seed); // 摘要失败走纯裁窗
-        m.add(UserMessage.from("latest"));
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 摘要失败走纯裁窗
+        f.memory().add(UserMessage.from("latest"));
 
-        assertTrue(m.messages().size() <= AutoCompactingChatMemory.HARD_MAX_MESSAGES,
-                "硬上限生效: " + m.messages().size());
-        assertEquals("latest", ((UserMessage) m.messages().get(m.messages().size() - 1)).singleText());
+        assertTrue(f.memory().messages().size() <= AutoCompactingChatMemory.HARD_MAX_MESSAGES,
+                "硬上限生效: " + f.memory().messages().size());
+        assertEquals("latest", ((UserMessage) f.memory().messages().get(f.memory().messages().size() - 1)).singleText());
+    }
+
+    // ==================== 事故回归：工具输出必须计入 token 估算 ====================
+
+    @Test
+    void toolOutputsAndToolArgumentsCountTowardEstimate() {
+        // 40 对工具调用/结果，参数 1500 字符、结果 3000 字符：真实体量 4.5 万 token。
+        // 旧算法对工具结果只按类型名记 5 token、参数不计，估算不到 1500，24k 阈值永远够不着。
+        List<ChatMessage> seed = toolRounds(40, 1_500, 3_000);
+        assertTrue(AutoCompactingChatMemory.estimateTokens(seed) > 40_000,
+                "估算应接近真实体量: " + AutoCompactingChatMemory.estimateTokens(seed));
+
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = fixture("摘要", seed, store, 24_000); // 默认阈值
+        f.memory().add(UserMessage.from("继续"));
+
+        assertEquals(List.of("compacting", "compacted"), phases(f), "默认阈值下一次 add 即压缩");
+        // 保留区从最后一对完整工具序列开始：调用36 + 结果36..39 + 调用37..39 + 新消息 = 9 条
+        assertEquals(2 + 9, f.memory().messages().size());
+        // 其余 36 对整体归档
+        assertEquals(72, store.list("test-session").get(0).messageCount());
+    }
+
+    @Test
+    void compactionFinishesBeforeAddReturnsAndNotifiesProgress() {
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        // add 返回时窗口已是压缩后的状态（同步：下一次模型请求拿到的就是小窗口）
+        assertEquals(2 + AutoCompactingChatMemory.KEEP_RECENT, f.memory().messages().size());
+        assertEquals(List.of("compacting", "compacted"), phases(f));
+        AutoCompactingChatMemory.CompactionEvent done = f.events().get(1);
+        assertEquals(seed.size() + 1, done.messageCount());
+        assertEquals(f.memory().messages().size(), done.keptCount());
+        assertEquals(1, done.checkpointSeq());
+        assertTrue(done.estTokens() > done.estTokensAfter(), "压缩后估算 token 应显著下降");
+    }
+
+    @Test
+    void compactedMessagesAreArchivedVerbatimAsCheckpoint() {
+        List<ChatMessage> seed = bigHistory(6); // system + 12 条
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = fixture("这是摘要。", seed, store, 1);
+        f.memory().add(UserMessage.from("新问题"));
+
+        // 14 条保留最近 8 条：system 之后的前 5 条被移出窗口
+        List<ChatMessage> expected = new ArrayList<>(seed.subList(1, 6));
+        List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
+        assertEquals(1, list.size());
+        assertEquals(MemoryCheckpointStore.KIND_COMPACT, list.get(0).kind());
+        assertEquals(expected.size(), list.get(0).messageCount());
+        assertEquals("这是摘要。", list.get(0).summary());
+        // 原文可原样还原（反序列化后逐条相等、顺序不变）
+        assertEquals(expected, store.messagesOf("test-session", 1));
+
+        String summaryText = ((AiMessage) f.memory().messages().get(1)).text();
+        assertTrue(summaryText.contains("检查点 #1"), "摘要应指向检查点供回溯: " + summaryText);
+        assertTrue(summaryText.contains("recallHistory"));
+    }
+
+    @Test
+    void hardTrimAlsoArchivesDroppedMessages() {
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        for (int i = 0; i < AutoCompactingChatMemory.HARD_MAX_MESSAGES + 20; i++) {
+            seed.add(UserMessage.from("m" + i));
+        }
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = fixture(null, seed, store, 1); // 摘要失败：只留下硬裁剪这一个检查点
+        f.memory().add(UserMessage.from("latest"));
+
+        // 222 条裁到 200：最旧的 22 条进检查点（无摘要），而不是静默丢弃
+        List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
+        assertEquals(1, list.size());
+        assertEquals(MemoryCheckpointStore.KIND_HARD_TRIM, list.get(0).kind());
+        assertEquals(22, list.get(0).messageCount());
+        assertNull(list.get(0).summary());
+        assertEquals("m0", ((UserMessage) store.messagesOf("test-session", 1).get(0)).singleText());
+    }
+
+    @Test
+    void failedSummaryBacksOffInsteadOfCallingModelOnEveryAdd() {
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("第一条"));
+        f.memory().add(UserMessage.from("第二条"));
+
+        assertEquals(1, f.model().prompts.size(), "冷却期内不再调用摘要模型");
+        assertEquals(seed.size() + 2, f.memory().messages().size(), "窗口保持不丢消息");
+        assertEquals(List.of("compacting", "compaction_failed"), phases(f));
+    }
+
+    @Test
+    void archiveFailureAbortsCompaction() {
+        List<ChatMessage> seed = bigHistory(6);
+        // 没建表的库：归档必然失败
+        MemoryCheckpointStore broken = newStore(newDb(false));
+        Fixture f = fixture("摘要", seed, broken, 1);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        // 宁可不压缩，也不能在没有检查点的情况下丢原文
+        assertEquals(seed.size() + 1, f.memory().messages().size());
+        assertEquals(List.of("compacting", "compaction_failed"), phases(f));
+    }
+
+    // ==================== 摘要输入 ====================
+
+    @Test
+    void summaryInputIncludesToolOutputsAndArguments() {
+        List<ChatMessage> seed = toolRounds(5, 200, 2_000);
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("继续"));
+
+        // 12 条，保留区从调用1开始（结果1的请求必须同在保留区）：前 2 条（调用0、结果0）进摘要
+        String prompt = f.model().prompts.get(0);
+        assertTrue(prompt.contains("[调用工具 executeCommand]"), prompt);
+        assertTrue(prompt.contains("ARGS-0"), "工具调用参数应进入摘要输入");
+        assertTrue(prompt.contains("MARKER-0"), "工具输出应进入摘要输入");
+        assertFalse(prompt.contains("MARKER-1"), "保留区内的消息不进摘要");
+    }
+
+    @Test
+    void oversizedToolOutputIsCappedInSummaryInput() {
+        List<ChatMessage> seed = toolRounds(5, 100, 50_000);
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("继续"));
+
+        String prompt = f.model().prompts.get(0);
+        assertTrue(prompt.contains("[截断，共 50009 字符]"), prompt);
+        assertTrue(prompt.length() < 10_000, "单条工具输出不能吃光摘要预算: " + prompt.length());
+    }
+
+    // ==================== 分块摘要 ====================
+
+    /** system 之后 count 条 7000 字符的大消息（每条带标记 MSG-i）。 */
+    private static List<ChatMessage> bigSingleMessages(int count) {
+        List<ChatMessage> msgs = new ArrayList<>();
+        msgs.add(SystemMessage.from("sys"));
+        for (int i = 0; i < count; i++) {
+            msgs.add(UserMessage.from("MSG-" + i + " " + "大".repeat(7_000)));
+        }
+        return msgs;
+    }
+
+    @Test
+    void oversizedRangeIsSummarizedInChunksCoveringOldestMessages() {
+        // 旧区间 21 条 × 7000 字符 ≈ 14.7 万字符 > 单块预算 6 万 → 3 块，最旧的消息也要进摘要
+        List<ChatMessage> seed = bigSingleMessages(28);
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("触发"));
+
+        assertEquals(3, f.model().prompts.size());
+        assertTrue(f.model().prompts.get(0).contains("MSG-0 "), "最旧的消息不能被静默丢弃");
+        assertTrue(f.model().prompts.get(2).contains("MSG-20 "));
+        String summaryText = ((AiMessage) f.memory().messages().get(1)).text();
+        assertTrue(summaryText.contains("〔第 3 段〕"), "多块摘要按段拼接: " + summaryText);
+        // 整个旧区间仍完整归档
+        assertEquals(21, newStore(newDb(true)).list("test-session").get(0).messageCount());
+    }
+
+    @Test
+    void tooManyChunksKeepsFirstAndRecentChunks() {
+        // 旧区间 60 条 → 8 块，超过上限 4 块：首块（含上一轮摘要）+ 最近 3 块进摘要，其余只归档
+        List<ChatMessage> seed = bigSingleMessages(67);
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("触发"));
+
+        assertEquals(AutoCompactingChatMemory.MAX_SUMMARY_CHUNKS, f.model().prompts.size());
+        assertTrue(f.model().prompts.get(0).contains("MSG-0 "));
+        assertTrue(f.model().prompts.get(1).contains("MSG-40 "));
+        String summaryText = ((AiMessage) f.memory().messages().get(1)).text();
+        assertTrue(summaryText.contains("另有 4 段较早的对话未纳入摘要"), summaryText);
+        assertEquals(60, newStore(newDb(true)).list("test-session").get(0).messageCount());
     }
 }

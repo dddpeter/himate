@@ -32,6 +32,8 @@ public class HiMateController {
     private static final Logger log = LoggerFactory.getLogger(HiMateController.class);
     /** 会话展示消息的服务端副本（跨浏览器同步）。 */
     private final top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore;
+    /** 会话记忆压缩的检查点归档。 */
+    private final top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore;
     /** 会话元数据 + 键值配置（SQLite）。 */
     private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
     /** 流式响应专用线程池（有界），避免高并发下 OOM。 */
@@ -55,12 +57,14 @@ public class HiMateController {
                                      FileStorageService fileStorageService,
                                      top.dddpeter.himate.config.DependencyHealthChecker healthChecker,
                                      top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
+                                     top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                                      top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                      top.dddpeter.himate.service.SessionTitleService titleService) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
         this.sessionMessageStore = sessionMessageStore;
+        this.memoryCheckpointStore = memoryCheckpointStore;
         this.sessionMetaStore = sessionMetaStore;
         this.titleService = titleService;
     }
@@ -178,6 +182,23 @@ public class HiMateController {
         }
         sessionMessageStore.save(sessionId, List.copyOf(list));
         return Map.of("status", "ok");
+    }
+
+    /** 某会话的上下文压缩检查点列表（元数据，不含原文）。 */
+    @GetMapping("/sessions/{sessionId}/checkpoints")
+    public Map<String, Object> listCheckpoints(@PathVariable String sessionId) {
+        return Map.of("checkpoints", memoryCheckpointStore.list(sessionId));
+    }
+
+    /** 某个检查点的原文：上下文压缩前被移出记忆窗口的原始消息。 */
+    @GetMapping("/sessions/{sessionId}/checkpoints/{seq}")
+    public Map<String, Object> getCheckpoint(@PathVariable String sessionId, @PathVariable int seq) {
+        var meta = memoryCheckpointStore.list(sessionId).stream()
+                .filter(c -> c.seq() == seq).findFirst();
+        if (meta.isEmpty()) {
+            throw new IllegalArgumentException("检查点不存在: seq=" + seq);
+        }
+        return Map.of("checkpoint", meta.get(), "messages", memoryCheckpointStore.messagesAsJson(sessionId, seq));
     }
 
     /** 历史会话列表（服务端库，跨浏览器可见）。 */

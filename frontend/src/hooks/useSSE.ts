@@ -17,6 +17,12 @@ function extractFileName(url: string): string | undefined {
 /** 空回复占位文案（模型无文本产出时兜底展示）。 */
 const EMPTY_REPLY = '(回复为空)'
 
+/** 清掉某会话残留的「压缩中」提示（流被掐断、收不到 compacted/failed 时调用）。 */
+function clearStaleCompacting(sessionId: string) {
+  const current = useChatStore.getState().compactions[sessionId]
+  if (current?.type === 'compacting') useChatStore.getState().setCompaction(sessionId, null)
+}
+
 /**
  * SSE 流式聊天 Hook。
  *
@@ -31,6 +37,7 @@ export function useSSE() {
     updateToolCall,
     setProcessing,
     setSessionStreaming,
+    setCompaction,
   } = useChatStore()
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
@@ -143,6 +150,7 @@ export function useSSE() {
             outputTokens: payload.outputTokens,
             cachedTokens: payload.cachedTokens,
             contextWindow: payload.contextWindow,
+            contextTokens: payload.contextTokens,
           } }, sid)
           break
         case 'done':
@@ -153,6 +161,17 @@ export function useSSE() {
           if (payload.type === 'watching') {
             watching = true
             onWatching?.(payload)
+          } else if (payload.type === 'compacting' || payload.type === 'compacted'
+              || payload.type === 'compaction_failed') {
+            // 上下文自动压缩进度：顶栏提示（不落消息体）
+            setCompaction(sid, {
+              type: payload.type,
+              messageCount: payload.messageCount,
+              estTokens: payload.estTokens,
+              keptCount: payload.keptCount,
+              estTokensAfter: payload.estTokensAfter,
+              checkpointSeq: payload.checkpointSeq,
+            })
           }
           break
         case 'error':
@@ -204,6 +223,8 @@ export function useSSE() {
     }
     // 终态立即推服务端：常驻 600ms 防抖可能因切会话/刷新丢失，导致库里留下流式中间态
     flushMessagePushes()
+    // 流结束仍停在「压缩中」= 进度事件丢了（超时/断开），不留悬挂提示
+    clearStaleCompacting(sid)
     return watching
   }
 
@@ -252,6 +273,7 @@ export function useSSE() {
         if (!(err instanceof DOMException && err.name === 'AbortError') && ids.assistantId) {
           updateMessage(ids.assistantId, { isStreaming: false }, targetSessionId)
         }
+        clearStaleCompacting(targetSessionId)
       } finally {
         if (abortRefs.current.get(targetSessionId) === controller) {
           abortRefs.current.delete(targetSessionId)
@@ -326,6 +348,7 @@ export function useSSE() {
           abortRefs.current.delete(sid)
           setProcessing(false)
           setSessionStreaming(sid, false)
+          clearStaleCompacting(sid)
           // 首轮对话结束，尝试把自动兜底标题升级为 LLM 语义化标题（内部有去重与守卫）
           if (!watching) useChatStore.getState().upgradeSessionTitle(sid)
         }

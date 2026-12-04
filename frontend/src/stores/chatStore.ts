@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { Message, ToolCall } from '../types'
+import type { CompactionNotice, Message, ToolCall } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   fetchActiveStreams,
@@ -45,6 +45,8 @@ const STREAMING_KEY = 'chat-demo-streaming'
 const ACTIVE_MODEL_KEY = 'himate-active-model'
 /** streaming 标记的过期时间：标签页崩溃残留的标记最多保留 10 分钟 */
 const STREAMING_TTL_MS = 10 * 60 * 1000
+/** 压缩提示的兜底过期时间：流被掐断导致收不到 compacted/compaction_failed 时自动清除 */
+export const COMPACTION_TTL_MS = 2 * 60 * 1000
 
 export interface SessionMeta {
   id: string
@@ -122,6 +124,10 @@ interface ChatState {
   /** 当前选用的模型档案 id；空串=服务端默认模型 */
   activeModelId: string
   setActiveModelId: (id: string) => void
+  /** 各会话最近一次上下文压缩进度（sessionId → notice），顶栏提示用 */
+  compactions: Record<string, CompactionNotice>
+  /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
+  setCompaction: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
 
   addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
   updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
@@ -284,10 +290,21 @@ export const useChatStore = create<ChatState>((set, get) => {
     streamingSessions: streamingInit,
     activeStreams: [],
     activeModelId: lsGet<string>(ACTIVE_MODEL_KEY, ''),
+    compactions: {},
 
     setActiveModelId: (id) => {
       lsSet(ACTIVE_MODEL_KEY, id)
       set({ activeModelId: id })
+    },
+
+    setCompaction: (sessionId, notice) => {
+      const next = { ...get().compactions }
+      if (notice) {
+        next[sessionId] = { ...notice, receivedAt: Date.now() }
+      } else {
+        delete next[sessionId]
+      }
+      set({ compactions: next })
     },
 
     setSessionStreaming: (sessionId, streaming) => {
@@ -496,20 +513,21 @@ export const useChatStore = create<ChatState>((set, get) => {
       const list = sessions.filter((s) => s.id !== id)
       lsDel(MSGS_KEY_PREFIX + id)
       const { [id]: _removed, ...restCache } = messagesBySession
+      const { [id]: _removedNotice, ...restCompactions } = get().compactions
       if (list.length === 0) {
         // 删空后重建首个会话；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now() }
-        set({ sessions: [fresh], sessionId: fresh.id, messages: [], messagesBySession: restCache })
+        set({ sessions: [fresh], sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions })
         lsSet(SESSIONS_KEY, { list: [fresh], activeId: fresh.id })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },

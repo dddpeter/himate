@@ -13,7 +13,6 @@ import top.dddpeter.himate.tools.DocumentTools;
 import top.dddpeter.himate.tools.MediaTools;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
@@ -530,12 +529,27 @@ public class HiMateService {
         hub.send(SseEvent.scene(scene.getString("type"), scene.get("data")));
     }
 
-    /** 创建会话流广播器并登记（流结束后由 streamToken 回调移除）。 */
+    /** 创建会话流广播器并登记（流结束后由 streamToken 回调移除）；同时接上压缩进度通知。 */
     private StreamHub createHub(SseEmitter emitter, String sessionId, ChatRequest request) {
         StreamHub hub = new StreamHub(emitter, request.getMessage(),
                 request.getClientUserMessageId(), request.getClientAssistantId());
         streamHubs.put(sessionId, hub);
+        registry.setCompactionListener(sessionId,
+                event -> hub.send(SseEvent.of("notice", compactionPayload(event))));
         return hub;
+    }
+
+    /** 压缩进度 → SSE notice 载荷（type=compacting/compacted/compaction_failed，前端顶栏提示）。 */
+    private static Map<String, Object> compactionPayload(
+            top.dddpeter.himate.memory.AutoCompactingChatMemory.CompactionEvent event) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("type", event.phase());
+        data.put("messageCount", event.messageCount());
+        data.put("estTokens", event.estTokens());
+        data.put("keptCount", event.keptCount());
+        data.put("estTokensAfter", event.estTokensAfter());
+        data.put("checkpointSeq", event.checkpointSeq());
+        return data;
     }
 
     /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入的数据源）。 */
@@ -566,6 +580,7 @@ public class HiMateService {
         Runnable finishUp = () -> {
             hub.completeAll();
             streamHubs.remove(sessionId);
+            registry.setCompactionListener(sessionId, null);
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
         };
@@ -606,7 +621,7 @@ public class HiMateService {
                 })
                 .onCompleteResponse(resp -> {
                     try {
-                        hub.send(SseEvent.usage(usagePayload(ref, resp)));
+                        hub.send(SseEvent.usage(usagePayload(ref, resp, registry.contextTokens(sessionId))));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
                     finishUp.run();
@@ -627,9 +642,11 @@ public class HiMateService {
      * 从完成响应提取本轮 token 用量（多轮工具调用由框架累加）。
      * 模型名取响应元数据，缺省回退档案配置；缓存 token 按协议取
      * OpenAI inputTokensDetails.cachedTokens / Anthropic cacheReadInputTokens。
+     * contextTokens 是会话记忆当前窗口的估算体量——inputTokens 是一轮内各次调用的累计值，
+     * 带 agentic 轮次时会远大于真实上下文，顶栏"上下文占用"只能按 contextTokens 算。
      */
     private static java.util.Map<String, Object> usagePayload(ProfileRef ref,
-            dev.langchain4j.model.chat.response.ChatResponse resp) {
+            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         String model = resp.modelName();
         if (model == null || model.isBlank()) {
@@ -637,6 +654,9 @@ public class HiMateService {
             model = p != null && p.getModel() != null ? p.getModel() : "default";
         }
         data.put("model", model);
+        if (contextTokens > 0) {
+            data.put("contextTokens", contextTokens);
+        }
         dev.langchain4j.model.output.TokenUsage usage = resp.tokenUsage();
         if (usage == null) {
             return data;

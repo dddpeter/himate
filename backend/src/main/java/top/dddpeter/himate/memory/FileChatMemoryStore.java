@@ -19,8 +19,8 @@ import java.util.concurrent.ConcurrentHashMap;
 /**
  * 会话记忆文件持久化：JSON 落盘 {@code {storage.local-path}/memory/{sessionId}.json}。
  *
- * <p>序列化复用 LangChain4j 内置 {@link ChatMessageSerializer}，保留 20 条窗口语义
- * （窗口裁剪由 MessageWindowChatMemory 在 updateMessages 时完成，落盘即最终状态）。
+ * <p>序列化复用 LangChain4j 内置 {@link ChatMessageSerializer}。窗口内容由
+ * {@link AutoCompactingChatMemory} 管理（自动压缩 + 200 条硬上限），落盘即最终状态。
  */
 @Component
 public class FileChatMemoryStore implements ChatMemoryStore {

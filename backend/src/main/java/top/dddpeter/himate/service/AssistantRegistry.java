@@ -26,7 +26,6 @@ import top.dddpeter.himate.tools.ShellTools;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -67,6 +66,8 @@ public class AssistantRegistry {
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
     private final FileChatMemoryStore fileChatMemoryStore;
+    private final top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore;
+    private final top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools;
     private final int researchMaxSearches;
 
     /** assistant 缓存：key = profileId|family|mode。 */
@@ -75,14 +76,11 @@ public class AssistantRegistry {
     /** 每会话聊天记忆窗口（自动压缩，落盘）。 */
     private final ConcurrentHashMap<String, AutoCompactingChatMemory> memoryStore = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> memoryLastAccess = new ConcurrentHashMap<>();
+    /** 每会话的压缩进度监听：流式链路挂 SSE hub，流结束摘除；无条目=无人在听。 */
+    private final ConcurrentHashMap<String, AutoCompactingChatMemory.CompactionListener> compactionListeners =
+            new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "memory-cleanup");
-        t.setDaemon(true);
-        return t;
-    });
-    /** 记忆压缩线程池（单线程串行，摘要请求不并发打模型）。 */
-    private final ExecutorService compactExecutor = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "memory-compact");
         t.setDaemon(true);
         return t;
     });
@@ -105,6 +103,8 @@ public class AssistantRegistry {
                              ShellTools shellTools,
                              CouponTools couponTools,
                              FileChatMemoryStore fileChatMemoryStore,
+                             top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
+                             top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -119,6 +119,8 @@ public class AssistantRegistry {
         this.shellTools = shellTools;
         this.couponTools = couponTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
+        this.memoryCheckpointStore = memoryCheckpointStore;
+        this.historyRecallTools = historyRecallTools;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
@@ -189,11 +191,13 @@ public class AssistantRegistry {
         log.info("已全量失效 assistant 缓存");
     }
 
-    /** 删会话：清内存记忆窗口 + 删落盘文件 + 清搜索预算。 */
+    /** 删会话：清内存记忆窗口 + 删落盘文件 + 删压缩检查点 + 清搜索预算。 */
     public void clearSession(String sessionId) {
         memoryStore.remove(sessionId);
         memoryLastAccess.remove(sessionId);
+        compactionListeners.remove(sessionId);
         fileChatMemoryStore.deleteMessages(sessionId);
+        memoryCheckpointStore.deleteSession(sessionId);
         if (searchBudgetGuard != null) {
             searchBudgetGuard.clearSession(sessionId);
         }
@@ -203,7 +207,26 @@ public class AssistantRegistry {
     @jakarta.annotation.PreDestroy
     public void shutdown() {
         cleanupScheduler.shutdownNow();
-        compactExecutor.shutdownNow();
+    }
+
+    // ==================== 压缩进度 / 上下文体量 ====================
+
+    /**
+     * 挂/摘某会话的压缩进度监听（流式链路进 hub 前挂上，流结束摘除）。记忆对象晚于监听创建
+     * 也没关系：事件发出时才按会话 id 查监听。
+     */
+    public void setCompactionListener(String sessionId, AutoCompactingChatMemory.CompactionListener listener) {
+        if (listener == null) {
+            compactionListeners.remove(sessionId);
+        } else {
+            compactionListeners.put(sessionId, listener);
+        }
+    }
+
+    /** 某会话当前记忆窗口的估算 token（usage 事件的 contextTokens：顶栏上下文占用按它算）。 */
+    public int contextTokens(String sessionId) {
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        return memory == null ? 0 : memory.estimatedTokens();
     }
 
     // ==================== 构建逻辑 ====================
@@ -253,6 +276,7 @@ public class AssistantRegistry {
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
+                registerHistoryRecallTools(builder);
                 registerShellTools(builder);
                 registerCouponTools(builder);
             }
@@ -265,6 +289,7 @@ public class AssistantRegistry {
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
+                registerHistoryRecallTools(builder);
                 registerShellTools(builder);
             }
             case DOCQA -> builder.chatRequestTransformer(temperatureTransformer("docqa"));
@@ -286,12 +311,14 @@ public class AssistantRegistry {
             registerMemoryTools(builder);
             registerSkillTools(builder);
             registerUserMemoryTools(builder);
+            registerHistoryRecallTools(builder);
             registerShellTools(builder);
         } else {
             builder.chatRequestTransformer(baseTransformers());
             registerMemoryTools(builder);
             registerSkillTools(builder);
             registerUserMemoryTools(builder);
+            registerHistoryRecallTools(builder);
             registerShellTools(builder);
             registerCouponTools(builder);
         }
@@ -354,6 +381,11 @@ public class AssistantRegistry {
         builder.tools(userMemoryTools);
     }
 
+    /** 会话历史回溯：在压缩归档的检查点里检索原文（挂 CHAT / RESEARCH，同 UserMemoryTools）。 */
+    private void registerHistoryRecallTools(AiServices<?> builder) {
+        builder.tools(historyRecallTools);
+    }
+
     /**
      * 本地命令工具：始终注册，总闸与 off/confirm/auto 三档（{@code ShellSettings}）
      * 都在调用时读取当前值——总闸关闭时工具本身返回「未开启」，避免缓存 assistant 需要重建。
@@ -380,7 +412,14 @@ public class AssistantRegistry {
                     k,
                     ref -> new AutoCompactingChatMemory.ModelProfileRef(defaultProfile(), modelFactory::chatModelOf),
                     compactThresholdTokens,
-                    compactExecutor::submit);
+                    memoryCheckpointStore,
+                    // 事件发出时才按会话查监听：记忆对象可能早于流式链路创建
+                    event -> {
+                        AutoCompactingChatMemory.CompactionListener listener = compactionListeners.get(k);
+                        if (listener != null) {
+                            listener.onCompaction(event);
+                        }
+                    });
             memory.bindStore(fileChatMemoryStore);
             return memory;
         });

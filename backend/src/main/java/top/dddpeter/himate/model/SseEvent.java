@@ -27,6 +27,8 @@ import java.util.Map;
  *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
  *   <li>{@code error}       — 错误 {@code {message,code}}；code ∈ SESSION_BUSY/
  *       FILE_PARSE/UPSTREAM_FAIL/INTERNAL</li>
+ *   <li>{@code notice}      — 通知 {@code {type,...}}：type ∈ watching（观看接入，见 {@link #watching}）/
+ *       compacting / compacted / compaction_failed（上下文自动压缩进度，载荷由 HiMateService 组装）</li>
  * </ul>
  */
 public final class SseEvent {
