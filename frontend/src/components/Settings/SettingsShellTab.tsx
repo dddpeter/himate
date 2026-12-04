@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  clearShellHistory,
   fetchShellHistory,
   fetchShellStatus,
   setShellDirs,
@@ -8,6 +9,9 @@ import {
   settleShellConfirm,
 } from '../../api/client'
 import type { ShellHistoryItem, ShellStatus } from '../../types'
+
+const PREVIEW_COUNT = 3
+const HISTORY_FETCH = 50
 
 const MODE_LABEL: Record<string, string> = {
   off: '关闭',
@@ -24,6 +28,8 @@ const MODE_LABEL: Record<string, string> = {
 export default function SettingsShellTab() {
   const [status, setStatus] = useState<ShellStatus | null>(null)
   const [history, setHistory] = useState<ShellHistoryItem[]>([])
+  /** 默认只展示最近 PREVIEW_COUNT 条，避免历史一多把面板撑爆 */
+  const [historyExpanded, setHistoryExpanded] = useState(false)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
@@ -48,7 +54,7 @@ export default function SettingsShellTab() {
   }, [])
 
   const loadHistory = useCallback(async () => {
-    setHistory(await fetchShellHistory(20))
+    setHistory(await fetchShellHistory(HISTORY_FETCH))
   }, [])
 
   useEffect(() => {
@@ -68,6 +74,19 @@ export default function SettingsShellTab() {
       }
     }
   }, [status?.allowed, status?.mode, load])
+
+  const clearHistory = async () => {
+    setBusy(true)
+    const r = await clearShellHistory()
+    setBusy(false)
+    if (r.ok) {
+      setHistory([])
+      setHistoryExpanded(false)
+      flash(`已清空 ${r.removed ?? 0} 条执行记录`)
+    } else {
+      setError(r.error || '清空失败')
+    }
+  }
 
   const flash = (text: string) => {
     setMsg(text)
@@ -316,9 +335,16 @@ export default function SettingsShellTab() {
         </>
       )}
 
-      <span className="settings-memory__title">执行历史</span>
+      <div className="settings-shell__history-head">
+        <span className="settings-memory__title">执行历史</span>
+        {history.length > 0 && (
+          <button type="button" className="settings-btn" disabled={busy} onClick={() => void clearHistory()}>
+            清空
+          </button>
+        )}
+      </div>
       <ul className="settings-skill__list">
-        {history.map((h) => (
+        {(historyExpanded ? history : history.slice(0, PREVIEW_COUNT)).map((h) => (
           <li key={h.id} className="settings-skill__item">
             <div className="settings-skill__main">
               <div className="settings-skill__head">
@@ -333,6 +359,15 @@ export default function SettingsShellTab() {
         ))}
         {!history.length && <li className="settings-hint">暂无执行记录。</li>}
       </ul>
+      {history.length > PREVIEW_COUNT && (
+        <button
+          type="button"
+          className="settings-shell__more"
+          onClick={() => setHistoryExpanded((v) => !v)}
+        >
+          {historyExpanded ? '收起' : `展开全部 ${history.length} 条`}
+        </button>
+      )}
     </div>
   )
 }

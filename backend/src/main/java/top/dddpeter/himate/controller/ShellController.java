@@ -2,6 +2,7 @@ package top.dddpeter.himate.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -103,6 +104,14 @@ public class ShellController {
         } catch (IllegalArgumentException e) {
             return Map.of("ok", false, "error", e.getMessage());
         }
+    }
+
+    /** 清空执行历史。 */
+    @DeleteMapping("/tools/shell/history")
+    public Map<String, Object> clearHistory() {
+        int removed = historyStore.clear();
+        log.info("本地命令历史已清空: {} 条", removed);
+        return Map.of("ok", true, "removed", removed);
     }
 
     /** 切换运行模式（off/confirm/auto），与总闸无关。 */

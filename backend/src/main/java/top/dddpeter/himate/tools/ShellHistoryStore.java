@@ -45,6 +45,16 @@ public class ShellHistoryStore {
         }
     }
 
+    /** 清空执行历史（管理界面手动清理；返回删除条数）。 */
+    public int clear() {
+        try {
+            return jdbc.update("DELETE FROM shell_history");
+        } catch (Exception e) {
+            log.warn("清空本地命令历史失败: {}", e.getMessage());
+            return 0;
+        }
+    }
+
     /** 最近 N 条（倒序）。 */
     public List<Map<String, Object>> recent(int limit) {
         int safe = Math.max(1, Math.min(200, limit));

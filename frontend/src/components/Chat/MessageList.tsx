@@ -10,16 +10,13 @@ export default function MessageList() {
   const currentStreaming = !!streamingSessions[sessionId]
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
-  const lastLen = useRef(0)
 
   useEffect(() => {
     const countChanged = messages.length !== lastCount.current
-    const streamLen = messages[messages.length - 1]?.content.length ?? 0
-    const contentGrew = !countChanged && streamLen > lastLen.current
     lastCount.current = messages.length
-    lastLen.current = streamLen
-    // 新消息到达或流式内容增长时滚动；工具调用更新不抢滚动
-    if (countChanged || (currentStreaming && contentGrew)) {
+    // 新消息平滑滚动；流式期间任何更新都跟随底部——content 长度只是高度的近似，
+    // 工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路
+    if (countChanged || currentStreaming) {
       bottomRef.current?.scrollIntoView({ behavior: countChanged ? 'smooth' : 'auto', block: 'end' })
     }
   }, [messages, currentStreaming])

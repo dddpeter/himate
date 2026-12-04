@@ -314,5 +314,7 @@ export interface ShellResult {
   enabled?: boolean
   /** 保存后的允许目录列表 */
   dirs?: string[]
+  /** 清空历史删除条数 */
+  removed?: number
   items?: ShellHistoryItem[]
 }

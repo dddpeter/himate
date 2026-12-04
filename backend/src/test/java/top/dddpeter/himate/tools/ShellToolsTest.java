@@ -249,6 +249,20 @@ class ShellToolsTest {
     }
 
     @Test
+    void 清空历史后为空且返回删除条数() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellTools t = tools(p);
+        t.executeCommand(echoCmd("one"), 3);
+        t.executeCommand(echoCmd("two"), 3);
+        ShellHistoryStore history = new ShellHistoryStore(jdbc(), p);
+        assertEquals(2, history.recent(10).size());
+
+        assertEquals(2, history.clear(), "清空返回删除条数");
+        assertEquals(0, history.recent(10).size());
+        assertEquals(0, history.clear(), "再清空删除 0 条");
+    }
+
+    @Test
     void 被拦截的命令也记历史() throws Exception {
         ShellProperties p = props(true, "auto");
         ShellTools t = tools(p);

@@ -559,3 +559,22 @@
   flex: 1 1 180px;
   margin: 0;
 }
+
+/* 执行历史：右侧清空按钮 + 底部展开更多 */
+.settings-shell__history-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-shell__more {
+  border: none;
+  background: transparent;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--color-muted);
+  cursor: pointer;
+  text-align: left;
+}
+.settings-shell__more:hover { color: var(--color-primary); }

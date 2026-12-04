@@ -400,6 +400,16 @@ export async function settleShellConfirm(confirmId: string, approve: boolean): P
   }
 }
 
+/** 清空本地命令执行历史；不抛错 */
+export async function clearShellHistory(): Promise<ShellResult> {
+  try {
+    const { data } = await http.delete<ShellResult>('/tools/shell/history')
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '清空失败' }
+  }
+}
+
 /** 本地命令执行历史；失败返回空列表 */
 export async function fetchShellHistory(limit = 20): Promise<ShellHistoryItem[]> {
   try {
