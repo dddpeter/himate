@@ -129,20 +129,69 @@ public class DbConfig {
         try {
             jdbc.execute("ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
         } catch (Exception ignored) { }
-        // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，导致存量档案全被当成「不支持」。
-        // 这里把历史默认值归为 NULL（未标注 = 支持），用户后续显式勾选的值不受影响。
+        // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
+        // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
+        // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留
+        // （该列是上一版才引入，历史 0 全部是默认值）。
         try {
-            Integer migrated = jdbc.queryForObject(
-                    "SELECT COUNT(*) FROM app_config WHERE key = 'schema.vision_default_v1'", Integer.class);
-            if (migrated == null || migrated == 0) {
-                jdbc.update("UPDATE model_providers SET vision = NULL WHERE vision = 0");
-                jdbc.update("""
-                        INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)""",
-                        "schema.vision_default_v1", "1", System.currentTimeMillis());
-            }
-        } catch (Exception ignored) { }
+            normalizeVisionColumn(jdbc);
+        } catch (Exception e) {
+            // 迁移失败不能阻断启动，但要留下痕迹，避免又变成静默问题
+            log.warn("vision 列迁移跳过: {}", e.getMessage());
+        }
         // 旧版 JSON 数组存 app_config(model_profiles) 的迁移：一条档案一行
         migrateModelProfilesJson(jdbc);
+    }
+
+    /**
+     * 确保 {@code model_providers.vision} 可为 NULL（NULL = 未标注 = 按支持读图处理）。
+     *
+     * <p>上一版把该列建成 {@code NOT NULL DEFAULT 0}，SQLite 又不支持改列约束，
+     * 所以这里检测到 NOT NULL 就重建表：新建同结构表 → 复制数据（vision 0 转 NULL）→ 换名。
+     * 幂等：列已是可空时直接返回。
+     */
+    private static void normalizeVisionColumn(JdbcTemplate jdbc) {
+        boolean notNull = false;
+        boolean hasColumn = false;
+        for (var col : jdbc.queryForList("PRAGMA table_info(model_providers)")) {
+            if ("vision".equalsIgnoreCase(String.valueOf(col.get("name")))) {
+                hasColumn = true;
+                Object nn = col.get("notnull");
+                notNull = nn != null && ((Number) nn).intValue() != 0;
+            }
+        }
+        if (!hasColumn || !notNull) {
+            return;
+        }
+        jdbc.execute("ALTER TABLE model_providers RENAME TO model_providers_legacy");
+        jdbc.execute("""
+                CREATE TABLE model_providers (
+                    id          TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    protocol    TEXT NOT NULL,
+                    base_url    TEXT,
+                    api_key     TEXT,
+                    model       TEXT,
+                    max_tokens  INTEGER,
+                    streaming   INTEGER NOT NULL DEFAULT 1,
+                    reasoning   INTEGER NOT NULL DEFAULT 0,
+                    vision      INTEGER,
+                    enabled     INTEGER NOT NULL DEFAULT 1,
+                    context_window INTEGER,
+                    created_at  INTEGER NOT NULL DEFAULT 0,
+                    updated_at  INTEGER NOT NULL DEFAULT 0
+                )""");
+        int copied = jdbc.update("""
+                INSERT INTO model_providers
+                    (id, name, protocol, base_url, api_key, model, max_tokens, streaming,
+                     reasoning, vision, enabled, context_window, created_at, updated_at)
+                SELECT id, name, protocol, base_url, api_key, model, max_tokens, streaming,
+                       reasoning,
+                       CASE WHEN vision = 0 THEN NULL ELSE vision END,
+                       enabled, context_window, created_at, updated_at
+                FROM model_providers_legacy""");
+        jdbc.execute("DROP TABLE model_providers_legacy");
+        log.info("vision 列已改为可空（迁移 {} 条档案，历史 0 归为未标注）", copied);
     }
 
     /** 把 app_config.model_profiles（JSON 数组）迁入 model_providers 表（幂等，迁完删除 KV）。 */
