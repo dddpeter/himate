@@ -6,8 +6,12 @@ import top.dddpeter.himate.model.ChatRequest;
 import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.model.Intent;
 import top.dddpeter.himate.model.SseEvent;
+import top.dddpeter.himate.skills.SkillRegistry;
+import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.DocumentTools;
 import top.dddpeter.himate.tools.MediaTools;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.memory.chat.MessageWindowChatMemory;
 import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -52,6 +56,10 @@ public class HiMateService {
     private final WebSearchTool webSearchTool;
     /** OpenViking 共享记忆工具（可选，openviking.enabled=false 时为 null）。 */
     private final top.dddpeter.himate.memory.MemoryTools memoryTools;
+    /** 技能注册表（目录为空时清单为空，注入自动降级为无技能）。 */
+    private final SkillRegistry skillRegistry;
+    /** 技能加载工具（有技能时注册到聊天/调研链路）。 */
+    private final SkillTools skillTools;
     /** 会话记忆文件持久化。 */
     private final top.dddpeter.himate.memory.FileChatMemoryStore fileChatMemoryStore;
     /**
@@ -95,6 +103,8 @@ public class HiMateService {
                                   ObjectProvider<top.dddpeter.himate.memory.MemoryTools> memoryToolsProvider,
                                   top.dddpeter.himate.memory.FileChatMemoryStore fileChatMemoryStore,
                                   top.dddpeter.himate.config.AiConfig aiConfig,
+                                  SkillRegistry skillRegistry,
+                                  SkillTools skillTools,
                                   org.springframework.core.env.Environment env) {
         this.chatModel = chatModel;
         this.streamingChatModel = streamingChatModel;
@@ -105,6 +115,8 @@ public class HiMateService {
         this.webSearchTool = webSearchToolProvider.getIfAvailable();
         this.memoryTools = memoryToolsProvider.getIfAvailable();
         this.fileChatMemoryStore = fileChatMemoryStore;
+        this.skillRegistry = skillRegistry;
+        this.skillTools = skillTools;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         // 配置了 HQAI 凭证 → 真实流式（透穿接口原生支持中文）；否则 demo 端点需降级
         String keyId = env.getProperty("hqai.key-id", "");
@@ -205,8 +217,10 @@ public class HiMateService {
                 if (cachedChatAssistant == null) {
                     var builder = AiServices.builder(HiMateAssistant.class)
                             .chatModel(chatModel)
-                            .chatMemoryProvider(id -> memoryFor(id.toString()));
+                            .chatMemoryProvider(id -> memoryFor(id.toString()))
+                            .chatRequestTransformer(skillAppendingTransformer());
                     registerMemoryTools(builder);
+                    registerSkillTools(builder);
                     cachedChatAssistant = builder.build();
                 }
             }
@@ -225,9 +239,11 @@ public class HiMateService {
                             .toolProvider(mcpToolProvider)
                             .maxToolCallingRoundTrips(12)
                             // 修复：chatModel 只带 chat 档温度（0.5），research 需 0.2，按方法名覆盖
-                            .chatRequestTransformer(temperatureTransformer("research"));
+                            .chatRequestTransformer(composeTransformers(temperatureTransformer("research"),
+                                    skillAppendingTransformer()));
                     registerSearchToolWithBudget(builder);
                     registerMemoryTools(builder);
+                    registerSkillTools(builder);
                     cachedResearchAssistant = builder.build();
                 }
             }
@@ -328,8 +344,10 @@ public class HiMateService {
                 if (cachedStreamChatAssistant == null) {
                     var builder = AiServices.builder(StreamingAssistant.class)
                             .streamingChatModel(streamingChatModel)
-                            .chatMemoryProvider(id -> memoryFor(id.toString()));
+                            .chatMemoryProvider(id -> memoryFor(id.toString()))
+                            .chatRequestTransformer(skillAppendingTransformer());
                     registerMemoryTools(builder);
+                    registerSkillTools(builder);
                     cachedStreamChatAssistant = builder.build();
                 }
             }
@@ -354,6 +372,53 @@ public class HiMateService {
             builder.tools(memoryTools);
             log.debug("已注册 MemoryTools (OpenViking)");
         }
+    }
+
+    /** 若有可用技能，注册 loadSkill 工具到 AiService builder。 */
+    private void registerSkillTools(AiServices<?> builder) {
+        if (!skillRegistry.list().isEmpty()) {
+            builder.tools(skillTools);
+            log.debug("已注册 SkillTools（技能数 {}）", skillRegistry.list().size());
+        }
+    }
+
+    /** 顺序组合两个请求 transformer（先温度、后技能追加）。 */
+    private static java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> composeTransformers(
+            java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> first,
+            java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> second) {
+        return request -> second.apply(first.apply(request));
+    }
+
+    /**
+     * 生成把技能清单追加到 system message 的 transformer。
+     *
+     * <p>chatRequestTransformer 在 prompt 模板渲染后执行，对 @SystemMessage 注解（含 FILE_QA
+     * 文档模板）统一追加技能段落；无技能时返回 identity，不产生额外开销。
+     */
+    private java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> skillAppendingTransformer() {
+        String section = skillRegistry.promptSection();
+        if (section.isEmpty()) {
+            return java.util.function.UnaryOperator.identity();
+        }
+        return request -> {
+            java.util.List<ChatMessage> updated = new ArrayList<>(request.messages().size() + 1);
+            boolean appended = false;
+            for (ChatMessage message : request.messages()) {
+                if (!appended && message instanceof SystemMessage sm) {
+                    updated.add(SystemMessage.from(sm.text() + "\n\n" + section));
+                    appended = true;
+                } else {
+                    updated.add(message);
+                }
+            }
+            if (!appended) {
+                updated.add(0, SystemMessage.from(section));
+            }
+            return dev.langchain4j.model.chat.request.ChatRequest.builder()
+                    .messages(updated)
+                    .parameters(request.parameters())
+                    .build();
+        };
     }
 
     private ChatResponse handleMedia(ChatRequest request, String sessionId) {
@@ -458,9 +523,11 @@ public class HiMateService {
                                     .chatMemoryProvider(id -> memoryFor(id.toString()))
                                     .toolProvider(mcpToolProvider)
                                     .maxToolCallingRoundTrips(12)
-                                    .chatRequestTransformer(temperatureTransformer("research"));
+                                    .chatRequestTransformer(composeTransformers(temperatureTransformer("research"),
+                                            skillAppendingTransformer()));
                             registerSearchToolWithBudget(builder);
                             registerMemoryTools(builder);
+                            registerSkillTools(builder);
                             cachedStreamResearchAssistant = builder.build();
                         }
                     }

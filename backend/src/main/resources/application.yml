@@ -64,6 +64,11 @@ mcp:
       url: ${MCP_DATABASE_URL:http://localhost:3001/mcp}
       enabled: ${MCP_DATABASE_ENABLED:false}
 
+# 技能（标准 Agent Skills：每个技能一个子目录，内含 SKILL.md）
+# 默认扫描 ~/.agents/skills 与 ~/.himate/skills，可用逗号分隔覆盖
+skills:
+  dirs: ${SKILLS_DIRS:~/.agents/skills,~/.himate/skills}
+
 storage:
   local-path: ${STORAGE_LOCAL_PATH:/data/files}
 
