@@ -125,7 +125,8 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
   }
 }
 
-/** 票据列表（面额大字 accent 渐变 + 名称 + 有效期；空列表显示占位）。 */
+/** 票据列表（面额大字 accent 渐变 + 名称 + 使用条件/有效期 + 使用链接；空列表显示占位）。
+ *  数据对齐后端 couponsJson（format_coupon 结构：name/amount/useCondition/validStart/validEnd/jumpUrl）。 */
 function TicketList({ items }: { items: unknown }) {
   const list = Array.isArray(items) ? items : []
   if (list.length === 0) {
@@ -135,12 +136,27 @@ function TicketList({ items }: { items: unknown }) {
     <div className="scene-tickets">
       {list.map((raw, i) => {
         const it = (raw ?? {}) as Record<string, unknown>
+        const amount = str(it.amount)
+        const jumpUrl = str(it.jumpUrl)
+        const condition = str(it.useCondition)
+        const validStart = str(it.validStart)
+        const validEnd = str(it.validEnd)
+        const expiry = validStart && validEnd ? `${validStart} 至 ${validEnd}` : (validEnd || validStart)
         return (
           <div className="scene-ticket" key={i}>
-            <span className="scene-ticket__amount">{str(it.amount) || '—'}</span>
+            <span className="scene-ticket__amount">{amount ? `¥${amount}` : '—'}</span>
             <span className="scene-ticket__meta">
               <span className="scene-ticket__name">{str(it.name) || '未知券'}</span>
-              {str(it.expiry) && <span className="scene-ticket__expiry">{str(it.expiry)}</span>}
+              {(condition || expiry) && (
+                <span className="scene-ticket__expiry">
+                  {condition}
+                  {condition && expiry ? ' · ' : ''}
+                  {expiry ? `有效期 ${expiry}` : ''}
+                </span>
+              )}
+              {jumpUrl && (
+                <a className="scene-card__link" href={jumpUrl} target="_blank" rel="noreferrer">立即使用</a>
+              )}
             </span>
           </div>
         )

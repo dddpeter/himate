@@ -96,6 +96,12 @@ const Icon = {
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
     </svg>
   ),
+  Ticket: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
+      <path d="M13 5v2" /><path d="M13 11v2" /><path d="M13 17v2" />
+    </svg>
+  ),
 }
 
 export interface QuickAction {
@@ -111,7 +117,7 @@ export const QUICK_ACTIONS: QuickAction[] = [
   { key: 'research', label: '调研', prompt: '帮我调研一下 2026 年 AI Agent 的发展趋势', icon: <Icon.Search /> },
   { key: 'image', label: '画图', prompt: '帮我画一只在月球上的猫', icon: <Icon.Image /> },
   { key: 'ppt', label: 'PPT', prompt: '帮我生成一份关于产品发布的 PPT 大纲', icon: <Icon.Slides /> },
-  { key: 'coupon', label: '领美团券', prompt: '帮我领美团券', icon: <Icon.Scenes /> },
+  { key: 'coupon', label: '领美团券', prompt: '帮我领美团券', icon: <Icon.Ticket /> },
 ]
 
 interface SidebarProps {
