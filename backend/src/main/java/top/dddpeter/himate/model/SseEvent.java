@@ -23,6 +23,7 @@ import java.util.Map;
  *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input}}</li>
  *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output}}</li>
  *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
+ *   <li>{@code usage}       — 本轮 token 用量（done 前推送）{@code {model,inputTokens,outputTokens,cachedTokens?,contextWindow?}}</li>
  *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
  *   <li>{@code error}       — 错误 {@code {message,code}}；code ∈ SESSION_BUSY/
  *       FILE_PARSE/UPSTREAM_FAIL/INTERNAL</li>
@@ -56,6 +57,11 @@ public final class SseEvent {
 
     public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {
         return of("media", Map.of("type", type, "fileUrl", fileUrl));
+    }
+
+    /** 用量事件：本轮 token 统计（cachedTokens/contextWindow 服务端拿不到时不带该键）。 */
+    public static SseEmitter.SseEventBuilder usage(java.util.Map<String, Object> data) {
+        return of("usage", data);
     }
 
     public static SseEmitter.SseEventBuilder done(String sessionId) {

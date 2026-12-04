@@ -1,0 +1,112 @@
+package top.dddpeter.himate.service;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SimpleDriverDataSource;
+import top.dddpeter.himate.db.DbConfig;
+import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.model.ModelProfile;
+
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * 模型提供商表目录单测：建表、upsert 生成/替换 id、查找删除、旧 JSON KV 迁移。
+ */
+class ModelProfileCatalogTest {
+
+    @TempDir
+    Path tempDir;
+
+    private JdbcTemplate newJdbc() throws Exception {
+        var ds = new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
+        return new JdbcTemplate(ds);
+    }
+
+    private ModelProfileCatalog newCatalog() throws Exception {
+        JdbcTemplate jdbc = newJdbc();
+        DbConfig.initSchema(jdbc);
+        return new ModelProfileCatalog(jdbc, new SessionMetaStore(jdbc));
+    }
+
+    private ModelProfile profile(String name) {
+        ModelProfile p = new ModelProfile();
+        p.setName(name);
+        p.setProtocol("openai");
+        p.setApiKey("sk-test");
+        p.setModel("deepseek-chat");
+        return p;
+    }
+
+    @Test
+    void upsertAssignsIdThenReplacesById() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile saved = catalog.upsert(profile("DeepSeek"));
+        assertNotNull(saved.getId());
+        assertEquals(1, catalog.list().size());
+
+        saved.setName("DeepSeek 官方");
+        ModelProfile updated = catalog.upsert(saved);
+        assertEquals(saved.getId(), updated.getId());
+        List<ModelProfile> all = catalog.list();
+        assertEquals(1, all.size());
+        assertEquals("DeepSeek 官方", all.get(0).getName());
+    }
+
+    @Test
+    void findByIdAndDelete() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile saved = catalog.upsert(profile("A"));
+        catalog.upsert(profile("B"));
+
+        assertNotNull(catalog.findById(saved.getId()));
+        assertNull(catalog.findById("no-such"));
+        assertNull(catalog.findById(null));
+
+        assertTrue(catalog.delete(saved.getId()));
+        assertFalse(catalog.delete(saved.getId()));
+        assertEquals(1, catalog.list().size());
+    }
+
+    @Test
+    void maxTokensRoundTrip() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile p = profile("claude");
+        p.setProtocol("anthropic");
+        p.setMaxTokens(8192);
+        catalog.upsert(p);
+
+        ModelProfile loaded = catalog.list().get(0);
+        assertEquals(8192, loaded.getMaxTokens());
+
+        loaded.setMaxTokens(null);
+        catalog.upsert(loaded);
+        assertNull(catalog.list().get(0).getMaxTokens());
+    }
+
+    @Test
+    void legacyJsonKvMigratedToTable() throws Exception {
+        JdbcTemplate jdbc = newJdbc();
+        DbConfig.initSchema(jdbc);
+        SessionMetaStore metaStore = new SessionMetaStore(jdbc);
+        metaStore.putConfig("model_profiles",
+                "[{\"id\":\"legacy-1\",\"name\":\"旧档案\",\"protocol\":\"openai\",\"apiKey\":\"sk\",\"model\":\"m\"}]");
+
+        // 再次 initSchema（重启语义）触发 JSON → 表迁移
+        DbConfig.initSchema(jdbc);
+
+        var rows = jdbc.queryForList("SELECT * FROM model_providers WHERE id = 'legacy-1'");
+        assertEquals(1, rows.size());
+        assertEquals("旧档案", rows.get(0).get("name"));
+        // KV 已删除
+        assertNull(metaStore.getConfig("model_profiles"));
+    }
+}

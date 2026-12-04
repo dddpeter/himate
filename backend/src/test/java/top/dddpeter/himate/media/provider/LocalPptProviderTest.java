@@ -35,10 +35,19 @@ class LocalPptProviderTest {
         };
     }
 
+    /** 构造被测 provider：默认档案返回 stub 模型（大纲生成走 resolveChatModel → 默认档案）。 */
+    private LocalPptProvider providerReturning(String reply) {
+        FileStorageService storage = new FileStorageService(tempDir.toString());
+        top.dddpeter.himate.config.AiConfig aiConfig = org.mockito.Mockito.mock(top.dddpeter.himate.config.AiConfig.class);
+        org.mockito.Mockito.when(aiConfig.defaultProfile()).thenReturn(new top.dddpeter.himate.model.ModelProfile());
+        top.dddpeter.himate.config.ModelFactory modelFactory = org.mockito.Mockito.mock(top.dddpeter.himate.config.ModelFactory.class);
+        org.mockito.Mockito.when(modelFactory.chatModelOf(org.mockito.ArgumentMatchers.any())).thenReturn(modelReturning(reply));
+        return new LocalPptProvider(modelFactory, aiConfig, storage);
+    }
+
     @Test
     void generateProducesValidPptx() throws Exception {
-        FileStorageService storage = new FileStorageService(tempDir.toString());
-        LocalPptProvider provider = new LocalPptProvider(modelReturning(GOOD_OUTLINE), storage);
+        LocalPptProvider provider = providerReturning(GOOD_OUTLINE);
 
         MediaResult result = provider.generate(new MediaRequest("AI Agent", null, java.util.Map.of()));
 
@@ -55,8 +64,7 @@ class LocalPptProviderTest {
 
     @Test
     void generateDegradesOnBadOutline() {
-        FileStorageService storage = new FileStorageService(tempDir.toString());
-        LocalPptProvider provider = new LocalPptProvider(modelReturning("抱歉，我无法输出 JSON"), storage);
+        LocalPptProvider provider = providerReturning("抱歉，我无法输出 JSON");
 
         MediaResult result = provider.generate(new MediaRequest("任意主题", null, java.util.Map.of()));
 
@@ -66,9 +74,8 @@ class LocalPptProviderTest {
 
     @Test
     void generateDegradesOnMissingSlides() {
-        FileStorageService storage = new FileStorageService(tempDir.toString());
         String noSlides = "{\"title\":\"只有标题\"}";
-        LocalPptProvider provider = new LocalPptProvider(modelReturning(noSlides), storage);
+        LocalPptProvider provider = providerReturning(noSlides);
 
         MediaResult result = provider.generate(new MediaRequest("任意主题", null, java.util.Map.of()));
 

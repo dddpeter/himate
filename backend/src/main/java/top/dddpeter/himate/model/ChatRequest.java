@@ -25,4 +25,7 @@ public class ChatRequest {
 
     /** 前端生成的 assistant 消息 id（可选；用途同上） */
     private String clientAssistantId;
+
+    /** 模型档案 id（可选；null 或未知 id 时走服务端默认模型） */
+    private String modelId;
 }

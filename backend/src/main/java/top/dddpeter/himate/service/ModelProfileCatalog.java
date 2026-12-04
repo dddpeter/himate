@@ -1,0 +1,119 @@
+package top.dddpeter.himate.service;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.RowMapper;
+import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.DbConfig;
+import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.model.ModelProfile;
+
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.util.List;
+import java.util.UUID;
+
+/**
+ * 模型提供商/档案目录：SQLite 表 model_providers（一提供商一行）。
+ *
+ * <p>替代早期 app_config JSON 数组方案（DbConfig.initSchema 负责旧数据迁移）。
+ * default_profile_id 等指针仍走 app_config KV。
+ */
+@Component
+public class ModelProfileCatalog {
+
+    private static final Logger log = LoggerFactory.getLogger(ModelProfileCatalog.class);
+
+    private final JdbcTemplate jdbc;
+    private final SessionMetaStore metaStore;
+
+    private static final RowMapper<ModelProfile> ROW_MAPPER = new RowMapper<>() {
+        @Override
+        public ModelProfile mapRow(ResultSet rs, int rowNum) throws SQLException {
+            ModelProfile p = new ModelProfile();
+            p.setId(rs.getString("id"));
+            p.setName(rs.getString("name"));
+            p.setProtocol(rs.getString("protocol"));
+            p.setBaseUrl(rs.getString("base_url"));
+            p.setApiKey(rs.getString("api_key"));
+            p.setModel(rs.getString("model"));
+            int maxTokens = rs.getInt("max_tokens");
+            p.setMaxTokens(rs.wasNull() ? null : maxTokens);
+            try {
+                p.setStreaming(rs.getBoolean("streaming"));
+                p.setReasoning(rs.getBoolean("reasoning"));
+                long cw = rs.getLong("context_window");
+                p.setContextWindow(rs.wasNull() ? null : cw);
+            } catch (SQLException e) {
+                // 旧表未升级列（启动早期），按默认值
+            }
+            return p;
+        }
+    };
+
+    public ModelProfileCatalog(JdbcTemplate appJdbcTemplate, SessionMetaStore metaStore) {
+        // 触发一次建表/旧数据迁移（与 DbConfig 初始化幂等重复，无害）
+        DbConfig.initSchema(appJdbcTemplate);
+        this.jdbc = appJdbcTemplate;
+        this.metaStore = metaStore;
+    }
+
+    /** KV 存取（默认档案指针等复用）。 */
+    public SessionMetaStore metaStore() {
+        return metaStore;
+    }
+
+    /** 全部档案（按创建时间正序）。 */
+    public List<ModelProfile> list() {
+        return jdbc.query("SELECT * FROM model_providers ORDER BY created_at, id", ROW_MAPPER);
+    }
+
+    /** 按 id 查找；不存在返回 null。 */
+    public ModelProfile findById(String id) {
+        if (id == null || id.isBlank()) {
+            return null;
+        }
+        var rows = jdbc.query("SELECT * FROM model_providers WHERE id = ?", ROW_MAPPER, id);
+        return rows.isEmpty() ? null : rows.get(0);
+    }
+
+    /** 新增或更新（无 id 自动生成）。 */
+    public ModelProfile upsert(ModelProfile profile) {
+        if (profile.getId() == null || profile.getId().isBlank()) {
+            profile.setId(UUID.randomUUID().toString());
+        }
+        Long existing = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM model_providers WHERE id = ?", Long.class, profile.getId());
+        long now = System.currentTimeMillis();
+        if (existing != null && existing > 0) {
+            jdbc.update("""
+                    UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
+                        model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,
+                        updated_at = ? WHERE id = ?""",
+                    profile.getName(), profile.getProtocol(), profile.getBaseUrl(), profile.getApiKey(),
+                    profile.getModel(), profile.getMaxTokens(),
+                    profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
+                    now, profile.getId());
+        } else {
+            jdbc.update("""
+                    INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
+                        streaming, reasoning, context_window, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    profile.getId(), profile.getName(), profile.getProtocol(), profile.getBaseUrl(),
+                    profile.getApiKey(), profile.getModel(), profile.getMaxTokens(),
+                    profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
+                    now, now);
+        }
+        return profile;
+    }
+
+    /** 删除档案；返回是否确实删除了。 */
+    public boolean delete(String id) {
+        boolean removed = jdbc.update("DELETE FROM model_providers WHERE id = ?", id) > 0;
+        if (removed) {
+            log.info("已删除模型档案: {}", id);
+        }
+        return removed;
+    }
+}

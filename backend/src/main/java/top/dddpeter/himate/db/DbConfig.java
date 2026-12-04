@@ -45,7 +45,7 @@ public class DbConfig {
     public JdbcTemplate appJdbcTemplate(org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(appDataSource);
         initSchema(jdbc);
-        log.info("SQLite 就绪: {}（sessions/messages/app_config）", appDataSource.getUrl());
+        log.info("SQLite 就绪: {}（sessions/messages/app_config/model_providers）", appDataSource.getUrl());
         return jdbc;
     }
 
@@ -84,5 +84,74 @@ public class DbConfig {
                     value      TEXT NOT NULL,
                     updated_at INTEGER NOT NULL DEFAULT 0
                 )""");
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS model_providers (
+                    id          TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    protocol    TEXT NOT NULL,
+                    base_url    TEXT,
+                    api_key     TEXT,
+                    model       TEXT,
+                    max_tokens  INTEGER,
+                    streaming   INTEGER NOT NULL DEFAULT 1,
+                    reasoning   INTEGER NOT NULL DEFAULT 0,
+                    context_window INTEGER,
+                    created_at  INTEGER NOT NULL DEFAULT 0,
+                    updated_at  INTEGER NOT NULL DEFAULT 0
+                )""");
+        // 旧表补列（已有库升级：ADD COLUMN 对已存在的列报错，忽略即可）
+        try {
+            jdbc.execute("ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");
+        } catch (Exception ignored) { }
+        try {
+            jdbc.execute("ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");
+        } catch (Exception ignored) { }
+        try {
+            jdbc.execute("ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
+        } catch (Exception ignored) { }
+        // 旧版 JSON 数组存 app_config(model_profiles) 的迁移：一条档案一行
+        migrateModelProfilesJson(jdbc);
+    }
+
+    /** 把 app_config.model_profiles（JSON 数组）迁入 model_providers 表（幂等，迁完删除 KV）。 */
+    private static void migrateModelProfilesJson(JdbcTemplate jdbc) {
+        var rows = jdbc.queryForList("SELECT value FROM app_config WHERE key = 'model_profiles'");
+        if (rows.isEmpty()) {
+            return;
+        }
+        String raw = String.valueOf(rows.get(0).get("value"));
+        try {
+            com.fasterxml.jackson.databind.JsonNode arr =
+                    new com.fasterxml.jackson.databind.ObjectMapper().readTree(raw);
+            long now = System.currentTimeMillis();
+            if (arr.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode n : arr) {
+                    String id = text(n, "id");
+                    if (id == null || jdbc.queryForObject(
+                            "SELECT COUNT(*) FROM model_providers WHERE id = ?", Integer.class, id) > 0) {
+                        continue;
+                    }
+                    jdbc.update("""
+                            INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                            id,
+                            text(n, "name") == null ? id : text(n, "name"),
+                            text(n, "protocol") == null ? "openai" : text(n, "protocol"),
+                            text(n, "baseUrl"),
+                            text(n, "apiKey"),
+                            text(n, "model"),
+                            n.hasNonNull("maxTokens") ? n.get("maxTokens").asInt() : null,
+                            now, now);
+                }
+            }
+            jdbc.update("DELETE FROM app_config WHERE key = 'model_profiles'");
+            log.info("model_profiles JSON → model_providers 表迁移完成");
+        } catch (Exception e) {
+            log.warn("model_profiles JSON 迁移失败（保留原 KV，不影响启动）: {}", e.getMessage());
+        }
+    }
+
+    private static String text(com.fasterxml.jackson.databind.JsonNode node, String field) {
+        return node.hasNonNull(field) ? node.get(field).asText() : null;
     }
 }

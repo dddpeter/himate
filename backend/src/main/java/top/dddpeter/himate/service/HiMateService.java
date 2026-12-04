@@ -5,6 +5,7 @@ import com.alibaba.fastjson2.JSONObject;
 import top.dddpeter.himate.model.ChatRequest;
 import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.model.Intent;
+import top.dddpeter.himate.model.ModelProfile;
 import top.dddpeter.himate.model.SseEvent;
 import top.dddpeter.himate.skills.SkillRegistry;
 import top.dddpeter.himate.skills.SkillTools;
@@ -47,140 +48,68 @@ public class HiMateService {
 
     private static final Logger log = LoggerFactory.getLogger(HiMateService.class);
 
-    private final dev.langchain4j.model.chat.ChatModel chatModel;
-    private final StreamingChatModel streamingChatModel;
-    private final McpToolProvider mcpToolProvider;
+    private final AssistantRegistry registry;
+    private final top.dddpeter.himate.config.ModelFactory modelFactory;
+    private final top.dddpeter.himate.config.AiConfig aiConfig;
+    private final ModelProfileCatalog profileCatalog;
     private final DocumentTools documentTools;
     private final MediaTools mediaTools;
-    /** SearXNG 搜索工具（可选，未启用时为 null）。 */
-    private final WebSearchTool webSearchTool;
-    /** OpenViking 共享记忆工具（可选，openviking.enabled=false 时为 null）。 */
-    private final top.dddpeter.himate.memory.MemoryTools memoryTools;
-    /** 技能注册表（目录为空时清单为空，注入自动降级为无技能）。 */
-    private final SkillRegistry skillRegistry;
-    /** 技能加载工具（有技能时注册到聊天/调研链路）。 */
-    private final SkillTools skillTools;
     /** 会话展示消息的服务端副本（跨浏览器同步）。 */
     private final top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore;
     /** 会话元数据 + 键值配置（SQLite）。 */
     private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
-    /** 会话记忆文件持久化。 */
-    private final top.dddpeter.himate.memory.FileChatMemoryStore fileChatMemoryStore;
-    /** 本机用户记忆文件（~/.himate/USER.md 与 MEMORY.md）。 */
-    private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
-    /** 本机用户记忆工具（保存画像/追加记忆/精简合并）。 */
-    private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
-    /**
-     * 公共 demo 端点（langchain4j.dev）的流式响应不支持中文（返回 '?'）。
-     * 为 true 时，流式接口降级为「同步调用 + 分句推送」，保证 demo 场景中文正常。
-     * 接入真实 LLM 后置 false 即恢复真正的 token 流式。
-     */
-    private final boolean syncStreamFallback;
-
-    /** 每个会话独立的聊天记忆窗口（简化实现，未持久化）。 */
-    private final ConcurrentHashMap<String, MessageWindowChatMemory> memoryStore = new ConcurrentHashMap<>();
-    /** 当前请求会话 ID 的线程绑定（供工具层读取，如搜索预算守卫）。 */
-    private static final ThreadLocal<String> CURRENT_SESSION_ID = new ThreadLocal<>();
-    /** 缓存已构建的同步 AiService 实例（按用途区分），避免每次请求重建。 */
-    private volatile HiMateAssistant cachedChatAssistant;
-    private volatile HiMateAssistant cachedResearchAssistant;
-    /** 缓存流式 AiService 实例（评审优化：原每请求重建）。 */
-    private volatile StreamingAssistant cachedStreamChatAssistant;
-    private volatile StreamingAssistant cachedStreamResearchAssistant;
-    /** 清理过期 memory 的调度器。 */
-    private final ScheduledExecutorService cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
-        Thread t = new Thread(r, "memory-cleanup");
-        t.setDaemon(true);
-        return t;
-    });
-    /** memory 最大存活时间（分钟）。 */
-    private static final long MEMORY_TTL_MINUTES = 30;
+    /** 会话级互斥锁：同一会话同时只处理一个请求（AtomicBoolean：流式链路的锁要在 TokenStream 回调线程上释放）。 */
+    private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
+    /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
+    private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
     /** 研究链路每会话搜索调用硬预算（application.yml 可覆盖）。 */
     private final int researchMaxSearches;
-    /** memory 最后访问时间戳。 */
-    private final ConcurrentHashMap<String, Long> memoryLastAccess = new ConcurrentHashMap<>();
-    /** 温度分档配置读取（AiConfig.temperatureOf）。 */
-    private final top.dddpeter.himate.config.AiConfig aiConfig;
 
-    public HiMateService(dev.langchain4j.model.chat.ChatModel chatModel,
-                                  StreamingChatModel streamingChatModel,
-                                  McpToolProvider mcpToolProvider,
+    public HiMateService(AssistantRegistry registry,
+                                  top.dddpeter.himate.config.ModelFactory modelFactory,
+                                  top.dddpeter.himate.config.AiConfig aiConfig,
+                                  ModelProfileCatalog profileCatalog,
                                   DocumentTools documentTools,
                                   MediaTools mediaTools,
-                                  ObjectProvider<WebSearchTool> webSearchToolProvider,
-                                  ObjectProvider<top.dddpeter.himate.memory.MemoryTools> memoryToolsProvider,
-                                  top.dddpeter.himate.memory.FileChatMemoryStore fileChatMemoryStore,
-                                  top.dddpeter.himate.config.AiConfig aiConfig,
-                                  top.dddpeter.himate.memory.UserMemoryStore userMemoryStore,
-                                  top.dddpeter.himate.memory.UserMemoryTools userMemoryTools,
-                                  SkillRegistry skillRegistry,
-                                  SkillTools skillTools,
                                   top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                   org.springframework.core.env.Environment env) {
-        this.chatModel = chatModel;
-        this.streamingChatModel = streamingChatModel;
-        this.mcpToolProvider = mcpToolProvider;
+        this.registry = registry;
+        this.modelFactory = modelFactory;
+        this.aiConfig = aiConfig;
+        this.profileCatalog = profileCatalog;
         this.documentTools = documentTools;
         this.mediaTools = mediaTools;
-        this.aiConfig = aiConfig;
-        this.webSearchTool = webSearchToolProvider.getIfAvailable();
-        this.memoryTools = memoryToolsProvider.getIfAvailable();
-        this.fileChatMemoryStore = fileChatMemoryStore;
-        this.userMemoryStore = userMemoryStore;
-        this.userMemoryTools = userMemoryTools;
-        this.skillRegistry = skillRegistry;
-        this.skillTools = skillTools;
         this.sessionMessageStore = sessionMessageStore;
         this.sessionMetaStore = sessionMetaStore;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
-        // 配置了 HQAI 凭证 → 真实流式（透穿接口原生支持中文）；否则 demo 端点需降级
-        String keyId = env.getProperty("hqai.key-id", "");
-        this.syncStreamFallback = keyId == null || keyId.isBlank();
-        if (this.syncStreamFallback) {
-            log.warn("未配置 HQAI 凭证，流式接口将降级为同步调用+分句推送（demo 端点不支持流式中文）");
-        } else {
-            log.info("已配置 HQAI 凭证，使用真实流式接口（透穿接口）");
-        }
-        log.info("WebSearchTool (SearXNG): {}", webSearchTool != null ? "已启用" : "未启用");
-        log.info("MemoryTools (OpenViking): {}", memoryTools != null ? "已启用" : "未启用");
-
-        // 定期清理过期的 memory（每 10 分钟执行一次）
-        cleanupScheduler.scheduleAtFixedRate(this::cleanupExpiredMemory, 10, 10, TimeUnit.MINUTES);
-    }
-
-    /** 清理超过 TTL 未访问的会话 memory，防止内存泄漏。 */
-    private void cleanupExpiredMemory() {
-        long now = System.currentTimeMillis();
-        long ttlMs = MEMORY_TTL_MINUTES * 60 * 1000;
-        int removed = 0;
-        var it = memoryLastAccess.entrySet().iterator();
-        while (it.hasNext()) {
-            var entry = it.next();
-            if (now - entry.getValue() > ttlMs) {
-                memoryStore.remove(entry.getKey());
-                it.remove();
-                removed++;
-            }
-        }
-        if (removed > 0) {
-            log.info("清理过期 memory: {} 个（剩余 {}）", removed, memoryStore.size());
+        if (!modelFactory.streamingCapable(null)) {
+            log.warn("默认档案为 demo 端点，流式接口将降级为同步调用+分句推送（demo 端点不支持流式中文）");
         }
     }
 
-    @jakarta.annotation.PreDestroy
-    public void shutdown() {
-        cleanupScheduler.shutdownNow();
+    // ==================== 模型档案解析 ====================
+
+    private record ProfileRef(String id, top.dddpeter.himate.model.ModelProfile profile) {}
+
+    /**
+     * 解析请求的模型档案：modelId 空/未知（含被删除后的陈旧 id）一律回退默认档案，
+     * 只打 WARN 不报错——前端可能还挂着已删除档案的选择。
+     */
+    private ProfileRef resolveProfile(ChatRequest request) {
+        String modelId = request.getModelId();
+        if (modelId == null || modelId.isBlank() || AssistantRegistry.DEFAULT_PROFILE_ID.equals(modelId)) {
+            return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, null);
+        }
+        var profile = profileCatalog.findById(modelId);
+        if (profile == null) {
+            log.warn("模型档案不存在，回退默认: modelId={}", modelId);
+            return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, null);
+        }
+        return new ProfileRef(modelId, profile);
     }
 
     // ======================== 同步聊天 ========================
-
-    /** 会话级互斥锁：同一会话同时只处理一个请求，防止并发写坏记忆与状态（第十五章 15.4.2）。
-     *  用 AtomicBoolean 而非 ReentrantLock：流式链路的锁要在 TokenStream 回调线程（非持锁线程）上释放。 */
-    private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
-
-    /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
-    private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
 
     /** 尝试获取会话锁；失败返回 false（会话正忙）。 */
     private boolean tryLockSession(String sessionId) {
@@ -200,9 +129,9 @@ public class HiMateService {
     public ChatResponse chat(ChatRequest request) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
-        CURRENT_SESSION_ID.set(sessionId);
+        AssistantRegistry.CURRENT_SESSION_ID.set(sessionId);
         if (!tryLockSession(sessionId)) {
-            CURRENT_SESSION_ID.remove();
+            AssistantRegistry.CURRENT_SESSION_ID.remove();
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
         try {
@@ -215,12 +144,13 @@ public class HiMateService {
             };
         } finally {
             unlockSession(sessionId);
-            CURRENT_SESSION_ID.remove();
+            AssistantRegistry.CURRENT_SESSION_ID.remove();
         }
     }
 
     private ChatResponse handleSimpleChat(ChatRequest request, String sessionId) {
-        HiMateAssistant assistant = getChatAssistant();
+        ProfileRef ref = resolveProfile(request);
+        HiMateAssistant assistant = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
         String answer;
         try {
             answer = assistant.chat(request.getMessage(), sessionId);
@@ -231,128 +161,11 @@ public class HiMateService {
         return ChatResponse.text(answer, sessionId);
     }
 
-    /** 懒加载并缓存通用聊天 AiService（线程安全）。 */
-    private HiMateAssistant getChatAssistant() {
-        if (cachedChatAssistant == null) {
-            synchronized (this) {
-                if (cachedChatAssistant == null) {
-                    var builder = AiServices.builder(HiMateAssistant.class)
-                            .chatModel(chatModel)
-                            .chatMemoryProvider(id -> memoryFor(id.toString()))
-                            .chatRequestTransformer(composeTransformers(skillAppendingTransformer(),
-                                    userMemoryAppendingTransformer()));
-                    registerMemoryTools(builder);
-                    registerSkillTools(builder);
-                    registerUserMemoryTools(builder);
-                    cachedChatAssistant = builder.build();
-                }
-            }
-        }
-        return cachedChatAssistant;
-    }
-
-    /** 懒加载并缓存调研 AiService（带 MCP + SearXNG + 记忆工具，搜索调用有会话级硬预算）。 */
-    private HiMateAssistant getResearchAssistant() {
-        if (cachedResearchAssistant == null) {
-            synchronized (this) {
-                if (cachedResearchAssistant == null) {
-                    var builder = AiServices.builder(HiMateAssistant.class)
-                            .chatModel(chatModel)
-                            .chatMemoryProvider(id -> memoryFor(id.toString()))
-                            .toolProvider(mcpToolProvider)
-                            .maxToolCallingRoundTrips(12)
-                            // 修复：chatModel 只带 chat 档温度（0.5），research 需 0.2，按方法名覆盖
-                            .chatRequestTransformer(composeTransformers(temperatureTransformer("research"),
-                                    composeTransformers(skillAppendingTransformer(), userMemoryAppendingTransformer())));
-                    registerSearchToolWithBudget(builder);
-                    registerMemoryTools(builder);
-                    registerSkillTools(builder);
-                    registerUserMemoryTools(builder);
-                    cachedResearchAssistant = builder.build();
-                }
-            }
-        }
-        return cachedResearchAssistant;
-    }
-
-    /**
-     * 按链路温度覆盖请求参数的 transformer。
-     *
-     * <p>chatModel Bean 的温度是 chat 档（AiConfig 只能建一个模型实例），
-     * research/docqa/classify 链路必须用各自档位，否则温度分档配置形同虚设。
-     * 通过 AiServices 的 chatRequestTransformer 在每次调用前改写 ChatRequest.parameters，
-     * 比新建多个 ChatModel Bean 更轻。
-     */
-    private java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> temperatureTransformer(String profile) {
-        double temp = aiConfig.temperatureOf(profile);
-        return request -> {
-            var params = dev.langchain4j.model.openai.OpenAiChatRequestParameters.builder()
-                    .overrideWith(request.parameters())
-                    .temperature(temp)
-                    .build();
-            return dev.langchain4j.model.chat.request.ChatRequest.builder()
-                    .messages(request.messages())
-                    .parameters(params)
-                    .build();
-        };
-    }
-
-    /**
-     * 注册搜索工具（显式参数名门面 + 会话级预算守卫）。
-     *
-     * <p>不用 {@code tools(webSearchTool)} 直接注册：langchain4j-core 1.18 的
-     * {@code WebSearchTool.searchWeb} 参数名反射回退为 {@code arg0}，deepseek-flash
-     * 实测传参对不上（{@code searchTerms cannot be null or blank}）。
-     * {@link top.dddpeter.himate.tools.GuardedSearchTool} 用 {@code @P(name="query")}
-     * 显式命名，并用 ThreadLocal 把当前会话 ID 传给预算守卫。
-     */
-    private void registerSearchToolWithBudget(AiServices<?> builder) {
-        if (webSearchTool == null) {
-            return;
-        }
-        var guarded = new top.dddpeter.himate.tools.GuardedSearchTool(
-                webSearchTool, researchMaxSearches, CURRENT_SESSION_ID::get);
-        this.searchBudgetGuard = guarded;
-        builder.tools(guarded);
-        log.debug("已注册 GuardedSearchTool + 预算守卫 max={}", researchMaxSearches);
-    }
-
-    /** 缓存文档问答 assistant（修复：原每请求重建）。 */
-    private volatile HiMateAssistant cachedDocQaAssistant;
-
-    private ChatResponse handleFileQa(ChatRequest request, String sessionId) {
-        String text;
-        try {
-            text = documentTools.parseDocument(request.getFilePath(), request.getFileType());
-        } catch (Exception e) {
-            return ChatResponse.text("文件解析失败: " + e.getMessage(), sessionId);
-        }
-        // 文件问答也接入会话记忆，支持多轮追问（缓存实例）
-        if (cachedDocQaAssistant == null) {
-            synchronized (this) {
-                if (cachedDocQaAssistant == null) {
-                    cachedDocQaAssistant = AiServices.builder(HiMateAssistant.class)
-                            .chatModel(chatModel)
-                            .chatMemoryProvider(id -> memoryFor(id.toString()))
-                            // 修复：docqa 链路温度应为 0.2 档（chatModel Bean 自带 0.5）
-                            .chatRequestTransformer(temperatureTransformer("docqa"))
-                            .build();
-                }
-            }
-        }
-        String answer;
-        try {
-            answer = cachedDocQaAssistant.answerAboutDocument(text, request.getMessage());
-        } catch (RuntimeException e) {
-            log.warn("文档问答失败: {}", e.getMessage());
-            return ChatResponse.error("文档问答失败：" + e.getMessage(), sessionId);
-        }
-        return ChatResponse.text(answer, sessionId);
-    }
-
     private ChatResponse handleResearch(ChatRequest request, String sessionId) {
+        ProfileRef ref = resolveProfile(request);
         try {
-            String report = getResearchAssistant().research(request.getMessage(), sessionId);
+            String report = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH)
+                    .research(request.getMessage(), sessionId);
             return ChatResponse.text(report, sessionId);
         } catch (RuntimeException e) {
             // 工具调用轮次超限等异常：显式返回错误而非 500 堆栈
@@ -361,154 +174,24 @@ public class HiMateService {
         }
     }
 
-    /** 懒加载并缓存流式简单聊天 AiService（FILE_QA 复用同一实例）。 */
-    private StreamingAssistant getStreamChatAssistant() {
-        if (cachedStreamChatAssistant == null) {
-            synchronized (this) {
-                if (cachedStreamChatAssistant == null) {
-                    var builder = AiServices.builder(StreamingAssistant.class)
-                            .streamingChatModel(streamingChatModel)
-                            .chatMemoryProvider(id -> memoryFor(id.toString()))
-                            .chatRequestTransformer(composeTransformers(skillAppendingTransformer(),
-                                    userMemoryAppendingTransformer()));
-                    registerMemoryTools(builder);
-                    registerSkillTools(builder);
-                    registerUserMemoryTools(builder);
-                    cachedStreamChatAssistant = builder.build();
-                }
-            }
+    private ChatResponse handleFileQa(ChatRequest request, String sessionId) {
+        String text;
+        try {
+            text = documentTools.parseDocument(request.getFilePath(), request.getFileType());
+        } catch (Exception e) {
+            return ChatResponse.text("文件解析失败: " + e.getMessage(), sessionId);
         }
-        return cachedStreamChatAssistant;
-    }
-
-    /**
-     * 若 SearXNG 搜索工具已启用，注册到 AiService builder。
-     * {@link WebSearchTool#searchWeb} 带 {@code @Tool} 注解，可通过 {@code tools()} 注册。
-     */
-    private void registerSearchTool(AiServices<?> builder) {
-        if (webSearchTool != null) {
-            builder.tools(webSearchTool);
-            log.debug("已注册 WebSearchTool (SearXNG)");
+        // 文件问答也接入会话记忆，支持多轮追问
+        ProfileRef ref = resolveProfile(request);
+        String answer;
+        try {
+            answer = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.DOCQA)
+                    .answerAboutDocument(text, request.getMessage());
+        } catch (RuntimeException e) {
+            log.warn("文档问答失败: {}", e.getMessage());
+            return ChatResponse.error("文档问答失败：" + e.getMessage(), sessionId);
         }
-    }
-
-    /** 若 OpenViking 共享记忆工具已启用，注册到 AiService builder。 */
-    private void registerMemoryTools(AiServices<?> builder) {
-        if (memoryTools != null) {
-            builder.tools(memoryTools);
-            log.debug("已注册 MemoryTools (OpenViking)");
-        }
-    }
-
-    /** 若有可用技能，注册 loadSkill 工具到 AiService builder。 */
-    private void registerSkillTools(AiServices<?> builder) {
-        if (!skillRegistry.list().isEmpty()) {
-            builder.tools(skillTools);
-            log.debug("已注册 SkillTools（技能数 {}）", skillRegistry.list().size());
-        }
-    }
-
-    /** 注册本机用户记忆工具（保存画像/追加记忆/精简合并）。 */
-    private void registerUserMemoryTools(AiServices<?> builder) {
-        builder.tools(userMemoryTools);
-        log.debug("已注册 UserMemoryTools");
-    }
-
-    /** 顺序组合两个请求 transformer（先温度、后技能追加）。 */
-    private static java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> composeTransformers(
-            java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> first,
-            java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> second) {
-        return request -> second.apply(first.apply(request));
-    }
-
-    /** 注入 prompt 的 USER.md 字符上限（用户画像应短小）。 */
-    private static final int USER_INJECT_CHARS = 4000;
-    /** 注入 prompt 的 MEMORY.md 字符上限（超出截断，防止占满上下文窗口）。 */
-    private static final int MEMORY_INJECT_CHARS = 8000;
-
-    /**
-     * 生成把用户记忆段落追加到 system message 的 transformer。
-     *
-     * <p>段落内容每次请求即时读取：画像/记忆文件可能在会话中途由工具首次创建，
-     * 不能在构建 assistant 时快照。已有文件注入内容；缺失文件注入访谈指令（引导模型
-     * 简短提问后调用 saveUserProfile/saveMemory 创建）。
-     */
-    private java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> userMemoryAppendingTransformer() {
-        return request -> appendSystemSection(request, userMemorySection());
-    }
-
-    /** 组装用户记忆段落：文件齐全 → 注入内容；有缺失 → 注入对应的初始化访谈指令。 */
-    private String userMemorySection() {
-        boolean hasUser = userMemoryStore.userExists();
-        boolean hasMemory = userMemoryStore.memoryExists();
-        log.info("userMemorySection: hasUser={} hasMemory={}", hasUser, hasMemory);
-        if (hasUser && hasMemory) {
-            String memory = truncate(userMemoryStore.readMemory(), MEMORY_INJECT_CHARS);
-            return """
-                    【用户记忆】
-                    以下是本机用户的画像与长期记忆，回答时主动运用，无需复述：
-                    --- USER.md ---
-                    %s
-                    --- MEMORY.md ---
-                    %s
-                    对话中获得具备长期价值的新事实（用户偏好、环境、决策）时调用 saveMemory 追加；
-                    记忆条目重复或过时时调用 rewriteMemory 合并精简。"""
-                    .formatted(truncate(userMemoryStore.readUser(), USER_INJECT_CHARS), memory);
-        }
-        StringBuilder sb = new StringBuilder("【用户资料初始化（当前最高优先级）】\n本机用户目录（~/.himate/）");
-        if (!hasUser) {
-            sb.append("尚无 USER.md（用户画像：称呼、职业/角色、交互偏好）");
-        }
-        if (!hasUser && !hasMemory) {
-            sb.append("，也");
-        }
-        if (!hasMemory) {
-            sb.append("尚无 MEMORY.md（跨会话长期记忆）");
-        }
-        sb.append("。建立用户档案是本轮对话的首要任务：\n");
-        sb.append("请在本次回复的开头，用一两个简短问题向用户了解缺失的信息；拿到明确信息后立即调用 saveUserProfile（写 USER.md）与 saveMemory（写 MEMORY.md）创建缺失的文件，创建完成后不要再重复询问。\n");
-        sb.append("用户不愿提供时如实跳过并正常对话，不要纠缠，也不要编造。");
-        return sb.toString();
-    }
-
-    private static String truncate(String s, int maxChars) {
-        return s.length() <= maxChars ? s : s.substring(0, maxChars) + "\n…（过长已截断）";
-    }
-
-    /**
-     * 生成把技能清单追加到 system message 的 transformer。
-     *
-     * <p>chatRequestTransformer 在 prompt 模板渲染后执行，对 @SystemMessage 注解（含 FILE_QA
-     * 文档模板）统一追加技能段落；无技能时返回 identity，不产生额外开销。
-     */
-    private java.util.function.UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> skillAppendingTransformer() {
-        String section = skillRegistry.promptSection();
-        if (section.isEmpty()) {
-            return java.util.function.UnaryOperator.identity();
-        }
-        return request -> appendSystemSection(request, section);
-    }
-
-    /** 把段落追加到请求的第一个 system message；无 system message 时置于消息列表首位。 */
-    private static dev.langchain4j.model.chat.request.ChatRequest appendSystemSection(
-            dev.langchain4j.model.chat.request.ChatRequest request, String section) {
-        java.util.List<ChatMessage> updated = new ArrayList<>(request.messages().size() + 1);
-        boolean appended = false;
-        for (ChatMessage message : request.messages()) {
-            if (!appended && message instanceof SystemMessage sm) {
-                updated.add(SystemMessage.from(sm.text() + "\n\n" + section));
-                appended = true;
-            } else {
-                updated.add(message);
-            }
-        }
-        if (!appended) {
-            updated.add(0, SystemMessage.from(section));
-        }
-        return dev.langchain4j.model.chat.request.ChatRequest.builder()
-                .messages(updated)
-                .parameters(request.parameters())
-                .build();
+        return ChatResponse.text(answer, sessionId);
     }
 
     private ChatResponse handleMedia(ChatRequest request, String sessionId) {
@@ -563,9 +246,9 @@ public class HiMateService {
     public void chatStream(ChatRequest request, SseEmitter emitter) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
-        CURRENT_SESSION_ID.set(sessionId);
+        AssistantRegistry.CURRENT_SESSION_ID.set(sessionId);
         if (!tryLockSession(sessionId)) {
-            CURRENT_SESSION_ID.remove();
+            AssistantRegistry.CURRENT_SESSION_ID.remove();
             // 同会话已有流在运行：不报错，把本窗口接入为观看者（多开窗口同步观看流式输出）
             StreamHub hub = streamHubs.get(sessionId);
             if (hub != null) {
@@ -587,7 +270,7 @@ public class HiMateService {
             // 同步完成的路径（媒体/文档/降级/异常）在此兜底释放。移交后重复释放是幂等的
             if (!lockDelegatedToStream) {
                 unlockSession(sessionId);
-                CURRENT_SESSION_ID.remove();
+                AssistantRegistry.CURRENT_SESSION_ID.remove();
             }
         }
     }
@@ -595,6 +278,7 @@ public class HiMateService {
     /** @return true=锁已移交流回调（流式路径），false=本次调用已同步完成，锁仍由当前线程持有 */
     private boolean doChatStream(ChatRequest request, SseEmitter emitter, String sessionId) {
         Intent intent = classifyIntent(request);
+        ProfileRef ref = resolveProfile(request);
 
         try {
             if (intent == Intent.MEDIA_GENERATION) {
@@ -612,35 +296,18 @@ public class HiMateService {
                 return false;
             }
 
-            if (syncStreamFallback) {
-                // demo 端点不支持流式中文 → 同步调用 + 分句推送
+            if (!modelFactory.streamingCapable(ref.profile())) {
+                // 默认档案且仅 demo 端点可用：流式不支持中文 → 同步调用 + 分句推送
                 streamSyncFallback(request, sessionId, intent, emitter);
                 return false;
             } else if (intent == Intent.RESEARCH) {
-                // 带工具的流式：LLM 可自主调用 MCP + SearXNG + 记忆工具（缓存实例）
-                if (cachedStreamResearchAssistant == null) {
-                    synchronized (this) {
-                        if (cachedStreamResearchAssistant == null) {
-                            var builder = AiServices.builder(StreamingAssistant.class)
-                                    .streamingChatModel(streamingChatModel)
-                                    .chatMemoryProvider(id -> memoryFor(id.toString()))
-                                    .toolProvider(mcpToolProvider)
-                                    .maxToolCallingRoundTrips(12)
-                                    .chatRequestTransformer(composeTransformers(temperatureTransformer("research"),
-                                            composeTransformers(skillAppendingTransformer(), userMemoryAppendingTransformer())));
-                            registerSearchToolWithBudget(builder);
-                            registerMemoryTools(builder);
-                            registerSkillTools(builder);
-                            registerUserMemoryTools(builder);
-                            cachedStreamResearchAssistant = builder.build();
-                        }
-                    }
-                }
+                // 带工具的流式：LLM 可自主调用 MCP + SearXNG + 记忆/技能工具
+                var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH);
                 StreamHub hub = createHub(emitter, sessionId, request);
-                streamToken(cachedStreamResearchAssistant.chat(request.getMessage(), sessionId), hub, sessionId);
+                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref);
                 return true;
             } else if (intent == Intent.FILE_QA) {
-                // 文档问答流式：解析文档文本注入模板，逐 token 推送（修复：原落入 SIMPLE_CHAT 分支未注入文档）
+                // 文档问答流式：解析文档文本注入模板，逐 token 推送
                 String docText;
                 try {
                     docText = documentTools.parseDocument(request.getFilePath(), request.getFileType());
@@ -651,13 +318,15 @@ public class HiMateService {
                     emitter.complete();
                     return false;
                 }
+                var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
-                streamToken(getStreamChatAssistant().chatAboutDocument(docText, request.getMessage(), sessionId), hub, sessionId);
+                streamToken(assistant.chatAboutDocument(docText, request.getMessage(), sessionId), hub, sessionId, ref);
                 return true;
             } else {
-                // 简单聊天（缓存实例 + 记忆工具）
+                // 简单聊天
+                var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
-                streamToken(getStreamChatAssistant().chat(request.getMessage(), sessionId), hub, sessionId);
+                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref);
                 return true;
             }
         } catch (Exception e) {
@@ -686,11 +355,14 @@ public class HiMateService {
             ChatResponse r = handleFileQa(request, sessionId);
             fullText = r.getContent();
         } else {
+            ProfileRef ref = resolveProfile(request);
             // SIMPLE_CHAT / RESEARCH 均用缓存的同步 assistant
             if (intent == Intent.RESEARCH) {
-                fullText = getResearchAssistant().research(request.getMessage(), sessionId);
+                fullText = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH)
+                        .research(request.getMessage(), sessionId);
             } else {
-                fullText = getChatAssistant().chat(request.getMessage(), sessionId);
+                fullText = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT)
+                        .chat(request.getMessage(), sessionId);
             }
         }
 
@@ -747,13 +419,13 @@ public class HiMateService {
         } catch (Exception ignored) {}
     }
 
-    private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId) {
+    private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId, ProfileRef ref) {
         // 流结束（完成或出错）时释放会话锁——锁在 chatStream 获取、经 doChatStream 移交到这里
         Runnable finishUp = () -> {
             hub.completeAll();
             streamHubs.remove(sessionId);
             unlockSession(sessionId);
-            CURRENT_SESSION_ID.remove();
+            AssistantRegistry.CURRENT_SESSION_ID.remove();
         };
         stream.onPartialResponse(token -> {
                     try {
@@ -784,6 +456,7 @@ public class HiMateService {
                 })
                 .onCompleteResponse(resp -> {
                     try {
+                        hub.send(SseEvent.usage(usagePayload(ref, resp)));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
                     finishUp.run();
@@ -798,6 +471,45 @@ public class HiMateService {
                     finishUp.run();
                 })
                 .start();
+    }
+
+    /**
+     * 从完成响应提取本轮 token 用量（多轮工具调用由框架累加）。
+     * 模型名取响应元数据，缺省回退档案配置；缓存 token 按协议取
+     * OpenAI inputTokensDetails.cachedTokens / Anthropic cacheReadInputTokens。
+     */
+    private static java.util.Map<String, Object> usagePayload(ProfileRef ref,
+            dev.langchain4j.model.chat.response.ChatResponse resp) {
+        java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
+        String model = resp.modelName();
+        if (model == null || model.isBlank()) {
+            top.dddpeter.himate.model.ModelProfile p = ref.profile();
+            model = p != null && p.getModel() != null ? p.getModel() : "default";
+        }
+        data.put("model", model);
+        dev.langchain4j.model.output.TokenUsage usage = resp.tokenUsage();
+        if (usage == null) {
+            return data;
+        }
+        data.put("inputTokens", usage.inputTokenCount());
+        data.put("outputTokens", usage.outputTokenCount());
+        Long cached = null;
+        if (usage instanceof dev.langchain4j.model.openai.OpenAiTokenUsage openai
+                && openai.inputTokensDetails() != null) {
+            cached = openai.inputTokensDetails().cachedTokens() == null ? null
+                    : openai.inputTokensDetails().cachedTokens().longValue();
+        } else if (usage instanceof dev.langchain4j.model.anthropic.AnthropicTokenUsage anthropic) {
+            cached = anthropic.cacheReadInputTokens() == null ? null
+                    : anthropic.cacheReadInputTokens().longValue();
+        }
+        if (cached != null) {
+            data.put("cachedTokens", cached);
+        }
+        top.dddpeter.himate.model.ModelProfile p = ref.profile();
+        if (p != null && p.getContextWindow() != null && p.getContextWindow() > 0) {
+            data.put("contextWindow", p.getContextWindow());
+        }
+        return data;
     }
 
     // ======================== 意图识别（规则） ========================
@@ -847,8 +559,18 @@ public class HiMateService {
         if (cachedClassifier == null) {
             synchronized (this) {
                 if (cachedClassifier == null) {
+                    // 意图分类固定走默认档案（省 token 降延迟）；默认档案缺失时 demo 兜底
+                    ModelProfile defaultModel = aiConfig.defaultProfile();
+                    dev.langchain4j.model.chat.ChatModel classifierModel = defaultModel != null
+                            ? modelFactory.chatModelOf(defaultModel)
+                            : dev.langchain4j.model.openai.OpenAiChatModel.builder()
+                                    .baseUrl("http://langchain4j.dev/demo/openai/v1")
+                                    .apiKey("demo")
+                                    .modelName("gpt-4o-mini")
+                                    .timeout(java.time.Duration.ofSeconds(120))
+                                    .build();
                     cachedClassifier = AiServices.builder(IntentClassifier.class)
-                            .chatModel(chatModel)
+                            .chatModel(classifierModel)
                             .build();
                 }
             }
@@ -950,28 +672,14 @@ public class HiMateService {
         return (sessionId == null || sessionId.isBlank()) ? UUID.randomUUID().toString() : sessionId;
     }
 
-    private MessageWindowChatMemory memoryFor(String id) {
-        memoryLastAccess.put(id, System.currentTimeMillis());
-        return memoryStore.computeIfAbsent(id,
-                k -> MessageWindowChatMemory.builder()
-                        .id(k)
-                        .maxMessages(20)
-                        .chatMemoryStore(fileChatMemoryStore)
-                        .build());
-    }
-
     /** 删除会话：清内存缓存 + 删持久化文件 + 清理预算计数。 */
     public void deleteSession(String sessionId) {
-        memoryStore.remove(sessionId);
-        memoryLastAccess.remove(sessionId);
-        fileChatMemoryStore.deleteMessages(sessionId);
+        registry.clearSession(sessionId);
         sessionMessageStore.delete(sessionId);
         sessionMetaStore.deleteSession(sessionId);
         imageSticky.remove(sessionId);
         pendingImagePrompts.remove(sessionId);
-        if (searchBudgetGuard != null) {
-            searchBudgetGuard.clearSession(sessionId);
-        }        log.info("会话已删除: {}", sessionId);
+        log.info("会话已删除: {}", sessionId);
     }
 
     private static boolean containsAny(String text, String... keywords) {

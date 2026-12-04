@@ -1,0 +1,211 @@
+package top.dddpeter.himate.config;
+
+import dev.langchain4j.model.anthropic.AnthropicChatModel;
+import dev.langchain4j.model.anthropic.AnthropicStreamingChatModel;
+import dev.langchain4j.model.chat.ChatModel;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.openai.OpenAiChatModel;
+import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.stereotype.Component;
+import top.dddpeter.himate.hqai.HqaiHttpClientBuilder;
+import top.dddpeter.himate.model.ModelProfile;
+
+import java.time.Duration;
+
+/**
+ * 按档案动态构建模型实例（启动期与运行时唯一构建入口）。
+ *
+ * <ul>
+ *   <li>openai：OpenAI 兼容（OpenAI/DeepSeek/vLLM/OneAPI 等），baseUrl 留空用官方默认；</li>
+ *   <li>anthropic：Claude 协议，maxTokens 缺省 4096；</li>
+ *   <li>hqai：凭证走服务端 env（keyId+secretKey 双凭证，单 apiKey 字段装不下），档案只存模型名；</li>
+ *   <li>demo：langchain4j 公共演示端点（无凭证兜底，流式不支持中文）。</li>
+ * </ul>
+ *
+ * <p>温度统一取 chat 档；research/docqa 链路由 chatRequestTransformer 覆盖。
+ */
+@Slf4j
+@Component
+public class ModelFactory {
+
+    private static final int ANTHROPIC_DEFAULT_MAX_TOKENS = 4096;
+    private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(120);
+    private static final Duration TEST_TIMEOUT = Duration.ofSeconds(15);
+
+    private final AiConfig aiConfig;
+    private final String hqaiBaseUrl;
+    private final String hqaiKeyId;
+    private final String hqaiSecretKey;
+
+    public ModelFactory(AiConfig aiConfig,
+                        @Value("${hqai.base-url:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}") String hqaiBaseUrl,
+                        @Value("${hqai.key-id:}") String hqaiKeyId,
+                        @Value("${hqai.secret-key:}") String hqaiSecretKey) {
+        this.aiConfig = aiConfig;
+        this.hqaiBaseUrl = hqaiBaseUrl;
+        this.hqaiKeyId = hqaiKeyId;
+        this.hqaiSecretKey = hqaiSecretKey;
+    }
+
+    /** 按档案构建同步模型。 */
+    public ChatModel chatModelOf(ModelProfile p) {
+        double temperature = aiConfig.temperatureOf("chat");
+        return switch (protocolOf(p)) {
+            case ModelProfile.PROTOCOL_OPENAI -> {
+                var builder = OpenAiChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(temperature)
+                        .timeout(DEFAULT_TIMEOUT);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_ANTHROPIC -> {
+                var builder = AnthropicChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(temperature)
+                        .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
+                        .timeout(DEFAULT_TIMEOUT);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT);
+            case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
+            default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
+        };
+    }
+
+    /** 按档案构建流式模型；档案关闭流式时返回 null（由 Registry 回退同步链路）。 */
+    public StreamingChatModel streamingChatModelOf(ModelProfile p) {
+        if (p != null && !p.streamingEnabled()) {
+            return null;
+        }
+        double temperature = aiConfig.temperatureOf("chat");
+        return switch (protocolOf(p)) {
+            case ModelProfile.PROTOCOL_OPENAI -> {
+                var builder = OpenAiStreamingChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(temperature)
+                        .timeout(DEFAULT_TIMEOUT);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_ANTHROPIC -> {
+                var builder = AnthropicStreamingChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(temperature)
+                        .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
+                        .timeout(DEFAULT_TIMEOUT);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_HQAI -> hqaiStreamingChatModel(p, temperature, DEFAULT_TIMEOUT);
+            case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoStreamingChatModel();
+            default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
+        };
+    }
+
+    /** 档案是否可走流式：档案 streaming 开关关闭、或 demo 档案（流式返回 '?'）均需降级为同步分句推送。null=默认档案，按 DB 指针判定。 */
+    public boolean streamingCapable(ModelProfile p) {
+        ModelProfile effective = p != null ? p : aiConfig.defaultProfile();
+        if (effective == null) {
+            return false;
+        }
+        if (!effective.streamingEnabled()) {
+            return false;
+        }
+        return !ModelProfile.PROTOCOL_DEMO.equals(protocolOf(effective));
+    }
+
+    /** 连通性测试专用：短超时、低 maxTokens。 */
+    public ChatModel testChatModel(ModelProfile p) {
+        return switch (protocolOf(p)) {
+            case ModelProfile.PROTOCOL_OPENAI -> {
+                var builder = OpenAiChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(0.0)
+                        .timeout(TEST_TIMEOUT);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_ANTHROPIC -> {
+                var builder = AnthropicChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(0.0)
+                        .maxTokens(64)
+                        .timeout(TEST_TIMEOUT);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, 0.0, TEST_TIMEOUT);
+            case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
+            default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
+        };
+    }
+
+    /** 档案保存前校验：协议合法、openai/anthropic 必填 apiKey+model。 */
+    public void validate(ModelProfile p) {
+        switch (protocolOf(p)) {
+            case ModelProfile.PROTOCOL_HQAI, ModelProfile.PROTOCOL_DEMO -> { /* 凭证/端点走服务端，无需校验 */ }
+            case ModelProfile.PROTOCOL_OPENAI, ModelProfile.PROTOCOL_ANTHROPIC -> {
+                if (!hasText(p.getApiKey())) {
+                    throw new IllegalArgumentException("apiKey 不能为空");
+                }
+                if (!hasText(p.getModel())) {
+                    throw new IllegalArgumentException("model 不能为空");
+                }
+            }
+            default -> throw new IllegalArgumentException("protocol 仅支持 openai / anthropic / hqai / demo");
+        }
+        if (!hasText(p.getName())) {
+            throw new IllegalArgumentException("档案名称不能为空");
+        }
+    }
+
+    private static String protocolOf(ModelProfile p) {
+        return p.getProtocol() == null ? "" : p.getProtocol().toLowerCase();
+    }
+
+    private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout) {
+        return OpenAiChatModel.builder()
+                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, hqaiKeyId, hqaiSecretKey))
+                .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
+                .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
+                .temperature(temperature)
+                .timeout(timeout)
+                .build();
+    }
+
+    private StreamingChatModel hqaiStreamingChatModel(ModelProfile p, double temperature, Duration timeout) {
+        return OpenAiStreamingChatModel.builder()
+                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, hqaiKeyId, hqaiSecretKey))
+                .apiKey("hqai")
+                .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
+                .temperature(temperature)
+                .timeout(timeout)
+                .build();
+    }
+
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
+    }
+}

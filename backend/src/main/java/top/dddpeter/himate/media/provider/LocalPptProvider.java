@@ -36,19 +36,29 @@ public class LocalPptProvider implements MediaProvider {
     /** 每页最多 bullet 数，防止溢出。 */
     private static final int MAX_BULLETS = 6;
 
-    private final ChatModel chatModel;
+    private final top.dddpeter.himate.config.ModelFactory modelFactory;
+    private final top.dddpeter.himate.config.AiConfig aiConfig;
     private final FileStorageService storage;
     private final top.dddpeter.himate.service.LlmOutputParser llmOutputParser =
             new top.dddpeter.himate.service.LlmOutputParser();
 
-    public LocalPptProvider(ChatModel chatModel, FileStorageService storage) {
-        this.chatModel = chatModel;
+    public LocalPptProvider(top.dddpeter.himate.config.ModelFactory modelFactory,
+                            top.dddpeter.himate.config.AiConfig aiConfig,
+                            FileStorageService storage) {
+        this.modelFactory = modelFactory;
+        this.aiConfig = aiConfig;
         this.storage = storage;
     }
 
     @Override
     public String name() {
         return NAME;
+    }
+
+    /** 解析当前默认档案的模型；DB 无默认档案时 demo 兜底。 */
+    private ChatModel resolveChatModel() {
+        var def = aiConfig.defaultProfile();
+        return def != null ? modelFactory.chatModelOf(def) : aiConfig.demoChatModel();
     }
 
     @Override
@@ -61,6 +71,8 @@ public class LocalPptProvider implements MediaProvider {
         String topic = request.prompt();
         log.info("PPT 生成开始: {}", topic);
         try {
+            // 大纲生成走当前默认档案（DB 指针），缺失时 demo 兜底
+            ChatModel chatModel = resolveChatModel();
             String outlineJson = chatModel.chat(outlinePrompt(topic));
             JSONObject outline = parseOutline(outlineJson);
             byte[] pptx = render(outline);

@@ -1,0 +1,180 @@
+package top.dddpeter.himate.controller;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.annotation.*;
+import top.dddpeter.himate.config.ModelFactory;
+import top.dddpeter.himate.model.ModelProfile;
+import top.dddpeter.himate.service.AssistantRegistry;
+import top.dddpeter.himate.service.ModelProfileCatalog;
+
+import java.util.List;
+import java.util.Map;
+
+/**
+ * 模型档案管理接口：CRUD + 连通性测试。
+ *
+ * <p>任何增删改都会使 AssistantRegistry 中该档案的缓存失效，下一请求即生效，无需重启。
+ */
+@RestController
+@RequestMapping("/api/v1/himate")
+public class ModelProfileController {
+
+    private static final Logger log = LoggerFactory.getLogger(ModelProfileController.class);
+
+    private final ModelProfileCatalog catalog;
+    private final ModelFactory modelFactory;
+    private final AssistantRegistry registry;
+
+    public ModelProfileController(ModelProfileCatalog catalog,
+                                  ModelFactory modelFactory,
+                                  AssistantRegistry registry) {
+        this.catalog = catalog;
+        this.modelFactory = modelFactory;
+        this.registry = registry;
+    }
+
+    /** 档案列表（apiKey 脱敏 + 标注当前默认档案）。 */
+    @GetMapping("/model-profiles")
+    public Map<String, Object> list() {
+        String defaultId = catalog.metaStore().getConfig(top.dddpeter.himate.config.AiConfig.DEFAULT_PROFILE_KEY);
+        List<Map<String, Object>> profiles = catalog.list().stream()
+                .map(p -> {
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("id", p.getId());
+                    m.put("name", p.getName());
+                    m.put("protocol", p.getProtocol());
+                    m.put("baseUrl", p.getBaseUrl());
+                    m.put("model", p.getModel());
+                    m.put("maxTokens", p.getMaxTokens());
+                    m.put("apiKeyMasked", maskKey(p.getApiKey()));
+                    m.put("hasApiKey", p.getApiKey() != null && !p.getApiKey().isBlank());
+                    m.put("isDefault", p.getId().equals(defaultId));
+                    m.put("streaming", p.streamingEnabled());
+                    m.put("reasoning", p.reasoningEnabled());
+                    m.put("contextWindow", p.getContextWindow());
+                    return m;
+                })
+                .toList();
+        return Map.of("profiles", profiles, "defaultId", defaultId == null ? "" : defaultId);
+    }
+
+    /** apiKey 脱敏：只留前 4 后 4。 */
+    private static String maskKey(String key) {
+        if (key == null || key.isBlank()) {
+            return "";
+        }
+        if (key.length() <= 8) {
+            return "****";
+        }
+        return key.substring(0, 4) + "****" + key.substring(key.length() - 4);
+    }
+
+    /** 新增/更新档案（无 id 自动生成）。更新时 apiKey 留空 = 保留原值。setDefault=true 同时设为默认。 */
+    @PostMapping("/model-profiles")
+    public Map<String, Object> upsert(@RequestBody ModelProfile profile) {
+        boolean isNew = profile.getId() == null || profile.getId().isBlank();
+        if (isNew) {
+            modelFactory.validate(profile);
+        } else {
+            // 编辑：apiKey / baseUrl 留空时保留原值后再校验
+            ModelProfile existing = catalog.findById(profile.getId());
+            if (existing != null) {
+                if (profile.getApiKey() == null || profile.getApiKey().isBlank()) {
+                    profile.setApiKey(existing.getApiKey());
+                }
+                if (profile.getBaseUrl() == null || profile.getBaseUrl().isBlank()) {
+                    profile.setBaseUrl(existing.getBaseUrl());
+                }
+            }
+            modelFactory.validate(profile);
+        }
+        ModelProfile saved = catalog.upsert(profile);
+        registry.invalidateProfile(saved.getId());
+        if (Boolean.TRUE.equals(profile.getSetDefault())) {
+            catalog.metaStore().putConfig(
+                    top.dddpeter.himate.config.AiConfig.DEFAULT_PROFILE_KEY, saved.getId());
+            registry.invalidateDefault();
+            log.info("已设为默认模型档案: {}", saved.getName());
+        }
+        log.info("模型档案已保存: id={} name={} protocol={}", saved.getId(), saved.getName(), saved.getProtocol());
+        return Map.of("status", "ok", "id", saved.getId());
+    }
+
+    /** 删除档案。 */
+    @DeleteMapping("/model-profiles/{id}")
+    public Map<String, Object> delete(@PathVariable String id) {
+        boolean removed = catalog.delete(id);
+        registry.invalidateProfile(id);
+        return Map.of("status", "ok", "removed", removed);
+    }
+
+    /** 连通性测试：用档案发一条最小请求（15s 超时）。已有档案 apiKey 留空 = 用库中原值测试。 */
+    @PostMapping("/model-profiles/test")
+    public Map<String, Object> test(@RequestBody ModelProfile profile) {
+        if (profile.getId() != null && !profile.getId().isBlank()
+                && (profile.getApiKey() == null || profile.getApiKey().isBlank())) {
+            ModelProfile existing = catalog.findById(profile.getId());
+            if (existing != null) {
+                profile.setApiKey(existing.getApiKey());
+            }
+        }
+        modelFactory.validate(profile);
+        try {
+            String reply = modelFactory.testChatModel(profile)
+                    .chat("回复“ok”两个字母即可，不要输出其他内容。");
+            return Map.of("ok", true, "reply", reply == null ? "" : reply.trim());
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.warn("模型连通性测试失败: name={} error={}", profile.getName(), msg);
+            return Map.of("ok", false, "error", msg);
+        }
+    }
+
+    /**
+     * 从 OpenAI 兼容端点发现模型：服务端代理 GET {baseUrl}/models（标准 /v1/models 协议），
+     * 返回该端点真实可用的模型清单。凭证只经服务端转发，不落库（测试用途）。
+     */
+    @PostMapping("/model-catalog/discover")
+    public Map<String, Object> discover(@RequestBody Map<String, Object> body) {
+        String baseUrl = String.valueOf(body.getOrDefault("baseUrl", "")).trim();
+        String apiKey = String.valueOf(body.getOrDefault("apiKey", "")).trim();
+        if (baseUrl.isBlank()) {
+            return Map.of("ok", false, "error", "baseUrl 不能为空");
+        }
+        String url = baseUrl.endsWith("/") ? baseUrl + "models" : baseUrl + "/models";
+        try {
+            var conn = (java.net.HttpURLConnection) new java.net.URI(url).toURL().openConnection();
+            conn.setConnectTimeout(10_000);
+            conn.setReadTimeout(15_000);
+            if (!apiKey.isBlank()) {
+                conn.setRequestProperty("Authorization", "Bearer " + apiKey);
+            }
+            int code = conn.getResponseCode();
+            if (code != 200) {
+                String detail = new String(conn.getErrorStream() == null
+                        ? new byte[0] : conn.getErrorStream().readAllBytes());
+                return Map.of("ok", false, "error", "端点返回 HTTP " + code
+                        + (detail.isBlank() ? "" : "：" + detail.substring(0, Math.min(200, detail.length()))));
+            }
+            com.fasterxml.jackson.databind.ObjectMapper om = new com.fasterxml.jackson.databind.ObjectMapper();
+            com.fasterxml.jackson.databind.JsonNode root = om.readTree(conn.getInputStream());
+            java.util.List<Map<String, Object>> models = new java.util.ArrayList<>();
+            for (com.fasterxml.jackson.databind.JsonNode n : root.path("data")) {
+                Map<String, Object> m = new java.util.LinkedHashMap<>();
+                m.put("id", n.path("id").asText());
+                m.put("ownedBy", n.path("owned_by").asText(""));
+                long ctx = n.hasNonNull("context_length") ? n.get("context_length").asLong()
+                        : n.path("context_window").asLong(0);
+                m.put("contextWindow", ctx);
+                models.add(m);
+            }
+            models.sort(java.util.Comparator.comparing(a -> String.valueOf(a.get("id"))));
+            return Map.of("ok", true, "baseUrl", baseUrl, "models", models);
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.warn("端点模型发现失败: {} {}", baseUrl, msg);
+            return Map.of("ok", false, "error", msg);
+        }
+    }
+}
