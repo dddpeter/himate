@@ -33,6 +33,7 @@ public class CouponAuthStore {
 
     private final Path file;
 
+    @org.springframework.beans.factory.annotation.Autowired
     public CouponAuthStore(org.springframework.core.env.Environment env) {
         String raw = env.getProperty("coupon.auth-store", "");
         this.file = raw.isBlank()
