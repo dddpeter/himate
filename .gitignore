@@ -91,3 +91,6 @@ Desktop.ini
 # 本地文件存储（storage.local-path 指向仓库内时的兜底）
 data/files/
 backend/uploads/
+
+# ===== IDE 元数据 =====
+.openidea/
