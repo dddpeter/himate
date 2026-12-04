@@ -4,8 +4,8 @@ import { fetchCouponRecords, fetchCouponStatus, setCouponEnabled } from '../../a
 import { Icon } from '../../components/Chat/Sidebar'
 
 /**
- * 美团领券场景面板（场景中心抽屉内）：
- * 状态总览（总闸/认证态/今日已领）+ 近 15 天记录 + 去聊天领券入口。
+ * 美团领券场景面板（场景中心详情页内，v1.5 美化）：
+ * hero（名称 + 认证徽章 + 总闸开关）+ 统计磁贴（今日/记录数）+ 近 15 天记录 + 去聊天入口。
  *
  * <p>开关写 PUT /coupon/enabled（后端 ShellSettings 同款运行时生效，无需重建 assistant）；
  * 认证引导不在面板做表单——登录只能用户在聊天里主动发起（技能 Critical Rule #12），
@@ -51,12 +51,22 @@ export default function CouponPanel() {
     return <div className="scene-panel"><div className="scene-panel__empty">加载中…</div></div>
   }
 
+  const authBadge = authLabel(status)
+
   return (
     <div className="scene-panel">
-      {/* 总闸行 */}
-      <div className="scene-panel__status-row">
-        <span className="scene-panel__status-label">美团领券</span>
-        <label className="settings-switch">
+      {/* hero：名称 + 认证徽章 + 总闸 */}
+      <div className="scene-hero">
+        <div>
+          <div className="scene-hero__title">
+            <Icon.Logo /> 美团领券
+            <span className={`scene-card__badge scene-card__badge--${authTone(status)}`}>{authBadge}</span>
+          </div>
+          <div className="scene-hero__sub">
+            {status?.enabled ? '已开启 · 聊天触发执行' : '总闸关闭 · 开启后可聊天领券'}
+          </div>
+        </div>
+        <label className="settings-switch" title="领券总闸">
           <input
             type="checkbox"
             checked={!!status?.enabled}
@@ -70,23 +80,18 @@ export default function CouponPanel() {
 
       {status?.enabled ? (
         <>
-          {/* 认证状态 */}
-          <div className="scene-panel__status-row">
-            <span className="scene-panel__status-label">账号认证</span>
-            <span className="scene-panel__status-value">{authLabel(status)}</span>
-          </div>
-          {status.authState === 'VERIFY_REQUIRED' && status.redirectUrl && (
-            <a className="scene-card__link" href={status.redirectUrl} target="_blank" rel="noreferrer">
-              打开安全验证链接
-            </a>
-          )}
-
-          {/* 今日状态 */}
-          <div className="scene-panel__status-row">
-            <span className="scene-panel__status-label">今日领券</span>
-            <span className={`scene-card__badge ${status.todayClaimed ? 'scene-card__badge--success' : 'scene-card__badge--muted'}`}>
-              {status.todayClaimed ? '已领取' : '未领取'}
-            </span>
+          {/* 统计磁贴 */}
+          <div className="scene-stats">
+            <div className="scene-stat">
+              <span className="scene-stat__label">今日领券</span>
+              <span className={`scene-stat__value scene-card__badge scene-card__badge--${status.todayClaimed ? 'success' : 'muted'}`}>
+                {status.todayClaimed ? '已领取' : '未领取'}
+              </span>
+            </div>
+            <div className="scene-stat">
+              <span className="scene-stat__label">近 15 天记录</span>
+              <span className="scene-stat__value">{records.length} 条</span>
+            </div>
           </div>
 
           <button type="button" className="scene-card__cta" onClick={goChat}>
@@ -118,7 +123,7 @@ export default function CouponPanel() {
                 {r.name}
                 {r.status === 'FAILED' && r.errorCode ? `（失败：${r.errorCode}）` : ''}
               </span>
-              <span className="scene-panel__record-amount">{r.amount || badgeOf(r.status)}</span>
+              <span className="scene-panel__record-amount">{r.amount ? `¥${r.amount}` : badgeOf(r.status)}</span>
             </div>
           ))
         )}
@@ -127,13 +132,25 @@ export default function CouponPanel() {
   )
 }
 
-function authLabel(s: CouponStatus): string {
+function authLabel(s: CouponStatus | null): string {
+  if (!s) return '检测中'
   if (!s.tokenFileExists) return '未绑定'
   switch (s.authState) {
     case 'AUTHENTICATED': return '已认证'
     case 'SMS_SENT': return `验证码已发送${s.pendingPhoneMasked ? `（${s.pendingPhoneMasked}）` : ''}`
     case 'VERIFY_REQUIRED': return '待安全验证'
-    default: return s.tokenFileExists ? '待校验' : '未绑定'
+    default: return '待校验'
+  }
+}
+
+function authTone(s: CouponStatus | null): 'success' | 'warn' | 'info' | 'muted' {
+  if (!s) return 'muted'
+  if (!s.tokenFileExists) return 'warn'
+  switch (s.authState) {
+    case 'AUTHENTICATED': return 'success'
+    case 'SMS_SENT': return 'info'
+    case 'VERIFY_REQUIRED': return 'warn'
+    default: return 'muted'
   }
 }
 
