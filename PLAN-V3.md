@@ -123,6 +123,24 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 ---
 
+### 横切① 日志系统（2026-12-04 追加，已落地）
+
+- `logback-spring.xml`：控制台 + `himate.log`（全量）+ `himate-error.log`（仅 ERROR）；
+  按天 + 单文件 20MB 滚动，主日志保留 14 天/500MB，错误日志 30 天/200MB。
+- 目录：默认 `~/.himate/logs`；`HIMATE_LOG_DIR` / `himate.log.dir` 可覆盖；
+  也可在「设置 → 运行环境」切换（存 SQLite，即时生效，无需重启）。
+- `LogDirEnvironmentPostProcessor` 在日志初始化前把目录换算成绝对路径
+  （logback 自己不会展开 `~`）；`LogbackRelocator` 运行期重定向滚动 appender，
+  失败自动回滚到原路径，避免「没日志」。
+
+### 横切② 运行环境 Tab（2026-12-04 追加，已落地）
+
+`GET /runtime` 汇总：应用（版本/端口/运行时长/PID）、Java（版本/厂商/VM/堆/编码/JAVA_HOME/临时目录）、
+系统（OS/架构/用户目录/工作目录）、路径（SQLite 库、记忆目录与两个 md、上传目录、本地命令默认目录与允许目录、
+日志目录与文件清单、技能目录、mcp.json 路径）。只读展示，唯一可改的是日志目录。
+
+---
+
 ## 三、application.yml 处置（更新）
 
 | 段 | 处置 |

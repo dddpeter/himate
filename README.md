@@ -113,6 +113,9 @@ services:
 | GET/PUT | `/api/v1/himate/memory/shared/config` | 共享记忆连接配置（开关/地址/密钥/前缀/条数）；配置落 SQLite，保存即生效；apiKey 只回显 hasApiKey |
 | POST | `/api/v1/himate/memory/shared/config/test` | 只验证连通性不保存（界面「测试连接」） |
 | GET | `/api/v1/himate/skills` | 已安装技能列表（含启用状态） |
+| GET | `/api/v1/himate/runtime` | 运行环境快照（Java/OS/库/记忆/上传/日志/技能/MCP 路径） |
+| GET | `/api/v1/himate/runtime/logs` | 日志目录状态（当前目录/来源/默认目录） |
+| PUT | `/api/v1/himate/runtime/logs/dir` | 切换日志输出目录（空字符串=恢复默认，即时生效） |
 | PUT | `/api/v1/himate/skills/{name}` | 启用/禁用技能（落 SQLite） |
 | POST | `/api/v1/himate/skills/rescan` | 重新扫描技能目录 |
 | GET | `/api/v1/himate/mcp` | MCP server 列表（连接状态/工具清单） |
