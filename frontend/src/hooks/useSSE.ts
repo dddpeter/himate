@@ -2,6 +2,17 @@ import { useCallback, useRef } from 'react'
 import { useChatStore, uid } from '../stores/chatStore'
 import type { ChatRequest, SsePayload } from '../types'
 
+/** 从 /files/xxx.ext 提取文件名（供 PPT 卡片展示与下载名）。 */
+function extractFileName(url: string): string | undefined {
+  try {
+    const path = url.split('?')[0]
+    const name = path.substring(path.lastIndexOf('/') + 1)
+    return name || undefined
+  } catch {
+    return undefined
+  }
+}
+
 /**
  * SSE 流式聊天 Hook。
  *
@@ -22,7 +33,7 @@ export function useSSE() {
   // 保存当前 AbortController，用于取消进行中的 SSE
   const abortRef = useRef<AbortController | null>(null)
 
-  /** 取消正在进行的 SSE 请求 */
+  /** 取消正在进行的 SSE 请求，并关闭流式标记（避免光标残留）。 */
   const abort = useCallback(() => {
     if (abortRef.current) {
       abortRef.current.abort()
@@ -51,7 +62,7 @@ export function useSSE() {
       abortRef.current = controller
 
       try {
-        const resp = await fetch('/api/v1/comate/chat/stream', {
+        const resp = await fetch('/api/v1/himate/chat/stream', {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json',
@@ -68,7 +79,6 @@ export function useSSE() {
         const reader = resp.body.getReader()
         const decoder = new TextDecoder('utf-8')
         let buffer = ''
-        let currentEvent = 'message'
 
         // 完整事件可能跨 chunk，按 \n\n 分割
         const handleEvent = (event: string, data: string) => {
@@ -105,7 +115,9 @@ export function useSSE() {
               if (payload.fileUrl) {
                 updateMessage(assistantId, {
                   fileUrl: payload.fileUrl,
+                  // 保留流式过程中已产生的文本/工具轨迹，仅叠加媒体信息
                   type: (payload.type as 'image' | 'audio' | 'ppt') ?? 'image',
+                  fileName: payload.type === 'ppt' ? extractFileName(payload.fileUrl) : undefined,
                 })
               }
               break
@@ -133,29 +145,33 @@ export function useSSE() {
           const parts = buffer.split('\n\n')
           buffer = parts.pop() ?? ''
           for (const part of parts) {
-          const lines = part.split('\n')
-          let dataLines: string[] = []
-          for (const line of lines) {
-            if (line.startsWith('event:')) {
-              currentEvent = line.slice(6).trim()
-            } else if (line.startsWith('data:')) {
-              // SSE 规范：多行 data 用 \n 拼接
-              dataLines.push(line.slice(5).replace(/^ /, ''))
+            // 修复：event 名按事件块独立解析（原实现跨块共享变量，
+            // 事件块缺 event: 行时会误用上一个块的事件名）
+            const lines = part.split('\n')
+            let eventName = 'message'
+            const dataLines: string[] = []
+            for (const line of lines) {
+              if (line.startsWith('event:')) {
+                eventName = line.slice(6).trim()
+              } else if (line.startsWith('data:')) {
+                // SSE 规范：多行 data 用 \n 拼接
+                dataLines.push(line.slice(5).replace(/^ /, ''))
+              }
             }
-          }
-          handleEvent(currentEvent, dataLines.join('\n'))
-          currentEvent = 'message'
+            handleEvent(eventName, dataLines.join('\n'))
           }
         }
         // 兜底：流结束时若仍在 streaming，关闭标记
         updateMessage(assistantId, { isStreaming: false })
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          // 用户主动取消，不显示错误
+          // 用户主动取消：关闭流式标记但保留已生成的部分内容，不显示错误
+          updateMessage(assistantId, { isStreaming: false })
         } else {
           updateMessage(assistantId, {
             isStreaming: false,
             error: err instanceof Error ? err.message : String(err),
+            errorCode: 'INTERNAL',
           })
         }
       } finally {

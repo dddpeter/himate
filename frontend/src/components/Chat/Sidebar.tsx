@@ -1,5 +1,6 @@
+import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
-import { deleteSession } from '../../api/client'
+import { deleteSession, health } from '../../api/client'
 import './Sidebar.css'
 
 /** 极简线性图标 (遵循 UI/UX 规范: 不用 emoji 作结构图标)。 */
@@ -31,8 +32,13 @@ const Icon = {
   ),
   Logo: () => (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-      <rect width="24" height="24" rx="6" fill="#002fa7" />
-      <path d="M8 14.5c0 1.4 1.3 2.5 3 2.5h2c1.7 0 3-1.1 3-2.5S14.7 12 13 12h-2c-1.7 0-3-1.1-3-2.5S9.3 7 11 7h2c1.7 0 3 1.1 3 2.5" stroke="#fff" strokeWidth="1.8" strokeLinecap="round" />
+      <rect width="24" height="24" rx="6" fill="#FA6125" />
+      <path d="M7.4 5 H16.6 Q19.8 5 19.8 8.2 V12.4 Q19.8 15.6 16.6 15.6 H16.3 L16.3 17.9 L13.6 15.6 H7.4 Q4.2 15.6 4.2 12.4 V8.2 Q4.2 5 7.4 5 Z" fill="#fff" />
+      <rect x="6.9" y="7.6" width="2.1" height="6" rx="0.6" fill="#F43F2E" />
+      <rect x="11.1" y="7.6" width="2.1" height="6" rx="0.6" fill="#F43F2E" />
+      <rect x="6.9" y="9.55" width="6.3" height="2.1" rx="0.6" fill="#F43F2E" />
+      <rect x="15" y="9.9" width="2.1" height="3.7" rx="0.6" fill="#F43F2E" />
+      <circle cx="16.05" cy="8.3" r="1.15" fill="#FFA51E" />
     </svg>
   ),
 }
@@ -61,10 +67,33 @@ interface SidebarProps {
 /** 左侧边栏: 品牌区 + 新会话 + 会话列表 + 快捷入口 + 底部。 */
 export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
   const { newSession, switchSession, removeSession, sessionId, sessions, isProcessing } = useChatStore()
+  const [online, setOnline] = useState<boolean | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
-  const handleDelete = async (id: string) => {
+  // 服务健康轮询（30s；失败也反映真实状态而非硬编码"在线"）
+  useEffect(() => {
+    let alive = true
+    const check = async () => {
+      const ok = await health()
+      if (alive) setOnline(ok)
+    }
+    check()
+    const timer = setInterval(check, 30_000)
+    return () => {
+      alive = false
+      clearInterval(timer)
+    }
+  }, [])
+
+  const handleDelete = (id: string) => {
+    // 二次确认防误触；确认后前端移除 + 通知后端清理记忆
+    if (confirmDelete !== id) {
+      setConfirmDelete(id)
+      return
+    }
+    setConfirmDelete(null)
     removeSession(id)
-    await deleteSession(id)
+    void deleteSession(id)
   }
 
   return (
@@ -72,7 +101,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       {/* 品牌区 */}
       <div className="sidebar__brand">
         <Icon.Logo />
-        {!collapsed && <span className="sidebar__brand-name">comate-agent</span>}
+        {!collapsed && <span className="sidebar__brand-name">himate-agent</span>}
       </div>
 
       {/* 新会话 */}
@@ -106,17 +135,26 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                 <span className="sidebar__session-title">{s.title}</span>
               </button>
               {sessions.length > 1 && (
-                <button
-                  type="button"
-                  className="sidebar__session-del"
-                  onClick={() => handleDelete(s.id)}
-                  disabled={isProcessing}
-                  title="删除会话"
-                >
-                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                    <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                  </svg>
-                </button>
+                confirmDelete === s.id ? (
+                  <span className="sidebar__session-confirm">
+                    <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
+                      onClick={() => handleDelete(s.id)} title="确认删除">删</button>
+                    <button type="button" className="sidebar__session-del"
+                      onClick={() => setConfirmDelete(null)} title="取消">✕</button>
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    className="sidebar__session-del"
+                    onClick={() => handleDelete(s.id)}
+                    disabled={isProcessing}
+                    title="删除会话"
+                  >
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                      <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                    </svg>
+                  </button>
+                )
               )}
             </div>
           ))}
@@ -145,9 +183,9 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       {/* 底部 */}
       {!collapsed && (
         <div className="sidebar__footer">
-          <div className="sidebar__footer-status">
-            <span className="sidebar__dot" />
-            <span>服务在线</span>
+          <div className={`sidebar__footer-status ${online === false ? 'sidebar__footer-status--down' : ''}`}>
+            <span className={`sidebar__dot ${online === false ? 'sidebar__dot--down' : ''}`} />
+            <span>{online === null ? '检测中…' : online ? '服务在线' : '服务离线'}</span>
           </div>
           <p className="sidebar__footer-ver">v0.1 · AI 助手</p>
         </div>

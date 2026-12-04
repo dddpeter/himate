@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
@@ -10,15 +10,18 @@ import { Icon } from './Sidebar'
 import dayjs from 'dayjs'
 import './MessageItem.css'
 
-/** 代码块渲染组件 */
-function CodeBlock({ inline, className, children }: { inline?: boolean; className?: string; children?: React.ReactNode }) {
+/** 代码块渲染组件。
+ *
+ * react-markdown v10 已移除 code 组件的 inline prop（v9 起废弃）：
+ * 行内代码与块级代码都只会收到 {node, children, className?}。
+ * 因此块级判定改由 pre 拦截完成：MarkdownAsync 渲染块级代码时结构为 pre > code，
+ * pre 覆盖组件提取内层 code 的 className/children 渲染高亮器；
+ * code 覆盖组件只会再收到行内代码（块级已被 pre 拦截），直接渲染原生 code。
+ */
+function CodeBlock({ className, children }: { className?: string; children?: React.ReactNode }) {
   const match = /language-(\w+)/.exec(className || '')
   const language = match ? match[1] : ''
   const codeString = String(children).replace(/\n$/, '')
-
-  if (inline) {
-    return <code className="inline-code">{children}</code>
-  }
 
   return (
     <SyntaxHighlighter
@@ -62,6 +65,26 @@ function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string })
   )
 }
 
+/** 错误码 → 用户可读的分级提示（SESSION_BUSY 可重试，UPSTREAM_FAIL 建议稍后再试）。 */
+const ERROR_HINTS: Record<string, string> = {
+  SESSION_BUSY: '上一条还在处理中，稍候重新发送即可',
+  FILE_PARSE: '文件解析失败，请确认文件格式后重新上传',
+  UPSTREAM_FAIL: '上游模型服务异常，请稍后重试',
+  INTERNAL: '服务内部错误，请稍后重试',
+}
+
+/** 错误信息（按 errorCode 分级展示，含可操作提示）。 */
+function ErrorBlock({ message, code }: { message: string; code?: string }) {
+  const hint = (code && ERROR_HINTS[code]) || ERROR_HINTS.INTERNAL
+  const retryable = code === 'SESSION_BUSY' || code === 'UPSTREAM_FAIL'
+  return (
+    <div className={`message-item__error message-item__error--${code?.toLowerCase() ?? 'internal'}`}>
+      <div className="message-item__error-title">⚠ {message}</div>
+      <div className="message-item__error-hint">{hint}{retryable ? ' · 可重试' : ''}</div>
+    </div>
+  )
+}
+
 /** 媒体渲染：图片（点击灯箱预览）+ 音频 */
 function MessageMedia({ message, onPreview }: { message: Message; onPreview: (url: string) => void }) {
   return (
@@ -87,7 +110,21 @@ export default function MessageItem({ message }: { message: Message }) {
   const [preview, setPreview] = useState<string | null>(null)
 
   const markdownComponents = useMemo(() => ({
-    code: CodeBlock,
+    // 块级代码：拦截 pre，提取内层 code 的 props 交给高亮器
+    pre: ({ children }: { children?: React.ReactNode }) => {
+      const child = React.Children.toArray(children)[0] as React.ReactElement<{
+        className?: string
+        children?: React.ReactNode
+      }> | undefined
+      if (!child || child.type !== 'code') {
+        return <pre>{children}</pre>
+      }
+      return <CodeBlock className={child.props.className}>{child.props.children}</CodeBlock>
+    },
+    // 行内代码（块级已被 pre 拦截，不会到达这里）
+    code: ({ children }: { children?: React.ReactNode }) => (
+      <code className="inline-code">{children}</code>
+    ),
   }), [])
 
   return (
@@ -150,9 +187,9 @@ export default function MessageItem({ message }: { message: Message }) {
           </span>
         )}
 
-        {/* 错误信息 */}
+        {/* 错误信息（分级提示） */}
         {message.error && (
-          <div className="message-item__error">⚠ {message.error}</div>
+          <ErrorBlock message={message.error} code={message.errorCode} />
         )}
       </div>
     </div>

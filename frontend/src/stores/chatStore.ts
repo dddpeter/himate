@@ -143,9 +143,11 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     touchSession: (userText) => {
       const { sessionId, sessions } = get()
+      const title = userText?.trim()
+      if (!title) return
       const list = sessions.map((s) =>
         s.id === sessionId
-          ? { ...s, title: s.title === '新会话' ? userText.slice(0, 20) : s.title, updatedAt: Date.now() }
+          ? { ...s, title: s.title === '新会话' ? title.slice(0, 20) : s.title, updatedAt: Date.now() }
           : s,
       )
       set({ sessions: list })
@@ -172,19 +174,24 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     removeSession: (id) => {
-      const { sessions, sessionId } = get()
+      const { sessions, sessionId, messages } = get()
       const list = sessions.filter((s) => s.id !== id)
       lsDel(MSGS_KEY_PREFIX + id)
       if (list.length === 0) {
-        get().newSession()
-        lsDel(MSGS_KEY_PREFIX + sessionId)
+        // 删空后重建首个会话；当前消息属于被删会话，不落盘
+        const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now() }
+        set({ sessions: [fresh], sessionId: fresh.id, messages: [] })
+        lsSet(SESSIONS_KEY, { list: [fresh], activeId: fresh.id })
         return
       }
       if (id === sessionId) {
+        // 修复：切换前先把被删会话的当前消息落盘过（此处 id 已被删除，无需再 persist）
         const target = list[0]
         set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id) })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
       } else {
+        // 修复：删除非当前会话时，当前会话消息可能在上次切换后有新增，先落盘
+        persistMessages(sessionId, messages)
         set({ sessions: list })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }

@@ -13,6 +13,7 @@ export default function InputArea() {
   const [text, setText] = useState('')
   const [attached, setAttached] = useState<{ name: string; path: string; type: string } | null>(null)
   const [uploading, setUploading] = useState(false)
+  const [uploadError, setUploadError] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -40,7 +41,8 @@ export default function InputArea() {
       fileName: attached?.name,
       type: attached ? 'file' : 'text',
     })
-    touchSession(message)
+    // 空消息+附件场景标题用文件名（原实现把标题设为空串）
+    touchSession(message || attached?.name || '文档分析')
 
     setText('')
     const reqAttached = attached
@@ -65,11 +67,14 @@ export default function InputArea() {
     const file = e.target.files?.[0]
     if (!file) return
     setUploading(true)
+    setUploadError(null)
     try {
       const res = await uploadFile(file)
       setAttached({ name: res.fileName, path: res.filePath, type: res.fileType })
     } catch (err) {
-      alert('上传失败: ' + (err instanceof Error ? err.message : String(err)))
+      // axios 错误优先取服务端返回的 error 字段（如类型白名单提示）
+      const detail = err instanceof Error ? err.message : String(err)
+      setUploadError(`上传失败：${detail}`)
     } finally {
       setUploading(false)
       if (fileRef.current) fileRef.current.value = ''
@@ -78,6 +83,12 @@ export default function InputArea() {
 
   return (
     <div className="input-area">
+      {uploadError && (
+        <div className="input-area__upload-error" role="alert">
+          <span>{uploadError}</span>
+          <button type="button" onClick={() => setUploadError(null)} aria-label="关闭提示">✕</button>
+        </div>
+      )}
       {attached && (
         <div className="input-area__attachment">
           <Icon.Doc />
@@ -116,7 +127,7 @@ export default function InputArea() {
         <textarea
           ref={textareaRef}
           className="input-area__textarea"
-          placeholder="给 comate-agent 发送消息…"
+          placeholder="给 himate-agent 发送消息…"
           value={text}
           rows={1}
           onChange={(e) => setText(e.target.value)}
@@ -141,9 +152,10 @@ export default function InputArea() {
         </button>
       </div>
 
-      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · comate-agent 可能出错,请核实重要信息</p>
+      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · himate-agent 可能出错,请核实重要信息</p>
 
-      <input ref={fileRef} type="file" accept=".pdf,.docx,.doc,.pptx,.ppt,.txt" onChange={handleFile} hidden />
+      {/* 后端白名单仅 .pdf/.docx/.pptx/.txt（老格式解析器不支持），accept 与之对齐 */}
+      <input ref={fileRef} type="file" accept=".pdf,.docx,.pptx,.txt" onChange={handleFile} hidden />
     </div>
   )
 }

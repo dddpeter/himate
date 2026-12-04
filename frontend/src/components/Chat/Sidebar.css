@@ -141,6 +141,15 @@
   box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
 }
 
+.sidebar__dot--down {
+  background: var(--color-error);
+  box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
+}
+
+.sidebar__footer-status--down {
+  color: var(--color-error);
+}
+
 .sidebar__footer-ver {
   font-size: 11px;
   color: var(--color-faint);
@@ -200,4 +209,26 @@
 .sidebar__session-del:hover {
   color: #e5484d;
   background: rgba(229, 72, 77, 0.1);
+}
+
+/* 删除二次确认 */
+.sidebar__session-confirm {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
+.sidebar__session-del--confirm {
+  font-size: 11px;
+  color: #fff;
+  background: #e5484d;
+  padding: 3px 8px;
+  border-radius: 6px;
+}
+
+.sidebar__session-del--confirm:hover {
+  color: #fff;
+  background: #d0383d;
 }

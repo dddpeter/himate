@@ -203,6 +203,28 @@
   align-self: flex-start;
 }
 
+/* 错误分级：会话忙（琥珀色，可重试） */
+.message-item__error--session_busy {
+  color: #b45309;
+  background: rgba(245, 158, 11, 0.08);
+  border-color: rgba(245, 158, 11, 0.3);
+}
+
+/* 错误分级：上游故障（红色，可重试） */
+.message-item__error--upstream_fail {
+  color: var(--color-error);
+}
+
+.message-item__error-title {
+  font-weight: 500;
+}
+
+.message-item__error-hint {
+  margin-top: 2px;
+  font-size: 11.5px;
+  opacity: 0.75;
+}
+
 /* ---- 媒体 ---- */
 .message-media {
   max-width: min(100%, 480px);

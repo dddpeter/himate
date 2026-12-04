@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <!-- HiMate logo: Klein blue tile + bubble "Hi" mark + wordmark -->
+  <defs>
+    <linearGradient id="hm-tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FF8A1E"/>
+      <stop offset="1" stop-color="#F5382C"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#hm-tile)"/>
+  <!-- mark: speech bubble (scaled favicon geometry, centered upper half) -->
+  <g transform="translate(76,56) scale(15)">
+    <path d="M7.4 5 H16.6 Q19.8 5 19.8 8.2 V12.4 Q19.8 15.6 16.6 15.6 H16.3 L16.3 17.9 L13.6 15.6 H7.4 Q4.2 15.6 4.2 12.4 V8.2 Q4.2 5 7.4 5 Z" fill="#FFFFFF"/>
+    <rect x="6.9" y="7.6" width="2.1" height="6" rx="0.6" fill="#F43F2E"/>
+    <rect x="11.1" y="7.6" width="2.1" height="6" rx="0.6" fill="#F43F2E"/>
+    <rect x="6.9" y="9.55" width="6.3" height="2.1" rx="0.6" fill="#F43F2E"/>
+    <rect x="15" y="9.9" width="2.1" height="3.7" rx="0.6" fill="#F43F2E"/>
+    <circle cx="16.05" cy="8.3" r="1.15" fill="#FFA51E"/>
+  </g>
+  <text x="256" y="420" text-anchor="middle" fill="#FFFFFF"
+        font-family="-apple-system,'Segoe UI','PingFang SC',sans-serif"
+        font-size="104" font-weight="800" letter-spacing="2">HiMate</text>
+</svg>

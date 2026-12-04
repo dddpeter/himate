@@ -11,8 +11,9 @@ import './ChatWindow.css'
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
 export default function ChatWindow() {
-  const { isProcessing } = useChatStore()
+  const { isProcessing, sessions, sessionId } = useChatStore()
   const [collapsed, setCollapsed] = useState(false)
+  const sessionTitle = sessions.find((s) => s.id === sessionId)?.title ?? '新会话'
 
   /** 快捷动作: 填入输入框 (由 InputArea 暴露的方式触发)。 */
   const handleQuick = (prompt: string) => {
@@ -40,7 +41,7 @@ export default function ChatWindow() {
           </button>
           <div className="chat-header__title">
             <Icon.Logo />
-            <h1>comate-agent</h1>
+            <h1>{sessionTitle}</h1>
           </div>
           <span className={`chat-header__status ${isProcessing ? 'busy' : 'idle'}`}>
             <span className="chat-header__status-dot" />

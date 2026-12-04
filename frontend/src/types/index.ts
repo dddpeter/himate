@@ -29,7 +29,7 @@ export interface Message {
   isStreaming?: boolean
   /** 流式过程中的错误信息 */
   error?: string
-  /** 错误码（INTENT_FAIL/SESSION_BUSY/FILE_PARSE/UPSTREAM_FAIL/INTERNAL） */
+  /** 错误码（SESSION_BUSY/FILE_PARSE/UPSTREAM_FAIL/INTERNAL） */
   errorCode?: string
 }
 
