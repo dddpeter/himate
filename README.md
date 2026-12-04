@@ -1,6 +1,6 @@
-# HiMate · AI 数字员工
+# HiMate · Personal Agent
 
-基于 Spring Boot 3.4 + LangChain4j 1.18 的数字员工 Agent：意图路由 + 流式对话、文档问答、联网调研、图片/PPT 生成、OpenViking 共享记忆。前端 React 18 + Vite，SSE 实时推送。
+基于 Spring Boot 3.4 + LangChain4j 1.18 的个人智能体（Personal Agent）：意图路由 + 流式对话、文档问答、联网调研、图片/PPT 生成、OpenViking 共享记忆。前端 React 18 + Vite，SSE 实时推送。
 
 ## 核心功能
 
