@@ -4,6 +4,16 @@ export type Role = 'user' | 'assistant'
 /** 消息内容类型 */
 export type MessageType = 'text' | 'file' | 'image' | 'audio' | 'ppt'
 
+/**
+ * 场景卡（PLAN-MEITUAN-COUPON 场景信封协议）：工具返回 {"copy","scene":{type,data}} 信封时，
+ * 后端发 scene SSE 事件写入消息；随消息 JSON 持久化（localStorage + 服务端 blob），
+ * 刷新/换窗/观看窗口都能重新渲染卡片。type 形如 "coupon.claimed"，data 由场景自定义。
+ */
+export interface ScenePayload {
+  type: string
+  data: Record<string, unknown>
+}
+
 /** 工具调用状态 */
 export type ToolStatus = 'running' | 'completed' | 'error'
 
@@ -49,6 +59,8 @@ export interface Message {
   error?: string
   /** 错误码（SESSION_BUSY/FILE_PARSE/UPSTREAM_FAIL/INTERNAL） */
   errorCode?: string
+  /** 场景卡（scene SSE 事件写入；随消息持久化，多窗口同步） */
+  scene?: ScenePayload
 }
 
 /** 模型档案协议 */
@@ -172,6 +184,8 @@ export interface SsePayload {
   outputTokens?: number
   cachedTokens?: number
   contextWindow?: number
+  /** scene 事件：场景卡数据（type 复用上面的 type 字段携带场景类型） */
+  data?: Record<string, unknown>
 }
 
 
@@ -395,5 +409,48 @@ export interface LogDirResult {
   dir?: string
   relocated?: boolean
   message?: string
+  error?: string
+}
+
+// ==================== 场景：美团领券（PLAN-MEITUAN-COUPON） ====================
+
+/** GET /coupon/status 返回（场景中心面板数据源；authState 为后端内存状态机） */
+export interface CouponStatus {
+  enabled: boolean
+  authState: 'UNAUTHENTICATED' | 'SMS_SENT' | 'VERIFY_REQUIRED' | 'AUTHENTICATED'
+  /** 本地 token 文件是否在位（不做网络校验） */
+  tokenFileExists: boolean
+  /** 今日（Asia/Shanghai）是否已有成功/已领记录 */
+  todayClaimed: boolean
+  /** 登录流程中的脱敏手机号（无流程为空） */
+  pendingPhoneMasked?: string
+  /** SMS 安全验证链接（仅 VERIFY_REQUIRED 时携带） */
+  redirectUrl?: string
+  lastCode?: string
+}
+
+/** 单条领券执行记录 */
+export interface CouponRecordItem {
+  id: number
+  claimDate: string
+  name: string
+  amount: string
+  expiry: string
+  status: 'SUCCESS' | 'ALREADY' | 'FAILED'
+  errorCode?: string
+  durationMs?: number
+  createdAt: number
+}
+
+/** GET /coupon/records 返回 */
+export interface CouponRecordsResponse {
+  items: CouponRecordItem[]
+  days: number
+}
+
+/** PUT /coupon/enabled 返回 */
+export interface CouponEnabledResult {
+  ok: boolean
+  enabled?: boolean
   error?: string
 }

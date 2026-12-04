@@ -441,6 +441,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       void (async () => {
         const title = await generateSessionTitle(sessionId)
         if (!title) return
+        // LLM 生成期间可能有别的 meta 推送（touchSession / 另一窗口）落了新标题：
+        // 只覆盖仍是自动兜底的，避免回写把非兜底标题盖掉
+        const latest = get().sessions.find((s) => s.id === sessionId)
+        if (latest && latest.title !== '新会话' && latest.title !== derived && latest.title !== legacySlice) {
+          return
+        }
         const now = Date.now()
         const list = get().sessions.map((s) => (s.id === sessionId ? { ...s, title, updatedAt: now } : s))
         set({ sessions: list })

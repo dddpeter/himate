@@ -91,6 +91,11 @@ const Icon = {
       <circle cx="16.05" cy="8.3" r="1.15" fill="#FFA51E" />
     </svg>
   ),
+  Scenes: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+    </svg>
+  ),
 }
 
 export interface QuickAction {
@@ -106,6 +111,7 @@ export const QUICK_ACTIONS: QuickAction[] = [
   { key: 'research', label: '调研', prompt: '帮我调研一下 2026 年 AI Agent 的发展趋势', icon: <Icon.Search /> },
   { key: 'image', label: '画图', prompt: '帮我画一只在月球上的猫', icon: <Icon.Image /> },
   { key: 'ppt', label: 'PPT', prompt: '帮我生成一份关于产品发布的 PPT 大纲', icon: <Icon.Slides /> },
+  { key: 'coupon', label: '领美团券', prompt: '帮我领美团券', icon: <Icon.Scenes /> },
 ]
 
 interface SidebarProps {
@@ -238,6 +244,15 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
               <span>{a.label}</span>
             </button>
           ))}
+          {/* 场景中心：personal agent 场景化功能的聚合入口（open-scenes 事件 → ChatWindow 开抽屉） */}
+          <button
+            type="button"
+            className="sidebar__nav-item"
+            onClick={() => window.dispatchEvent(new CustomEvent('open-scenes'))}
+          >
+            <span className="sidebar__nav-icon"><Icon.Scenes /></span>
+            <span>场景中心</span>
+          </button>
         </nav>
       )}
 

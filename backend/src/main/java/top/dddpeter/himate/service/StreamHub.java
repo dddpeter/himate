@@ -68,6 +68,9 @@ class StreamHub {
      * <p>多轮工具调用时，每轮 LLM 输出的旁白末尾通常不带换行（因为紧跟 tool call），
      * 框架把各轮文本直接拼接后会出现「上一轮收尾：下一轮开头」糊成一句。
      * 在工具执行边界补一次分隔，已有空行时不重复补。
+     *
+     * <p>补的分隔经 {@link #broadcastText(String)} 同时写入重放缓冲并推给在线订阅者，
+     * 因此后接入窗口的重放内容与实时流一致（不会出现 1 字节偏差）。
      */
     void ensureParagraphBreak() {
         int len = replayBuffer.length();

@@ -59,6 +59,14 @@ public final class SseEvent {
         return of("media", Map.of("type", type, "fileUrl", fileUrl));
     }
 
+    /**
+     * 场景卡事件（PLAN-MEITUAN-COUPON）：{@code {type,data}}——工具返回场景信封时由
+     * 编排层发出，前端按场景注册表渲染卡片；经 StreamHub 广播，观看窗口同步渲染。
+     */
+    public static SseEmitter.SseEventBuilder scene(String type, Object data) {
+        return of("scene", Map.of("type", type == null ? "" : type, "data", data == null ? Map.of() : data));
+    }
+
     /** 用量事件：本轮 token 统计（cachedTokens/contextWindow 服务端拿不到时不带该键）。 */
     public static SseEmitter.SseEventBuilder usage(java.util.Map<String, Object> data) {
         return of("usage", data);

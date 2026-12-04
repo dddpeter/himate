@@ -71,6 +71,7 @@ export function useSSE() {
     // 空回复兜底的排除条件：出过错或产出过媒体附件时不算"回复为空"
     let errored = false
     let hasMedia = false
+    let hasScene = false
     const applySplit = (final: boolean) => {
       if (!ids.assistantId) return
       const { thinking, content } = splitThink(raw, final)
@@ -122,6 +123,16 @@ export function useSSE() {
               // 保留流式过程中已产生的文本/工具轨迹，仅叠加媒体信息
               type: (payload.type as 'image' | 'audio' | 'ppt') ?? 'image',
               fileName: payload.type === 'ppt' ? extractFileName(payload.fileUrl) : undefined,
+            }, sid)
+          }
+          break
+        case 'scene':
+          // 场景卡（PLAN-MEITUAN-COUPON 信封协议）：叠加写入，保留已流文本/工具轨迹；
+          // 随消息持久化，刷新/换窗/观看窗口由注册表（scenes/registry）分发渲染
+          if (payload.type) {
+            hasScene = true
+            updateMessage(ids.assistantId, {
+              scene: { type: payload.type, data: payload.data ?? {} },
             }, sid)
           }
           break
@@ -187,7 +198,7 @@ export function useSSE() {
     if (ids.assistantId) {
       // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案
       updateMessage(ids.assistantId, { isStreaming: false }, sid)
-      if (!raw.trim() && !errored && !hasMedia) {
+      if (!raw.trim() && !errored && !hasMedia && !hasScene) {
         updateMessage(ids.assistantId, { content: EMPTY_REPLY }, sid)
       }
     }

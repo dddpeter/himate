@@ -22,13 +22,16 @@ public interface IntentClassifier {
             - image=用户想生成或修改图片（含延续上文调图，如"换个颜色""再来一张"，需结合上下文判断）
             - tts=想要语音朗读/配音
             - ppt=想生成演示文稿
+            - coupon=想领美团外卖券/查已领的券/绑定美团账号（如"帮我领美团券""我领了什么券"）
             【易混淆示例】
             - "图神经网络是什么" → chat（"图"是学科名，不是生成图片）
             - "帮我画一张猫" → image
             - "把刚才那张换成蓝色" → image（延续上文，imagePrompt 需融合上文完整描述）
+            - "美团外卖怎么样" → chat（聊评价，不是领券）
+            - "优惠券怎么用" → chat（问用法，不是执行领券）
             【硬性限制】禁止输出 JSON 以外的任何文字（无 markdown 围栏、无解释）。
             【输出格式】
-            {"intent":"chat|research|image|tts|ppt","imagePrompt":"完整生图描述"}
+            {"intent":"chat|research|image|tts|ppt|coupon","imagePrompt":"完整生图描述"}
             imagePrompt 仅 intent=image 时填写：必须融合上下文写出完整可独立的生图描述（不超过 500 字），其余情况填空字符串。
             """)
     String classify(@UserMessage String message);

@@ -1,6 +1,6 @@
 # HiMate 架构设计文档
 
-> 版本：v2.0（2026-12-04） · 适用代码：backend `0.0.1-SNAPSHOT`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
+> 版本：v2.1（2026-12-04） · 适用代码：backend `0.0.1-SNAPSHOT`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
 >
 > 旧名 CoMate（v1.0，2026-12-03）已随平台化演进更名 HiMate；本文档已按 v3 现状全面修订。
 >
@@ -250,13 +250,38 @@ src/
 │   ├── ToolTrace.tsx      → tool_call/tool_result 决策链可视化
 │   ├── InputArea.tsx      → 输入 + 文件上传
 │   └ Lightbox.tsx         → 图片预览
+├── components/Scenes/
+│   └ SceneCenterDrawer.tsx → 场景中心抽屉（注册表驱动导航；open-scenes 事件打开）
+├── scenes/                → 场景化功能框架（PLAN-MEITUAN-COUPON）
+│   ├── registry.ts        → 场景注册表（id/Card/Panel；新场景=一文件夹+一行注册）
+│   ├── SceneCard.tsx      → 消息内场景卡分发器（MessageItem 挂载；未知场景兜底卡）
+│   ├── scenes.css         → 场景卡视觉规范（票据卡/状态徽章/CTA，全走现有令牌）
+│   └ coupon/              → 美团领券场景（CouponCard 七变体 + CouponPanel 状态/记录/开关）
 ├── hooks/useSSE.ts        → fetch+ReadableStream SSE 解析、AbortController、防重入、join 观看
 ├── stores/chatStore.ts    → zustand：消息/会话状态；localStorage 持久化（隐私模式降级内存态）
 ├── api/client.ts          → axios 实例（baseURL /api/v1/himate），统一错误提取拦截器
 └── types/index.ts         → Message / ToolCall / ChatRequest / SsePayload / ModelProfile 类型契约
 ```
 
-状态流：`InputArea → useSSE.streamChat → store(addMessage 占位) → SSE 事件逐条更新（appendToMessage / addToolCall / updateToolCall / media）→ done 关流`。会话与消息双轨持久化：localStorage 即时恢复 + 服务端 SQLite 收口；另一窗口观看同会话流时经 `/chat/stream/join` 自动接入。
+状态流：`InputArea → useSSE.streamChat → store(addMessage 占位) → SSE 事件逐条更新（appendToMessage / addToolCall / updateToolCall / media / scene）→ done 关流`。会话与消息双轨持久化：localStorage 即时恢复 + 服务端 SQLite 收口；另一窗口观看同会话流时经 `/chat/stream/join` 自动接入。
+
+### 6.1 场景化框架（场景信封协议）
+
+personal agent 的场景化功能（首个：美团领券）走统一协议，前端不感知具体场景逻辑：
+
+```
+工具返回 JSON 信封 {"copy":"话术","scene":{"type":"coupon.claimed","data":{...}}}
+  │ LLM 只念 copy（技能 Critical Rule #1 话术即全部输出）
+  ▼
+HiMateService.onToolExecuted 通用检测信封（与工具名解耦）→ SseEvent.scene 经 StreamHub 广播
+  ▼
+useSSE case 'scene' → message.scene（随消息 JSON 持久化：localStorage + 服务端 blob，刷新/换窗/观看端都可重渲染）
+  ▼
+MessageItem → SceneCard 按 type 前缀查 scenes/registry.ts 分发渲染（未知场景兜底卡）
+场景中心（SceneCenterDrawer，右侧抽屉）：注册表导航 + 场景 Panel（状态/记录/开关，直连 /coupon/* REST）
+```
+
+扩展新场景 = 后端一个工具返回信封 + 前端 `scenes/<name>/` 一个文件夹 + registry 一行注册；核心渲染链路与场景中心零改动。
 
 ## 7. 外部依赖与降级矩阵
 

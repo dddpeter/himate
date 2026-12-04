@@ -150,6 +150,8 @@ public class HiMateService {
                 case RESEARCH -> handleResearch(request, sessionId);
                 case MEDIA_GENERATION -> handleMedia(request, sessionId);
                 case SIMPLE_CHAT -> handleSimpleChat(request, sessionId);
+                // 领券场景走 chat 链路（CouponTools 承接），意图仅遥测口径区分
+                case COUPON_CLAIM, COUPON_QUERY -> handleSimpleChat(request, sessionId);
             };
         } finally {
             unlockSession(sessionId);
@@ -512,6 +514,22 @@ public class HiMateService {
         return chunks;
     }
 
+    /**
+     * 工具输出含场景信封（{@code {"copy":..,"scene":{"type":..,"data":..}}}）时发 scene SSE 事件。
+     * 通用协议：不判断工具名，任何工具返回信封即发卡（PLAN-MEITUAN-COUPON M2）。
+     */
+    private static void emitSceneEvent(StreamHub hub, String toolOutput) {
+        if (toolOutput == null || !toolOutput.contains("\"scene\"")) {
+            return;
+        }
+        JSONObject o = JSONObject.parseObject(toolOutput);
+        JSONObject scene = o == null ? null : o.getJSONObject("scene");
+        if (scene == null) {
+            return;
+        }
+        hub.send(SseEvent.scene(scene.getString("type"), scene.get("data")));
+    }
+
     /** 创建会话流广播器并登记（流结束后由 streamToken 回调移除）。 */
     private StreamHub createHub(SseEmitter emitter, String sessionId, ChatRequest request) {
         StreamHub hub = new StreamHub(emitter, request.getMessage(),
@@ -579,6 +597,11 @@ public class HiMateService {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
                         String id = req.id() == null ? req.name() : req.id();
                         hub.send(SseEvent.toolResult(id, req.name(), toolExecution.result()));
+                    } catch (Exception ignored) {}
+                    // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，
+                    // 与工具名解耦；经 hub 广播，观看窗口同步渲染卡片）
+                    try {
+                        emitSceneEvent(hub, toolExecution.result());
                     } catch (Exception ignored) {}
                 })
                 .onCompleteResponse(resp -> {
@@ -660,6 +683,17 @@ public class HiMateService {
     private static final List<String> PPT_KEYS = List.of(
             "ppt", "演示文稿", "幻灯片", "做演示", "汇报材料", "slides", "deck", "powerpoint");
 
+    /**
+     * 领券意图关键词（PLAN-MEITUAN-COUPON）：放在 RESEARCH 之前命中——
+     * 「查一下领券记录」应走券查询而不是调研。目标链路是 chat（CouponTools 承接），
+     * 规则词适度宽松的代价只是遥测口径，不会改变行为。
+     */
+    private static final List<String> COUPON_CLAIM_KEYS = List.of(
+            "领美团券", "美团领券", "领外卖券", "领券", "领红包", "薅羊毛", "领优惠");
+
+    private static final List<String> COUPON_QUERY_KEYS = List.of(
+            "领券记录", "我领的券", "领了什么券", "美团券记录", "我的美团券", "领过哪些券");
+
     /** 聊天强信号：短句含这些词/符号时即使是图片会话也不粘滞（防止误路由）。 */
     private static final List<String> CHAT_SIGNAL_KEYS = List.of(
             "？", "?", "吗", "呢", "什么是", "为什么", "怎么", "如何",
@@ -712,6 +746,16 @@ public class HiMateService {
             return Intent.FILE_QA;
         }
         String msg = request.getMessage() == null ? "" : request.getMessage();
+        if (containsAny(msg, COUPON_QUERY_KEYS)) {
+            intentTelemetry.recordIntent("coupon_query(规则)");
+            log.info("[trace] intent=coupon_query reason=规则关键词 sessionId={}", request.getSessionId());
+            return Intent.COUPON_QUERY;
+        }
+        if (containsAny(msg, COUPON_CLAIM_KEYS)) {
+            intentTelemetry.recordIntent("coupon_claim(规则)");
+            log.info("[trace] intent=coupon_claim reason=规则关键词 sessionId={}", request.getSessionId());
+            return Intent.COUPON_CLAIM;
+        }
         if (containsAny(msg, RESEARCH_KEYS)) {
             intentTelemetry.recordIntent("research(规则)");
             log.info("[trace] intent=research reason=规则关键词 sessionId={}", request.getSessionId());
@@ -767,6 +811,11 @@ public class HiMateService {
                 case "research" -> {
                     intentTelemetry.recordIntent("research");
                     return Intent.RESEARCH;
+                }
+                case "coupon" -> {
+                    // LLM 兜底无法区分领/查，统一按领券处理（工具层话术自会区分）
+                    intentTelemetry.recordIntent("coupon_claim");
+                    return Intent.COUPON_CLAIM;
                 }
                 default -> {
                     intentTelemetry.recordIntent("chat");

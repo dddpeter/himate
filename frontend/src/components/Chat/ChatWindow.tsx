@@ -5,6 +5,7 @@ import MessageList from './MessageList'
 import InputArea from './InputArea'
 import ContextRing from './ContextRing'
 import SettingsDrawer from '../Settings/SettingsDrawer'
+import SceneCenterDrawer from '../Scenes/SceneCenterDrawer'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import './ChatWindow.css'
 
@@ -19,6 +20,8 @@ export default function ChatWindow() {
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // 场景中心抽屉（Sidebar「场景」入口经 open-scenes 事件打开）
+  const [scenesOpen, setScenesOpen] = useState(false)
   // 模型选择器刷新版本号：抽屉关闭 / open-settings 事件后 +1
   const [pickerVersion, setPickerVersion] = useState(0)
   const [initialVersion] = useState(() => 1)
@@ -27,7 +30,13 @@ export default function ChatWindow() {
   useEffect(() => {
     const open = () => setDrawerOpen(true)
     window.addEventListener('open-settings', open)
-    return () => window.removeEventListener('open-settings', open)
+    // Sidebar「场景」入口 → 打开场景中心抽屉
+    const openScenes = () => setScenesOpen(true)
+    window.addEventListener('open-scenes', openScenes)
+    return () => {
+      window.removeEventListener('open-settings', open)
+      window.removeEventListener('open-scenes', openScenes)
+    }
   }, [])
   // 抽屉关闭后刷新档案列表（模型选择器保持最新）
   useEffect(() => {
@@ -111,6 +120,9 @@ export default function ChatWindow() {
 
         {/* 设置抽屉 */}
         {drawerOpen && <SettingsDrawer onClose={() => setDrawerOpen(false)} />}
+
+        {/* 场景中心抽屉 */}
+        {scenesOpen && <SceneCenterDrawer onClose={() => setScenesOpen(false)} />}
 
         {/* 消息列表 */}
         <div className="chat-body">

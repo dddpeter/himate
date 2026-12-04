@@ -1,0 +1,268 @@
+/* ============================================================
+   场景卡视觉规范（PLAN-MEITUAN-COUPON 场景化前端框架）
+   全部走 index.css 现有设计令牌（暗色霓虹），不引入新依赖。
+   结构约定：
+   .scene-card          消息内卡片容器（PptCard 同款配方）
+   .scene-card__badge   状态徽章（success/warn/danger/info/muted）
+   .scene-ticket        票据卡（面额大字 + 名称 + 有效期，虚线票根分隔）
+   .scene-card__cta     主操作按钮（accent 渐变）
+   .scene-panel-*       场景中心面板内元素
+   ============================================================ */
+
+/* ---------- 卡片容器 ---------- */
+.scene-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  padding: 12px 14px;
+  max-width: 360px;
+  margin: 6px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* 未知场景兜底：横向紧凑 */
+.scene-card--unknown {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  opacity: 0.75;
+}
+.scene-card__unknown-type {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+/* ---------- 状态徽章 ---------- */
+.scene-card__badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: var(--radius-full);
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.scene-card__badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.scene-card__badge--success {
+  color: var(--color-success);
+  background: color-mix(in oklab, var(--color-success) 14%, transparent);
+}
+.scene-card__badge--warn {
+  color: var(--color-warning);
+  background: color-mix(in oklab, var(--color-warning) 14%, transparent);
+}
+.scene-card__badge--danger {
+  color: var(--color-error);
+  background: color-mix(in oklab, var(--color-error) 14%, transparent);
+}
+.scene-card__badge--info {
+  color: var(--color-cyan);
+  background: color-mix(in oklab, var(--color-cyan) 14%, transparent);
+}
+.scene-card__badge--muted {
+  color: var(--color-muted);
+  background: color-mix(in oklab, var(--color-muted) 14%, transparent);
+}
+
+/* ---------- 卡头：标题行 ---------- */
+.scene-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.scene-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* ---------- 票据卡 ---------- */
+.scene-tickets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.scene-ticket {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--color-surface-2) 88%, transparent);
+  border: 1px solid var(--color-border);
+}
+/* 票根虚线（左右打孔视觉） */
+.scene-ticket::before,
+.scene-ticket::after {
+  content: '';
+  position: absolute;
+  left: 74px;
+  top: 6px;
+  bottom: 6px;
+  border-left: 1px dashed var(--color-border);
+}
+.scene-ticket::after {
+  left: auto;
+  right: 6px;
+  border-left: none;
+}
+.scene-ticket__amount {
+  min-width: 56px;
+  text-align: center;
+  font-size: 20px;
+  font-weight: 700;
+  font-family: var(--font);
+  background: var(--grad-accent);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.scene-ticket__meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.scene-ticket__name {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scene-ticket__expiry {
+  font-size: 11px;
+  color: var(--color-muted);
+}
+
+/* ---------- 说明行 / 错误原因 ---------- */
+.scene-card__hint {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--color-secondary);
+}
+.scene-card__hint--error {
+  color: var(--color-error);
+}
+
+/* ---------- CTA ---------- */
+.scene-card__cta {
+  align-self: flex-start;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: #fff;
+  background: var(--grad-accent);
+  border-radius: var(--radius-full);
+  padding: 6px 14px;
+  transition: filter 0.15s ease, transform 0.15s ease;
+}
+.scene-card__cta:hover {
+  filter: brightness(1.1);
+}
+.scene-card__cta:active {
+  transform: scale(0.97);
+}
+
+/* 链接（SMS 安全验证） */
+.scene-card__link {
+  font-size: 12px;
+  color: var(--color-cyan);
+  word-break: break-all;
+  text-decoration: none;
+}
+.scene-card__link:hover {
+  text-decoration: underline;
+}
+
+/* ---------- 场景中心面板（复用 Settings.css 抽屉骨架） ---------- */
+.scene-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.scene-panel__status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--color-surface-2) 70%, transparent);
+}
+.scene-panel__status-label {
+  font-size: 12px;
+  color: var(--color-secondary);
+}
+.scene-panel__status-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+.scene-panel__records {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.scene-panel__record {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: color-mix(in oklab, var(--color-surface-2) 70%, transparent);
+  font-size: 12px;
+}
+.scene-panel__record-date {
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.scene-panel__record-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-text);
+}
+.scene-panel__record-amount {
+  font-weight: 600;
+  color: var(--color-cyan);
+  white-space: nowrap;
+}
+.scene-panel__empty {
+  padding: 18px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+.scene-panel__hint {
+  font-size: 12px;
+  line-height: 1.7;
+  color: var(--color-muted);
+}

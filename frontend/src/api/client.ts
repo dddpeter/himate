@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, UploadResponse } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -459,6 +459,38 @@ export async function fetchRuntimeInfo(): Promise<RuntimeInfo | null> {
 export async function setLogDir(dir: string): Promise<LogDirResult> {
   try {
     const { data } = await http.put<LogDirResult>('/runtime/logs/dir', { dir })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+// ==================== 场景：美团领券 ====================
+
+/** 领券状态总览（场景中心面板）；失败返回 null */
+export async function fetchCouponStatus(): Promise<CouponStatus | null> {
+  try {
+    const { data } = await http.get<CouponStatus>('/coupon/status')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 近 N 天领券记录；失败返回空列表 */
+export async function fetchCouponRecords(days = 15): Promise<CouponRecordItem[]> {
+  try {
+    const { data } = await http.get<CouponRecordsResponse>('/coupon/records', { params: { days } })
+    return data.items || []
+  } catch {
+    return []
+  }
+}
+
+/** 开关领券总闸（即时生效）；不抛错 */
+export async function setCouponEnabled(enabled: boolean): Promise<CouponEnabledResult> {
+  try {
+    const { data } = await http.put<CouponEnabledResult>('/coupon/enabled', { enabled: String(enabled) })
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '切换失败' }

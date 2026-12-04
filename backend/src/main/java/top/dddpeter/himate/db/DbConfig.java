@@ -113,22 +113,25 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_shell_history_created ON shell_history(created_at)");
-        // 旧表补列（已有库升级：ADD COLUMN 对已存在的列报错，忽略即可）
-        try {
-            jdbc.execute("ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");
-        } catch (Exception ignored) { }
-        try {
-            jdbc.execute("ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");
-        } catch (Exception ignored) { }
-        try {
-            jdbc.execute("ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
-        } catch (Exception ignored) { }
-        try {
-            jdbc.execute("ALTER TABLE model_providers ADD COLUMN vision INTEGER");
-        } catch (Exception ignored) { }
-        try {
-            jdbc.execute("ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
-        } catch (Exception ignored) { }
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS coupon_records (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    claim_date  TEXT    NOT NULL,             -- 领取日期 yyyy-MM-dd（每天一码，同日幂等查询键）
+                    coupon_name TEXT    NOT NULL,
+                    amount      TEXT    NOT NULL DEFAULT '',  -- 面额展示文本（如 ¥8）
+                    expiry      TEXT    NOT NULL DEFAULT '',  -- 有效期展示文本
+                    status      TEXT    NOT NULL DEFAULT 'SUCCESS', -- SUCCESS / ALREADY / FAILED
+                    error_code  TEXT    NOT NULL DEFAULT '',
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    created_at  INTEGER NOT NULL DEFAULT 0
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_coupon_records_date ON coupon_records(claim_date)");
+        // 旧表补列（已有库升级）：只有「列已存在」可忽略，其余（磁盘满/库锁）必须留痕
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN vision INTEGER");
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
         // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
         // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
         // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留
@@ -141,6 +144,19 @@ public class DbConfig {
         }
         // 旧版 JSON 数组存 app_config(model_profiles) 的迁移：一条档案一行
         migrateModelProfilesJson(jdbc);
+    }
+
+    /** 补列：仅「duplicate column」视为正常（已有库），其余异常记 warn 留痕。 */
+    private static void addColumnIfMissing(JdbcTemplate jdbc, String sql) {
+        try {
+            jdbc.execute(sql);
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? "" : e.getMessage().toLowerCase();
+            if (msg.contains("duplicate column")) {
+                return;
+            }
+            log.warn("补列失败（继续启动）: sql={} error={}", sql, e.getMessage());
+        }
     }
 
     /**

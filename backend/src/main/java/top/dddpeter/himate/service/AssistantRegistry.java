@@ -13,6 +13,7 @@ import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.config.AiConfig;
 import top.dddpeter.himate.config.ModelFactory;
+import top.dddpeter.himate.coupon.CouponTools;
 import top.dddpeter.himate.memory.AutoCompactingChatMemory;
 import top.dddpeter.himate.memory.FileChatMemoryStore;
 import top.dddpeter.himate.memory.MemoryTools;
@@ -62,6 +63,7 @@ public class AssistantRegistry {
     private final SkillRegistry skillRegistry;
     private final SkillTools skillTools;
     private final ShellTools shellTools;
+    private final CouponTools couponTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
     private final FileChatMemoryStore fileChatMemoryStore;
@@ -101,6 +103,7 @@ public class AssistantRegistry {
                              SkillRegistry skillRegistry,
                              SkillTools skillTools,
                              ShellTools shellTools,
+                             CouponTools couponTools,
                              FileChatMemoryStore fileChatMemoryStore,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
@@ -114,6 +117,7 @@ public class AssistantRegistry {
         this.skillRegistry = skillRegistry;
         this.skillTools = skillTools;
         this.shellTools = shellTools;
+        this.couponTools = couponTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
@@ -250,6 +254,7 @@ public class AssistantRegistry {
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
                 registerShellTools(builder);
+                registerCouponTools(builder);
             }
             case RESEARCH -> {
                 builder.toolProvider(mcpToolProvider)
@@ -288,6 +293,7 @@ public class AssistantRegistry {
             registerSkillTools(builder);
             registerUserMemoryTools(builder);
             registerShellTools(builder);
+            registerCouponTools(builder);
         }
         return builder.build();
     }
@@ -355,6 +361,14 @@ public class AssistantRegistry {
     private void registerShellTools(AiServices<?> builder) {
         // 始终注册：总闸在工具内部按当前值判断，管理界面开关后已缓存的 assistant 也即时生效
         builder.tools(shellTools);
+    }
+
+    /**
+     * 领券工具（PLAN-MEITUAN-COUPON）：仅挂 CHAT 家族（同 ShellTools「始终注册 + 调用时读
+     * 总闸」模式，场景中心开关即时生效，不重建 assistant）。
+     */
+    private void registerCouponTools(AiServices<?> builder) {
+        builder.tools(couponTools);
     }
 
     // ==================== 会话记忆窗口 ====================

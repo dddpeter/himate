@@ -6,6 +6,7 @@ import { atelierForestDark } from 'react-syntax-highlighter/dist/esm/styles/hljs
 import type { Message } from '../../types'
 import ToolTrace from './ToolTrace'
 import Lightbox from './Lightbox'
+import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import userAvatar from '../../assets/user-avatar.jpg'
 import dayjs from 'dayjs'
@@ -209,6 +210,11 @@ export default function MessageItem({ message }: { message: Message }) {
         {/* 工具调用追踪（仅 assistant 渲染一次） */}
         {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
           <ToolTrace toolCalls={message.toolCalls} />
+        )}
+
+        {/* 场景卡（scene 信封事件写入，随消息持久化；PptCard 同位渲染） */}
+        {!isUser && message.scene && (
+          <SceneCard scene={message.scene} />
         )}
 
         {/* PPT 类型：大纲文本 + 下载卡片（如果有 fileUrl） */}
