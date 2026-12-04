@@ -95,7 +95,8 @@ public class DbConfig {
                     max_tokens  INTEGER,
                     streaming   INTEGER NOT NULL DEFAULT 1,
                     reasoning   INTEGER NOT NULL DEFAULT 0,
-                    vision      INTEGER NOT NULL DEFAULT 0,
+                    vision      INTEGER,          -- NULL=未标注（按支持处理）
+                    enabled     INTEGER NOT NULL DEFAULT 1,  -- 0=关闭：不进选择器、不参与默认回退
                     context_window INTEGER,
                     created_at  INTEGER NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL DEFAULT 0
@@ -123,7 +124,22 @@ public class DbConfig {
             jdbc.execute("ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
         } catch (Exception ignored) { }
         try {
-            jdbc.execute("ALTER TABLE model_providers ADD COLUMN vision INTEGER NOT NULL DEFAULT 0");
+            jdbc.execute("ALTER TABLE model_providers ADD COLUMN vision INTEGER");
+        } catch (Exception ignored) { }
+        try {
+            jdbc.execute("ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
+        } catch (Exception ignored) { }
+        // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，导致存量档案全被当成「不支持」。
+        // 这里把历史默认值归为 NULL（未标注 = 支持），用户后续显式勾选的值不受影响。
+        try {
+            Integer migrated = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM app_config WHERE key = 'schema.vision_default_v1'", Integer.class);
+            if (migrated == null || migrated == 0) {
+                jdbc.update("UPDATE model_providers SET vision = NULL WHERE vision = 0");
+                jdbc.update("""
+                        INSERT OR REPLACE INTO app_config (key, value, updated_at) VALUES (?, ?, ?)""",
+                        "schema.vision_default_v1", "1", System.currentTimeMillis());
+            }
         } catch (Exception ignored) { }
         // 旧版 JSON 数组存 app_config(model_profiles) 的迁移：一条档案一行
         migrateModelProfilesJson(jdbc);

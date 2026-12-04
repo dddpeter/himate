@@ -4,6 +4,7 @@ import {
   deleteModelProfile,
   fetchModelProfiles,
   saveModelProfile,
+  setModelProfileEnabled,
   testModelProfile,
   type ModelTestResult,
 } from '../../api/client'
@@ -22,7 +23,16 @@ const PROTOCOL_LABEL: Record<string, string> = {
   demo: '演示端点',
 }
 
-const EMPTY_FORM: ModelProfile = { name: '', protocol: 'openai', baseUrl: '', apiKey: '', model: '', maxTokens: undefined }
+const EMPTY_FORM: ModelProfile = {
+  name: '',
+  protocol: 'openai',
+  baseUrl: '',
+  apiKey: '',
+  model: '',
+  maxTokens: undefined,
+  // 默认按支持读图处理（绝大多数模型都支持视觉）
+  vision: true,
+}
 
 /** 模型 Tab：档案 CRUD + 连通性测试 + 设为默认。
  *  列表为脱敏视图（apiKeyMasked）；编辑时 apiKey 留空 = 保留原值。
@@ -31,6 +41,9 @@ export default function SettingsModelTab() {
   const [profiles, setProfiles] = useState<ModelProfileView[]>([])
   const [form, setForm] = useState<ModelProfile | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  /** 正在切换启停的档案 id（防重复点击） */
+  const [busyId, setBusyId] = useState<string | null>(null)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ModelTestResult | null>(null)
   const [saving, setSaving] = useState(false)
@@ -65,7 +78,7 @@ export default function SettingsModelTab() {
       maxTokens: view.maxTokens,
       streaming: view.streaming,
       reasoning: view.reasoning,
-      vision: view.vision,
+      vision: view.vision ?? true,
       contextWindow: view.contextWindow,
     })
     setEditingMask(view.apiKeyMasked ?? '')
@@ -83,6 +96,21 @@ export default function SettingsModelTab() {
     } finally {
       setSaving(false)
     }
+  }
+
+  const toggleEnabled = async (p: ModelProfileView) => {
+    if (!p.id) return
+    const next = p.enabled === false
+    setBusyId(p.id)
+    const r = await setModelProfileEnabled(p.id, next)
+    setBusyId(null)
+    if (!r.ok) {
+      setError(r.error || '切换失败')
+      return
+    }
+    setError(null)
+    setMsg(next ? `已启用「${p.name}」` : `已关闭「${p.name}」${r.defaultId === '' ? '（已无可用档案，回退 demo）' : ''}`)
+    await reload()
   }
 
   const remove = async (p: ModelProfileView) => {
@@ -184,9 +212,9 @@ export default function SettingsModelTab() {
             推理模型（输出思考过程，前端渲染为可折叠思考块）
           </label>
           <label className="settings-check">
-            <input type="checkbox" checked={form.vision ?? false}
+            <input type="checkbox" checked={form.vision ?? true}
               onChange={(e) => setForm({ ...form, vision: e.target.checked })} />
-            支持图片输入（视觉）——上传图片后直接看图回答；不勾选时仍可尝试，但多数模型会答复看不清
+            支持图片输入（视觉）——默认开启（当前绝大多数模型都能读图）；确认该模型不支持时再取消勾选
           </label>
           <div className="settings-form__actions">
             <button type="button" className="settings-btn" onClick={test} disabled={testing}>
@@ -232,25 +260,39 @@ export default function SettingsModelTab() {
       {profiles.length === 0 && !wizardOpen && (
         <p className="settings-hint">暂无档案，聊天走服务端默认模型。</p>
       )}
+      {msg && <p className="settings-ok">{msg}</p>}
       <ul className="settings-list">
         {profiles.map((p) => (
-          <li key={p.id} className={`settings-item ${p.isDefault ? 'settings-item--default' : ''}`}>
+          <li
+            key={p.id}
+            className={`settings-item ${p.isDefault ? 'settings-item--default' : ''} ${p.enabled === false ? 'settings-item--disabled' : ''}`}
+          >
             <div className="settings-item__main">
               <span className="settings-item__title">
                 {p.name}
                 {p.isDefault && <em className="settings-item__badge">默认</em>}
+                {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
               </span>
               <span className="settings-item__meta">
                 {PROTOCOL_LABEL[p.protocol] ?? p.protocol}
                 {p.model ? ` · ${p.model}` : ''}
                 {p.apiKeyMasked ? ` · ${p.apiKeyMasked}` : ''}
                 {p.reasoning ? ' · 推理' : ''}
+                {p.vision !== false ? ' · 视觉' : ''}
                 {p.streaming === false ? ' · 非流式' : ''}
                 {p.contextWindow ? ` · ${Math.round(p.contextWindow / 1000)}K ctx` : ''}
               </span>
             </div>
             <div className="settings-item__actions">
-              {!p.isDefault && (
+              <button
+                type="button"
+                className={`settings-btn ${p.enabled === false ? '' : 'settings-btn--ghost'}`}
+                disabled={busyId === p.id}
+                onClick={() => void toggleEnabled(p)}
+              >
+                {p.enabled === false ? '启用' : '关闭'}
+              </button>
+              {!p.isDefault && p.enabled !== false && (
                 <button type="button" className="settings-btn" onClick={() => setDefault(p)}>设为默认</button>
               )}
               <button type="button" className="settings-btn" onClick={() => openForm(p)}>编辑</button>

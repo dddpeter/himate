@@ -578,3 +578,17 @@
   text-align: left;
 }
 .settings-shell__more:hover { color: var(--color-primary); }
+
+/* 模型档案：关闭态与次要按钮 */
+.settings-item--disabled { opacity: 0.62; }
+.settings-item--disabled .settings-item__title { color: var(--color-muted); }
+
+.settings-item__badge--muted {
+  background: var(--color-hover);
+  color: var(--color-muted);
+}
+
+.settings-btn--ghost {
+  color: var(--color-muted);
+}
+.settings-btn--ghost:hover { color: var(--color-text); }

@@ -90,6 +90,8 @@ export interface ModelProfileView {
   reasoning?: boolean
   /** 是否支持图片输入（视觉） */
   vision?: boolean
+  /** 是否启用（关闭后不进选择器、不参与默认回退） */
+  enabled?: boolean
   contextWindow?: number
 }
 

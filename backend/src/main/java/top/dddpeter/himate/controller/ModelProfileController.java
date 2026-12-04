@@ -56,6 +56,9 @@ public class ModelProfileController {
                     m.put("streaming", p.streamingEnabled());
                     m.put("reasoning", p.reasoningEnabled());
                     m.put("contextWindow", p.getContextWindow());
+                    m.put("vision", p.visionEnabled());
+                    m.put("visionExplicit", p.getVision() != null);
+                    m.put("enabled", p.enabledOrDefault());
                     return m;
                 })
                 .toList();
@@ -114,6 +117,37 @@ public class ModelProfileController {
     }
 
     /** 删除档案。 */
+    /**
+     * 启用/关闭模型档案。
+     *
+     * <p>关闭后：不出现在聊天页模型选择器；若被关闭的正好是默认档案，
+     * 默认指针会改指向第一个仍启用的档案（没有可用档案时清空指针，回退 demo 行为）。
+     */
+    @PutMapping("/model-profiles/{id}/enabled")
+    public Map<String, Object> setEnabled(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        ModelProfile existing = catalog.findById(id);
+        if (existing == null) {
+            return Map.of("ok", false, "error", "档案不存在");
+        }
+        Object raw = body.get("enabled");
+        boolean enabled = raw == null || Boolean.parseBoolean(String.valueOf(raw));
+        existing.setEnabled(enabled);
+        catalog.upsert(existing);
+        String defaultId = catalog.metaStore()
+                .getConfig(top.dddpeter.himate.config.AiConfig.DEFAULT_PROFILE_KEY);
+        if (!enabled && id.equals(defaultId)) {
+            String next = catalog.list().stream()
+                    .filter(p -> !id.equals(p.getId()) && p.enabledOrDefault())
+                    .map(ModelProfile::getId)
+                    .findFirst().orElse(null);
+            catalog.metaStore().putConfig(
+                    top.dddpeter.himate.config.AiConfig.DEFAULT_PROFILE_KEY, next == null ? "" : next);
+            defaultId = next;
+            log.info("默认档案被关闭，改指向: {}", next);
+        }
+        return Map.of("ok", true, "enabled", enabled, "defaultId", defaultId == null ? "" : defaultId);
+    }
+
     @DeleteMapping("/model-profiles/{id}")
     public Map<String, Object> delete(@PathVariable String id) {
         boolean removed = catalog.delete(id);

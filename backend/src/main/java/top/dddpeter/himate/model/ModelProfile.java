@@ -31,8 +31,19 @@ public class ModelProfile {
     /** 是否为推理模型（输出 think/reasoning 内容；来自 models.dev 能力标注）。 */
     private Boolean reasoning;
 
-    /** 是否支持图片输入（视觉）；未标记时上传图片仍会尝试，但界面会提示先确认模型能力。 */
+    /**
+     * 是否支持图片输入（视觉）。
+     *
+     * <p>三态：null=未标注，按「支持」处理（当前绝大多数模型都支持读图，默认关闭会误伤）；
+     * true=支持；false=明确不支持（用户手动关闭）。
+     */
     private Boolean vision;
+
+    /**
+     * 是否启用该档案。关闭后不出现在聊天页模型选择器，也不参与默认模型回退；
+     * null 视为启用（存量档案默认可用）。
+     */
+    private Boolean enabled;
     /** 上下文窗口（token 数，仅展示用；来自 models.dev limit.context）。 */
     private Long contextWindow;
     /** 保存后把该档案设为默认（前端"设为默认"按钮）。 */
@@ -51,8 +62,13 @@ public class ModelProfile {
         return reasoning != null && reasoning;
     }
 
-    /** 是否支持图片输入（视觉）。 */
+    /** 是否支持图片输入（视觉）；未标注按支持处理。 */
     public boolean visionEnabled() {
-        return vision != null && vision;
+        return vision == null || vision;
+    }
+
+    /** 是否启用；未标注按启用处理。 */
+    public boolean enabledOrDefault() {
+        return enabled == null || enabled;
     }
 }

@@ -176,4 +176,37 @@ class ModelProfileCatalogTest {
         assertEquals(128000L, afterReset.getContextWindow());
         assertEquals(8192, afterReset.getMaxTokens());
     }
+
+    @Test
+    void enabled默认启用且可显式关闭() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile saved = catalog.upsert(profile("glm"));
+        assertTrue(saved.enabledOrDefault(), "未标注 = 启用");
+
+        ModelProfile off = profile("glm");
+        off.setId(saved.getId());
+        off.setApiKey(null);
+        off.setEnabled(false);
+        ModelProfile afterOff = catalog.upsert(off);
+        assertFalse(afterOff.enabledOrDefault(), "显式关闭后不再启用");
+
+        ModelProfile on = profile("glm");
+        on.setId(saved.getId());
+        on.setApiKey(null);
+        ModelProfile afterOn = catalog.upsert(on);
+        assertTrue(afterOn.enabledOrDefault(), "编辑其他字段不会重置开关（enabled 为 null 时按启用）");
+    }
+
+    @Test
+    void vision未标注按支持处理() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile saved = catalog.upsert(profile("glm"));
+        assertTrue(saved.visionEnabled(), "未标注 = 支持读图（绝大多数模型都支持）");
+
+        ModelProfile off = profile("glm");
+        off.setId(saved.getId());
+        off.setApiKey(null);
+        off.setVision(false);
+        assertFalse(catalog.upsert(off).visionEnabled(), "显式关闭后不按支持处理");
+    }
 }

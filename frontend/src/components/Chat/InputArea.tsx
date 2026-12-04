@@ -14,8 +14,6 @@ export default function InputArea() {
   const [attached, setAttached] = useState<{ name: string; path: string; type: string } | null>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
-  /** 图片上传后的提示：图片理解依赖模型视觉能力，先告知以免答非所问 */
-  const [imageNotice, setImageNotice] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -108,9 +106,6 @@ export default function InputArea() {
     try {
       const res = await uploadFile(file)
       setAttached({ name: res.fileName, path: res.filePath, type: res.fileType })
-      setImageNotice(res.fileType === 'image'
-        ? '图片理解需要支持视觉的模型（如 glm-4.5v）。当前模型若答"看不清"，请到 设置 → 模型 勾选「支持图片输入」并换成视觉模型。'
-        : null)
     } catch (err) {
       // axios 错误优先取服务端返回的 error 字段（如类型白名单提示）
       const detail = err instanceof Error ? err.message : String(err)
@@ -127,12 +122,6 @@ export default function InputArea() {
         <div className="input-area__upload-error" role="alert">
           <span>{uploadError}</span>
           <button type="button" onClick={() => setUploadError(null)} aria-label="关闭提示">✕</button>
-        </div>
-      )}
-      {imageNotice && !uploadError && (
-        <div className="input-area__notice" role="status">
-          <span>{imageNotice}</span>
-          <button type="button" onClick={() => setImageNotice(null)} aria-label="关闭提示">✕</button>
         </div>
       )}
       {attached && (

@@ -98,3 +98,6 @@ backend/uploads/
 
 # ===== IDE 元数据 =====
 .openidea/
+
+# ===== 打包产物（build-package.sh 生成）=====
+backend/src/main/resources/static/

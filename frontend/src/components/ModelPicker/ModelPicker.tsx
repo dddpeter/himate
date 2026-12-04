@@ -49,7 +49,9 @@ export default function ModelPicker({ refresh }: { refresh: ModelPickerRefresh }
 
   // 当前选中（默认档案 id 或空=默认）
   const currentId = activeModelId || defaultId
-  const current = profiles.find((p) => p.id === currentId)
+  // 关闭的档案不进选择器（设置里可重新启用）
+  const selectable = profiles.filter((p) => p.enabled !== false)
+  const current = selectable.find((p) => p.id === currentId)
   const currentLabel = current ? current.name : '默认模型'
 
   const choose = (id: string) => {
@@ -76,10 +78,10 @@ export default function ModelPicker({ refresh }: { refresh: ModelPickerRefresh }
       {open && (
         <div className="model-picker__menu" role="listbox">
           <ul className="model-picker__list">
-            {profiles.length === 0 && (
-              <li className="model-picker__empty">暂无档案，去设置里添加</li>
+            {selectable.length === 0 && (
+              <li className="model-picker__empty">没有启用的档案，去设置里启用或添加</li>
             )}
-            {profiles.map((p) => (
+            {selectable.map((p) => (
               <li key={p.id}>
                 <button
                   type="button"

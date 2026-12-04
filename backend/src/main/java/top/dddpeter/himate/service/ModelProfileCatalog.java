@@ -46,9 +46,12 @@ public class ModelProfileCatalog {
                 long cw = rs.getLong("context_window");
                 p.setContextWindow(rs.wasNull() ? null : cw);
                 try {
-                    p.setVision(rs.getBoolean("vision"));
+                    // 三态：NULL=未标注（按支持处理），0=明确不支持，1=支持
+                    Object vision = rs.getObject("vision");
+                    p.setVision(vision == null ? null : ((Number) vision).intValue() != 0);
+                    p.setEnabled(rs.getInt("enabled") != 0);
                 } catch (SQLException ignored) {
-                    // 旧表未升级该列时按未标记处理
+                    // 旧表未升级该列时按未标注处理
                 }
             } catch (SQLException e) {
                 // 旧表未升级列（启动早期），按默认值
@@ -126,20 +129,20 @@ public class ModelProfileCatalog {
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
                         model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,
-                        vision = ?, updated_at = ? WHERE id = ?""",
+                        vision = ?, enabled = ?, updated_at = ? WHERE id = ?""",
                     profile.getName(), profile.getProtocol(), profile.getBaseUrl(), profile.getApiKey(),
                     profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    profile.visionEnabled(), now, profile.getId());
+                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0, now, profile.getId());
         } else {
             jdbc.update("""
                     INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
-                        streaming, reasoning, context_window, vision, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        streaming, reasoning, context_window, vision, enabled, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     profile.getId(), profile.getName(), profile.getProtocol(), profile.getBaseUrl(),
                     profile.getApiKey(), profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    profile.visionEnabled(), now, now);
+                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0, now, now);
         }
         return profile;
     }
@@ -151,5 +154,19 @@ public class ModelProfileCatalog {
             log.info("已删除模型档案: {}", id);
         }
         return removed;
+    }
+
+    /**
+     * vision 入库值：null=未标注（NULL），true=支持（1），false=明确不支持（0）。
+     *
+     * <p>不能直接用 {@code visionEnabled()}——它把 null 折叠成 true，
+     * 会让「未标注」被固化成「支持」，之后就无法区分用户的显式关闭。
+     */
+    private static Integer visionToStore(ModelProfile profile) {
+        Boolean vision = profile.getVision();
+        if (vision == null) {
+            return null;
+        }
+        return vision ? 1 : 0;
     }
 }

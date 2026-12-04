@@ -172,6 +172,19 @@ export async function saveModelProfile(profile: ModelProfile, setDefault = false
   return data.id
 }
 
+/** 启用/关闭档案；关闭默认档案时服务端会把默认指向上一个可用档案。不抛错 */
+export async function setModelProfileEnabled(
+  id: string,
+  enabled: boolean,
+): Promise<{ ok: boolean; error?: string; enabled?: boolean; defaultId?: string }> {
+  try {
+    const { data } = await http.put(`/model-profiles/${id}/enabled`, { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
 /** 删除档案；失败静默 */
 export async function deleteModelProfile(id: string): Promise<void> {
   try {

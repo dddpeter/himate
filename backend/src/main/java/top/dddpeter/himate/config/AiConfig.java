@@ -175,10 +175,21 @@ public class AiConfig {
         return p == null || !ModelProfile.PROTOCOL_DEMO.equals(p.getProtocol());
     }
 
-    /** 当前默认档案；DB 损坏时返回 null（调用方回退 demo 行为）。 */
+    /**
+     * 当前默认档案；DB 损坏时返回 null（调用方回退 demo 行为）。
+     *
+     * <p>指针可能指向已被关闭的档案（用户先设为默认、后关闭），此时按列表顺序
+     * 回退到第一个仍启用的档案；一个都没有则返回 null（demo 兜底）。
+     */
     public ModelProfile defaultProfile() {
         String id = catalog.metaStore().getConfig(DEFAULT_PROFILE_KEY);
-        return id == null ? null : catalog.findById(id);
+        if (id != null) {
+            ModelProfile p = catalog.findById(id);
+            if (p != null && p.enabledOrDefault()) {
+                return p;
+            }
+        }
+        return catalog.list().stream().filter(ModelProfile::enabledOrDefault).findFirst().orElse(null);
     }
 
     /** demo 档案的同步模型（langchain4j 公共演示端点）。 */
