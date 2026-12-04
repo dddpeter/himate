@@ -47,6 +47,14 @@ agent:
     # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）
     max-searches: ${AGENT_RESEARCH_MAX_SEARCHES:8}
 
+# MCP 服务器（仅 HTTP 类型，StreamableHttp 传输）
+# 推荐：在 ~/.himate/mcp.json 或项目根 .himate/mcp.json 配置任意数量的 server（项目级同名覆盖用户级），格式：
+# {
+#   "mcpServers": {
+#     "weather": {"url": "http://localhost:3002/mcp", "enabled": true, "timeout": 60, "headers": {"Authorization": "Bearer xxx"}}
+#   }
+# }
+# 以下旧版 yml 配置仍兼容（search/database 两个固定 server）
 mcp:
   servers:
     search:

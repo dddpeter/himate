@@ -44,6 +44,7 @@ logs/
 .env
 .env.*
 !.env.example
+.himate/
 application-local.yml
 application-local.yaml
 *-local.properties

@@ -33,18 +33,18 @@ public class DependencyHealthChecker {
 
     private final ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider;
     private final ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider;
-    private final List<McpClient> mcpClients;
+    private final McpClients mcpClients;
     private final boolean openVikingEnabled;
     private final String searxngBaseUrl;
 
     public DependencyHealthChecker(
             ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider,
             ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider,
-            List<McpClient> mcpClients,
+            McpClients mcpClients,
             org.springframework.core.env.Environment env) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
-        this.mcpClients = mcpClients == null ? List.of() : mcpClients;
+        this.mcpClients = mcpClients;
         this.openVikingEnabled = Boolean.parseBoolean(env.getProperty("openviking.enabled", "false"));
         this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
@@ -113,13 +113,14 @@ public class DependencyHealthChecker {
     }
 
     private boolean probeMcp(Map<String, Object> components) {
-        if (mcpClients.isEmpty()) {
+        List<McpClient> clients = mcpClients.list();
+        if (clients.isEmpty()) {
             components.put("mcp", Map.of("status", "DISABLED", "detail", "无启用的 MCP server"));
             return true;
         }
         List<String> statuses = new ArrayList<>();
         boolean allUp = true;
-        for (McpClient c : mcpClients) {
+        for (McpClient c : clients) {
             try {
                 int n = c.listTools().size();
                 if (n == 0) {
