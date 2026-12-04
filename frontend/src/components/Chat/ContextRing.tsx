@@ -10,6 +10,13 @@ const CIRC = 2 * Math.PI * R
 /** 档案未配 contextWindow 时的估算窗口（仅用于比例展示，悬停会注明"估算"）。 */
 const ESTIMATED_WINDOW = 128_000
 
+/** token 数人性化格式：13447 → 13.4k，1048576 → 1.0M，999 以下原样。 */
+function fmtTokens(n: number): string {
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
+  if (n >= 1_000) return `${(n / 1000).toFixed(1)}k`
+  return String(n)
+}
+
 /**
  * 顶栏在线状态：环形图显示当前会话上下文占用（最近一轮输入 token / 上下文窗口）。
  * 悬停显示明细；流式期间跟随最新消息实时更新（usage 在 done 前到达，无需等流结束）。
@@ -63,8 +70,8 @@ export default function ContextRing() {
       </svg>
       {hover && usage && (
         <span className="ctx-ring__tip">
-          <b>上下文 {pct}%</b> · {used.toLocaleString()} / {windowTokens.toLocaleString()} tokens{estimated && '（估算）'}
-          {usage.outputTokens != null && <> · 上轮输出 {usage.outputTokens.toLocaleString()}</>}
+          <b>上下文 {pct}%</b> · {fmtTokens(used)} / {fmtTokens(windowTokens)} tokens{estimated && '（估算）'}
+          {usage.outputTokens != null && <> · 上轮输出 {fmtTokens(usage.outputTokens)}</>}
           {cachedPct != null && <> · 缓存 {cachedPct}%</>}
           <br />
           <i>{usage.model}</i>

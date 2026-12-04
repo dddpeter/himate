@@ -95,16 +95,18 @@ public class HiMateService {
     /**
      * 解析请求的模型档案：modelId 空/未知（含被删除后的陈旧 id）一律回退默认档案，
      * 只打 WARN 不报错——前端可能还挂着已删除档案的选择。
+     * 默认档案同时从 DB 指针解析出 profile 本体（供 usage 上下文窗口等元数据使用）；
+     * 指针缺失时保持 null（demo 兜底链路自行处理）。
      */
     private ProfileRef resolveProfile(ChatRequest request) {
         String modelId = request.getModelId();
         if (modelId == null || modelId.isBlank() || AssistantRegistry.DEFAULT_PROFILE_ID.equals(modelId)) {
-            return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, null);
+            return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, aiConfig.defaultProfile());
         }
         var profile = profileCatalog.findById(modelId);
         if (profile == null) {
             log.warn("模型档案不存在，回退默认: modelId={}", modelId);
-            return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, null);
+            return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, aiConfig.defaultProfile());
         }
         return new ProfileRef(modelId, profile);
     }

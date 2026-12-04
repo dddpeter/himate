@@ -25,13 +25,16 @@ public class ModelProfileController {
     private final ModelProfileCatalog catalog;
     private final ModelFactory modelFactory;
     private final AssistantRegistry registry;
+    private final top.dddpeter.himate.service.ContextWindowResolver contextWindowResolver;
 
     public ModelProfileController(ModelProfileCatalog catalog,
                                   ModelFactory modelFactory,
-                                  AssistantRegistry registry) {
+                                  AssistantRegistry registry,
+                                  top.dddpeter.himate.service.ContextWindowResolver contextWindowResolver) {
         this.catalog = catalog;
         this.modelFactory = modelFactory;
         this.registry = registry;
+        this.contextWindowResolver = contextWindowResolver;
     }
 
     /** 档案列表（apiKey 脱敏 + 标注当前默认档案）。 */
@@ -90,6 +93,15 @@ public class ModelProfileController {
             modelFactory.validate(profile);
         }
         ModelProfile saved = catalog.upsert(profile);
+        // 档案缺上下文窗口且具备探测条件（openai 协议）时从端点 /models 反查补全；失败保持缺省
+        if (saved.getContextWindow() == null && contextWindowResolver.eligible(saved)) {
+            Long cw = contextWindowResolver.lookup(saved.getBaseUrl(), saved.getApiKey(), saved.getModel());
+            if (cw != null) {
+                saved.setContextWindow(cw);
+                catalog.upsert(saved);
+                log.info("档案上下文窗口已自动补全: name={} ctx={}", saved.getName(), cw);
+            }
+        }
         registry.invalidateProfile(saved.getId());
         if (Boolean.TRUE.equals(profile.getSetDefault())) {
             catalog.metaStore().putConfig(
