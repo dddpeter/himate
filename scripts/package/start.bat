@@ -27,6 +27,7 @@ echo.
   -Dhimate.db.path=%DATA_DIR%/db/himate.db ^
   -Dstorage.local-path=%DATA_DIR%/files ^
   -Dhimate.memory-dir=%DATA_DIR%/memory ^
+  -Dhimate.log.dir=%INSTALL_DIR%/logs ^
   %EXTRA_JAVA_ARGS% ^
   -jar himate.jar
 
