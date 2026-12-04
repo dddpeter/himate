@@ -221,3 +221,91 @@ export interface SharedMemoryConfigResult {
   searchLimit?: number
   hasApiKey?: boolean
 }
+
+/** 已安装技能（管理界面视图；enabled 反映是否参与对话） */
+export interface SkillItem {
+  name: string
+  description: string
+  source: string
+  enabled: boolean
+}
+
+/** 技能列表响应 */
+export interface SkillListResponse {
+  skills: SkillItem[]
+  total: number
+  active: number
+}
+
+/** 技能启停/重扫结果 */
+export interface SkillMutationResponse extends Partial<SkillListResponse> {
+  ok: boolean
+  error?: string
+  message?: string
+  name?: string
+  enabled?: boolean
+}
+
+/** 单个 MCP server 状态 */
+export interface McpServer {
+  name: string
+  url: string
+  enabled: boolean
+  connected: boolean
+  toolCount: number
+  tools: string[]
+  error?: string
+}
+
+/** MCP 状态总览 */
+export interface McpOverview {
+  servers: McpServer[]
+  total: number
+  connected: number
+  configPaths: Record<string, string>
+  loadedAt: number
+  ok?: boolean
+  error?: string
+  message?: string
+}
+
+/** 本地命令待确认项 */
+export interface ShellPending {
+  id: string
+  command: string
+  createdAt: number
+  state: string
+}
+
+/** 本地命令状态总览 */
+export interface ShellStatus {
+  allowed: boolean
+  mode: 'off' | 'confirm' | 'auto'
+  modes: string[]
+  cwd: string
+  maxTimeoutSeconds: number
+  confirmTimeoutSeconds: number
+  maxOutputBytes: number
+  pending: ShellPending[]
+}
+
+/** 本地命令历史记录 */
+export interface ShellHistoryItem {
+  id: number
+  command: string
+  mode: string
+  exitCode: number
+  durationMs: number
+  truncated: boolean
+  summary: string
+  createdAt: number
+}
+
+/** 本地命令通用响应 */
+export interface ShellResult {
+  ok?: boolean
+  error?: string
+  message?: string
+  mode?: string
+  items?: ShellHistoryItem[]
+}

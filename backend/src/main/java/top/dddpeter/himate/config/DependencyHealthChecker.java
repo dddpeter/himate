@@ -34,19 +34,19 @@ public class DependencyHealthChecker {
     private final ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider;
     private final ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider;
     private final top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings;
-    private final McpClients mcpClients;
+    private final McpManager mcpManager;
     private final String searxngBaseUrl;
 
     public DependencyHealthChecker(
             ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider,
             ObjectProvider<top.dddpeter.himate.memory.OpenVikingClient> openVikingProvider,
             top.dddpeter.himate.memory.SharedMemorySettings sharedMemorySettings,
-            McpClients mcpClients,
+            McpManager mcpManager,
             org.springframework.core.env.Environment env) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
         this.sharedMemorySettings = sharedMemorySettings;
-        this.mcpClients = mcpClients;
+        this.mcpManager = mcpManager;
         this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
 
@@ -114,7 +114,7 @@ public class DependencyHealthChecker {
     }
 
     private boolean probeMcp(Map<String, Object> components) {
-        List<McpClient> clients = mcpClients.list();
+        List<McpClient> clients = mcpManager.clients().list();
         if (clients.isEmpty()) {
             components.put("mcp", Map.of("status", "DISABLED", "detail", "无启用的 MCP server"));
             return true;

@@ -9,7 +9,10 @@ import java.nio.file.Path;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -103,12 +106,99 @@ class SkillRegistryTest {
                 .withProperty("skills.dirs", dirs);
     }
 
+    // ==================== R4：启停与重扫 ====================
+
     @Test
-    void loadBody未命中返回null() throws IOException {
+    void 禁用后从清单与正文中剔除() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", "---\nname: pdf\ndescription: 处理 PDF\n---\n正文");
+        writeSkill(root, "commit", "---\nname: commit\ndescription: 提交代码\n---\n正文");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+
+        assertFalse(registry.setEnabled("pdf", false), "返回变更后的启用状态");
+        assertFalse(registry.isEnabled("pdf"));
+        assertEquals(2, registry.list().size(), "禁用不删除技能，仅过滤生效范围");
+        assertEquals(List.of("commit"), registry.active().stream().map(Skill::name).toList());
+        assertFalse(registry.promptSection().contains("- pdf"));
+        assertTrue(registry.promptSection().contains("- commit"));
+        assertNull(registry.loadBody("pdf"), "禁用技能的正文不可加载");
+        assertNotNull(registry.loadBody("commit"));
+
+        assertTrue(registry.setEnabled("pdf", true), "重新开启返回当前启用状态");
+        assertTrue(registry.promptSection().contains("- pdf"));
+    }
+
+    @Test
+    void 启停不存在的技能报错() {
+        SkillRegistry registry = new SkillRegistry(envOf(tempDir.resolve("none").toString()));
+        assertThrows(IllegalArgumentException.class, () -> registry.setEnabled("ghost", false));
+    }
+
+    @Test
+    void describe包含启用状态与来源() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", "---\nname: pdf\ndescription: 处理 PDF\n---\n正文");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+        registry.setEnabled("pdf", false);
+
+        List<java.util.Map<String, Object>> view = registry.describe();
+        assertEquals(1, view.size());
+        assertEquals("pdf", view.get(0).get("name"));
+        assertEquals(false, view.get(0).get("enabled"));
+        assertTrue(String.valueOf(view.get(0).get("source")).contains("agents"));
+    }
+
+    @Test
+    void 重扫能发现新增技能并清理已消失技能的禁用项() throws IOException {
         Path root = tempDir.resolve("agents");
         writeSkill(root, "pdf", "---\nname: pdf\ndescription: d\n---\n正文");
         SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
-        assertNull(registry.loadBody("other"));
-        assertEquals(List.of("pdf"), registry.list().stream().map(Skill::name).toList());
+        registry.setEnabled("pdf", false);
+
+        writeSkill(root, "ppt", "---\nname: ppt\ndescription: d\n---\n正文");
+        registry.rescan();
+        assertEquals(List.of("pdf", "ppt"), registry.list().stream().map(Skill::name).toList());
+        assertFalse(registry.isEnabled("pdf"), "禁用项在重扫后保留");
+        assertTrue(registry.isEnabled("ppt"), "新增技能默认启用");
+
+        // 目录删掉 pdf 后重扫：禁用名单里残留的 pdf 应被清理
+        Files.delete(root.resolve("pdf/SKILL.md"));
+        Files.delete(root.resolve("pdf"));
+        registry.rescan();
+        assertEquals(List.of("ppt"), registry.list().stream().map(Skill::name).toList());
+        assertTrue(registry.disabled().isEmpty(), "已消失技能的禁用项被清理");
+    }
+
+    @Test
+    void 禁用名单可从配置加载并持久化() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", "---\nname: pdf\ndescription: d\n---\n正文");
+        writeSkill(root, "commit", "---\nname: commit\ndescription: d\n---\n正文");
+
+        java.util.Map<String, String> kv = new java.util.HashMap<>();
+        kv.put(SkillRegistry.DISABLED_KEY, "[\"pdf\",\"ghost\"]"); // ghost 已不存在，应被忽略
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()), fakeStore(kv), new com.fasterxml.jackson.databind.ObjectMapper());
+
+        assertEquals(java.util.Set.of("pdf"), registry.disabled(), "只加载仍存在的技能名");
+        assertEquals(List.of("commit"), registry.active().stream().map(Skill::name).toList());
+
+        registry.setEnabled("pdf", true);
+        assertEquals("[]", kv.get(SkillRegistry.DISABLED_KEY), "启用后写回落库");
+        assertEquals(2, registry.active().size());
+    }
+
+    /** 用内存 Map 模拟 app_config 行为（不碰真实 SQLite）。 */
+    private static top.dddpeter.himate.db.SessionMetaStore fakeStore(java.util.Map<String, String> kv) {
+        return new top.dddpeter.himate.db.SessionMetaStore(null) {
+            @Override
+            public String getConfig(String key) {
+                return kv.get(key);
+            }
+
+            @Override
+            public void putConfig(String key, String value) {
+                kv.put(key, value);
+            }
+        };
     }
 }

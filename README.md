@@ -13,6 +13,9 @@
 | 图片生成 | SenseNova 文生图，b64/URL 双模式，产物本地化 | SENSENOVA_API_KEY（可选） |
 | PPT 生成 | LLM 大纲（防御式解析 + 数量钳制）+ Apache POI 渲染 .pptx | 无（本地） |
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
+| 技能启停 | 目录式技能逐项启用/禁用 + 重新扫描；禁用不进入提示与工具 | 无 |
+| MCP 管理 | mcp.json 热重载、server 连接状态与工具清单可视化 | MCP 服务（可选） |
+| 本地命令 | 三层安全门（总闸/模式/黑名单）+ 确认回执 + 执行历史 | 需 `agent.shell.allowed=true` |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
@@ -109,6 +112,15 @@ services:
 | GET/PUT | `/api/v1/himate/memory/longterm` | 长期记忆（MEMORY.md）读写，16KB 钳制 |
 | GET/PUT | `/api/v1/himate/memory/shared/config` | 共享记忆连接配置（开关/地址/密钥/前缀/条数）；配置落 SQLite，保存即生效；apiKey 只回显 hasApiKey |
 | POST | `/api/v1/himate/memory/shared/config/test` | 只验证连通性不保存（界面「测试连接」） |
+| GET | `/api/v1/himate/skills` | 已安装技能列表（含启用状态） |
+| PUT | `/api/v1/himate/skills/{name}` | 启用/禁用技能（落 SQLite） |
+| POST | `/api/v1/himate/skills/rescan` | 重新扫描技能目录 |
+| GET | `/api/v1/himate/mcp` | MCP server 列表（连接状态/工具清单） |
+| POST | `/api/v1/himate/mcp/reload` | 热重载 mcp.json（免重启） |
+| GET | `/api/v1/himate/tools/shell` | 本地命令状态（总闸/模式/工作目录/待确认） |
+| PUT | `/api/v1/himate/tools/shell/mode` | 切换模式 off/confirm/auto |
+| POST | `/api/v1/himate/tools/shell/{confirmId}` | 待确认命令回执（放行/拒绝） |
+| GET | `/api/v1/himate/tools/shell/history` | 本地命令执行历史 |
 | GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |
 | DELETE | `/api/v1/himate/memories?uri=` | 删除共享记忆（契约未实测，失败降级只读） |
 
@@ -152,7 +164,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 ## 测试
 
 ```bash
-cd backend && mvn test   # 79 用例 / 17 测试类全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错等
+cd backend && mvn test   # 128 用例 / 22 测试类全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错等
 ```
 
 ## 架构速览

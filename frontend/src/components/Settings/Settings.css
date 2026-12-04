@@ -450,3 +450,86 @@
   .settings-shared__row { flex-direction: column; }
   .settings-field--narrow { flex: 1; }
 }
+
+/* ==================== Skill Tab ==================== */
+
+.settings-skill { gap: 10px; }
+
+.settings-skill__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.settings-skill__list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-skill__item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 11px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 10px;
+}
+
+.settings-skill__item--off { opacity: 0.62; }
+
+.settings-skill__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+
+.settings-skill__head { display: flex; align-items: baseline; gap: 8px; }
+
+.settings-skill__name { font-size: 13px; font-weight: 600; color: var(--color-text); }
+
+.settings-skill__source { font-size: 10.5px; color: var(--color-faint); }
+
+.settings-skill__desc {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-muted);
+  line-height: 1.5;
+  word-break: break-word;
+}
+
+@media (max-width: 768px) {
+  .settings-skill__item { padding: 9px 10px; }
+  .settings-skill__source { display: none; }
+}
+
+/* ==================== MCP Tab ==================== */
+
+.settings-mcp__badge {
+  font-size: 10.5px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.settings-mcp__badge--on {
+  color: var(--color-role-ai);
+  border-color: color-mix(in oklch, var(--color-role-ai) 45%, transparent);
+}
+
+/* ==================== 本地工具 Tab ==================== */
+
+.settings-shell__modes { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.settings-shell__cmd {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  color: var(--color-text);
+  word-break: break-all;
+}
+
+.settings-shell__actions { display: flex; gap: 6px; flex: none; }

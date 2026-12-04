@@ -30,7 +30,8 @@ class AssistantRegistryTest {
         when(aiConfig.demoChatModel()).thenReturn(mock(dev.langchain4j.model.chat.ChatModel.class));
         when(aiConfig.demoStreamingChatModel()).thenReturn(mock(dev.langchain4j.model.chat.StreamingChatModel.class));
         ModelFactory modelFactory = new ModelFactory(aiConfig, "http://hqai.example/passthrough", "", "");
-        McpToolProvider mcpProvider = mock(McpToolProvider.class);
+        top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider =
+                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class);
 
         org.springframework.beans.factory.ObjectProvider<dev.langchain4j.web.search.WebSearchTool> searchProvider =
                 mock(org.springframework.beans.factory.ObjectProvider.class);
@@ -48,6 +49,7 @@ class AssistantRegistryTest {
 
         SkillRegistry skillRegistry = mock(SkillRegistry.class);
         when(skillRegistry.list()).thenReturn(List.of());
+        when(skillRegistry.active()).thenReturn(List.of());
         Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
 
         ModelProfileCatalog profileCatalog = mock(ModelProfileCatalog.class);
@@ -58,6 +60,7 @@ class AssistantRegistryTest {
                 searchProvider, memoryProvider,
                 userMemoryStore, mock(top.dddpeter.himate.memory.UserMemoryTools.class),
                 skillRegistry, mock(SkillTools.class),
+                mock(top.dddpeter.himate.tools.ShellTools.class),
                 mock(FileChatMemoryStore.class), new MockEnvironment());
     }
 

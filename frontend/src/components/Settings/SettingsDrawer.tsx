@@ -1,6 +1,9 @@
 import { useState } from 'react'
 import SettingsModelTab from './SettingsModelTab'
 import SettingsMemoryTab from './SettingsMemoryTab'
+import SettingsSkillTab from './SettingsSkillTab'
+import SettingsMcpTab from './SettingsMcpTab'
+import SettingsShellTab from './SettingsShellTab'
 import './Settings.css'
 
 const TABS = [
@@ -13,7 +16,7 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['key']
 
-/** 设置抽屉：右侧滑出，Tab 导航。MCP/Skill/本地工具为后续版本占位。 */
+/** 设置抽屉：右侧滑出，Tab 导航（模型/记忆/MCP/Skill/本地工具）。 */
 export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<TabKey>('model')
 
@@ -41,9 +44,9 @@ export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
           {/* 保持挂载、hidden 切换：切 Tab 不丢未保存的编辑内容 */}
           <div hidden={tab !== 'model'}><SettingsModelTab /></div>
           <div hidden={tab !== 'memory'}><SettingsMemoryTab /></div>
-          {tab !== 'model' && tab !== 'memory' && (
-            <p className="settings-hint">「{TABS.find((t) => t.key === tab)?.label}」管理将在后续版本提供。</p>
-          )}
+          <div hidden={tab !== 'skill'}><SettingsSkillTab /></div>
+          <div hidden={tab !== 'mcp'}><SettingsMcpTab /></div>
+          <div hidden={tab !== 'shell'}><SettingsShellTab /></div>
         </div>
       </aside>
     </>

@@ -70,6 +70,8 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 ### R3 MCP 热加载 + Tab（D5-D6）
 
+> **状态（2026-12-04）：已落地。** `McpServerLoader`（配置合并层，可单测）→ `McpManager`（持有快照，`reload()` 建新客户端后原子替换再关闭旧的）→ `DelegatingMcpToolProvider`（稳定 bean，每次 provideTools 取当前 provider，**已缓存的 assistant 也即时用上新工具**）。端点 `GET /mcp`、`POST /mcp/reload`；前端「设置 → MCP」Tab 展示 server/连接状态/工具清单。
+
 文件已是配置事实源（user/project/yml 三级合并已落地），本项只补**运行时生效**与**可视化**，不做编辑器（文件由用户维护，Tab 提示路径）。
 
 **后端**
@@ -87,6 +89,8 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 ### R4 技能启停 + Tab（D7-D8）
 
+> **状态（2026-12-04）：已落地。** 禁用名单存 SQLite `app_config`（键 `skills.disabled`）；`SkillRegistry` 提供 `active()/setEnabled()/rescan()`，`promptSection()` 与 `loadBody()` 均按启停过滤（清单是每请求实时生成，改完立即生效）。`SkillTools` 去掉启动期条件装配，禁用技能返回明确提示。端点 `GET /skills`、`PUT /skills/{name}`、`POST /skills/rescan`；前端「设置 → Skill」Tab 逐项开关 + 重新扫描。
+
 目录式安装与 loadSkill 按需加载已落地，本项补**启停控制**与**可视化**；安装仍走目录（v1 不做上传安装）。
 
 **后端**
@@ -102,6 +106,10 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 **验收**：禁用后清单不注入、loadSkill 拒绝并提示；重扫后新技能免重启可用；重启后禁用状态从 DB 恢复；无技能时行为与现状逐字节一致。
 
 ### R5 本地命令执行（D9-D10）
+
+> **状态（2026-12-04）：已落地（SSE confirm 改为管理界面轮询确认，见下）。** 三层安全门：①`agent.shell.allowed` 总闸（关闭时 `ShellTools` 不注册，模型不可见）②`ShellModeStore` 运行模式 off/confirm/auto（SQLite，运行时可切）③`ShellGuard` 黑名单（12 条内置 + yml 可追加）。硬约束：超时钳制 120s 且到点连子孙进程强杀、工作目录锁死 `storage.local-path`、stdout/stderr 各截断 8KB、历史写 `shell_history`（环形 200）。confirm 交互：工具线程阻塞等待，前端「设置 → 本地工具」轮询待确认列表放行/拒绝，超时自动拒绝。端点 `GET /tools/shell`、`PUT /tools/shell/mode`、`POST /tools/shell/{confirmId}`、`GET /tools/shell/history`。
+>
+> 与 v3.0 存档差异：确认走管理界面轮询而非 SSE `confirm_request`（不侵入流式管线，避免工具线程与会话流的耦合）。
 
 设计不变（详见 v3.0 存档），要点：`ShellTools.executeCommand(command, timeoutSeconds)` 返回 `{exitCode, stdout, stderr, durationMs, truncated}`（各截断 8KB）。
 
@@ -136,10 +144,10 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 | D1-D2 | R1 后端：ModelFactory + AssistantRegistry + ChatRequest.modelId + KV 档案 + 流式开关按档案化 + 单测 | 不重启切模型 |
 | D3 | 设置抽屉骨架 + 模型 Tab + 聊天页模型下拉 | R1 可用 |
 | D4 | ✅ R2：本机记忆 GET/PUT + OpenViking delete 实测（失败降级只读）+ 记忆 Tab | 记忆可视可管 |
-| D5-D6 | R3：McpManager.reload + DelegatingToolProvider + MCP Tab | MCP 免重启生效 |
-| D7-D8 | R4：disabled_skills + SkillRegistry 过滤 + SkillController + Tab | 技能可启停可重扫 |
-| D9 | R5 后端：ShellTools + 三层安全门 + 单测 | 命令可执行 |
-| D10 | R5 confirm 交互流 + 本地工具 Tab | HITL 可用 |
+| D5-D6 | ✅ R3：McpServerLoader + McpManager.reload + DelegatingMcpToolProvider + MCP Tab | MCP 免重启生效 |
+| D7-D8 | ✅ R4：disabled_skills + SkillRegistry 过滤 + SkillController + Tab | 技能可启停可重扫 |
+| D9 | ✅ R5 后端：ShellTools + 三层安全门 + 单测 | 命令可执行 |
+| D10 | ✅ R5 confirm 交互流（界面轮询）+ 本地工具 Tab | HITL 可用 |
 | D11 | 回归：既有单测 + 流式/工具/文件/媒体/多窗口链路验证 + 文档更新 | 全量验收 |
 
 可并行点：R3/R4 后端互不依赖；R5 仅依赖 R1 的 Registry（D2 后可插队）；R4 的启停 KV 部分零后端开发。

@@ -2,7 +2,7 @@ package top.dddpeter.himate.service;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.mcp.McpToolProvider;
+import top.dddpeter.himate.config.DelegatingMcpToolProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
@@ -20,6 +20,7 @@ import top.dddpeter.himate.model.ModelProfile;
 import top.dddpeter.himate.skills.SkillRegistry;
 import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
+import top.dddpeter.himate.tools.ShellTools;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -55,11 +56,12 @@ public class AssistantRegistry {
     private final ModelFactory modelFactory;
     private final AiConfig aiConfig;
     private final ModelProfileCatalog profileCatalog;
-    private final McpToolProvider mcpToolProvider;
+    private final DelegatingMcpToolProvider mcpToolProvider;
     private final WebSearchTool webSearchTool;
     private final MemoryTools memoryTools;
     private final SkillRegistry skillRegistry;
     private final SkillTools skillTools;
+    private final ShellTools shellTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
     private final FileChatMemoryStore fileChatMemoryStore;
@@ -91,13 +93,14 @@ public class AssistantRegistry {
     public AssistantRegistry(ModelFactory modelFactory,
                              AiConfig aiConfig,
                              ModelProfileCatalog profileCatalog,
-                             McpToolProvider mcpToolProvider,
+                             DelegatingMcpToolProvider mcpToolProvider,
                              ObjectProvider<WebSearchTool> webSearchToolProvider,
                              ObjectProvider<MemoryTools> memoryToolsProvider,
                              top.dddpeter.himate.memory.UserMemoryStore userMemoryStore,
                              top.dddpeter.himate.memory.UserMemoryTools userMemoryTools,
                              SkillRegistry skillRegistry,
                              SkillTools skillTools,
+                             ShellTools shellTools,
                              FileChatMemoryStore fileChatMemoryStore,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
@@ -110,13 +113,14 @@ public class AssistantRegistry {
         this.userMemoryTools = userMemoryTools;
         this.skillRegistry = skillRegistry;
         this.skillTools = skillTools;
+        this.shellTools = shellTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
                 memoryTools != null ? "on" : "off",
-                skillRegistry.list().size(),
+                skillRegistry.active().size(),
                 (int) compactThresholdTokens);
         cleanupScheduler.scheduleAtFixedRate(this::cleanupExpiredMemory, 10, 10, TimeUnit.MINUTES);
     }
@@ -245,6 +249,7 @@ public class AssistantRegistry {
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
+                registerShellTools(builder);
             }
             case RESEARCH -> {
                 builder.toolProvider(mcpToolProvider)
@@ -255,6 +260,7 @@ public class AssistantRegistry {
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
+                registerShellTools(builder);
             }
             case DOCQA -> builder.chatRequestTransformer(temperatureTransformer("docqa"));
         }
@@ -275,11 +281,13 @@ public class AssistantRegistry {
             registerMemoryTools(builder);
             registerSkillTools(builder);
             registerUserMemoryTools(builder);
+            registerShellTools(builder);
         } else {
             builder.chatRequestTransformer(baseTransformers());
             registerMemoryTools(builder);
             registerSkillTools(builder);
             registerUserMemoryTools(builder);
+            registerShellTools(builder);
         }
         return builder.build();
     }
@@ -332,13 +340,22 @@ public class AssistantRegistry {
     }
 
     private void registerSkillTools(AiServices<?> builder) {
-        if (!skillRegistry.list().isEmpty()) {
-            builder.tools(skillTools);
-        }
+        // 始终注册：技能可能在管理界面中途启用，工具内部按当前启用状态判断
+        builder.tools(skillTools);
     }
 
     private void registerUserMemoryTools(AiServices<?> builder) {
         builder.tools(userMemoryTools);
+    }
+
+    /**
+     * 本地命令工具：总闸（agent.shell.allowed）关闭时完全不注册，模型看不到该工具；
+     * 打开后运行时再按 off/confirm/auto 三档（{@code ShellModeStore}）逐次判断。
+     */
+    private void registerShellTools(AiServices<?> builder) {
+        if (shellTools != null && shellTools.enabled()) {
+            builder.tools(shellTools);
+        }
     }
 
     // ==================== 会话记忆窗口 ====================

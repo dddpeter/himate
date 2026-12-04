@@ -45,7 +45,7 @@ public class DbConfig {
     public JdbcTemplate appJdbcTemplate(org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(appDataSource);
         initSchema(jdbc);
-        log.info("SQLite 就绪: {}（sessions/messages/app_config/model_providers）", appDataSource.getUrl());
+        log.info("SQLite 就绪: {}（sessions/messages/app_config/model_providers/shell_history）", appDataSource.getUrl());
         return jdbc;
     }
 
@@ -99,6 +99,18 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL DEFAULT 0
                 )""");
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS shell_history (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    command     TEXT    NOT NULL,
+                    mode        TEXT    NOT NULL,
+                    exit_code   INTEGER NOT NULL DEFAULT 0,
+                    duration_ms INTEGER NOT NULL DEFAULT 0,
+                    truncated   INTEGER NOT NULL DEFAULT 0,
+                    summary     TEXT,
+                    created_at  INTEGER NOT NULL DEFAULT 0
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_shell_history_created ON shell_history(created_at)");
         // 旧表补列（已有库升级：ADD COLUMN 对已存在的列报错，忽略即可）
         try {
             jdbc.execute("ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");

@@ -1,7 +1,9 @@
 package top.dddpeter.himate.skills;
 
+import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import org.yaml.snakeyaml.Yaml;
@@ -14,14 +16,22 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * 技能注册表：启动时扫描技能目录（默认 ~/.agents/skills 与 ~/.himate/skills），
+ * 技能注册表：扫描技能目录（默认 ~/.agents/skills 与 ~/.himate/skills），
  * 收集每个技能的 name/description 元数据；SKILL.md 正文由 {@link SkillTools} 按需读取。
  *
  * <p>目录可通过 {@code skills.dirs}（逗号分隔）覆盖。单个技能解析失败不阻断启动。
+ *
+ * <p><b>启停（PLAN-V3 R4）</b>：禁用名单存 SQLite {@code app_config}（键 {@code skills.disabled}）。
+ * 被禁用的技能不进入 system prompt 清单、{@link #loadBody(String)} 返回 null；
+ * 因为清单是每请求实时生成的（{@link #promptSection()}），改完立即生效，无需重启或重建 assistant。
+ * {@link #rescan()} 重新扫描目录（新增/删除技能后使用），禁用名单保留仍存在的技能项。
  */
 @Component
 public class SkillRegistry {
@@ -30,22 +40,98 @@ public class SkillRegistry {
 
     /** 默认技能根目录（用户家目录相对路径）。 */
     static final List<String> DEFAULT_DIRS = List.of(".agents/skills", ".himate/skills");
+    /** 禁用名单在 app_config 中的键（JSON 字符串数组）。 */
+    public static final String DISABLED_KEY = "skills.disabled";
 
-    private final List<Skill> skills;
+    private final List<Path> roots;
+    private final top.dddpeter.himate.db.SessionMetaStore store;
+    private final ObjectMapper mapper;
+    private volatile List<Skill> skills;
+    private final Set<String> disabled = ConcurrentHashMap.newKeySet();
 
-    public SkillRegistry(Environment env) {
-        this.skills = scan(resolveDirs(env));
-        log.info("技能扫描完成：共加载 {} 个技能 {}", skills.size(),
+    @Autowired
+    public SkillRegistry(Environment env,
+                         top.dddpeter.himate.db.SessionMetaStore store,
+                         ObjectMapper mapper) {
+        this.roots = resolveDirs(env);
+        this.store = store;
+        this.mapper = mapper;
+        this.skills = scan(roots);
+        loadDisabled();
+        log.info("技能扫描完成：共加载 {} 个技能（启用 {}）{}", skills.size(), active().size(),
                 skills.stream().map(Skill::name).toList());
     }
 
-    /** 已加载技能列表（按名称排序）。 */
+    /** 测试/无持久化模式：禁用名单只存内存。 */
+    public SkillRegistry(Environment env) {
+        this.roots = resolveDirs(env);
+        this.store = null;
+        this.mapper = new ObjectMapper();
+        this.skills = scan(roots);
+    }
+
+    /** 已安装技能全量（含禁用的，按名称排序）——管理界面用。 */
     public List<Skill> list() {
         return skills;
     }
 
-    /** 按名称加载技能正文（SKILL.md 去掉 frontmatter 后的指令部分）。 */
+    /** 实际生效（未被禁用）的技能，按名称排序。 */
+    public List<Skill> active() {
+        return skills.stream().filter(s -> !disabled.contains(s.name())).toList();
+    }
+
+    /** 技能是否启用（不存在视为 false）。 */
+    public boolean isEnabled(String name) {
+        return skills.stream().anyMatch(s -> s.name().equalsIgnoreCase(name))
+                && !disabled.contains(name);
+    }
+
+    public boolean exists(String name) {
+        return skills.stream().anyMatch(s -> s.name().equalsIgnoreCase(name));
+    }
+
+    /** 当前禁用名单（快照）。 */
+    public Set<String> disabled() {
+        return Set.copyOf(disabled);
+    }
+
+    /**
+     * 启用/禁用技能并持久化。
+     *
+     * @return 变更后的启用状态
+     * @throws IllegalArgumentException 技能不存在
+     */
+    public boolean setEnabled(String name, boolean enabled) {
+        if (!exists(name)) {
+            throw new IllegalArgumentException("技能不存在：" + name);
+        }
+        boolean changed = enabled ? disabled.remove(name) : disabled.add(name);
+        if (changed) {
+            persistDisabled();
+            log.info("技能{}: {}（当前启用 {} 个）", enabled ? "启用" : "禁用", name, active().size());
+        }
+        return isEnabled(name);
+    }
+
+    /** 重新扫描技能目录；禁用名单保留仍存在的技能。 */
+    public synchronized List<Skill> rescan() {
+        List<Skill> rescanned = scan(roots);
+        this.skills = rescanned;
+        Set<String> names = presentNames(rescanned);
+        boolean pruned = disabled.retainAll(names);
+        if (pruned) {
+            persistDisabled();
+        }
+        log.info("技能重扫完成：共 {} 个（启用 {}）{}", rescanned.size(), active().size(),
+                rescanned.stream().map(Skill::name).toList());
+        return rescanned;
+    }
+
+    /** 按名称加载技能正文（SKILL.md 去掉 frontmatter 后的指令部分）；禁用或不存在返回 null。 */
     public String loadBody(String name) {
+        if (!isEnabled(name)) {
+            return null;
+        }
         return skills.stream()
                 .filter(s -> s.name().equalsIgnoreCase(name))
                 .findFirst()
@@ -53,16 +139,17 @@ public class SkillRegistry {
                 .orElse(null);
     }
 
-    /** 生成注入 system prompt 的技能清单段落；无技能时返回空串。 */
+    /** 生成注入 system prompt 的技能清单段落（仅启用技能）；无启用技能时返回空串。 */
     public String promptSection() {
-        if (skills.isEmpty()) {
+        List<Skill> usable = active();
+        if (usable.isEmpty()) {
             return "";
         }
         StringBuilder sb = new StringBuilder("""
                 【可用技能】
                 以下是已安装的技能。当用户请求与某技能描述相关时，先调用 loadSkill(name) 加载该技能全文，并严格遵循其中的指令执行任务：
                 """);
-        for (Skill s : skills) {
+        for (Skill s : usable) {
             sb.append("- ").append(s.name());
             if (!s.description().isBlank()) {
                 sb.append("：").append(s.description());
@@ -71,6 +158,48 @@ public class SkillRegistry {
         }
         return sb.toString();
     }
+
+    // ==================== 持久化 ====================
+
+    private void loadDisabled() {
+        if (store == null) {
+            return;
+        }
+        String raw = store.getConfig(DISABLED_KEY);
+        if (raw == null || raw.isBlank()) {
+            return;
+        }
+        try {
+            String[] names = mapper.readValue(raw, String[].class);
+            Set<String> present = presentNames(skills);
+            for (String n : names) {
+                if (n != null && present.contains(n)) {
+                    disabled.add(n);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("禁用技能名单解析失败（按全部启用处理）: {}", e.getMessage());
+        }
+    }
+
+    private void persistDisabled() {
+        if (store == null) {
+            return;
+        }
+        try {
+            store.putConfig(DISABLED_KEY, mapper.writeValueAsString(disabled.stream().sorted().toList()));
+        } catch (Exception e) {
+            log.warn("禁用技能名单保存失败: {}", e.getMessage());
+        }
+    }
+
+    private static Set<String> presentNames(List<Skill> list) {
+        Set<String> set = new LinkedHashSet<>();
+        list.forEach(s -> set.add(s.name()));
+        return set;
+    }
+
+    // ==================== 扫描 ====================
 
     private static List<Path> resolveDirs(Environment env) {
         String configured = env.getProperty("skills.dirs");
@@ -160,5 +289,19 @@ public class SkillRegistry {
         } catch (IOException e) {
             return java.util.Optional.empty();
         }
+    }
+
+    /** 管理界面用的技能视图（含启用状态）。 */
+    public List<Map<String, Object>> describe() {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Skill s : skills) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("name", s.name());
+            m.put("description", s.description());
+            m.put("source", s.sourceDirName());
+            m.put("enabled", !disabled.contains(s.name()));
+            out.add(m);
+        }
+        return out;
     }
 }

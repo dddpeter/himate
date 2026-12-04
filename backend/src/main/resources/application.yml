@@ -19,6 +19,16 @@ agent:
   research:
     # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）
     max-searches: ${AGENT_RESEARCH_MAX_SEARCHES:8}
+  # 本地命令执行（PLAN-V3 R5）：总闸默认关闭，关闭时该工具对模型完全不可见
+  shell:
+    allowed: ${AGENT_SHELL_ALLOWED:false}
+    mode: ${AGENT_SHELL_MODE:confirm}          # off / confirm / auto（首次默认值，之后以 SQLite 为准）
+    cwd: ${AGENT_SHELL_CWD:}                   # 空则用 storage.local-path，工作目录锁死
+    max-timeout-seconds: ${AGENT_SHELL_MAX_TIMEOUT:120}
+    confirm-timeout-seconds: ${AGENT_SHELL_CONFIRM_TIMEOUT:120}
+    max-output-bytes: ${AGENT_SHELL_MAX_OUTPUT:8192}
+    history-limit: ${AGENT_SHELL_HISTORY:200}
+    blocked-patterns: []                       # 追加自定义黑名单正则
   # 会话记忆自动压缩：估算 token 超阈值时把旧轮次摘要成一条消息（保留最近 8 条原文）
   memory:
     compact-threshold-tokens: ${AGENT_MEMORY_COMPACT_TOKENS:24000}

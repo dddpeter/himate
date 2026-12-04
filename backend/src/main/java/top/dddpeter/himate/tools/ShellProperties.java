@@ -1,0 +1,99 @@
+package top.dddpeter.himate.tools;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * 本地命令执行的配置（PLAN-V3 R5）。
+ *
+ * <p>三层安全门的第一层：{@link #allowed} 总闸（默认 false，工具对模型不可见）。
+ * 其余为硬约束：超时钳制、输出截断、工作目录锁死。
+ */
+@Component
+@ConfigurationProperties(prefix = "agent.shell")
+public class ShellProperties {
+
+    /** 总闸：false 时 ShellTools 不注册，模型看不到该工具。 */
+    private boolean allowed = false;
+    /** 运行模式：off / confirm / auto（可在管理界面切换，存 SQLite）。 */
+    private String mode = "confirm";
+    /** 工作目录（默认直接用 storage.local-path）。 */
+    private String cwd = "";
+    /** 单次执行最长秒数（硬上限，请求参数不能突破）。 */
+    private int maxTimeoutSeconds = 120;
+    /** confirm 等待用户确认的最长秒数，超时自动拒绝。 */
+    private int confirmTimeoutSeconds = 120;
+    /** stdout/stderr 各自截断字节数。 */
+    private int maxOutputBytes = 8192;
+    /** 额外黑名单正则（在内置规则之外追加）。 */
+    private List<String> blockedPatterns = new ArrayList<>();
+    /** shell 历史环形上限。 */
+    private int historyLimit = 200;
+
+    public boolean isAllowed() {
+        return allowed;
+    }
+
+    public void setAllowed(boolean allowed) {
+        this.allowed = allowed;
+    }
+
+    public String getMode() {
+        return mode;
+    }
+
+    public void setMode(String mode) {
+        this.mode = mode;
+    }
+
+    public String getCwd() {
+        return cwd;
+    }
+
+    public void setCwd(String cwd) {
+        this.cwd = cwd;
+    }
+
+    public int getMaxTimeoutSeconds() {
+        return maxTimeoutSeconds;
+    }
+
+    public void setMaxTimeoutSeconds(int maxTimeoutSeconds) {
+        this.maxTimeoutSeconds = maxTimeoutSeconds;
+    }
+
+    public int getConfirmTimeoutSeconds() {
+        return confirmTimeoutSeconds;
+    }
+
+    public void setConfirmTimeoutSeconds(int confirmTimeoutSeconds) {
+        this.confirmTimeoutSeconds = confirmTimeoutSeconds;
+    }
+
+    public int getMaxOutputBytes() {
+        return maxOutputBytes;
+    }
+
+    public void setMaxOutputBytes(int maxOutputBytes) {
+        this.maxOutputBytes = maxOutputBytes;
+    }
+
+    public List<String> getBlockedPatterns() {
+        return blockedPatterns;
+    }
+
+    public void setBlockedPatterns(List<String> blockedPatterns) {
+        this.blockedPatterns = blockedPatterns;
+    }
+
+    public int getHistoryLimit() {
+        return historyLimit;
+    }
+
+    public void setHistoryLimit(int historyLimit) {
+        this.historyLimit = historyLimit;
+    }
+}

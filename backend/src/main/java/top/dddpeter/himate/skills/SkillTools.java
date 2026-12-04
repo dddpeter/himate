@@ -29,6 +29,9 @@ public class SkillTools {
         log.info("loadSkill: {}", name);
         String body = registry.loadBody(name);
         if (body == null) {
+            if (registry.exists(name)) {
+                return "技能「" + name + "」已被禁用，不可使用（可在 设置 → Skill 中启用）。";
+            }
             return "未找到技能「" + name + "」。请确认名称与【可用技能】清单一致。";
         }
         return body;

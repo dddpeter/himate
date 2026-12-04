@@ -1,0 +1,133 @@
+import { useCallback, useEffect, useState } from 'react'
+import { fetchSkills, rescanSkills, setSkillEnabled } from '../../api/client'
+import type { SkillItem } from '../../types'
+
+/**
+ * Skill Tab（PLAN-V3 R4）：列出已安装技能，逐个开关启停，支持重新扫描目录。
+ *
+ * <p>技能清单由后端每请求注入 system prompt，改动保存后下一轮对话生效；
+ * 这里只做状态展示与写操作，不做本地缓存（重扫/启停后都回读服务端结果）。
+ */
+export default function SettingsSkillTab() {
+  const [skills, setSkills] = useState<SkillItem[] | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const data = await fetchSkills()
+    if (!data) {
+      setLoadError('加载失败：无法连接后端服务')
+      setSkills([])
+      return
+    }
+    setLoadError(null)
+    setSkills(data.skills)
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const toggle = async (skill: SkillItem) => {
+    if (busy) return
+    setBusy(skill.name)
+    setError(null)
+    setMsg(null)
+    const r = await setSkillEnabled(skill.name, !skill.enabled)
+    setBusy(null)
+    if (!r.ok) {
+      setError(r.error || '操作失败')
+      return
+    }
+    // 用服务端返回的启停状态局部更新，其余字段保持不变
+    setSkills((prev) => (prev || []).map((s) =>
+      s.name === skill.name ? { ...s, enabled: r.enabled ?? !skill.enabled } : s))
+    setMsg(r.message || '已更新')
+  }
+
+  const rescan = async () => {
+    if (busy) return
+    setBusy('__rescan__')
+    setError(null)
+    setMsg(null)
+    const r = await rescanSkills()
+    setBusy(null)
+    if (!r.ok) {
+      setError(r.error || '重扫失败')
+      return
+    }
+    if (r.skills) setSkills(r.skills)
+    setMsg(r.message || '已重新扫描')
+  }
+
+  const activeCount = (skills || []).filter((s) => s.enabled).length
+
+  return (
+    <div className="settings-tab settings-skill">
+      <div className="settings-skill__bar">
+        <span className="settings-memory__meta">
+          {skills === null
+            ? '加载中…'
+            : `共 ${skills.length} 个 · 启用 ${activeCount} 个`}
+        </span>
+        <button
+          type="button"
+          className="settings-btn"
+          disabled={busy !== null}
+          onClick={() => void rescan()}
+        >
+          {busy === '__rescan__' ? '扫描中…' : '重新扫描'}
+        </button>
+      </div>
+      <p className="settings-hint">
+        目录：~/.agents/skills、~/.himate/skills。禁用的技能不进入对话提示，也不可被模型加载；保存后下一轮对话生效。
+      </p>
+
+      {loadError && (
+        <p className="settings-error">
+          {loadError}
+          <button type="button" className="settings-btn" onClick={() => void load()}>重试</button>
+        </p>
+      )}
+      {error && <p className="settings-error">{error}</p>}
+      {msg && <p className="settings-ok">{msg}</p>}
+
+      <ul className="settings-skill__list">
+        {(skills || []).map((s) => (
+          <li key={s.name} className={`settings-skill__item ${s.enabled ? '' : 'settings-skill__item--off'}`}>
+            <div className="settings-skill__main">
+              <div className="settings-skill__head">
+                <span className="settings-skill__name">{s.name}</span>
+                <span className="settings-skill__source">{s.source}</span>
+              </div>
+              <p className="settings-skill__desc">{s.description || '（无描述）'}</p>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={s.enabled}
+              aria-label={`${s.name} 技能开关`}
+              className={`settings-switch ${s.enabled ? 'settings-switch--on' : ''}`}
+              disabled={busy !== null}
+              onClick={() => void toggle(s)}
+            >
+              <span className="settings-switch__track">
+                <span className="settings-switch__thumb" />
+              </span>
+              <span className="settings-switch__label">
+                {busy === s.name ? '…' : s.enabled ? '启用' : '禁用'}
+              </span>
+            </button>
+          </li>
+        ))}
+        {skills && !skills.length && !loadError && (
+          <li className="settings-hint">
+            暂无技能。把含 SKILL.md 的目录放进 ~/.agents/skills 或 ~/.himate/skills 后点「重新扫描」。
+          </li>
+        )}
+      </ul>
+    </div>
+  )
+}

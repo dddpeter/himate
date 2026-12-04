@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, ChatResponse, DiscoverResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, UploadResponse } from '../types'
+import type { ChatRequest, ChatResponse, DiscoverResult, McpOverview, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, UploadResponse } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -274,5 +274,104 @@ export async function testSharedMemory(
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '连接测试失败' }
+  }
+}
+
+// ==================== 技能管理 ====================
+
+/** 已安装技能列表（失败返回 null） */
+export async function fetchSkills(): Promise<SkillListResponse | null> {
+  try {
+    const { data } = await http.get<SkillListResponse>('/skills')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 启用/禁用技能；不抛错 */
+export async function setSkillEnabled(name: string, enabled: boolean): Promise<SkillMutationResponse> {
+  try {
+    const { data } = await http.put<SkillMutationResponse>(`/skills/${encodeURIComponent(name)}`, { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '操作失败' }
+  }
+}
+
+/** 重新扫描技能目录；不抛错 */
+export async function rescanSkills(): Promise<SkillMutationResponse> {
+  try {
+    const { data } = await http.post<SkillMutationResponse>('/skills/rescan')
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '重扫失败' }
+  }
+}
+
+// ==================== MCP 管理 ====================
+
+/** MCP 状态总览（失败返回 null） */
+export async function fetchMcp(): Promise<McpOverview | null> {
+  try {
+    const { data } = await http.get<McpOverview>('/mcp')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 重载 MCP 配置（重读 mcp.json 并重建客户端）；不抛错 */
+export async function reloadMcp(): Promise<McpOverview> {
+  try {
+    const { data } = await http.post<McpOverview>('/mcp/reload')
+    return data
+  } catch (e) {
+    return {
+      servers: [], total: 0, connected: 0, configPaths: {}, loadedAt: 0,
+      ok: false, error: e instanceof Error ? e.message : '重载失败',
+    }
+  }
+}
+
+// ==================== 本地命令（本地工具） ====================
+
+/** 本地命令状态（失败返回 null） */
+export async function fetchShellStatus(): Promise<ShellStatus | null> {
+  try {
+    const { data } = await http.get<ShellStatus>('/tools/shell')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 切换本地命令模式（off/confirm/auto）；不抛错 */
+export async function setShellMode(mode: string): Promise<ShellResult> {
+  try {
+    const { data } = await http.put<ShellResult>('/tools/shell/mode', { mode })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+/** 确认/拒绝待执行的命令；不抛错 */
+export async function settleShellConfirm(confirmId: string, approve: boolean): Promise<ShellResult> {
+  try {
+    const { data } = await http.post<ShellResult>(`/tools/shell/${encodeURIComponent(confirmId)}`, { approve })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '回执失败' }
+  }
+}
+
+/** 本地命令执行历史；失败返回空列表 */
+export async function fetchShellHistory(limit = 20): Promise<ShellHistoryItem[]> {
+  try {
+    const { data } = await http.get<ShellResult>('/tools/shell/history', { params: { limit } })
+    return data.items || []
+  } catch {
+    return []
   }
 }
