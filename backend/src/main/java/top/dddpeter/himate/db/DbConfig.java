@@ -140,6 +140,8 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_coupon_records_date ON coupon_records(claim_date)");
+        // 领券码列（v1.4 Java 原生执行引擎：当日码复用与查询接口都靠它；旧库补列幂等）
+        addColumnIfMissing(jdbc, "ALTER TABLE coupon_records ADD COLUMN redeem_code TEXT NOT NULL DEFAULT ''");
         // 旧表补列（已有库升级）：只有「列已存在」可忽略，其余（磁盘满/库锁）必须留痕
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");
