@@ -7,6 +7,7 @@ import type { Message } from '../../types'
 import ToolTrace from './ToolTrace'
 import Lightbox from './Lightbox'
 import { Icon } from './Sidebar'
+import userAvatar from '../../assets/user-avatar.jpg'
 import dayjs from 'dayjs'
 import './MessageItem.css'
 
@@ -151,8 +152,11 @@ export default function MessageItem({ message }: { message: Message }) {
   return (
     <div className={`message-item ${isUser ? 'message-item--user' : 'message-item--assistant'}`}>
       <div className="message-item__main">
-        {/* 时间线 meta 行（picoclaw 风格）：角色大写标签 + 时间戳 */}
+        {/* 时间线 meta 行（picoclaw 风格）：头像 + 角色大写标签 + 时间戳 */}
         <div className="message-item__meta">
+          <span className={`message-item__avatar ${isUser ? 'message-item__avatar--user' : 'message-item__avatar--ai'}`}>
+            {isUser ? <img src={userAvatar} alt="我" /> : <Icon.Logo />}
+          </span>
           <span className={`message-item__role ${isUser ? 'message-item__role--user' : 'message-item__role--ai'}`}>
             {isUser ? 'USER' : 'AI'}
           </span>

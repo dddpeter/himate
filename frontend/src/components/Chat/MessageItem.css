@@ -29,9 +29,37 @@
 /* ---- meta 行：picoclaw msg-meta ---- */
 .message-item__meta {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 10px;
   margin-bottom: 2px;
+}
+
+/* ---- 头像 ---- */
+.message-item__avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+}
+
+.message-item__avatar--ai svg {
+  width: 34px;
+  height: 34px;
+}
+
+.message-item__avatar--user {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+}
+
+.message-item__avatar--user img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .message-item__role {
