@@ -1,0 +1,73 @@
+package top.dddpeter.himate.model;
+
+import com.alibaba.fastjson2.JSON;
+import org.springframework.http.MediaType;
+import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
+
+import java.nio.charset.StandardCharsets;
+import java.util.Map;
+
+/**
+ * SSE 事件构建工具。
+ *
+ * <p>使用 {@link SseEmitter.SseEventBuilder} 而非手拼字符串，避免 {@code data:} 前缀重复。
+ *
+ * <p><b>编码要点</b>：SSE 通道（Spring 6.2 起）默认用 UTF-8 的 StringHttpMessageConverter
+ * 写出字符串，但 <b>只注册了 String converter，没有 JSON converter</b>。因此若把 Map 直接当 data，
+ * 会走不通且可能触发异常路径导致中文变 '?'。这里统一用 fastjson2 先把载荷序列化为 JSON 字符串，
+ * 再交给 SSE 的 String converter 以 UTF-8 写出。
+ *
+ * <p>事件类型（name）：
+ * <ul>
+ *   <li>{@code text}        — 文本片段 {@code {content:"..."}}</li>
+ *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input}}</li>
+ *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output}}</li>
+ *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
+ *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
+ *   <li>{@code error}       — 错误 {@code {message,code}}；code ∈ SESSION_BUSY/
+ *       FILE_PARSE/UPSTREAM_FAIL/INTERNAL</li>
+ * </ul>
+ */
+public final class SseEvent {
+
+    /** data 写出时显式指定 UTF-8 media type，双保险。 */
+    private static final MediaType JSON_UTF8 =
+            new MediaType("application", "json", StandardCharsets.UTF_8);
+
+    private SseEvent() {}
+
+    /** 构建 Spring SSE 事件：event:name + data:jsonString（UTF-8）。 */
+    public static SseEmitter.SseEventBuilder of(String name, Object data) {
+        String json = (data instanceof String s) ? s : JSON.toJSONString(data);
+        return SseEmitter.event().name(name).data(json, JSON_UTF8);
+    }
+
+    public static SseEmitter.SseEventBuilder text(String content) {
+        return of("text", Map.of("content", content));
+    }
+
+    public static SseEmitter.SseEventBuilder toolCall(String id, String name, String input) {
+        return of("tool_call", Map.of("id", id, "name", name, "input", input == null ? "" : input));
+    }
+
+    public static SseEmitter.SseEventBuilder toolResult(String id, String name, String output) {
+        return of("tool_result", Map.of("id", id, "name", name, "output", output == null ? "" : output));
+    }
+
+    public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {
+        return of("media", Map.of("type", type, "fileUrl", fileUrl));
+    }
+
+    public static SseEmitter.SseEventBuilder done(String sessionId) {
+        return of("done", Map.of("sessionId", sessionId));
+    }
+
+    /** 错误事件（带类型化错误码，前端按 code 区分提示与重试策略）。 */
+    public static SseEmitter.SseEventBuilder error(String message) {
+        return error(message, "INTERNAL");
+    }
+
+    public static SseEmitter.SseEventBuilder error(String message, String code) {
+        return of("error", Map.of("message", message == null ? "" : message, "code", code));
+    }
+}

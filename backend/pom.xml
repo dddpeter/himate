@@ -11,10 +11,10 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.example</groupId>
-    <artifactId>comate</artifactId>
+    <groupId>top.dddpeter</groupId>
+    <artifactId>himate</artifactId>
     <version>0.0.1-SNAPSHOT</version>
-    <name>comate</name>
+    <name>himate</name>
     <description>CoMate - LangChain4j + MCP</description>
 
     <properties>

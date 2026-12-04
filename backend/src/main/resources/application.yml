@@ -3,7 +3,7 @@ server:
 
 spring:
   application:
-    name: comate
+    name: himate
   servlet:
     multipart:
       max-file-size: 100MB
@@ -99,10 +99,10 @@ openviking:
   enabled: ${OPENVIKING_ENABLED:false}
   base-url: ${OPENVIKING_BASE_URL:http://10.16.11.90:1933}
   api-key: ${OPENVIKING_API_KEY:}
-  session-prefix: ${OPENVIKING_SESSION_PREFIX:comate}
+  session-prefix: ${OPENVIKING_SESSION_PREFIX:himate}
   search-limit: ${OPENVIKING_SEARCH_LIMIT:5}
 
 logging:
   level:
-    com.example.digitalemployee: INFO
+    top.dddpeter.himate: INFO
     dev.langchain4j: INFO
