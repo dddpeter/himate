@@ -5,6 +5,7 @@ import {
   fetchActiveStreams,
   fetchServerSessions,
   fetchSessionMessages,
+  generateSessionTitle,
   getConfig,
   pushSessionMessages,
   pushSessionMessagesBeacon,
@@ -15,6 +16,26 @@ import {
 
 /** 生成简单唯一 ID */
 const uid = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+
+/**
+ * 首条消息 → 标题兜底：优先在句子边界收尾，避免半截句；窗口 36 字。
+ * 仅在 LLM 标题生成前的短暂窗口展示（以及 LLM 不可用时的最终兜底）。
+ */
+function deriveTitle(text: string, max = 36): string {
+  const s = (text ?? '').replace(/\s+/g, ' ').trim()
+  if (!s) return ''
+  const window = s.length <= max ? s : s.slice(0, max)
+  let cut = -1
+  for (const ch of ['。', '！', '？', '；', '，', ',', ';']) {
+    const i = window.lastIndexOf(ch)
+    if (i > cut) cut = i
+  }
+  if (cut >= 12) return window.slice(0, cut + 1)
+  return s.length <= max ? s : window + '…'
+}
+
+/** 已发起过标题生成的会话（进程内去重，不持久化） */
+const titleTried = new Set<string>()
 
 const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
@@ -113,6 +134,8 @@ interface ChatState {
   refreshActiveStreams: () => Promise<void>
   /** 用首条用户消息更新会话标题 */
   touchSession: (userText: string) => void
+  /** 首轮对话后让服务端 LLM 生成语义化标题并回填（每会话只试一次） */
+  upgradeSessionTitle: (sessionId: string) => void
   newSession: () => void
   switchSession: (id: string) => void
   removeSession: (id: string) => void
@@ -389,7 +412,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const now = Date.now()
       const list = sessions.map((s) =>
         s.id === sessionId
-          ? { ...s, title: s.title === '新会话' ? title.slice(0, 20) : s.title, updatedAt: now }
+          ? { ...s, title: s.title === '新会话' ? deriveTitle(title) : s.title, updatedAt: now }
           : s,
       )
       set({ sessions: list })
@@ -397,6 +420,33 @@ export const useChatStore = create<ChatState>((set, get) => {
       // 同步会话元数据到服务端库
       const meta = list.find((s) => s.id === sessionId)
       void putSessionMeta(sessionId, meta?.title ?? '新会话', now)
+    },
+
+    /**
+     * 会话标题升级：首轮对话结束后让服务端 LLM 生成语义化标题并回填。
+     * 仅当现标题仍是自动兜底（新会话 / 句子边界截断 / 旧版硬截断）时才发起；每会话进程内只试一次。
+     */
+    upgradeSessionTitle: (sessionId) => {
+      if (titleTried.has(sessionId)) return
+      const { sessionId: current, messages, messagesBySession, sessions } = get()
+      const msgs = sessionId === current ? messages : (messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const first = msgs.find((m) => m.role === 'user' && m.content.trim())
+      if (!first) return
+      titleTried.add(sessionId)
+      const meta = sessions.find((s) => s.id === sessionId)
+      const derived = deriveTitle(first.content)
+      const legacySlice = first.content.slice(0, 20)
+      const isAutoTitle = !meta || meta.title === '新会话' || meta.title === derived || meta.title === legacySlice
+      if (!isAutoTitle) return // 用户可见的标题已是语义化/自定义，不覆盖
+      void (async () => {
+        const title = await generateSessionTitle(sessionId)
+        if (!title) return
+        const now = Date.now()
+        const list = get().sessions.map((s) => (s.id === sessionId ? { ...s, title, updatedAt: now } : s))
+        set({ sessions: list })
+        lsSet(SESSIONS_KEY, { list, activeId: get().sessionId })
+        void putSessionMeta(sessionId, title, now)
+      })()
     },
 
     newSession: () => {
@@ -430,6 +480,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       lsSet(SESSIONS_KEY, { list, activeId: id })
       // 跨浏览器历史同步：合并服务端副本
       void hydrateFromServer(id)
+      // 旧会话进入时若标题仍是自动兜底，顺带尝试 LLM 升级
+      get().upgradeSessionTitle(id)
       void putConfig('activeSessionId', id)
     },
 

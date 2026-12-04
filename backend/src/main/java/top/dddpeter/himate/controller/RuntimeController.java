@@ -1,0 +1,101 @@
+package top.dddpeter.himate.controller;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import top.dddpeter.himate.logging.LogDirSettings;
+import top.dddpeter.himate.logging.LogbackRelocator;
+import top.dddpeter.himate.runtime.RuntimeInfoService;
+
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 运行环境端点：展示进程正在使用的目录/文件，并支持切换日志输出目录。
+ *
+ * <p>日志目录切换顺序很重要：先校验（{@link LogDirSettings#save} 内含可写探测），
+ * 再落库，最后切换 logback appender；切换失败则把库内配置回滚成原目录，
+ * 避免出现「库里写着新目录、实际还在写旧目录」的不一致。
+ */
+@RestController
+@RequestMapping("/api/v1/himate")
+public class RuntimeController {
+
+    private static final Logger log = LoggerFactory.getLogger(RuntimeController.class);
+
+    private final RuntimeInfoService runtimeInfo;
+    private final LogDirSettings logDirSettings;
+    private final LogbackRelocator logbackRelocator;
+
+    public RuntimeController(RuntimeInfoService runtimeInfo,
+                             LogDirSettings logDirSettings,
+                             LogbackRelocator logbackRelocator) {
+        this.runtimeInfo = runtimeInfo;
+        this.logDirSettings = logDirSettings;
+        this.logbackRelocator = logbackRelocator;
+    }
+
+    /** 运行环境总览：app / java / os / paths。 */
+    @GetMapping("/runtime")
+    public Map<String, Object> runtime() {
+        return runtimeInfo.snapshot();
+    }
+
+    /** 日志目录状态（含默认目录与当前来源）。 */
+    @GetMapping("/runtime/logs")
+    public Map<String, Object> logStatus() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("dir", logDirSettings.current().toString());
+        m.put("source", logDirSettings.source());
+        m.put("defaultDir", logDirSettings.defaultDir().toString());
+        return m;
+    }
+
+    /**
+     * 切换日志目录（空字符串 = 恢复默认目录）。
+     *
+     * <p>返回 {@code ok=false} 时不改任何东西；日志是否真的切成功由 {@code relocated} 说明
+     * （例如打包成 jar 后未重新初始化 logback 时可能为 false，此时目录已落库，重启后生效）。
+     */
+    @PutMapping("/runtime/logs/dir")
+    public Map<String, Object> setLogDir(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("dir");
+        String target = raw == null ? "" : String.valueOf(raw);
+        Path previous = logDirSettings.current();
+        Map<String, Object> result = new LinkedHashMap<>();
+        try {
+            Path saved = logDirSettings.save(target);
+            boolean relocated = logbackRelocator.relocate(saved);
+            result.put("ok", true);
+            result.put("dir", saved.toString());
+            result.put("relocated", relocated);
+            if (!relocated) {
+                result.put("message", "目录已保存；当前进程未重新绑定 logback 输出，重启后生效");
+            } else {
+                result.put("message", "日志目录已切换");
+            }
+            log.info("日志目录切换: {} -> {}（relocated={}）", previous, saved, relocated);
+            return result;
+        } catch (IllegalArgumentException e) {
+            log.warn("日志目录切换被拒绝: target={} reason={}", target, e.getMessage());
+            result.put("ok", false);
+            result.put("error", e.getMessage());
+            return result;
+        } catch (RuntimeException e) {
+            // 未预期异常：把配置回滚到切换前的目录，保持「库=实际」一致
+            try {
+                logDirSettings.save(previous.toString());
+            } catch (RuntimeException rollbackError) {
+                log.error("日志目录回滚失败: {}", rollbackError.getMessage());
+            }
+            result.put("ok", false);
+            result.put("error", "切换失败：" + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage()));
+            return result;
+        }
+    }
+}

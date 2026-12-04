@@ -315,6 +315,8 @@ export function useSSE() {
           abortRefs.current.delete(sid)
           setProcessing(false)
           setSessionStreaming(sid, false)
+          // 首轮对话结束，尝试把自动兜底标题升级为 LLM 语义化标题（内部有去重与守卫）
+          if (!watching) useChatStore.getState().upgradeSessionTitle(sid)
         }
       }
     },

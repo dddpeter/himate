@@ -199,6 +199,15 @@ public class SkillRegistry {
         return set;
     }
 
+    /** 扫描根目录（绝对路径），供运行环境展示。 */
+    public List<Path> roots() {
+        List<Path> out = new ArrayList<>();
+        for (Path root : roots) {
+            out.add(root.toAbsolutePath().normalize());
+        }
+        return out;
+    }
+
     // ==================== 扫描 ====================
 
     private static List<Path> resolveDirs(Environment env) {

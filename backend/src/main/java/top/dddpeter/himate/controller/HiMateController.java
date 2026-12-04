@@ -48,17 +48,21 @@ public class HiMateController {
 
     private final HiMateService service;
     private final FileStorageService fileStorageService;
+    /** 会话标题生成（LLM）。 */
+    private final top.dddpeter.himate.service.SessionTitleService titleService;
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
                                      top.dddpeter.himate.config.DependencyHealthChecker healthChecker,
                                      top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
-                                     top.dddpeter.himate.db.SessionMetaStore sessionMetaStore) {
+                                     top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
+                                     top.dddpeter.himate.service.SessionTitleService titleService) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
         this.sessionMessageStore = sessionMessageStore;
         this.sessionMetaStore = sessionMetaStore;
+        this.titleService = titleService;
     }
 
     /** 健康检查。 */
@@ -191,6 +195,15 @@ public class HiMateController {
         long updatedAt = body.get("updatedAt") instanceof Number n ? n.longValue() : System.currentTimeMillis();
         sessionMetaStore.upsertSession(sessionId, title, createdAt, updatedAt);
         return Map.of("status", "ok");
+    }
+
+    /**
+     * 为会话生成标题（LLM，首轮对话结束后前端调用）：语义化概括核心主题，不限定死字数；
+     * 默认档案缺失或调用失败时降级为首条消息句子边界截断。同步返回（单次短调用），落库并回传。
+     */
+    @PostMapping("/sessions/{sessionId}/title")
+    public Map<String, Object> generateTitle(@PathVariable String sessionId) {
+        return Map.of("title", titleService.generate(sessionId));
     }
 
     /** 读取键值配置（如最近活跃会话）。 */

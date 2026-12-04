@@ -50,6 +50,13 @@ public class SessionMetaStore {
         jdbc.update("DELETE FROM sessions WHERE id = ?", sessionId);
     }
 
+    /** 仅更新标题（LLM 生成后回写，不动 updated_at 排序）；行不存在返回 false。 */
+    public boolean updateTitle(String sessionId, String title) {
+        checkId(sessionId);
+        return jdbc.update("UPDATE sessions SET title = ? WHERE id = ?",
+                title == null || title.isBlank() ? "新会话" : title, sessionId) > 0;
+    }
+
     // ==================== 键值配置 ====================
 
     /** 读取配置值；不存在返回 null。 */

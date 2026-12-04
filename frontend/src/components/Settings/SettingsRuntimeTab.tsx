@@ -1,0 +1,237 @@
+import { useCallback, useEffect, useState } from 'react'
+import { fetchRuntimeInfo, setLogDir } from '../../api/client'
+import type { PathEntry, RuntimeInfo } from '../../types'
+
+function formatBytes(n?: number): string {
+  if (!n || n <= 0) return '0B'
+  if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(1)}MB`
+  if (n >= 1024) return `${(n / 1024).toFixed(1)}KB`
+  return `${n}B`
+}
+
+function formatUptime(seconds: number): string {
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  const s = seconds % 60
+  if (d > 0) return `${d}天 ${h}小时`
+  if (h > 0) return `${h}小时 ${m}分`
+  if (m > 0) return `${m}分 ${s}秒`
+  return `${s}秒`
+}
+
+/** 路径行：路径 + 状态（存在/缺失 + 大小或文件数） */
+function PathRow({ label, entry, hint }: { label: string; entry: PathEntry; hint?: string }) {
+  // 目录报文件数、文本文件报字数行数、普通文件报大小；都没有就只说「存在」
+  let status = '缺失'
+  if (entry.exists) {
+    if (entry.fileCount !== undefined) status = `存在 · ${entry.fileCount} 个文件`
+    else if (entry.chars !== undefined) status = `存在 · ${entry.chars} 字 / ${entry.lines ?? 0} 行`
+    else if (entry.sizeBytes !== undefined) status = `存在 · ${formatBytes(entry.sizeBytes)}`
+    else status = '存在'
+  }
+  return (
+    <div className="settings-runtime__row">
+      <span className="settings-runtime__label">{label}</span>
+      <div className="settings-runtime__value">
+        <code className="settings-runtime__path" title={entry.path}>
+          {entry.path || '—'}
+        </code>
+        <span className={`settings-runtime__state ${entry.exists ? '' : 'settings-runtime__state--missing'}`}>
+          {status}
+          {hint ? ` · ${hint}` : ''}
+        </span>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * 运行环境 Tab：当前进程的 Java/OS 信息 + 数据库、记忆文件、上传目录、本地命令目录、
+ * 日志目录、技能目录、MCP 配置的真实绝对路径，并支持切换日志输出目录。
+ *
+ * <p>只读为主：除日志目录外都只展示（路径由 env/SQLite 决定，改在这里反而容易误配）。
+ */
+export default function SettingsRuntimeTab() {
+  const [info, setInfo] = useState<RuntimeInfo | null>(null)
+  const [loadError, setLoadError] = useState<string | null>(null)
+  const [logDraft, setLogDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const data = await fetchRuntimeInfo()
+    if (!data) {
+      setLoadError('加载失败：无法连接后端服务')
+      return
+    }
+    setLoadError(null)
+    setInfo(data)
+    setLogDraft(data.paths.logs.dir)
+  }, [])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const saveLogDir = async (next?: string) => {
+    const target = next ?? logDraft
+    setBusy(true)
+    setMsg(null)
+    setError(null)
+    const r = await setLogDir(target.trim())
+    setBusy(false)
+    if (r.ok) {
+      setMsg(r.message || '日志目录已切换')
+      await load()
+    } else {
+      setError(r.error || '切换失败')
+    }
+  }
+
+  if (loadError) {
+    return (
+      <div className="settings-tab settings-runtime">
+        <p className="settings-error">{loadError}</p>
+        <button type="button" className="settings-btn" onClick={() => void load()}>
+          重试
+        </button>
+      </div>
+    )
+  }
+
+  if (!info) {
+    return <p className="settings-hint">加载中…</p>
+  }
+
+  const { app, java, os, paths } = info
+  const logDirDirty = logDraft.trim() !== paths.logs.dir
+
+  return (
+    <div className="settings-tab settings-runtime">
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">应用</span>
+          <span className="settings-memory__meta">{app.name} v{app.version}</span>
+        </div>
+        <p className="settings-runtime__line">
+          端口 {app.port} · 已运行 {formatUptime(app.uptimeSeconds)} · PID {app.pid}
+          {app.profile ? ` · profile ${app.profile}` : ''}
+        </p>
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">Java 运行时</span>
+          <span className="settings-memory__meta">{java.version}</span>
+        </div>
+        <p className="settings-runtime__line">{java.vendor} · {java.vmName}</p>
+        <p className="settings-runtime__line">
+          {java.availableProcessors} 核 · 堆 {java.usedMemoryMb}MB / {java.maxMemoryMb}MB · 编码 {java.charset || '—'}
+        </p>
+        <PathRow label="JAVA_HOME" entry={{ path: java.home, exists: true }} />
+        <PathRow label="临时目录" entry={{ path: java.tmpDir, exists: true }} />
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">系统</span>
+          <span className="settings-memory__meta">{os.arch}</span>
+        </div>
+        <p className="settings-runtime__line">{os.name} {os.version} · 用户 {os.userName}</p>
+        <PathRow label="用户目录" entry={{ path: os.userHome, exists: true }} />
+        <PathRow label="工作目录" entry={{ path: os.userDir, exists: true }} />
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">数据库与文件</span>
+        </div>
+        <PathRow label="SQLite 库" entry={paths.db} hint="会话/配置/档案/执行历史" />
+        <PathRow label="记忆目录" entry={paths.memoryDir} />
+        <PathRow label="用户画像" entry={paths.userProfile} hint="USER.md" />
+        <PathRow label="长期记忆" entry={paths.longTermMemory} hint="MEMORY.md" />
+        <PathRow label="上传目录" entry={paths.storage} hint="文档问答/图片/生成产物" />
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">本地命令</span>
+          <span className="settings-memory__meta">
+            {paths.shell.allowed ? `已开启 · ${paths.shell.mode}` : '未开启'}
+          </span>
+        </div>
+        <PathRow label="默认工作目录" entry={{ path: paths.shell.defaultCwd, exists: true }} />
+        {paths.shell.dirs.length > 0 && (
+          <p className="settings-runtime__line settings-runtime__line--wrap">
+            允许目录：{paths.shell.dirs.join(' ; ')}
+          </p>
+        )}
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">日志</span>
+          <span className="settings-memory__meta">
+            {paths.logs.source === 'db' ? '界面已设置' : '来自环境变量/默认'}
+          </span>
+        </div>
+        <div className="settings-field">
+          <span>输出目录（支持 ~ 前缀；留空=恢复默认）</span>
+          <div className="settings-runtime__input">
+            <input
+              value={logDraft}
+              onChange={(e) => setLogDraft(e.target.value)}
+              placeholder={paths.logs.defaultDir}
+            />
+            <button
+              type="button"
+              className="settings-btn settings-btn--primary"
+              disabled={busy || (!logDirDirty && logDraft.trim() !== '')}
+              onClick={() => void saveLogDir()}
+            >
+              {busy ? '切换中…' : '保存'}
+            </button>
+            <button type="button" className="settings-btn" disabled={busy} onClick={() => void saveLogDir('')}>
+              恢复默认
+            </button>
+          </div>
+          <p className="settings-path">默认：{paths.logs.defaultDir}</p>
+        </div>
+        <PathRow label="himate.log" entry={paths.logs.main} hint="全量日志" />
+        <PathRow label="himate-error.log" entry={paths.logs.error} hint="仅 ERROR" />
+        {paths.logs.files.length > 0 && (
+          <details className="settings-runtime__files">
+            <summary>目录内 {paths.logs.files.length} 个文件（含历史滚动）</summary>
+            <ul>
+              {paths.logs.files.map((f) => (
+                <li key={f.path}>
+                  <code title={f.path}>{f.path.split(/[\\/]/).pop()}</code>
+                  <span className="settings-memory__meta">{formatBytes(f.sizeBytes)}</span>
+                </li>
+              ))}
+            </ul>
+          </details>
+        )}
+        {msg && <p className="settings-ok">{msg}</p>}
+        {error && <p className="settings-error">{error}</p>}
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">技能与 MCP</span>
+          <span className="settings-memory__meta">
+            技能 {paths.skills.active}/{paths.skills.total} 启用
+          </span>
+        </div>
+        {paths.skills.dirs.map((dir) => (
+          <PathRow key={dir} label="技能目录" entry={{ path: dir, exists: true }} />
+        ))}
+        {Object.entries(paths.mcp).map(([key, value]) => (
+          <PathRow key={key} label={`MCP ${key}`} entry={{ path: value, exists: true }} />
+        ))}
+      </div>
+    </div>
+  )
+}

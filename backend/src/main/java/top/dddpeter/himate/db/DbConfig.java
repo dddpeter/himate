@@ -49,8 +49,13 @@ public class DbConfig {
         return jdbc;
     }
 
+    /** 默认库文件位置（{@code ~/.himate/db/himate.db}），供运行环境展示复用。 */
+    public static Path defaultDbFile() {
+        return resolveDbFile("");
+    }
+
     /** 解析库文件路径：默认 ~/.himate/db/himate.db；支持 ~ 前缀。 */
-    private static Path resolveDbFile(String dbPath) {
+    public static Path resolveDbFile(String dbPath) {
         String raw = (dbPath == null || dbPath.isBlank())
                 ? "~/.himate/db/himate.db" : dbPath.trim();
         String home = System.getProperty("user.home");

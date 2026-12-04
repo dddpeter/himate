@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, ChatResponse, DiscoverResult, McpOverview, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, UploadResponse } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, UploadResponse } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -131,6 +131,16 @@ export async function putSessionMeta(
   try {
     await http.put(`/sessions/${sessionId}`, { title, updatedAt, createdAt })
   } catch { /* ignore */ }
+}
+
+/** 会话标题 LLM 生成（服务端落库并返回；失败返回 null，前端保持现标题） */
+export async function generateSessionTitle(sessionId: string): Promise<string | null> {
+  try {
+    const { data } = await http.post<{ title: string }>(`/sessions/${sessionId}/title`)
+    return typeof data?.title === 'string' && data.title.trim() ? data.title.trim() : null
+  } catch {
+    return null
+  }
 }
 
 /** 读取键值配置；失败返回 null */
@@ -430,5 +440,27 @@ export async function fetchShellHistory(limit = 20): Promise<ShellHistoryItem[]>
     return data.items || []
   } catch {
     return []
+  }
+}
+
+// ==================== 运行环境 ====================
+
+/** 运行环境快照；失败返回 null */
+export async function fetchRuntimeInfo(): Promise<RuntimeInfo | null> {
+  try {
+    const { data } = await http.get<RuntimeInfo>('/runtime')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 切换日志输出目录（空字符串 = 恢复默认）；不抛错 */
+export async function setLogDir(dir: string): Promise<LogDirResult> {
+  try {
+    const { data } = await http.put<LogDirResult>('/runtime/logs/dir', { dir })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
   }
 }

@@ -121,6 +121,14 @@ openviking:
   session-prefix: ${OPENVIKING_SESSION_PREFIX:himate}
   search-limit: ${OPENVIKING_SEARCH_LIMIT:5}
 
+# 日志
+# 输出：控制台 + himate.log（全量）+ himate-error.log（仅 ERROR），滚动见 logback-spring.xml
+# 目录：默认 ~/.himate/logs，可用环境变量 HIMATE_LOG_DIR 或管理界面「设置 → 运行环境」切换
+#（界面保存在 SQLite，保存后即时生效；env 一旦被界面覆盖就不再生效）
+himate:
+  log:
+    dir: ${HIMATE_LOG_DIR:}
+
 logging:
   level:
     top.dddpeter.himate: INFO

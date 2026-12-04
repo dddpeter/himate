@@ -327,3 +327,73 @@ export interface ShellResult {
   removed?: number
   items?: ShellHistoryItem[]
 }
+
+/** 路径条目：文件/目录的绝对路径与存在性 */
+export interface PathEntry {
+  path: string
+  exists: boolean
+  sizeBytes?: number
+  fileCount?: number
+  chars?: number
+  lines?: number
+}
+
+/** 运行环境快照 */
+export interface RuntimeInfo {
+  app: {
+    name: string
+    version: string
+    profile: string
+    port: string
+    startedAt: number
+    uptimeSeconds: number
+    pid: number
+  }
+  java: {
+    version: string
+    vendor: string
+    vmName: string
+    vmVersion: string
+    home: string
+    tmpDir: string
+    availableProcessors: number
+    maxMemoryMb: number
+    usedMemoryMb: number
+    charset: string
+  }
+  os: {
+    name: string
+    version: string
+    arch: string
+    userHome: string
+    userDir: string
+    userName: string
+  }
+  paths: {
+    db: PathEntry
+    memoryDir: PathEntry
+    userProfile: PathEntry
+    longTermMemory: PathEntry
+    storage: PathEntry
+    shell: { allowed: boolean; mode: string; defaultCwd: string; dirs: string[] }
+    logs: {
+      dir: string
+      source: string
+      defaultDir: string
+      main: PathEntry
+      error: PathEntry
+      files: PathEntry[]
+    }
+    skills: { dirs: string[]; total: number; active: number }
+    mcp: Record<string, string>
+  }
+}
+
+/** 日志目录切换结果 */
+export interface LogDirResult {
+  ok?: boolean
+  dir?: string
+  relocated?: boolean
+  message?: string
+  error?: string
+}
