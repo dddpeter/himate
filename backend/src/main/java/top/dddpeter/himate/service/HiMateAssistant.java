@@ -49,6 +49,20 @@ public interface HiMateAssistant {
             + "\n【输出格式】简洁、友好；长内容用列表分段。")
     String chat(@UserMessage String message, @MemoryId Object sessionId);
 
+    /**
+     * 图片理解（非流式）：多模态消息（文字 + 图片）一次性送入。
+     *
+     * <p>图片由 {@code ImageContent} 承载，要求所选模型本身支持视觉输入；
+     * 不支持时上游会报错，由服务层转成可读提示。
+     */
+    @SystemMessage(ROLE + "\n"
+            + CAPABILITIES + "\n"
+            + "用户会附上一张图片。请先看清图中内容再回答；看不清或信息不足时直接说明，不要凭想象补全。\n"
+            + LIMITS
+            + "\n【输出格式】简洁、友好；长内容用列表分段。")
+    String chatWithImage(@UserMessage dev.langchain4j.data.message.UserMessage message,
+                         @MemoryId Object sessionId);
+
     /** 文档问答：基于解析出的文档文本回答用户问题。 */
     @SystemMessage("""
             你是文档分析专家。

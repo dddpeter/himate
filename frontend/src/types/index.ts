@@ -67,7 +67,9 @@ export interface ModelProfile {
   streaming?: boolean
   /** 推理模型（输出 think/reasoning 内容） */
   reasoning?: boolean
-  /** 上下文窗口（token，仅展示） */
+  /** 是否支持图片输入（视觉） */
+  vision?: boolean
+  /** 上下文窗口（token） */
   contextWindow?: number
   /** 保存后设为默认 */
   setDefault?: boolean
@@ -86,6 +88,8 @@ export interface ModelProfileView {
   isDefault?: boolean
   streaming?: boolean
   reasoning?: boolean
+  /** 是否支持图片输入（视觉） */
+  vision?: boolean
   contextWindow?: number
 }
 

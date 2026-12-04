@@ -65,6 +65,7 @@ export default function SettingsModelTab() {
       maxTokens: view.maxTokens,
       streaming: view.streaming,
       reasoning: view.reasoning,
+      vision: view.vision,
       contextWindow: view.contextWindow,
     })
     setEditingMask(view.apiKeyMasked ?? '')
@@ -105,6 +106,7 @@ export default function SettingsModelTab() {
       maxTokens: p.maxTokens && p.maxTokens > 0 ? p.maxTokens : 0,
       streaming: p.streaming,
       reasoning: p.reasoning,
+      vision: p.vision,
       contextWindow: p.contextWindow && p.contextWindow > 0 ? p.contextWindow : 0,
     }, true)
     await reload()
@@ -180,6 +182,11 @@ export default function SettingsModelTab() {
             <input type="checkbox" checked={form.reasoning ?? false}
               onChange={(e) => setForm({ ...form, reasoning: e.target.checked })} />
             推理模型（输出思考过程，前端渲染为可折叠思考块）
+          </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.vision ?? false}
+              onChange={(e) => setForm({ ...form, vision: e.target.checked })} />
+            支持图片输入（视觉）——上传图片后直接看图回答；不勾选时仍可尝试，但多数模型会答复看不清
           </label>
           <div className="settings-form__actions">
             <button type="button" className="settings-btn" onClick={test} disabled={testing}>

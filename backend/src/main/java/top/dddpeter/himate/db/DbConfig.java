@@ -95,6 +95,7 @@ public class DbConfig {
                     max_tokens  INTEGER,
                     streaming   INTEGER NOT NULL DEFAULT 1,
                     reasoning   INTEGER NOT NULL DEFAULT 0,
+                    vision      INTEGER NOT NULL DEFAULT 0,
                     context_window INTEGER,
                     created_at  INTEGER NOT NULL DEFAULT 0,
                     updated_at  INTEGER NOT NULL DEFAULT 0
@@ -120,6 +121,9 @@ public class DbConfig {
         } catch (Exception ignored) { }
         try {
             jdbc.execute("ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
+        } catch (Exception ignored) { }
+        try {
+            jdbc.execute("ALTER TABLE model_providers ADD COLUMN vision INTEGER NOT NULL DEFAULT 0");
         } catch (Exception ignored) { }
         // 旧版 JSON 数组存 app_config(model_profiles) 的迁移：一条档案一行
         migrateModelProfilesJson(jdbc);

@@ -30,6 +30,9 @@ public class ModelProfile {
     private Boolean streaming;
     /** 是否为推理模型（输出 think/reasoning 内容；来自 models.dev 能力标注）。 */
     private Boolean reasoning;
+
+    /** 是否支持图片输入（视觉）；未标记时上传图片仍会尝试，但界面会提示先确认模型能力。 */
+    private Boolean vision;
     /** 上下文窗口（token 数，仅展示用；来自 models.dev limit.context）。 */
     private Long contextWindow;
     /** 保存后把该档案设为默认（前端"设为默认"按钮）。 */
@@ -46,5 +49,10 @@ public class ModelProfile {
 
     public boolean reasoningEnabled() {
         return reasoning != null && reasoning;
+    }
+
+    /** 是否支持图片输入（视觉）。 */
+    public boolean visionEnabled() {
+        return vision != null && vision;
     }
 }

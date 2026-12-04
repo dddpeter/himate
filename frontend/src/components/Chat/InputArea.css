@@ -189,3 +189,28 @@
   color: var(--color-faint);
   margin-top: var(--space-2);
 }
+
+/* 上传后的一次性提示（如图片理解依赖模型视觉能力） */
+.input-area__notice {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 0 0 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  background: color-mix(in oklab, var(--color-warning, #fbbf24) 12%, transparent);
+  border: 1px solid color-mix(in oklab, var(--color-warning, #fbbf24) 35%, transparent);
+  border-radius: 8px;
+}
+.input-area__notice button {
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 2px;
+}
+.input-area__notice button:hover { color: var(--color-text); }

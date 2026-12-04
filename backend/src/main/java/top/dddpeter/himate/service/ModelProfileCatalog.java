@@ -45,6 +45,11 @@ public class ModelProfileCatalog {
                 p.setReasoning(rs.getBoolean("reasoning"));
                 long cw = rs.getLong("context_window");
                 p.setContextWindow(rs.wasNull() ? null : cw);
+                try {
+                    p.setVision(rs.getBoolean("vision"));
+                } catch (SQLException ignored) {
+                    // 旧表未升级该列时按未标记处理
+                }
             } catch (SQLException e) {
                 // 旧表未升级列（启动早期），按默认值
             }
@@ -121,20 +126,20 @@ public class ModelProfileCatalog {
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
                         model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,
-                        updated_at = ? WHERE id = ?""",
+                        vision = ?, updated_at = ? WHERE id = ?""",
                     profile.getName(), profile.getProtocol(), profile.getBaseUrl(), profile.getApiKey(),
                     profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    now, profile.getId());
+                    profile.visionEnabled(), now, profile.getId());
         } else {
             jdbc.update("""
                     INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
-                        streaming, reasoning, context_window, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        streaming, reasoning, context_window, vision, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     profile.getId(), profile.getName(), profile.getProtocol(), profile.getBaseUrl(),
                     profile.getApiKey(), profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    now, now);
+                    profile.visionEnabled(), now, now);
         }
         return profile;
     }

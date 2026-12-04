@@ -22,6 +22,20 @@ public interface StreamingAssistant {
             + "\n【输出格式】简洁、友好；长内容用列表分段。")
     TokenStream chat(@UserMessage String message, @MemoryId Object sessionId);
 
+    /**
+     * 图片理解（流式）：多模态消息（文字 + 图片）一次性送入。
+     *
+     * <p>图片由 {@code ImageContent} 承载，要求所选模型本身支持视觉输入；
+     * 不支持时上游会返回明确错误，由服务层转成可读提示。
+     */
+    @SystemMessage(HiMateAssistant.ROLE + "\n"
+            + HiMateAssistant.CAPABILITIES + "\n"
+            + "用户会附上一张图片。请先看清图中内容再回答；看不清或信息不足时直接说明，不要凭想象补全。\n"
+            + HiMateAssistant.LIMITS
+            + "\n【输出格式】简洁、友好；长内容用列表分段。")
+    TokenStream chatWithImage(@UserMessage dev.langchain4j.data.message.UserMessage message,
+                              @MemoryId Object sessionId);
+
     /** 文档问答（流式）：注入解析后的文档文本，仅基于文档内容回答。 */
     @SystemMessage("""
             你是文档分析专家。

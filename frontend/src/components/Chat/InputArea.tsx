@@ -14,6 +14,8 @@ export default function InputArea() {
   const [attached, setAttached] = useState<{ name: string; path: string; type: string } | null>(null)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
+  /** 图片上传后的提示：图片理解依赖模型视觉能力，先告知以免答非所问 */
+  const [imageNotice, setImageNotice] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
@@ -55,22 +57,25 @@ export default function InputArea() {
 
     // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重
     const userMsgId = uid()
+    const isImage = attached?.type === 'image'
     addMessage({
       id: userMsgId,
       role: 'user',
       content: message,
       fileName: attached?.name,
-      type: attached ? 'file' : 'text',
+      // 图片单独用 image 类型展示缩略图（/files/** 静态映射），文档仍走文件卡片
+      fileUrl: isImage ? `/files/${attached!.path}` : undefined,
+      type: attached ? (isImage ? 'image' : 'file') : 'text',
     })
     // 空消息+附件场景标题用文件名（原实现把标题设为空串）
-    touchSession(message || attached?.name || '文档分析')
+    touchSession(message || attached?.name || (isImage ? '图片理解' : '文档分析'))
 
     setText('')
     const reqAttached = attached
     setAttached(null)
 
     await streamChat({
-      message: message || '请分析这份文档',
+      message: message || (isImage ? '请描述这张图片的内容。' : '请分析这份文档'),
       sessionId,
       filePath: reqAttached?.path,
       fileType: reqAttached?.type,
@@ -103,6 +108,9 @@ export default function InputArea() {
     try {
       const res = await uploadFile(file)
       setAttached({ name: res.fileName, path: res.filePath, type: res.fileType })
+      setImageNotice(res.fileType === 'image'
+        ? '图片理解需要支持视觉的模型（如 glm-4.5v）。当前模型若答"看不清"，请到 设置 → 模型 勾选「支持图片输入」并换成视觉模型。'
+        : null)
     } catch (err) {
       // axios 错误优先取服务端返回的 error 字段（如类型白名单提示）
       const detail = err instanceof Error ? err.message : String(err)
@@ -119,6 +127,12 @@ export default function InputArea() {
         <div className="input-area__upload-error" role="alert">
           <span>{uploadError}</span>
           <button type="button" onClick={() => setUploadError(null)} aria-label="关闭提示">✕</button>
+        </div>
+      )}
+      {imageNotice && !uploadError && (
+        <div className="input-area__notice" role="status">
+          <span>{imageNotice}</span>
+          <button type="button" onClick={() => setImageNotice(null)} aria-label="关闭提示">✕</button>
         </div>
       )}
       {attached && (
@@ -190,8 +204,14 @@ export default function InputArea() {
 
       <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · himate-agent 可能出错,请核实重要信息</p>
 
-      {/* 后端白名单仅 .pdf/.docx/.pptx/.txt（老格式解析器不支持），accept 与之对齐 */}
-      <input ref={fileRef} type="file" accept=".pdf,.docx,.pptx,.txt" onChange={handleFile} hidden />
+      {/* 后端白名单：.pdf/.docx/.pptx/.txt（老格式解析器不支持）+ 图片（多模态理解），accept 与之对齐 */}
+      <input
+        ref={fileRef}
+        type="file"
+        accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg,.webp,.gif"
+        onChange={handleFile}
+        hidden
+      />
     </div>
   )
 }

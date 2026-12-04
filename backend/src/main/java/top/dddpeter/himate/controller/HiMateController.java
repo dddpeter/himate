@@ -218,7 +218,8 @@ public class HiMateController {
 
     /** 允许上传的文件扩展名白名单（仅 OOXML：解析器 XWPF/XSLF 不支持 .doc/.ppt 老格式）。 */
     private static final Set<String> ALLOWED_EXTENSIONS = Set.of(
-            ".pdf", ".docx", ".pptx", ".txt"
+            ".pdf", ".docx", ".pptx", ".txt",
+            ".png", ".jpg", ".jpeg", ".webp", ".gif"
     );
 
     /**
@@ -249,13 +250,7 @@ public class HiMateController {
     }
 
     private String guessType(String name) {
-        if (name == null) return "unknown";
-        String lower = name.toLowerCase();
-        if (lower.endsWith(".pdf")) return "pdf";
-        if (lower.endsWith(".docx") || lower.endsWith(".doc")) return "word";
-        if (lower.endsWith(".pptx") || lower.endsWith(".ppt")) return "ppt";
-        if (lower.endsWith(".txt")) return "txt";
-        return "unknown";
+        return top.dddpeter.himate.tools.FileTypeDetector.guess(name);
     }
 
     @PreDestroy

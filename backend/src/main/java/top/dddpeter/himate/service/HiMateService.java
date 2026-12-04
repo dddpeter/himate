@@ -53,6 +53,8 @@ public class HiMateService {
     private final top.dddpeter.himate.config.AiConfig aiConfig;
     private final ModelProfileCatalog profileCatalog;
     private final DocumentTools documentTools;
+    /** 本地上传文件存取（图片理解需要解析出绝对路径）。 */
+    private final top.dddpeter.himate.tools.FileStorageService fileStorageService;
     private final MediaTools mediaTools;
     /** 会话展示消息的服务端副本（跨浏览器同步）。 */
     private final top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore;
@@ -70,6 +72,7 @@ public class HiMateService {
                                   top.dddpeter.himate.config.AiConfig aiConfig,
                                   ModelProfileCatalog profileCatalog,
                                   DocumentTools documentTools,
+                                  top.dddpeter.himate.tools.FileStorageService fileStorageService,
                                   MediaTools mediaTools,
                                   top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
@@ -79,6 +82,7 @@ public class HiMateService {
         this.aiConfig = aiConfig;
         this.profileCatalog = profileCatalog;
         this.documentTools = documentTools;
+        this.fileStorageService = fileStorageService;
         this.mediaTools = mediaTools;
         this.sessionMessageStore = sessionMessageStore;
         this.sessionMetaStore = sessionMetaStore;
@@ -137,6 +141,9 @@ public class HiMateService {
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
         try {
+            if (isImageRequest(request)) {
+                return handleImageChat(request, sessionId);
+            }
             Intent intent = classifyIntent(request);
             return switch (intent) {
                 case FILE_QA -> handleFileQa(request, sessionId);
@@ -174,6 +181,101 @@ public class HiMateService {
             log.warn("调研失败: {}", e.getMessage());
             return ChatResponse.error("调研过程中断：" + e.getMessage() + "。请缩小问题范围后重试。", sessionId);
         }
+    }
+
+    /** 请求是否携带图片（上传类型为 image）。 */
+    private boolean isImageRequest(ChatRequest request) {
+        return request.getFilePath() != null && !request.getFilePath().isBlank()
+                && "image".equalsIgnoreCase(request.getFileType());
+    }
+
+    /**
+     * 图片理解（非流式）：把图片与文字拼成多模态 {@link dev.langchain4j.data.message.UserMessage}。
+     *
+     * <p>不做 OCR 文本化，直接交给支持视觉的模型；模型不支持时上游报错，这里转成可读提示。
+     * 图片路径经 fileStorageService 归一化并校验落在存储根目录内（防路径穿越）。
+     */
+    private ChatResponse handleImageChat(ChatRequest request, String sessionId) {
+        ProfileRef ref = resolveProfile(request);
+        java.nio.file.Path imagePath;
+        try {
+            imagePath = safeImagePath(request.getFilePath());
+        } catch (IllegalArgumentException e) {
+            return ChatResponse.text(e.getMessage(), sessionId);
+        }
+        String text = request.getMessage() == null || request.getMessage().isBlank()
+                ? "请描述这张图片的内容。" : request.getMessage();
+        try {
+            dev.langchain4j.data.message.UserMessage um = dev.langchain4j.data.message.UserMessage.from(
+                    dev.langchain4j.data.message.TextContent.from(text),
+                    imageContentOf(imagePath));
+            String answer = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT)
+                    .chatWithImage(um, sessionId);
+            return ChatResponse.text(answer, sessionId);
+        } catch (RuntimeException e) {
+            log.warn("图片理解失败: {}", e.getMessage());
+            return ChatResponse.error("图片理解失败：" + describeVisionError(e), sessionId);
+        }
+    }
+
+    /** 解析上传的图片文件绝对路径，校验必须落在存储根目录内。 */
+    private java.nio.file.Path safeImagePath(String fileName) {
+        java.nio.file.Path resolved = fileStorageService.resolve(fileName).toAbsolutePath().normalize();
+        String root = fileStorageService.getRootPath();
+        java.nio.file.Path rootPath = java.nio.file.Path.of(root).toAbsolutePath().normalize();
+        if (!resolved.startsWith(rootPath)) {
+            log.warn("图片路径穿越拦截: file={} resolved={} root={}", fileName, resolved, rootPath);
+            throw new IllegalArgumentException("图片路径不合法");
+        }
+        if (!java.nio.file.Files.isReadable(resolved)) {
+            throw new IllegalArgumentException("图片文件不存在或不可读，请重新上传");
+        }
+        return resolved;
+    }
+
+    /** 把上游的多模态报错转成用户能看懂的一句话。 */
+    private static String describeVisionError(RuntimeException e) {
+        String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+        String lower = msg.toLowerCase();
+        if (lower.contains("image") || lower.contains("vision") || lower.contains("multimodal")
+                || lower.contains("content") || lower.contains("不支持")) {
+            return "当前模型可能不支持图片输入，请在「设置 → 模型」换用支持视觉的模型后重试（"
+                    + msg.substring(0, Math.min(120, msg.length())) + "）";
+        }
+        return msg;
+    }
+
+    /** 图片单次输入上限（多数视觉模型的硬限制在 20MB 量级）。 */
+    private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
+
+    /**
+     * 把本地图片读成 {@code ImageContent}（字节 + MIME）。
+     *
+     * <p>不用 URL 形式：file:// 不被上游接受，走字节最稳；MIME 由扩展名推断，
+     * 未知扩展名回退 image/png（上传白名单已限制为常见位图格式）。
+     */
+    private static dev.langchain4j.data.message.ImageContent imageContentOf(java.nio.file.Path path) {
+        try {
+            long size = java.nio.file.Files.size(path);
+            if (size > MAX_IMAGE_BYTES) {
+                throw new IllegalArgumentException("图片过大（" + (size / 1024 / 1024)
+                        + "MB），请压缩到 20MB 以内再上传");
+            }
+            byte[] bytes = java.nio.file.Files.readAllBytes(path);
+            // ImageContent 只接受 URI/String(base64)/Image；用 Image.base64Data + mimeType 构造，
+            // OpenAI 兼容网关会转成 image_url 的 data URI
+            dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
+                    .base64Data(java.util.Base64.getEncoder().encodeToString(bytes))
+                    .mimeType(mimeTypeOf(path.getFileName().toString()))
+                    .build();
+            return dev.langchain4j.data.message.ImageContent.from(image);
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("图片读取失败：" + e.getMessage());
+        }
+    }
+
+    private static String mimeTypeOf(String name) {
+        return top.dddpeter.himate.tools.FileTypeDetector.imageMimeType(name);
     }
 
     private ChatResponse handleFileQa(ChatRequest request, String sessionId) {
@@ -298,6 +400,26 @@ public class HiMateService {
                 return false;
             }
 
+            if (isImageRequest(request)) {
+                // 图片理解走多模态流式：文字 + 图片一次性送入
+                try {
+                    java.nio.file.Path imagePath = safeImagePath(request.getFilePath());
+                    String text = request.getMessage() == null || request.getMessage().isBlank()
+                            ? "请描述这张图片的内容。" : request.getMessage();
+                    dev.langchain4j.data.message.UserMessage um = dev.langchain4j.data.message.UserMessage.from(
+                            dev.langchain4j.data.message.TextContent.from(text),
+                            imageContentOf(imagePath));
+                    var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
+                    StreamHub hub = createHub(emitter, sessionId, request);
+                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref);
+                    return true;
+                } catch (IllegalArgumentException e) {
+                    emitter.send(SseEvent.error(e.getMessage(), "IMAGE_INVALID"));
+                    emitter.send(SseEvent.done(sessionId));
+                    emitter.complete();
+                    return false;
+                }
+            }
             if (!modelFactory.streamingCapable(ref.profile())) {
                 // 默认档案且仅 demo 端点可用：流式不支持中文 → 同步调用 + 分句推送
                 streamSyncFallback(request, sessionId, intent, emitter);
