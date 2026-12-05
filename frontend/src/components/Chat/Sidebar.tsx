@@ -438,14 +438,21 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
         <div className="sidebar__sessions" ref={sessionListRef}>
           <SessionIndicator listRef={sessionListRef} activeId={sessionId} />
 
+          {/* 项目区常驻：保证零项目时也有创建入口 */}
+          <div className="sidebar__project-bar">
+            <p className="sidebar__nav-title">项目</p>
+            <button type="button" className="sidebar__project-add" onClick={openCreateDialog} title="新建项目">
+              <Icon.Plus />
+            </button>
+          </div>
+          {projects.length === 0 && (
+            <button type="button" className="sidebar__project-cta" onClick={openCreateDialog}>
+              <Icon.Plus />
+              <span>新建项目（分组会话 · 绑定工作目录）</span>
+            </button>
+          )}
           {projects.length > 0 && (
             <>
-              <div className="sidebar__project-bar">
-                <p className="sidebar__nav-title">项目</p>
-                <button type="button" className="sidebar__project-add" onClick={openCreateDialog} title="新建项目">
-                  <Icon.Plus />
-                </button>
-              </div>
               {projects.map((p) => {
                 const list = byProject.get(p.id) ?? []
                 const isCollapsed = collapsedProjects.has(p.id)

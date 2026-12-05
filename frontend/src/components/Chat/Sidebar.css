@@ -736,3 +736,28 @@
   opacity: 0.6;
   cursor: default;
 }
+
+/* 零项目时的创建入口：虚线框整行按钮，与项目行同宽 */
+.sidebar__project-cta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 2px;
+  padding: 8px 10px;
+  background: none;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  color: var(--color-muted);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+.sidebar__project-cta:hover {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+  background: var(--color-hover);
+}
