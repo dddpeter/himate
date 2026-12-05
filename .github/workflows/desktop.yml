@@ -47,7 +47,7 @@ jobs:
         shell: bash
         run: |
           cd frontend
-          npm install --no-audit --no-fund
+          npm ci --no-audit --no-fund
           npm run build
 
       - name: 前端产物拷入后端静态资源（镜像 build-package.sh）
@@ -66,11 +66,13 @@ jobs:
           mkdir -p desktop/src-tauri/resources
           cp backend/target/himate-app.jar desktop/src-tauri/resources/himate-app.jar
           MODULES=$(java --list-modules | sed 's/@.*//' | paste -sd, -)
-          jlink --add-modules "$MODULES" --strip-native-commands --no-header-files --no-man-pages --compress zip-6 --output desktop/src-tauri/resources/runtime
+          # 不能加 --strip-native-commands：它会把 bin/java 启动器从镜像里剥掉，
+          # 而壳靠 runtime/bin/java 拉起 sidecar（本机 JDK 21 实证过）
+          jlink --add-modules "$MODULES" --no-header-files --no-man-pages --compress zip-6 --output desktop/src-tauri/resources/runtime
 
-      - name: 安装桌面 CLI（用锁文件保证可复现）
+      - name: 安装桌面 CLI（npm ci 按锁文件装，保证可复现）
         working-directory: desktop
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
 
       - name: Tauri 构建
         working-directory: desktop
