@@ -53,13 +53,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 取值要小于前端 SSE 的 5 分钟超时。
      */
     static final long SUMMARY_TIMEOUT_MS = 120_000L;
-    /** 摘要调用的线程池：只是为了让等待方能超时走人，调用本身仍是串行的。 */
+    /** 摘要调用线程池：有界，避免超时后线程无限泄漏；队列满时拒绝（按摘要失败处理）。 */
+    private static final int SUMMARY_POOL_SIZE = 4;
+    private static final int SUMMARY_QUEUE_CAPACITY = 16;
     private static final java.util.concurrent.ExecutorService SUMMARY_EXECUTOR =
-            java.util.concurrent.Executors.newCachedThreadPool(r -> {
-                Thread t = new Thread(r, "memory-summary");
-                t.setDaemon(true);
-                return t;
-            });
+            new java.util.concurrent.ThreadPoolExecutor(
+                    SUMMARY_POOL_SIZE, SUMMARY_POOL_SIZE, 60L, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.ArrayBlockingQueue<>(SUMMARY_QUEUE_CAPACITY),
+                    r -> {
+                        Thread t = new Thread(r, "memory-summary");
+                        t.setDaemon(true);
+                        return t;
+                    },
+                    new java.util.concurrent.ThreadPoolExecutor.AbortPolicy());
 
     static final String SUMMARY_HEAD = "【历史对话摘要】以下是本会话较早对话的浓缩，作为背景知识使用";
 
@@ -165,24 +171,27 @@ public class AutoCompactingChatMemory implements ChatMemory {
     @Override
     public void add(ChatMessage message) {
         List<ChatMessage> next;
-        if (message instanceof SystemMessage) {
-            // 框架语义：system 唯一且在首位，重复 add 视为替换
-            List<ChatMessage> cur = messages.get();
-            next = new ArrayList<>(cur.size() + 1);
-            next.add(message);
-            for (ChatMessage m : cur) {
-                if (!(m instanceof SystemMessage)) {
-                    next.add(m);
+        List<ChatMessage> cur;
+        // CAS 重试：与压缩写回共用 AtomicReference，避免谁后 set 谁覆盖另一端的结果
+        do {
+            cur = messages.get();
+            if (message instanceof SystemMessage) {
+                // 框架语义：system 唯一且在首位，重复 add 视为替换
+                next = new ArrayList<>(cur.size() + 1);
+                next.add(message);
+                for (ChatMessage m : cur) {
+                    if (!(m instanceof SystemMessage)) {
+                        next.add(m);
+                    }
                 }
+            } else {
+                next = new ArrayList<>(cur);
+                next.add(message);
             }
-        } else {
-            next = new ArrayList<>(messages.get());
-            next.add(message);
-        }
-        if (next.size() > HARD_MAX_MESSAGES) {
-            next = hardTrim(next);
-        }
-        messages.set(next);
+            if (next.size() > HARD_MAX_MESSAGES) {
+                next = hardTrim(next);
+            }
+        } while (!messages.compareAndSet(cur, next));
         persist();
         compactIfNeeded();
     }
@@ -274,14 +283,18 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // 归档失败会抛出：宁可不压缩，也不能在没有检查点的情况下丢原文
         int checkpointSeq = archive(oldMessages, MemoryCheckpointStore.KIND_COMPACT, summary);
 
-        List<ChatMessage> latest = messages.get();
-        List<ChatMessage> next = new ArrayList<>();
-        if (!latest.isEmpty() && latest.get(0) instanceof SystemMessage) {
-            next.add(latest.get(0));
-        }
-        next.add(new AiMessage(summaryMessage(summary, checkpointSeq)));
-        next.addAll(latest.subList(Math.min(keepFrom, latest.size()), latest.size()));
-        messages.set(next);
+        List<ChatMessage> latest;
+        List<ChatMessage> next;
+        // CAS 写回：压缩期间若有 add 先写入，重试基于最新列表拼装，新增消息落入保留区不丢
+        do {
+            latest = messages.get();
+            next = new ArrayList<>();
+            if (!latest.isEmpty() && latest.get(0) instanceof SystemMessage) {
+                next.add(latest.get(0));
+            }
+            next.add(new AiMessage(summaryMessage(summary, checkpointSeq)));
+            next.addAll(latest.subList(Math.min(keepFrom, latest.size()), latest.size()));
+        } while (!messages.compareAndSet(latest, next));
         persist();
         log.info("会话记忆已压缩: id={} {} 条 → {} 条（约 {} → {} token，摘要 {} 字符，检查点 #{}）",
                 memoryId, latest.size(), next.size(), estBefore, estimateTokens(next), summary.length(), checkpointSeq);
@@ -369,8 +382,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
             return null;
         }
         String prompt = SUMMARY_PROMPT.formatted(transcript(chunk));
-        java.util.concurrent.CompletableFuture<String> call =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> model.chat(prompt), SUMMARY_EXECUTOR);
+        java.util.concurrent.CompletableFuture<String> call;
+        try {
+            call = java.util.concurrent.CompletableFuture.supplyAsync(() -> model.chat(prompt), SUMMARY_EXECUTOR);
+        } catch (java.util.concurrent.RejectedExecutionException rejected) {
+            // 线程池有界且已饱和：按本次摘要失败处理（保留原窗口，退避后重试）
+            log.warn("压缩摘要线程池已饱和，跳过本次压缩: id={}", memoryId);
+            return null;
+        }
         try {
             String out = call.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS);
             return out == null ? null : out.trim();

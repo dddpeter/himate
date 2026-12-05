@@ -76,13 +76,21 @@ public class UserMemoryStore {
         return read(memoryMd);
     }
 
-    /** 覆盖写 USER.md。 */
+    /** 覆盖写 USER.md（LIMIT：防模型写入超大文件）。 */
     public synchronized void writeUser(String content) throws IOException {
+        int bytes = content.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > MAX_USER_BYTES) {
+            throw new IOException("USER.md 超过大小上限 " + MAX_USER_BYTES + " 字节，应精简而非覆盖");
+        }
         write(userMd, content);
     }
 
-    /** 覆盖写 MEMORY.md（整体重写/精简合并用）。 */
+    /** 覆盖写 MEMORY.md（整体重写/精简合并用；LIMIT：防模型写入超大文件）。 */
     public synchronized void writeMemory(String content) throws IOException {
+        int bytes = content.getBytes(StandardCharsets.UTF_8).length;
+        if (bytes > MAX_MEMORY_BYTES) {
+            throw new IOException("MEMORY.md 超过大小上限 " + MAX_MEMORY_BYTES + " 字节，应精简而非覆盖");
+        }
         write(memoryMd, content);
     }
 

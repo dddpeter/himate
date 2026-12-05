@@ -58,7 +58,7 @@ public class SessionMessageStore {
                 try {
                     String payload = objectMapper.writeValueAsString(message);
                     long ts = extractTimestamp(message);
-                    jdbc.update("INSERT INTO messages (session_id, id, payload, timestamp) VALUES (?, ?, ?, ?)",
+                    jdbc.update("INSERT OR REPLACE INTO messages (session_id, id, payload, timestamp) VALUES (?, ?, ?, ?)",
                             sessionId, extractId(message), payload, ts);
                 } catch (IOException e) {
                     log.warn("消息序列化失败，跳过该条: {}", e.getMessage());
