@@ -48,13 +48,13 @@ export default function CouponPanel() {
   }
 
   if (loading) {
-    return <div className="scene-panel"><div className="scene-panel__empty">加载中…</div></div>
+    return <div className="scene-panel scene-panel--coupon"><div className="scene-panel__empty">加载中…</div></div>
   }
 
   const authBadge = authLabel(status)
 
   return (
-    <div className="scene-panel">
+    <div className="scene-panel scene-panel--coupon">
       {/* hero：名称 + 认证徽章 + 总闸 */}
       <div className="scene-hero">
         <div>
@@ -117,13 +117,16 @@ export default function CouponPanel() {
           <div className="scene-panel__empty">还没有领过券</div>
         ) : (
           records.map((r) => (
-            <div className="scene-panel__record" key={r.id}>
-              <span className="scene-panel__record-date">{r.claimDate}</span>
-              <span className="scene-panel__record-name">
-                {r.name}
-                {r.status === 'FAILED' && r.errorCode ? `（失败：${r.errorCode}）` : ''}
-              </span>
-              <span className="scene-panel__record-amount">{r.amount ? `¥${r.amount}` : badgeOf(r.status)}</span>
+            <div className={`scene-panel__record scene-panel__record--${recordTone(r.status)}`} key={r.id}>
+              <div className="scene-panel__record-head">
+                <span className="scene-panel__record-date">{r.claimDate}</span>
+                <span className="scene-panel__record-flag">{badgeOf(r.status)}</span>
+              </div>
+              <div className="scene-panel__record-amount">{r.amount ? `¥${r.amount}` : '—'}</div>
+              <div className="scene-panel__record-name" title={r.name}>{r.name}</div>
+              {r.status === 'FAILED' && r.errorCode && (
+                <div className="scene-panel__record-err" title={r.errorCode}>{r.errorCode}</div>
+              )}
             </div>
           ))
         )}
@@ -159,5 +162,14 @@ function badgeOf(status: CouponRecordItem['status']): string {
     case 'SUCCESS': return '成功'
     case 'ALREADY': return '已领'
     default: return '失败'
+  }
+}
+
+function recordTone(status: CouponRecordItem['status']): 'success' | 'info' | 'danger' | 'muted' {
+  switch (status) {
+    case 'SUCCESS': return 'success'
+    case 'ALREADY': return 'info'
+    case 'FAILED': return 'danger'
+    default: return 'muted'
   }
 }

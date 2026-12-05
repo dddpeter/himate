@@ -22,6 +22,31 @@
   gap: 8px;
 }
 
+/* ---------- 美团券场景：暖科技配色（琥珀—橙—珊瑚，暗底暖光） ---------- */
+.scene-card--coupon,
+.scene-panel--coupon {
+  --warm-amber: oklch(0.86 0.13 84);
+  --warm-orange: oklch(0.77 0.17 52);
+  --warm-coral: oklch(0.71 0.17 26);
+  --warm-border: color-mix(in oklab, var(--warm-orange) 26%, var(--color-border));
+  --warm-line: color-mix(in oklab, var(--warm-amber) 26%, transparent);
+  --warm-surface: color-mix(in oklab, var(--warm-orange) 7%, var(--color-surface-2));
+  --warm-glow: 0 0 16px color-mix(in oklab, var(--warm-orange) 24%, transparent);
+  /* 券场景内强调色整体转暖：面额渐变、CTA 同源 */
+  --grad-accent: linear-gradient(135deg,
+    var(--warm-amber), var(--warm-orange) 55%, var(--warm-coral));
+}
+
+/* 券卡占满消息列（父容器 flex 列已按 avatar 缩进，stretch 自然吃满剩余宽度） */
+.scene-card--coupon {
+  max-width: 100%;
+  border-color: var(--warm-border);
+  background:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, var(--warm-orange) 12%, transparent), transparent 62%),
+    var(--color-surface);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--warm-amber) 12%, transparent);
+}
+
 /* 未知场景兜底：横向紧凑 */
 .scene-card--unknown {
   flex-direction: row;
@@ -91,65 +116,94 @@
   gap: 6px;
 }
 
-/* ---------- 票据卡 ---------- */
+/* ---------- 票据卡：定宽流式（一张一卡，自动换行成多列） ---------- */
 .scene-tickets {
   display: flex;
-  flex-direction: column;
+  flex-wrap: wrap;
+  align-content: flex-start;
   gap: 8px;
 }
 .scene-ticket {
   position: relative;
+  flex: 0 0 200px;
+  max-width: 100%;
+  min-width: 0;
   display: flex;
-  align-items: center;
-  gap: 12px;
+  align-items: stretch;
+  gap: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
-  background: color-mix(in oklab, var(--color-surface-2) 88%, transparent);
-  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  background:
+    linear-gradient(155deg, color-mix(in oklab, var(--warm-amber) 10%, transparent), transparent 70%),
+    var(--warm-surface);
+  border: 1px solid var(--warm-border);
+  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
 }
-/* 票根虚线（左右打孔视觉） */
-.scene-ticket::before,
-.scene-ticket::after {
+.scene-ticket:hover {
+  border-color: color-mix(in oklab, var(--warm-amber) 58%, var(--color-border));
+  box-shadow: var(--warm-glow);
+  transform: translateY(-1px);
+}
+/* 票根虚线（面额区与信息区之间的打孔线） */
+.scene-ticket::before {
   content: '';
   position: absolute;
-  left: 74px;
-  top: 6px;
-  bottom: 6px;
-  border-left: 1px dashed var(--color-border);
-}
-.scene-ticket::after {
-  left: auto;
-  right: 6px;
-  border-left: none;
+  left: 64px;
+  top: 5px;
+  bottom: 5px;
+  border-left: 1px dashed var(--warm-line);
 }
 .scene-ticket__amount {
-  min-width: 56px;
-  text-align: center;
-  font-size: 20px;
+  flex: 0 0 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
   font-weight: 700;
   font-family: var(--font);
   background: var(--grad-accent);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
+  white-space: nowrap;
 }
 .scene-ticket__meta {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  justify-content: center;
+  gap: 3px;
   min-width: 0;
 }
 .scene-ticket__name {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 600;
   color: var(--color-text);
+  letter-spacing: 0.01em;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .scene-ticket__expiry {
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.5;
   color: var(--color-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-ticket__cond {
+  font-size: 10.5px;
+  line-height: 1.5;
+  color: color-mix(in oklab, var(--color-text-secondary) 82%, var(--warm-amber));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-ticket__link {
+  align-self: flex-start;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 /* ---------- 说明行 / 错误原因 ---------- */
@@ -183,6 +237,15 @@
 }
 .scene-card__cta:active {
   transform: scale(0.97);
+}
+
+/* 券场景内的链接与 info 徽章转暖（避免青蓝跳色） */
+.scene-card--coupon .scene-card__link {
+  color: var(--warm-amber);
+}
+.scene-card--coupon .scene-card__badge--info {
+  color: var(--warm-amber);
+  background: color-mix(in oklab, var(--warm-amber) 14%, transparent);
 }
 
 /* 链接（SMS 安全验证） */
@@ -221,39 +284,115 @@
   font-weight: 600;
   color: var(--color-text);
 }
+/* 记录墙：定宽小卡，自动换行成多列 */
 .scene-panel__records {
   display: flex;
-  flex-direction: column;
-  gap: 6px;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
 }
 .scene-panel__record {
+  position: relative;
+  flex: 0 0 158px;
+  max-width: 100%;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 9px 10px 9px 13px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  background: color-mix(in oklab, var(--tone) 6%, var(--color-surface-2));
+  font-size: 12px;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.scene-panel__record:hover {
+  border-color: color-mix(in oklab, var(--tone) 55%, var(--color-border));
+  transform: translateY(-1px);
+}
+/* 左侧状态色条 */
+.scene-panel__record::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 3px;
+  border-radius: 0 var(--radius-full) var(--radius-full) 0;
+  background: var(--tone);
+}
+.scene-panel__record--success { --tone: var(--color-success); }
+.scene-panel__record--info { --tone: var(--color-cyan); }
+.scene-panel__record--danger { --tone: var(--color-error); }
+.scene-panel__record--muted { --tone: var(--color-muted); }
+
+/* 券面板：记录卡与磁贴统一暖底，状态色条保留语义但整体偏暖 */
+.scene-panel--coupon .scene-panel__record {
+  background: color-mix(in oklab, var(--tone) 7%, var(--warm-surface));
+  border-color: var(--warm-border);
+}
+.scene-panel--coupon .scene-panel__record:hover {
+  border-color: color-mix(in oklab, var(--tone) 45%, var(--warm-amber));
+  box-shadow: var(--warm-glow);
+}
+.scene-panel--coupon .scene-panel__record--success { --tone: oklch(0.8 0.125 148); }
+.scene-panel--coupon .scene-panel__record--info { --tone: var(--warm-amber); }
+.scene-panel--coupon .scene-panel__record--danger { --tone: var(--warm-coral); }
+.scene-panel--coupon .scene-panel__status-row,
+.scene-panel--coupon .scene-stat {
+  border-color: var(--warm-border);
+  background: color-mix(in oklab, var(--warm-orange) 6%, var(--color-surface-2));
+}
+.scene-panel--coupon .scene-panel__record-amount {
+  color: var(--color-text);
+}
+.scene-panel__record-head {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--color-border);
-  background: color-mix(in oklab, var(--color-surface-2) 70%, transparent);
-  font-size: 12px;
+  justify-content: space-between;
+  gap: 6px;
 }
 .scene-panel__record-date {
   color: var(--color-muted);
   font-family: var(--font-mono);
-  font-size: 11px;
+  font-size: 10.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.scene-panel__record-flag {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--tone);
   white-space: nowrap;
 }
+.scene-panel__record-amount {
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .scene-panel__record-name {
-  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--color-text);
+  color: var(--color-secondary);
+  font-size: 11px;
 }
-.scene-panel__record-amount {
-  font-weight: 600;
-  color: var(--color-cyan);
+.scene-panel__record-err {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--color-error);
+  font-size: 10px;
+  font-family: var(--font-mono);
 }
 .scene-panel__empty {
   padding: 18px 10px;
@@ -496,18 +635,9 @@
   color: var(--color-text);
 }
 
-/* ---------- 瘦记录行 ---------- */
-.scene-panel__record {
-  padding: 7px 10px;
-  gap: 8px;
-  transition: border-color 0.15s ease;
-}
-.scene-panel__record:hover {
-  border-color: var(--color-primary);
-}
+/* ---------- 记录墙：滚动容器 ---------- */
 .scene-panel__records {
-  gap: 5px;
-  max-height: 320px;
+  max-height: 336px;
   overflow-y: auto;
   padding-right: 2px;
 }

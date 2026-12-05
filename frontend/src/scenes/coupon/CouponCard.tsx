@@ -13,7 +13,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
   switch (scene.type) {
     case 'coupon.claimed':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 美团外卖券</span>
             <span className="scene-card__badge scene-card__badge--success">
@@ -25,7 +25,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.already':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 美团外卖券</span>
             <span className="scene-card__badge scene-card__badge--info">今日已领取</span>
@@ -36,7 +36,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.failed':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 美团外卖券</span>
             <span className="scene-card__badge scene-card__badge--danger">领取失败</span>
@@ -48,7 +48,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.auth_needed':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 美团账号</span>
             <span className="scene-card__badge scene-card__badge--warn">
@@ -71,7 +71,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.sms_sent':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 验证码已发送</span>
             <span className="scene-card__badge scene-card__badge--info">等待验证</span>
@@ -83,7 +83,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.verify_required':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 安全验证</span>
             <span className="scene-card__badge scene-card__badge--warn">需要确认</span>
@@ -97,7 +97,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.auth_ok':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 美团账号</span>
             <span className="scene-card__badge scene-card__badge--success">绑定成功</span>
@@ -107,7 +107,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       )
     case 'coupon.records':
       return (
-        <div className="scene-card">
+        <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
             <span className="scene-card__title"><Icon.Logo /> 领券记录</span>
             <span className="scene-card__badge scene-card__badge--muted">历史</span>
@@ -141,21 +141,25 @@ function TicketList({ items }: { items: unknown }) {
         const condition = str(it.useCondition)
         const validStart = str(it.validStart)
         const validEnd = str(it.validEnd)
-        const expiry = validStart && validEnd ? `${validStart} 至 ${validEnd}` : (validEnd || validStart)
+        const validity = validStart && validEnd
+          ? `${shortDate(validStart)} - ${shortDate(validEnd)}`
+          : shortDate(validEnd || validStart)
+        const fullValidity = validStart && validEnd ? `${validStart} 至 ${validEnd}` : (validEnd || validStart)
         return (
           <div className="scene-ticket" key={i}>
             <span className="scene-ticket__amount">{amount ? `¥${amount}` : '—'}</span>
             <span className="scene-ticket__meta">
-              <span className="scene-ticket__name">{str(it.name) || '未知券'}</span>
-              {(condition || expiry) && (
-                <span className="scene-ticket__expiry">
-                  {condition}
-                  {condition && expiry ? ' · ' : ''}
-                  {expiry ? `有效期 ${expiry}` : ''}
+              <span className="scene-ticket__name" title={str(it.name)}>{str(it.name) || '未知券'}</span>
+              {condition && (
+                <span className="scene-ticket__cond" title={condition}>{condition}</span>
+              )}
+              {validity && (
+                <span className="scene-ticket__expiry" title={fullValidity ? `有效期 ${fullValidity}` : ''}>
+                  有效期 {validity}
                 </span>
               )}
               {jumpUrl && (
-                <a className="scene-card__link" href={jumpUrl} target="_blank" rel="noreferrer">立即使用</a>
+                <a className="scene-card__link scene-ticket__link" href={jumpUrl} target="_blank" rel="noreferrer">立即使用</a>
               )}
             </span>
           </div>
@@ -167,4 +171,10 @@ function TicketList({ items }: { items: unknown }) {
 
 function str(v: unknown): string {
   return typeof v === 'string' ? v : ''
+}
+
+/** 紧凑日期：2026-12-05 → 12.05（非标准格式原样返回）。 */
+function shortDate(d: string): string {
+  const m = /^\d{4}-(\d{2})-(\d{2})$/.exec(d)
+  return m ? `${m[1]}.${m[2]}` : d
 }
