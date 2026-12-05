@@ -72,6 +72,17 @@ class UserMemoryStoreTest {
     }
 
     @Test
+    void rewriteRejectsOverCap() {
+        UserMemoryStore store = newStore();
+        assertThrows(IOException.class,
+                () -> store.writeUser("a".repeat(UserMemoryStore.MAX_USER_BYTES + 1)),
+                "USER.md 覆盖写必须受大小上限约束");
+        assertThrows(IOException.class,
+                () -> store.writeMemory("a".repeat(UserMemoryStore.MAX_MEMORY_BYTES + 1)),
+                "MEMORY.md 覆盖写必须受大小上限约束");
+    }
+
+    @Test
     void writeCreatesMissingDirectories() throws IOException {
         Path nested = tempDir.resolve("a/b");
         UserMemoryStore store = new UserMemoryStore(nested);

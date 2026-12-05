@@ -3,6 +3,8 @@ package top.dddpeter.himate.coupon;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -50,6 +52,19 @@ class CouponAuthStoreTest {
         assertFalse(store.termsAccepted());
         store.setTermsAccepted(true);
         assertTrue(new CouponAuthStore(Path.of(file)).termsAccepted(), "重启（新实例）后仍生效");
+    }
+
+    @Test
+    void 损坏文件先备份再按空处理不会被覆盖() throws Exception {
+        Path file = tempDir.resolve("corrupt-" + System.nanoTime() + ".json");
+        Files.writeString(file, "{ 这不是合法 JSON", StandardCharsets.UTF_8);
+        CouponAuthStore store = new CouponAuthStore(file);
+        assertFalse(store.hasToken(), "解析失败按空处理");
+        assertFalse(Files.exists(file), "损坏原文件应已改名备份");
+        try (var stream = Files.list(file.getParent())) {
+            assertTrue(stream.anyMatch(p -> p.getFileName().toString().contains(".corrupt-")),
+                    "应留下 .corrupt- 备份供人工恢复");
+        }
     }
 
     @Test
