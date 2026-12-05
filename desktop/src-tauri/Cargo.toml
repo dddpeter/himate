@@ -1,0 +1,17 @@
+[package]
+name = "himate-desktop"
+version = "0.1.0"
+edition = "2021"
+description = "HiMate 桌面壳：Spring Boot 后端作为 sidecar 的 Tauri 外壳（PLAN-DESKTOP）"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-single-instance = "2"
+
+# 二进制名与 tauri.conf.json 的 mainBinaryName 对齐
+[[bin]]
+name = "himate"
+path = "src/main.rs"

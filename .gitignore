@@ -107,3 +107,12 @@ backend/src/main/resources/static/
 
 # 本地预览脚手架，不入库
 frontend/preview-tmp/
+
+# ===== 桌面端（desktop/，PLAN-DESKTOP）=====
+desktop/node_modules/
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+# desktop/dist 是壳的本地启动/错误兜底页，需入库；上面的全局 dist/ 规则会误伤，这里放行
+!desktop/dist/
+!desktop/dist/**
+
