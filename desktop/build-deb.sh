@@ -1,0 +1,56 @@
+#!/bin/bash
+# HiMate Linux deb 一键构建（对齐 .github/workflows/desktop.yml Linux 矩阵）
+# 产物: desktop/src-tauri/target/release/bundle/deb/himate_<ver>_amd64.deb
+# 用法: bash desktop/build-deb.sh [--install]   (--install: 构建后 sudo dpkg -i)
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+# jenv shim 是脚本不是软链，readlink 解析不出真 JDK——优先 jenv javahome
+JDK_HOME="$(jenv javahome 2>/dev/null || true)"
+if [ -z "$JDK_HOME" ]; then
+    JAVA_BIN="$(readlink -f "$(which java)")"
+    JDK_HOME="$(dirname "$(dirname "$JAVA_BIN")")"
+fi
+export PATH="$JDK_HOME/bin:$PATH"
+echo "==> JDK: $("$JDK_HOME/bin/java" -version 2>&1 | head -1)"
+
+echo "==> [1/6] 构建前端"
+cd frontend
+npm ci --no-audit --no-fund
+npm run build
+cd "$ROOT"
+
+echo "==> [2/6] 前端产物拷入后端静态资源"
+rm -rf backend/src/main/resources/static
+mkdir -p backend/src/main/resources/static
+cp -r frontend/dist/. backend/src/main/resources/static/
+
+echo "==> [3/6] 打包后端 jar"
+mvn -B -DskipTests -f backend/pom.xml package
+test -f backend/target/himate-app.jar || { echo "未找到 backend/target/himate-app.jar"; exit 1; }
+
+echo "==> [4/6] 组装桌面资源 (jar + jlink 运行时)"
+mkdir -p desktop/src-tauri/resources
+rm -rf desktop/src-tauri/resources/runtime
+cp backend/target/himate-app.jar desktop/src-tauri/resources/himate-app.jar
+MODULES=$("$JDK_HOME/bin/java" --list-modules | sed 's/@.*//' | paste -sd, -)
+# 不能加 --strip-native-commands：会把 bin/java 启动器剥掉，壳靠 runtime/bin/java 拉起 sidecar
+"$JDK_HOME/bin/jlink" --add-modules "$MODULES" --no-header-files --no-man-pages --compress zip-6 \
+    --output desktop/src-tauri/resources/runtime
+
+echo "==> [5/6] Tauri 构建 (deb)"
+cd desktop
+npm ci --no-audit --no-fund
+npx tauri build --bundles deb
+cd "$ROOT"
+
+DEB=$(ls -t desktop/src-tauri/target/release/bundle/deb/*.deb 2>/dev/null | head -1)
+[ -n "$DEB" ] || { echo "未找到 deb 产物"; exit 1; }
+echo "==> [6/6] 构建完成: $DEB ($(du -h "$DEB" | cut -f1))"
+
+if [ "${1:-}" = "--install" ]; then
+    echo "==> 安装 (sudo dpkg -i)"
+    sudo dpkg -i "$DEB"
+    dpkg -s himate 2>/dev/null | grep -E "^(Status|Version):" || dpkg -l | grep -i himate
+fi

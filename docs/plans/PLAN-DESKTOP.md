@@ -8,7 +8,7 @@
 - 数据布局 `~/.himate` 一字不动，桌面版与 jar+bat 版共用数据，老用户无感迁移；`LocalOnlyFilter` 锁回环的既有安全模型天然契合桌面形态。
 - 现有 `scripts/package`（jar+bat）过渡期保留并行，桌面化是增量。
   **【2026-12-05 更新】桌面 MSI 实测可用并完成 D:\apps\himate 生产迁移后，jar+bat 打包链路已退役删除（scripts/package/ + build-package.sh），桌面版为唯一分发形态；已装实例（如 D:\apps\himate 的 start.bat）不受影响，`desktop.env` 对位 config.bat 支持共存共数据。落地过程坑清单见 docs/reviews/2026-12-05-desktop-adversarial-review.md（F1-F10）。**
-- 本机无 Rust 工具链：桌面构建验证走 GitHub Actions；本机要 `cargo tauri dev` 需先装 rustup。
+- 桌面构建：CI 三平台（desktop.yml）；**Linux 本机构建已验证（2026-12-05）**——`desktop/build-deb.sh` 一键产 deb（对齐 CI Linux 矩阵，jlink 运行时 + tauri bundle，产物 147M，实机安装拉起通过）；本机 cargo 1.97.1 就位，`cargo tauri dev` 可直跑。
 
 ## 阶段 0 —— 后端解耦（本次落地）
 
