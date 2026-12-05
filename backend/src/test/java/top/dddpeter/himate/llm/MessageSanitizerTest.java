@@ -1,0 +1,225 @@
+package top.dddpeter.himate.llm;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.InvalidRequestException;
+import dev.langchain4j.exception.RateLimitException;
+import org.junit.jupiter.api.Test;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * MessageSanitizer 行为测试：null id 配对、孤儿结果丢弃、未回应 tool_calls 补合成结果、
+ * 空白文本兜底、幂等性、参数类错误识别、最小序列降级。
+ */
+class MessageSanitizerTest {
+
+    private static ToolExecutionRequest req(String id, String name, String args) {
+        return ToolExecutionRequest.builder().id(id).name(name).arguments(args).build();
+    }
+
+    // ---- null id 补齐与配对 ----
+
+    @Test
+    void fillsNullIdsOnRequestAndResultPair() {
+        List<ChatMessage> in = List.of(
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req(null, "weather", "{}"))).build(),
+                ToolExecutionResultMessage.from(null, "weather", "晴 25℃"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertTrue(result.changed());
+        assertEquals(3, result.messages().size());
+        AiMessage ai = (AiMessage) result.messages().get(1);
+        ToolExecutionResultMessage tr = (ToolExecutionResultMessage) result.messages().get(2);
+        assertNotNull(ai.toolExecutionRequests().get(0).id());
+        assertEquals(ai.toolExecutionRequests().get(0).id(), tr.id());
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.FILLED_NULL_REQUEST_ID));
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.FILLED_NULL_RESULT_ID));
+    }
+
+    @Test
+    void nullIdResultsPairInOrder() {
+        List<ChatMessage> in = List.of(
+                UserMessage.from("查两地"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(
+                        req(null, "weather", "{\"city\":\"a\"}"), req(null, "weather", "{\"city\":\"b\"}"))).build(),
+                ToolExecutionResultMessage.from(null, "weather", "晴"),
+                ToolExecutionResultMessage.from(null, "weather", "雨"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        AiMessage ai = (AiMessage) result.messages().get(1);
+        String id0 = ai.toolExecutionRequests().get(0).id();
+        String id1 = ai.toolExecutionRequests().get(1).id();
+        assertNotEquals(id0, id1);
+        assertEquals(id0, ((ToolExecutionResultMessage) result.messages().get(2)).id());
+        assertEquals(id1, ((ToolExecutionResultMessage) result.messages().get(3)).id());
+    }
+
+    // ---- 孤儿结果与未回应请求 ----
+
+    @Test
+    void dropsOrphanResult() {
+        List<ChatMessage> in = List.of(
+                UserMessage.from("你好"),
+                ToolExecutionResultMessage.from("call_x", "weather", "晴"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertEquals(1, result.messages().size());
+        assertInstanceOf(UserMessage.class, result.messages().get(0));
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.DROPPED_ORPHAN_RESULT));
+    }
+
+    @Test
+    void synthesizesInterruptedResultForUnansweredToolCalls() {
+        // 工具链中途失败残留：assistant 带 tool_calls 但没有结果 → 补"被中断"结果
+        List<ChatMessage> in = List.of(
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req("call_1", "weather", "{}"))).build(),
+                UserMessage.from("换个城市再查"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertEquals(4, result.messages().size());
+        ToolExecutionResultMessage synthesized = (ToolExecutionResultMessage) result.messages().get(2);
+        assertEquals("call_1", synthesized.id());
+        assertEquals("weather", synthesized.toolName());
+        assertEquals(MessageSanitizer.INTERRUPTED_RESULT_TEXT, synthesized.text());
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.SYNTHESIZED_INTERRUPTED_RESULT));
+    }
+
+    @Test
+    void trailingUnansweredToolCallsGetSyntheticResult() {
+        List<ChatMessage> in = List.of(
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req("call_1", "weather", "{}"))).build());
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertEquals(3, result.messages().size());
+        assertEquals(MessageSanitizer.INTERRUPTED_RESULT_TEXT,
+                ((ToolExecutionResultMessage) result.messages().get(2)).text());
+    }
+
+    // ---- 空白内容兜底 ----
+
+    @Test
+    void dropsEmptyAssistantMessage() {
+        List<ChatMessage> in = List.of(UserMessage.from("你好"), AiMessage.from(""));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertEquals(1, result.messages().size());
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.DROPPED_EMPTY_MESSAGE));
+    }
+
+    @Test
+    void replacesBlankToolResultText() {
+        List<ChatMessage> in = List.of(
+                UserMessage.from("查"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req("call_1", "weather", "{}"))).build(),
+                ToolExecutionResultMessage.from("call_1", "weather", " "));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertEquals(MessageSanitizer.EMPTY_TOOL_RESULT_TEXT,
+                ((ToolExecutionResultMessage) result.messages().get(2)).text());
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.REPLACED_BLANK_TEXT));
+    }
+
+    @Test
+    void replacesBlankUserMessageText() {
+        List<ChatMessage> in = List.of(UserMessage.from("   "));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertEquals(1, result.messages().size());
+        assertEquals(MessageSanitizer.EMPTY_USER_TEXT, ((UserMessage) result.messages().get(0)).singleText());
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.REPLACED_BLANK_TEXT));
+    }
+
+    // ---- 幂等与无操作 ----
+
+    @Test
+    void cleanSequenceUntouched() {
+        List<ChatMessage> in = List.of(
+                SystemMessage.from("你是助手"),
+                UserMessage.from("你好"),
+                AiMessage.from("你好！"),
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req("call_1", "weather", "{}"))).build(),
+                ToolExecutionResultMessage.from("call_1", "weather", "晴"),
+                AiMessage.from("今天晴。"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertFalse(result.changed());
+        assertEquals(in.size(), result.messages().size());
+    }
+
+    @Test
+    void sanitizeIsIdempotent() {
+        List<ChatMessage> in = List.of(
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req(null, "weather", "{}"))).build(),
+                ToolExecutionResultMessage.from(null, "weather", "晴"),
+                UserMessage.from("谢谢"));
+        MessageSanitizer.Result first = MessageSanitizer.sanitize(in);
+        MessageSanitizer.Result second = MessageSanitizer.sanitize(first.messages());
+
+        assertFalse(second.changed());
+        assertEquals(first.messages(), second.messages());
+    }
+
+    // ---- 参数类错误识别 ----
+
+    @Test
+    void recognizesZhipu1214Body() {
+        RuntimeException e = new RuntimeException("{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法。请检查文档。\"}}");
+        assertTrue(MessageSanitizer.isMessageParamError(e));
+        // 嵌在 cause 链里也能识别
+        assertTrue(MessageSanitizer.isMessageParamError(new RuntimeException("wrap", e)));
+    }
+
+    @Test
+    void rejectsNonParamErrors() {
+        assertFalse(MessageSanitizer.isMessageParamError(
+                new RateLimitException("{\"error\":{\"code\":\"1113\",\"message\":\"余额不足\"}}")));
+        assertFalse(MessageSanitizer.isMessageParamError(new RuntimeException("connection reset")));
+        assertFalse(MessageSanitizer.isMessageParamError(new RuntimeException()));
+    }
+
+    @Test
+    void recognizesInvalidRequestAboutMessages() {
+        InvalidRequestException e = new InvalidRequestException(
+                "400: messages must contain the tool call id referenced by the tool result");
+        assertTrue(MessageSanitizer.isMessageParamError(e));
+    }
+
+    // ---- 最小序列降级 ----
+
+    @Test
+    void minimalSequenceKeepsSystemAndLastUserTurn() {
+        List<ChatMessage> in = List.of(
+                SystemMessage.from("你是助手"),
+                UserMessage.from("第一问"),
+                AiMessage.from("第一答"),
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req("call_1", "weather", "{}"))).build(),
+                ToolExecutionResultMessage.from("call_1", "weather", "晴"));
+        List<ChatMessage> minimal = MessageSanitizer.minimalSequence(in);
+
+        assertEquals(SystemMessage.class, minimal.get(0).getClass());
+        assertEquals(UserMessage.from("查天气"), minimal.get(1));
+        assertEquals(4, minimal.size());
+    }
+
+    @Test
+    void minimalSequenceWithoutUserKeepsLastMessage() {
+        List<ChatMessage> in = List.of(SystemMessage.from("s"), AiMessage.from("只剩这条"));
+        List<ChatMessage> minimal = MessageSanitizer.minimalSequence(in);
+
+        assertEquals(2, minimal.size());
+        assertEquals(AiMessage.from("只剩这条"), minimal.get(1));
+    }
+}

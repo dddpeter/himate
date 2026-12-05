@@ -1,0 +1,173 @@
+package top.dddpeter.himate.llm;
+
+import dev.langchain4j.model.ModelProvider;
+import dev.langchain4j.model.chat.Capability;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.request.ChatRequestParameters;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
+import dev.langchain4j.model.chat.response.PartialResponse;
+import dev.langchain4j.model.chat.response.PartialResponseContext;
+import dev.langchain4j.model.chat.response.PartialThinking;
+import dev.langchain4j.model.chat.response.PartialThinkingContext;
+import dev.langchain4j.model.chat.response.PartialToolCall;
+import dev.langchain4j.model.chat.response.PartialToolCallContext;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import lombok.extern.slf4j.Slf4j;
+
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 流式模型自愈装饰器：出站消息先净化；命中"消息参数类"错误（智谱 1214 等）且尚未向下游吐出
+ * 任何增量内容时，自动修复重试——先原样重试一次（网关偶发误拒），再降级最小序列兜底。
+ * 已开始输出后不再重试（避免下游重复渲染），非参数类错误原样透传。
+ *
+ * <p>重试在 onError 回调线程上同步发起：本仓库各流式实现（JDK HttpClient / HqaiHttpClient）
+ * 的解析与回调都在调用方线程上执行，与正常调用同线程族，无回调线程池死锁风险。
+ */
+@Slf4j
+public class SelfHealingStreamingChatModel implements StreamingChatModel {
+
+    private static final int MAX_REPAIR_ATTEMPTS = 2;
+
+    private final StreamingChatModel delegate;
+
+    public SelfHealingStreamingChatModel(StreamingChatModel delegate) {
+        this.delegate = delegate;
+    }
+
+    @Override
+    public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
+        ChatRequest sanitized = MessageSanitizer.withSanitizedMessages(request);
+        delegate.chat(sanitized, new HealingHandler(handler, sanitized));
+    }
+
+    /** 转发 + 出错自愈。仅当本轮没有任何增量输出时才允许重试。 */
+    private final class HealingHandler implements StreamingChatResponseHandler {
+
+        private final StreamingChatResponseHandler out;
+        private ChatRequest lastRequest;
+        private int repairsLeft = MAX_REPAIR_ATTEMPTS;
+        private final AtomicBoolean forwarded = new AtomicBoolean(false);
+        private final AtomicBoolean settled = new AtomicBoolean(false);
+
+        HealingHandler(StreamingChatResponseHandler out, ChatRequest firstRequest) {
+            this.out = out;
+            this.lastRequest = firstRequest;
+        }
+
+        private void markForwarded() {
+            forwarded.set(true);
+        }
+
+        @Override
+        public void onPartialResponse(String token) {
+            markForwarded();
+            out.onPartialResponse(token);
+        }
+
+        @Override
+        public void onPartialResponse(PartialResponse partial, PartialResponseContext context) {
+            markForwarded();
+            out.onPartialResponse(partial, context);
+        }
+
+        @Override
+        public void onPartialThinking(PartialThinking thinking) {
+            markForwarded();
+            out.onPartialThinking(thinking);
+        }
+
+        @Override
+        public void onPartialThinking(PartialThinking thinking, PartialThinkingContext context) {
+            markForwarded();
+            out.onPartialThinking(thinking, context);
+        }
+
+        @Override
+        public void onPartialToolCall(PartialToolCall partial) {
+            markForwarded();
+            out.onPartialToolCall(partial);
+        }
+
+        @Override
+        public void onPartialToolCall(PartialToolCall partial, PartialToolCallContext context) {
+            markForwarded();
+            out.onPartialToolCall(partial, context);
+        }
+
+        @Override
+        public void onCompleteToolCall(CompleteToolCall complete) {
+            out.onCompleteToolCall(complete);
+        }
+
+        @Override
+        public void onUnmappedRawEvent(Object event) {
+            out.onUnmappedRawEvent(event);
+        }
+
+        @Override
+        public void onCompleteResponse(ChatResponse response) {
+            if (settled.compareAndSet(false, true)) {
+                out.onCompleteResponse(response);
+            }
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            if (settled.compareAndSet(false, true)) {
+                if (forwarded.get() || repairsLeft <= 0 || !MessageSanitizer.isMessageParamError(error)) {
+                    out.onError(error);
+                    return;
+                }
+                repairsLeft--;
+                boolean minimal = repairsLeft == 0;
+                ChatRequest retryRequest = minimal
+                        ? lastRequest.toBuilder()
+                                .messages(MessageSanitizer.minimalSequence(lastRequest.messages()))
+                                .build()
+                        : lastRequest;
+                log.warn("流式请求被拒，{}: 尝试 {}/{}, error={}",
+                        minimal ? "降级最小序列（丢失较早上下文）" : "原样重试",
+                        MAX_REPAIR_ATTEMPTS - repairsLeft, MAX_REPAIR_ATTEMPTS, error.getMessage());
+                lastRequest = retryRequest;
+                settled.set(false); // 重试后重新进入"未决"状态
+                delegate.chat(retryRequest, this);
+                return;
+            }
+            // 已决后的迟到错误回调：透传给下游兜底（幂等由下游保证）
+            out.onError(error);
+        }
+    }
+
+    // ---- 透传 ----
+
+    @Override
+    public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {
+        delegate.doChat(request, handler);
+    }
+
+    @Override
+    public ChatRequestParameters defaultRequestParameters() {
+        return delegate.defaultRequestParameters();
+    }
+
+    @Override
+    public List<ChatModelListener> listeners() {
+        return delegate.listeners();
+    }
+
+    @Override
+    public ModelProvider provider() {
+        return delegate.provider();
+    }
+
+    @Override
+    public Set<Capability> supportedCapabilities() {
+        return delegate.supportedCapabilities();
+    }
+}

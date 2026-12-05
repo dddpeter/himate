@@ -1,0 +1,190 @@
+package top.dddpeter.himate.llm;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.ChatMessage;
+import dev.langchain4j.data.message.SystemMessage;
+import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
+import dev.langchain4j.exception.RateLimitException;
+import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.function.Consumer;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * SelfHealingStreamingChatModel 行为测试：1214 自动重试、已输出后不重试、
+ * 非参数类错误直传、净化透传、终态事件不重复。
+ */
+class SelfHealingStreamingChatModelTest {
+
+    private static final String BODY_1214 =
+            "{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法。请检查文档。\"}}";
+
+    /** 脚本化 fake 流式模型：chat 时执行 behavior（闭包拿到装饰器传入的 handler）。 */
+    static class ScriptedStreamingModel implements StreamingChatModel {
+        final List<ChatRequest> requests = new ArrayList<>();
+        Consumer<StreamingChatResponseHandler> behavior = h -> h.onCompleteResponse(
+                ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+
+        @Override
+        public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
+            requests.add(request);
+            behavior.accept(handler);
+        }
+    }
+
+    /** 记录型外层 handler。 */
+    static class RecordingHandler implements StreamingChatResponseHandler {
+        final List<String> tokens = new ArrayList<>();
+        ChatResponse completed;
+        Throwable error;
+        int errorCount;
+
+        @Override
+        public void onPartialResponse(String token) {
+            tokens.add(token);
+        }
+
+        @Override
+        public void onCompleteResponse(ChatResponse response) {
+            this.completed = response;
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            error = t;
+            errorCount++;
+        }
+    }
+
+    private static ChatRequest dirtyRequest() {
+        List<ChatMessage> messages = List.of(
+                SystemMessage.from("s"),
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(
+                        ToolExecutionRequest.builder().id(null).name("weather").arguments("{}").build())).build(),
+                ToolExecutionResultMessage.from(null, "weather", "晴"),
+                UserMessage.from("谢谢"));
+        return ChatRequest.builder().messages(messages).build();
+    }
+
+    @Test
+    void retriesOn1214BeforeAnyOutput() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        delegate.behavior = h -> {
+            if (delegate.requests.size() == 1) {
+                h.onError(new RuntimeException(BODY_1214));
+            } else {
+                h.onPartialResponse("好");
+                h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("好")).build());
+            }
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertNull(outer.error);
+        assertEquals(0, outer.errorCount);
+        assertEquals(List.of("好"), outer.tokens);
+        assertEquals("好", outer.completed.aiMessage().text());
+        assertEquals(2, delegate.requests.size(), "首败后应原样重试一次");
+    }
+
+    @Test
+    void noRetryAfterTokensForwarded() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        delegate.behavior = h -> {
+            h.onPartialResponse("半截");
+            h.onError(new RuntimeException(BODY_1214));
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size(), "已向下游输出过内容后不得重试（避免重复渲染）");
+        assertNotNull(outer.error);
+        assertEquals(1, outer.errorCount);
+    }
+
+    @Test
+    void nonParamErrorForwardedDirectly() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        delegate.behavior = h -> h.onError(new RateLimitException("余额不足"));
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size());
+        assertNotNull(outer.error);
+    }
+
+    @Test
+    void fallsBackToMinimalSequenceAfterTwoFailures() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        delegate.behavior = h -> {
+            int n = delegate.requests.size();
+            if (n <= 2) {
+                h.onError(new RuntimeException(BODY_1214));
+            } else {
+                h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("降级成功")).build());
+            }
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(3, delegate.requests.size());
+        assertEquals(2, delegate.requests.get(2).messages().size(), "第三次应为最小序列（system + 最后一条 user）");
+        assertEquals("降级成功", outer.completed.aiMessage().text());
+        assertNull(outer.error);
+    }
+
+    @Test
+    void sanitizesMessagesBeforeDelegate() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+
+        new SelfHealingStreamingChatModel(delegate).chat(dirtyRequest(), outer);
+
+        ChatMessage ai = delegate.requests.get(0).messages().get(2);
+        assertNotNull(((AiMessage) ai).toolExecutionRequests().get(0).id(), "委托请求里的 tool_call id 应已补齐");
+        assertEquals("ok", outer.completed.aiMessage().text());
+    }
+
+    @Test
+    void completeResponseOnlyForwardedOncePerAttempt() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 迟到的重复 onCompleteResponse / onError 不应穿透造成下游双终态
+        delegate.behavior = h -> {
+            h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("一次")).build());
+            h.onError(new RuntimeException("迟到回调"));
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertNotNull(outer.completed);
+        assertEquals("一次", outer.completed.aiMessage().text());
+        assertEquals(0, outer.tokens.size());
+        // 已决后的迟到错误回调直接透传兜底，不再触发重试逻辑
+        assertEquals(1, delegate.requests.size());
+    }
+}

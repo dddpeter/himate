@@ -10,6 +10,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.hqai.HqaiHttpClientBuilder;
+import top.dddpeter.himate.llm.SelfHealingChatModel;
+import top.dddpeter.himate.llm.SelfHealingStreamingChatModel;
 import top.dddpeter.himate.model.ModelProfile;
 
 import java.time.Duration;
@@ -52,7 +54,7 @@ public class ModelFactory {
     /** 按档案构建同步模型。 */
     public ChatModel chatModelOf(ModelProfile p) {
         double temperature = aiConfig.temperatureOf("chat");
-        return switch (protocolOf(p)) {
+        return heal(switch (protocolOf(p)) {
             case ModelProfile.PROTOCOL_OPENAI -> {
                 var builder = OpenAiChatModel.builder()
                         .apiKey(p.getApiKey())
@@ -79,7 +81,7 @@ public class ModelFactory {
             case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT);
             case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
             default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
-        };
+        }, p);
     }
 
     /** 按档案构建流式模型；档案关闭流式时返回 null（由 Registry 回退同步链路）。 */
@@ -88,7 +90,7 @@ public class ModelFactory {
             return null;
         }
         double temperature = aiConfig.temperatureOf("chat");
-        return switch (protocolOf(p)) {
+        return heal(switch (protocolOf(p)) {
             case ModelProfile.PROTOCOL_OPENAI -> {
                 var builder = OpenAiStreamingChatModel.builder()
                         .apiKey(p.getApiKey())
@@ -115,7 +117,19 @@ public class ModelFactory {
             case ModelProfile.PROTOCOL_HQAI -> hqaiStreamingChatModel(p, temperature, DEFAULT_TIMEOUT);
             case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoStreamingChatModel();
             default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
-        };
+        }, p);
+    }
+
+    /**
+     * 正式档案包上自愈装饰器：出站消息净化 + 消息参数类错误（智谱 1214 等）自动修复重试。
+     * demo 端点不包（公共演示端点，行为保持原样）；连通性测试不包（单次短调用，失败就该直出）。
+     */
+    private static ChatModel heal(ChatModel raw, ModelProfile p) {
+        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw : new SelfHealingChatModel(raw);
+    }
+
+    private static StreamingChatModel heal(StreamingChatModel raw, ModelProfile p) {
+        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw : new SelfHealingStreamingChatModel(raw);
     }
 
     /** 档案是否可走流式：档案 streaming 开关关闭、或 demo 档案（流式返回 '?'）均需降级为同步分句推送。null=默认档案，按 DB 指针判定。 */
