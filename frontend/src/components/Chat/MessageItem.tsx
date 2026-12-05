@@ -2,7 +2,8 @@ import React, { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
-import { atelierForestDark } from 'react-syntax-highlighter/dist/esm/styles/hljs'
+import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
+import { useThemeStore, resolveTheme } from '../../stores/themeStore'
 import type { Message } from '../../types'
 import ToolTrace from './ToolTrace'
 import Lightbox from './Lightbox'
@@ -49,17 +50,21 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   const match = /language-(\w+)/.exec(className || '')
   const language = match ? match[1] : ''
   const codeString = String(children).replace(/\n$/, '')
+  // 高亮配色与代码块底色随生效主题（底色 var(--color-codeblock-bg) 在 index.css 分主题定义）
+  const themePref = useThemeStore((s) => s.themePref)
+  const systemDark = useThemeStore((s) => s.systemDark)
+  const lightMode = resolveTheme(themePref, systemDark).startsWith('light')
 
   return (
     <SyntaxHighlighter
-      style={atelierForestDark}
+      style={lightMode ? atelierForestLight : atelierForestDark}
       language={language || 'text'}
       PreTag="div"
       customStyle={{
         margin: '6px 0',
         borderRadius: '8px',
         fontSize: '13px',
-        background: 'rgba(28, 25, 23, 0.75)',
+        background: 'var(--color-codeblock-bg)',
         border: '1px solid var(--color-border)',
       }}
       codeTagProps={{ style: { textShadow: 'none' } }}

@@ -24,7 +24,7 @@
   align-items: center;
   gap: var(--space-3);
   height: 60px;
-  padding: 0 var(--space-5);
+  padding: 0 var(--space-5) 0 var(--space-2); /* 左间隙 8px：汉堡键近贴边 */
   background: color-mix(in srgb, var(--color-surface) 72%, transparent);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
@@ -45,7 +45,7 @@
 }
 
 .chat-header__menu {
-  display: none; /* 桌面端默认隐藏,窄屏显示 */
+  display: flex; /* 全端可见：窄屏=覆盖层开关，桌面=宽窄侧栏切换 */
   align-items: center;
   justify-content: center;
   width: 36px;
@@ -94,12 +94,12 @@
 
 .chat-header__status.idle .chat-header__status-dot {
   background: var(--color-success);
-  box-shadow: 0 0 6px rgba(52, 211, 153, 0.6), 0 0 0 3px rgba(52, 211, 153, 0.14);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-success) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--color-success) 14%, transparent);
 }
 
 .chat-header__status.busy .chat-header__status-dot {
   background: var(--color-warning);
-  box-shadow: 0 0 6px rgba(251, 191, 36, 0.6), 0 0 0 3px rgba(251, 191, 36, 0.14);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--color-warning) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--color-warning) 14%, transparent);
   animation: pulse 1.4s ease-in-out infinite;
 }
 
@@ -121,16 +121,12 @@
 }
 
 @media (max-width: 768px) {
-  .chat-header__menu {
-    display: flex;
-  }
-
   .sidebar-backdrop {
     display: block;
     position: fixed;
     inset: 0;
     z-index: 40; /* 侧边栏 z-index 50 之下 */
-    background: rgba(0, 0, 0, 0.45);
+    background: var(--shadow-scrim);
     backdrop-filter: blur(2px);
     -webkit-backdrop-filter: blur(2px);
   }
@@ -139,6 +135,7 @@
     position: absolute;
     z-index: 50;
     height: 100%;
+    width: 260px; /* 窄屏覆盖层不跟桌面宽栏加宽：小屏上 300px 会盖掉大半聊天区 */
     box-shadow: var(--shadow-lg);
   }
 
@@ -171,7 +168,7 @@
   justify-content: center;
   width: 30px;
   height: 30px;
-  margin-left: auto; /* 模型选择器迁至输入框工具栏后由设置按钮顶到最右 */
+  /* 顶到最右的推手是 ThemePicker 的 margin-left:auto（主题/设置按钮组） */
   border: none;
   border-radius: 8px;
   background: transparent;

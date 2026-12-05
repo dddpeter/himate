@@ -40,10 +40,17 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
   return data
 }
 
-/** 删除会话（清服务端记忆 + 持久化文件）；失败静默（会话仍可从前端移除） */
+/** 删除会话（清服务端记忆 + 持久化文件）；失败静默。前端删除语义已改为归档，此 API 仅留给彻底清理 */
 export async function deleteSession(sessionId: string): Promise<void> {
   try {
     await http.delete(`/sessions/${sessionId}`)
+  } catch { /* ignore */ }
+}
+
+/** 归档/恢复会话（隐藏不删，可恢复）；失败静默 */
+export async function setSessionArchived(sessionId: string, archived: boolean): Promise<void> {
+  try {
+    await http.put(`/sessions/${sessionId}/archived`, { archived })
   } catch { /* ignore */ }
 }
 
@@ -112,6 +119,8 @@ export interface SessionMetaDto {
   title_source?: 'auto' | 'semantic' | 'user'
   /** 归属项目 id；null/缺省 = 未分组 */
   project_id?: string | null
+  /** 归档标志（1/true = 已归档）；SQLite 返回 0/1 */
+  archived?: boolean | number
 }
 
 /** 服务端历史会话列表（SQLite）；失败返回空 */

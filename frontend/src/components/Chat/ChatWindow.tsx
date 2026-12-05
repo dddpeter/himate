@@ -1,12 +1,14 @@
 import { useEffect, useState } from 'react'
 import { COMPACTION_TTL_MS, useChatStore } from '../../stores/chatStore'
-import Sidebar, { Icon } from './Sidebar'
+import { useUiStore } from '../../stores/uiStore'
+import Sidebar from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
 import { fmtTokens } from './ContextRing'
 
 import SettingsDrawer from '../Settings/SettingsDrawer'
-import SceneCenterDrawer from '../Scenes/SceneCenterDrawer'
+import SceneCenterPage from '../Scenes/SceneCenterPage'
+import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
 import './ChatWindow.css'
 
@@ -15,26 +17,81 @@ import './ChatWindow.css'
  * <p>布局参考 ChatGPT/Claude: 左侧固定侧边栏 + 右侧主聊天区铺满剩余宽度。
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
+/** 桌面侧栏宽度偏好：'rail'（窄 icon 栏，默认）| 'wide'（宽栏）；窄屏覆盖层不受其影响 */
+const SIDEBAR_MODE_KEY = 'himate-sidebar-mode'
+
+function readSidebarMode(): 'rail' | 'wide' {
+  try { return localStorage.getItem(SIDEBAR_MODE_KEY) === 'wide' ? 'wide' : 'rail' } catch { return 'rail' }
+}
+
 export default function ChatWindow() {
   const { isProcessing, busySessions, streamingSessions, activeStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
+  // 桌面窄侧栏（icon 栏）：默认窄，用户展开过则记 'wide'
+  const [sidebarMode, setSidebarMode] = useState<'rail' | 'wide'>(readSidebarMode)
+  const toggleSidebarMode = () => {
+    setSidebarMode((v) => {
+      const next = v === 'rail' ? 'wide' : 'rail'
+      try { localStorage.setItem(SIDEBAR_MODE_KEY, next) } catch { /* ignore */ }
+      return next
+    })
+  }
+  // 顶栏汉堡键（聊天/场景页共用）：窄屏开关覆盖层，桌面切换宽窄侧栏
+  const toggleSidebar = () => (isNarrow ? setCollapsed((v) => !v) : toggleSidebarMode())
+  const sidebarToggleLabel = isNarrow ? '切换侧边栏' : sidebarMode === 'rail' ? '展开侧边栏' : '收起为窄侧栏'
   const [drawerOpen, setDrawerOpen] = useState(false)
-  // 场景中心抽屉（Sidebar「场景」入口经 open-scenes 事件打开）
-  const [scenesOpen, setScenesOpen] = useState(false)
+  // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
+  const view = useUiStore((s) => s.view)
+  // hash 同步依赖草稿变化（#/new ↔ #/new/:projectId），订阅之
+  const draft = useChatStore((s) => s.draft)
+
+  // ===== hash 路由：#/chat/:sessionId、#/new[/:projectId]、#/scenes =====
+  // 读：首次挂载 + hashchange（刷新/直链/前进后退都恢复视图与会话上下文）
+  useEffect(() => {
+    const applyRoute = () => {
+      const hash = window.location.hash
+      if (hash.startsWith('#/scenes')) {
+        useUiStore.getState().setView('scenes')
+        return
+      }
+      useUiStore.getState().setView('chat')
+      if (hash.startsWith('#/new')) {
+        // 草稿路由：#/new=无归属；#/new/:projectId=预绑定项目（项目已删则转正时按无归属落库）
+        const projectId = hash.startsWith('#/new/') ? decodeURIComponent(hash.slice('#/new/'.length)) : null
+        useChatStore.getState().newSession(projectId) // 已停在同归属草稿上时 no-op
+        return
+      }
+      const m = hash.match(/^#\/chat\/(.+)$/)
+      if (m) {
+        const id = decodeURIComponent(m[1])
+        if (id !== useChatStore.getState().sessionId) useChatStore.getState().switchSession(id)
+      }
+    }
+    applyRoute()
+    window.addEventListener('hashchange', applyRoute)
+    return () => window.removeEventListener('hashchange', applyRoute)
+  }, [])
+
+  // 写：视图/会话变化 → 同步 hash。replaceState 不触发 hashchange（避免回环）；
+  // 状态一律从 getState() 读——路由 effect 与本 effect 同批挂载，闭包值还是路由前的旧状态
+  useEffect(() => {
+    const st = useChatStore.getState()
+    const v = useUiStore.getState().view
+    const desired = v === 'scenes'
+      ? '#/scenes'
+      : st.draft && st.draft.id === st.sessionId
+        ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
+        : `#/chat/${encodeURIComponent(st.sessionId)}`
+    if (window.location.hash !== desired) history.replaceState(null, '', desired)
+  }, [view, sessionId, draft])
 
   // ModelPicker「管理模型档案」派发的 open-settings 事件 → 打开设置抽屉
   useEffect(() => {
     const open = () => setDrawerOpen(true)
     window.addEventListener('open-settings', open)
-    // Sidebar「场景」入口 → 打开场景中心抽屉
-    const openScenes = () => setScenesOpen(true)
-    window.addEventListener('open-scenes', openScenes)
-    return () => {
-      window.removeEventListener('open-settings', open)
-      window.removeEventListener('open-scenes', openScenes)
-    }
+    return () => window.removeEventListener('open-settings', open)
   }, [])
 
   // 跨过断点时自动收起/展开，与 CSS 覆盖层模式保持同步
@@ -97,29 +154,46 @@ export default function ChatWindow() {
       {isNarrow && !collapsed && (
         <div className="sidebar-backdrop" onClick={() => setCollapsed(true)} />
       )}
-      <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
+      <Sidebar
+        collapsed={collapsed}
+        rail={!isNarrow && sidebarMode === 'rail'}
+        onExpand={toggleSidebarMode}
+        onToggle={() => setCollapsed((v) => !v)}
+      />
 
       <main className="chat-main">
-        {/* 顶栏 */}
-        <header className="chat-header">
+        {/* 设置抽屉 / 提示词模板弹窗：常驻挂载（防丢编辑状态），与视图切换无关 */}
+        {drawerOpen && <SettingsDrawer onClose={() => setDrawerOpen(false)} />}
+        <PromptTemplateDialogs />
+
+        {view === 'scenes' ? (
+          /* 场景中心页面：占满侧栏以外的整个主区 */
+          <SceneCenterPage
+            onToggleSidebar={toggleSidebar}
+            sidebarToggleLabel={sidebarToggleLabel}
+          />
+        ) : (
+          <>
+            {/* 顶栏 */}
+            <header className="chat-header">
           <button
             type="button"
             className="chat-header__menu"
-            onClick={() => setCollapsed((v) => !v)}
-            title="切换侧边栏"
-            aria-label="切换侧边栏"
+            onClick={toggleSidebar}
+            title={sidebarToggleLabel}
+            aria-label={sidebarToggleLabel}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
               <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" />
             </svg>
           </button>
           <div className="chat-header__title">
-            <Icon.Logo />
             <h1>{sessionTitle}</h1>
           </div>
           <span className={`chat-header__status ${busy ? 'busy' : 'idle'}`} title={statusTitle || undefined}>
             {statusText}
           </span>
+          <ThemePicker />
           <button
             type="button"
             className="chat-header__settings"
@@ -134,22 +208,15 @@ export default function ChatWindow() {
           </button>
         </header>
 
-        {/* 设置抽屉 */}
-        {drawerOpen && <SettingsDrawer onClose={() => setDrawerOpen(false)} />}
+            {/* 消息列表 */}
+            <div className="chat-body">
+              <MessageList />
+            </div>
 
-        {/* 场景中心抽屉 */}
-        {scenesOpen && <SceneCenterDrawer onClose={() => setScenesOpen(false)} />}
-
-        {/* 提示词模板弹窗（空状态卡片与输入框工具栏按钮共用） */}
-        <PromptTemplateDialogs />
-
-        {/* 消息列表 */}
-        <div className="chat-body">
-          <MessageList />
-        </div>
-
-        {/* 输入区(含快捷工具栏) */}
-        <InputArea />
+            {/* 输入区(含快捷工具栏) */}
+            <InputArea />
+          </>
+        )}
       </main>
     </div>
   )

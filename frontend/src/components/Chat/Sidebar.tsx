@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { useChatStore } from '../../stores/chatStore'
-import { deleteSession, health, type ProjectDto } from '../../api/client'
-import type { SessionMeta } from '../../stores/chatStore'
+import { useChatStore, getSessionMessageStats, type SessionMeta } from '../../stores/chatStore'
+import { useUiStore } from '../../stores/uiStore'
+import { health, type ProjectDto } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
 import './Sidebar.css'
 
@@ -16,6 +16,23 @@ function relTime(ts: number): string {
   if (days === 1) return '昨天'
   if (days < 7) return `${days} 天前`
   return new Date(ts).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
+}
+
+/** 绝对时间（tooltip 创建时间用）：12/05 14:30 */
+function fmtDateTime(ts: number): string {
+  return new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+}
+
+/** 会话行 tooltip（\n 分行，原生 title 多行显示）：标题 / 归属+条数 / 最近消息预览 / 更新+创建时间 */
+function sessionTooltip(s: SessionMeta, projectName?: string): string {
+  const { count, lastPreview } = getSessionMessageStats(s.id, s.updatedAt)
+  const lines = [
+    s.title,
+    `${projectName ? `项目：${projectName}` : '未分组'} · ${count} 条消息`,
+    lastPreview ? `最近：${lastPreview}` : '',
+    `更新：${relTime(s.updatedAt)}${s.createdAt ? ` · 创建于 ${fmtDateTime(s.createdAt)}` : ''}`,
+  ]
+  return lines.filter(Boolean).join('\n')
 }
 
 /** 会话"正在聊天"动效：渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）。
@@ -88,6 +105,11 @@ const Icon = {
       <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
     </svg>
   ),
+  Chat: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+    </svg>
+  ),
   Logo: () => (
     <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
       <rect width="24" height="24" rx="6" fill="#FA6125" />
@@ -113,6 +135,16 @@ const Icon = {
   Folder: () => (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </svg>
+  ),
+  Archive: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="4" width="20" height="5" rx="1" /><path d="M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9" /><line x1="10" y1="13" x2="14" y2="13" />
+    </svg>
+  ),
+  Restore: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 12a9 9 0 1 0 3-6.7L3 8" /><path d="M3 3v5h5" />
     </svg>
   ),
   Chevron: () => (
@@ -149,8 +181,13 @@ export const QUICK_ACTIONS: QuickAction[] = [
 ]
 
 interface SidebarProps {
+  /** 窄屏覆盖层的完全隐藏态（历史语义，独立于桌面 rail） */
   collapsed: boolean
-  onToggle: () => void
+  /** 桌面窄侧栏（icon 栏）：只留 logo/新会话/场景中心，会话列表收起 */
+  rail?: boolean
+  /** rail 态点击 logo 展开 */
+  onExpand?: () => void
+  onToggle?: () => void
 }
 
 /**
@@ -217,8 +254,14 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
 /** 项目分区折叠状态的 localStorage 键 */
 const PROJECT_COLLAPSE_KEY = 'sidebar-project-collapsed'
 
+/** 侧栏的聊天导向动作（新建/切换会话）完成后通知 ChatWindow 切回聊天视图
+ *  （场景中心页面化后，主区可能停在场景页，不导航用户会以为点了没反应） */
+const goChat = () => useUiStore.getState().setView('chat')
+
 /** 未分组分区在折叠集合中的哨兵 id：与项目共用同一套持久化与折叠交互 */
 const UNGROUPED_ID = '__ungrouped__'
+/** 已归档分区在折叠集合中的哨兵 id（同上） */
+const ARCHIVED_ID = '__archived__'
 
 function readCollapsedProjects(): Set<string> {
   try {
@@ -229,20 +272,39 @@ function readCollapsedProjects(): Set<string> {
   }
 }
 
-/** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 场景中心 + 底部。 */
-export default function Sidebar({ collapsed }: SidebarProps) {
+/** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 场景中心 + 底部；rail 态收成 64px icon 栏。 */
+export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const {
-    newSession, switchSession, removeSession, sessionId, sessions, busySessions, streamingSessions, activeStreams,
-    projects, loadProjects, removeProject, assignSession,
+    newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams,
+    projects, loadProjects, removeProject, assignSession, draft,
   } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [confirmArchive, setConfirmArchive] = useState<string | null>(null)
   const [confirmDeleteProject, setConfirmDeleteProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
   const [moveMenu, setMoveMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<ProjectDto | null>(null)
+  /** rail 态弹出菜单：'projects'=项目清单 / 'history'=会话清单；top=锚定按钮的视口 Y（fixed 定位防裁剪） */
+  const [railMenu, setRailMenu] = useState<{ kind: 'projects' | 'history'; top: number } | null>(null)
+  /** rail 项目浮层里展开的项目集合（浮层临时态不持久化）；打开时自动带上当前会话所属项目 */
+  const [expandedProjects, setExpandedProjects] = useState<Set<string>>(new Set())
+  // 主区当前视图：点亮「场景中心」导航项（宽栏/rail 共用）
+  const view = useUiStore((s) => s.view)
+  const setView = useUiStore((s) => s.setView)
+  // 聊天视图下的归属指示：草稿（没发过消息）=新会话、无归属会话=历史会话、项目会话=项目。
+  // 仅在聊天视图点亮——停在场景中心页时只亮「场景中心」
+  const onDraft = view === 'chat' && draft?.id === sessionId
+  const currentMeta = sessions.find((s) => s.id === sessionId)
+  const inHistory = view === 'chat' && !onDraft && !!currentMeta && !currentMeta.projectId
+  const inProject = view === 'chat' && !onDraft && !!currentMeta?.projectId
+  /** 会话行 tooltip：标题/归属/条数/最近消息/更新与创建时间；archived 追加提示 */
+  const tooltipOf = (s: SessionMeta, archived = false) => {
+    const name = s.projectId ? projects.find((p) => p.id === s.projectId)?.name : undefined
+    const base = sessionTooltip(s, name)
+    return archived ? `${base}\n（已归档，点击打开）` : base
+  }
   const sessionListRef = useRef<HTMLDivElement>(null)
 
   // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）
@@ -279,17 +341,16 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     }
   }, [])
 
-  const handleDelete = (id: string) => {
-    // 二次确认防误触；正在生成的会话不允许删除（后台流还挂着）
-    if (busySessions[id]) return
-    // 确认后前端移除 + 通知后端清理记忆
-    if (confirmDelete !== id) {
-      setConfirmDelete(id)
+  const handleArchive = (id: string) => {
+    // 生成中的会话不允许归档（后台流还挂着）；归档可恢复，但仍二次确认防手滑
+    if (busySessions[id] || streamingSessions[id]) return
+    if (confirmArchive !== id) {
+      setConfirmArchive(id)
       return
     }
-    setConfirmDelete(null)
-    removeSession(id)
-    void deleteSession(id)
+    setConfirmArchive(null)
+    setMoveMenu(null)
+    archiveSession(id)
   }
 
   const handleDeleteProject = (id: string) => {
@@ -314,10 +375,12 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     })
   }
 
-  // 会话按项目分组：项目内保持 updatedAt 倒序（sessions 本身已排序，过滤保序）
+  // 会话按项目分组（已归档的不进常规分区）；项目内保持 updatedAt 倒序（sessions 本身已排序，过滤保序）
+  const visibleSessions = sessions.filter((s) => !s.archived)
+  const archivedSessions = sessions.filter((s) => s.archived)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []
-  for (const s of sessions) {
+  for (const s of visibleSessions) {
     if (s.projectId && projects.some((p) => p.id === s.projectId)) {
       const list = byProject.get(s.projectId!) ?? []
       list.push(s)
@@ -327,6 +390,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     }
   }
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
+  const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
 
   /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
   const renderSession = (s: SessionMeta) => (
@@ -338,16 +402,13 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       <button
         type="button"
         className="sidebar__session-btn"
-        onClick={() => switchSession(s.id)}
-        title={s.title}
+        onClick={() => { switchSession(s.id); goChat() }}
+        title={tooltipOf(s)}
       >
         <span className="sidebar__session-title-wrap">
           <LiveIndicator on={liveSessionIds.has(s.id)} />
           <span className="sidebar__session-title">{s.title}</span>
         </span>
-        {confirmDelete !== s.id && moveMenu?.sessionId !== s.id && (
-          <span className="sidebar__session-time">{relTime(s.updatedAt)}</span>
-        )}
       </button>
       {moveMenu?.sessionId === s.id && (
         <div
@@ -387,13 +448,13 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           )}
         </div>
       )}
-      {sessions.length > 1 && (
-        confirmDelete === s.id ? (
+      {visibleSessions.length > 1 && (
+        confirmArchive === s.id ? (
           <span className="sidebar__session-confirm">
             <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
-              onClick={() => handleDelete(s.id)} title="确认删除">删</button>
+              onClick={() => handleArchive(s.id)} title="确认归档">归档</button>
             <button type="button" className="sidebar__session-del"
-              onClick={() => { setConfirmDelete(null); setMoveMenu(null) }} title="取消">✕</button>
+              onClick={() => { setConfirmArchive(null); setMoveMenu(null) }} title="取消">✕</button>
           </span>
         ) : (
           <>
@@ -418,17 +479,39 @@ export default function Sidebar({ collapsed }: SidebarProps) {
             <button
               type="button"
               className="sidebar__session-del"
-              onClick={() => { setMoveMenu(null); handleDelete(s.id) }}
-              disabled={!!busySessions[s.id]}
-              title={busySessions[s.id] ? '会话正在生成中，无法删除' : '删除会话'}
+              onClick={() => { setMoveMenu(null); handleArchive(s.id) }}
+              disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
+              title={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
             >
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-              </svg>
+              <Icon.Archive />
             </button>
           </>
         )
       )}
+    </div>
+  )
+
+  /** 已归档会话行（宽栏已归档分区/浮层归档组共用）：恢复入口，点击也可直接打开聊 */
+  const renderArchivedSession = (s: SessionMeta) => (
+    <div key={s.id} className="sidebar__session sidebar__session--archived">
+      <button
+        type="button"
+        className="sidebar__session-btn"
+        onClick={() => { switchSession(s.id); goChat() }}
+        title={tooltipOf(s, true)}
+      >
+        <span className="sidebar__session-title-wrap">
+          <span className="sidebar__session-title">{s.title}</span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="sidebar__session-del"
+        onClick={() => restoreSession(s.id)}
+        title="恢复会话"
+      >
+        <Icon.Restore />
+      </button>
     </div>
   )
 
@@ -455,27 +538,46 @@ export default function Sidebar({ collapsed }: SidebarProps) {
     setDialogOpen(true)
   }
 
+  /** rail 项目浮层：展开/收起单个项目的会话清单 */
+  const toggleProjectExpand = (id: string) => {
+    setExpandedProjects((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
   const openEditDialog = (p: ProjectDto) => {
     setEditingProject(p)
     setDialogOpen(true)
   }
 
   return (
-    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`}>
-      {/* 品牌区 */}
+    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''} ${rail ? 'sidebar--rail' : ''}`}>
+      {/* 品牌区：rail 态下 logo 即「展开」按钮 */}
       <div className="sidebar__brand">
-        <Icon.Logo />
-        {!collapsed && <span className="sidebar__brand-name">HiMate</span>}
+        {rail ? (
+          <button type="button" className="sidebar__brand-logo" onClick={onExpand} title="展开侧边栏" aria-label="展开侧边栏">
+            <Icon.Logo />
+          </button>
+        ) : (
+          <>
+            <Icon.Logo />
+            <span className="sidebar__brand-name">HiMate</span>
+          </>
+        )}
       </div>
 
-      {/* 新会话 */}
+      {/* 新会话；草稿聊天中保持点亮（会话此刻还不存在，发送首条消息才创建） */}
       <button
         type="button"
-        className="sidebar__new"
+        className={`sidebar__new ${onDraft ? 'sidebar__new--active' : ''}`}
         onClick={() => {
           newSession()
           // 未分组收起时先展开：新会话要立刻可见（与项目 + 按钮只展开不折叠同理）
           if (collapsedProjects.has(UNGROUPED_ID)) toggleProjectCollapse(UNGROUPED_ID)
+          goChat()
         }}
         title="新会话"
       >
@@ -483,8 +585,43 @@ export default function Sidebar({ collapsed }: SidebarProps) {
         {!collapsed && <span>新会话</span>}
       </button>
 
-      {/* 项目 + 会话列表 */}
-      {!collapsed && (
+      {/* rail 态项目/历史会话入口：弹出浮层菜单（不直接展开宽栏） */}
+      {rail && (
+        <nav className="sidebar__rail-nav">
+          <button
+            type="button"
+            className={`sidebar__nav-item ${inProject || railMenu?.kind === 'projects' ? 'sidebar__nav-item--active' : ''}`}
+            onClick={(e) => {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              if (railMenu?.kind !== 'projects') {
+                // 打开时自动展开当前会话所属项目，续聊少一次点击
+                const currentProject = visibleSessions.find((s) => s.id === sessionId)?.projectId
+                setExpandedProjects(currentProject ? new Set([currentProject]) : new Set())
+              }
+              setRailMenu(railMenu?.kind === 'projects' ? null : { kind: 'projects', top: Math.min(rect.top, window.innerHeight - 300) })
+            }}
+            title="项目列表"
+          >
+            <span className="sidebar__nav-icon"><Icon.Folder /></span>
+            <span>项目</span>
+          </button>
+          <button
+            type="button"
+            className={`sidebar__nav-item ${inHistory || railMenu?.kind === 'history' ? 'sidebar__nav-item--active' : ''}`}
+            onClick={(e) => {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              setRailMenu(railMenu?.kind === 'history' ? null : { kind: 'history', top: Math.min(rect.top, window.innerHeight - 300) })
+            }}
+            title="历史会话列表"
+          >
+            <span className="sidebar__nav-icon"><Icon.Chat /></span>
+            <span>历史会话</span>
+          </button>
+        </nav>
+      )}
+
+      {/* 项目 + 会话列表（窄屏完全隐藏态与桌面 rail 态都收起） */}
+      {!collapsed && !rail && (
         <div className="sidebar__sessions" ref={sessionListRef}>
           <SessionIndicator listRef={sessionListRef} activeId={sessionId} />
 
@@ -528,6 +665,7 @@ export default function Sidebar({ collapsed }: SidebarProps) {
                             newSession(p.id)
                             // 只展开不折叠：新会话要立刻可见地出现在该项目分区里
                             if (collapsedProjects.has(p.id)) toggleProjectCollapse(p.id)
+                            goChat()
                           }} title="在此项目下新建会话">
                           <Icon.Plus />
                         </button>
@@ -567,6 +705,28 @@ export default function Sidebar({ collapsed }: SidebarProps) {
           {!ungroupedCollapsed && projects.length > 0 && !ungrouped.length && (
             <p className="sidebar__project-empty">全部会话都已归类到项目</p>
           )}
+
+          {/* 已归档分区（「删除」的新语义：隐藏不删，可恢复） */}
+          {archivedSessions.length > 0 && (
+            <div className="sidebar__project sidebar__archived">
+              <div className="sidebar__project-head">
+                <button
+                  type="button"
+                  className="sidebar__project-toggle"
+                  onClick={() => toggleProjectCollapse(ARCHIVED_ID)}
+                  title={archivedCollapsed ? '展开' : '折叠'}
+                >
+                  <span className={`sidebar__project-chevron ${archivedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                    <Icon.Chevron />
+                  </span>
+                  <Icon.Archive />
+                  <span className="sidebar__project-name">已归档</span>
+                  <span className="sidebar__project-count">{archivedSessions.length}</span>
+                </button>
+              </div>
+              {!archivedCollapsed && archivedSessions.map(renderArchivedSession)}
+            </div>
+          )}
         </div>
       )}
 
@@ -574,31 +734,203 @@ export default function Sidebar({ collapsed }: SidebarProps) {
       {moveMenu && (
         <div className="sidebar__move-backdrop" onClick={() => setMoveMenu(null)} aria-hidden="true" />
       )}
-      <ProjectDialog open={dialogOpen} project={editingProject} onClose={() => setDialogOpen(false)} />
 
-      {/* 场景中心（快捷动作已迁至输入框上方 chip 行） */}
-      {!collapsed && (
-        <nav className="sidebar__nav">
-          {/* 场景中心：personal agent 场景化功能的聚合入口（open-scenes 事件 → ChatWindow 开抽屉） */}
-          <button
-            type="button"
-            className="sidebar__nav-item"
-            onClick={() => window.dispatchEvent(new CustomEvent('open-scenes'))}
-          >
-            <span className="sidebar__nav-icon"><Icon.Scenes /></span>
-            <span>场景中心</span>
-          </button>
-        </nav>
+      {/* rail 弹出菜单的遮罩 */}
+      {railMenu && (
+        <div className="sidebar__move-backdrop" onClick={() => setRailMenu(null)} aria-hidden="true" />
       )}
 
-      {/* 底部 */}
-      {!collapsed && (
+      {/* rail·历史会话浮层：全部会话平铺（含项目内，已归档单独成组），点击直达；底部新会话 */}
+      {railMenu?.kind === 'history' && (
+        <div className="sidebar__flyout" style={{ top: railMenu.top }}>
+          <p className="sidebar__flyout-head">历史会话</p>
+          <div className="sidebar__flyout-list">
+            {visibleSessions.length === 0 && archivedSessions.length === 0 && (
+              <p className="sidebar__flyout-empty">还没有会话</p>
+            )}
+            {visibleSessions.map((s) => (
+              <div
+                key={s.id}
+                className={`sidebar__flyout-item ${s.id === sessionId ? 'sidebar__flyout-item--active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="sidebar__flyout-main-btn"
+                  onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
+                  title={tooltipOf(s)}
+                >
+                  <span className="sidebar__flyout-main">
+                    <span className="sidebar__flyout-title">
+                      <LiveIndicator on={liveSessionIds.has(s.id)} />
+                      {s.title}
+                    </span>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="sidebar__flyout-act"
+                  onClick={() => archiveSession(s.id)}
+                  disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
+                  title={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
+                >
+                  <Icon.Archive />
+                </button>
+              </div>
+            ))}
+            {archivedSessions.length > 0 && (
+              <>
+                <p className="sidebar__flyout-head sidebar__flyout-head--group">已归档</p>
+                {archivedSessions.map((s) => (
+                  <div key={s.id} className="sidebar__flyout-item sidebar__flyout-item--archived">
+                    <button
+                      type="button"
+                      className="sidebar__flyout-main-btn"
+                      onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
+                      title={tooltipOf(s, true)}
+                    >
+                      <span className="sidebar__flyout-main">
+                        <span className="sidebar__flyout-title">{s.title}</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sidebar__flyout-act"
+                      onClick={() => restoreSession(s.id)}
+                      title="恢复会话"
+                    >
+                      <Icon.Restore />
+                    </button>
+                  </div>
+                ))}
+              </>
+            )}
+          </div>
+          <button
+            type="button"
+            className="sidebar__flyout-foot"
+            onClick={() => { newSession(); setRailMenu(null); goChat() }}
+          >
+            <Icon.Plus />新会话
+          </button>
+        </div>
+      )}
+
+      {/* rail·项目浮层：项目行可展开看会话清单（点击续聊），行尾 + 直接基于项目建会话；底部新建项目 */}
+      {railMenu?.kind === 'projects' && (
+        <div className="sidebar__flyout" style={{ top: railMenu.top }}>
+          <p className="sidebar__flyout-head">项目</p>
+          <div className="sidebar__flyout-list">
+            {projects.length === 0 && <p className="sidebar__flyout-empty">还没有项目</p>}
+            {projects.map((p) => {
+              const list = byProject.get(p.id) ?? []
+              const expanded = expandedProjects.has(p.id)
+              return (
+                <div key={p.id} className="sidebar__flyout-group">
+                  <div className="sidebar__flyout-item">
+                    <button
+                      type="button"
+                      className="sidebar__flyout-main-btn"
+                      onClick={() => toggleProjectExpand(p.id)}
+                      title={p.dirs.length ? p.dirs.join(' ; ') : p.name}
+                    >
+                      <span className={`sidebar__flyout-chevron ${expanded ? 'sidebar__flyout-chevron--open' : ''}`}>
+                        <Icon.Chevron />
+                      </span>
+                      <span className="sidebar__flyout-icon"><Icon.Folder /></span>
+                      <span className="sidebar__flyout-main">
+                        <span className="sidebar__flyout-title">{p.name}</span>
+                        <span className="sidebar__flyout-meta">{list.length} 个会话</span>
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sidebar__flyout-act"
+                      onClick={() => { newSession(p.id); setRailMenu(null); goChat() }}
+                      title="在此项目下新建会话"
+                    >
+                      <Icon.Plus />
+                    </button>
+                  </div>
+                  {expanded && (
+                    <div className="sidebar__flyout-sub">
+                      {list.length === 0 && <p className="sidebar__flyout-subempty">暂无会话，点 + 新建</p>}
+                      {list.map((s) => (
+                        <div
+                          key={s.id}
+                          className={`sidebar__flyout-item sidebar__flyout-item--sub ${s.id === sessionId ? 'sidebar__flyout-item--active' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className="sidebar__flyout-main-btn"
+                            onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
+                            title={tooltipOf(s)}
+                          >
+                            <span className="sidebar__flyout-main">
+                              <span className="sidebar__flyout-title">
+                                <LiveIndicator on={liveSessionIds.has(s.id)} />
+                                {s.title}
+                              </span>
+                            </span>
+                          </button>
+                          <button
+                            type="button"
+                            className="sidebar__flyout-act"
+                            onClick={() => archiveSession(s.id)}
+                            disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
+                            title={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
+                          >
+                            <Icon.Archive />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+          <button
+            type="button"
+            className="sidebar__flyout-foot"
+            onClick={() => { setRailMenu(null); openCreateDialog() }}
+          >
+            <Icon.Plus />新建项目
+          </button>
+        </div>
+      )}
+
+      <ProjectDialog open={dialogOpen} project={editingProject} onClose={() => setDialogOpen(false)} />
+
+      {/* 场景中心（快捷动作已迁至输入框上方 chip 行）；rail 态图标在上文字在下 */}
+      <nav className="sidebar__nav">
+        {/* 场景中心：personal agent 场景化功能的聚合入口（切 uiStore.view → ChatWindow 渲染场景页） */}
+        <button
+          type="button"
+          className={`sidebar__nav-item ${view === 'scenes' ? 'sidebar__nav-item--active' : ''}`}
+          onClick={() => setView('scenes')}
+          title="场景中心"
+        >
+          <span className="sidebar__nav-icon"><Icon.Scenes /></span>
+          <span>场景中心</span>
+        </button>
+      </nav>
+
+      {/* 底部；rail 态缩成状态点+短文字，仍钉在底部 */}
+      {!collapsed && !rail && (
         <div className="sidebar__footer">
           <div className={`sidebar__footer-status ${online === false ? 'sidebar__footer-status--down' : ''}`}>
             <span className={`sidebar__dot ${online === false ? 'sidebar__dot--down' : ''}`} />
             <span>{online === null ? '检测中…' : online ? '服务在线' : '服务离线'}</span>
           </div>
           <p className="sidebar__footer-ver">v0.1 · AI 助手</p>
+        </div>
+      )}
+      {rail && (
+        <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} title={online === null ? '检测中…' : online ? '服务在线' : '服务离线'}>
+          <span className={`sidebar__rail-dot ${online === false ? 'sidebar__rail-dot--down' : ''}`} />
+          <span className={`sidebar__rail-status ${online === false ? 'sidebar__rail-status--down' : ''}`}>
+            {online === null ? '检测中' : online ? '在线' : '离线'}
+          </span>
         </div>
       )}
     </aside>

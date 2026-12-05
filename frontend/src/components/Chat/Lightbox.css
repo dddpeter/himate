@@ -54,7 +54,7 @@
 
 .lightbox__close:hover {
   color: var(--color-text);
-  border-color: rgba(77, 124, 255, 0.5);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
   box-shadow: var(--glow-primary);
 }
 

@@ -5,6 +5,30 @@ import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
 import './MessageList.css'
 
+/** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。 */
+function DraftOwnerPicker() {
+  const draft = useChatStore((s) => s.draft)
+  const sessionId = useChatStore((s) => s.sessionId)
+  const projects = useChatStore((s) => s.projects)
+  const setDraftProject = useChatStore((s) => s.setDraftProject)
+  if (!draft || draft.id !== sessionId) return null
+  return (
+    <label className="draft-owner">
+      <span className="draft-owner__label">会话归属</span>
+      <select
+        className="draft-owner__select"
+        value={draft.projectId ?? ''}
+        onChange={(e) => setDraftProject(e.target.value || null)}
+      >
+        <option value="">无项目任务</option>
+        {projects.map((p) => (
+          <option key={p.id} value={p.id}>{p.name}</option>
+        ))}
+      </select>
+    </label>
+  )
+}
+
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。 */
 export default function MessageList() {
   const { messages, streamingSessions, sessionId, requestRetry } = useChatStore()
@@ -29,6 +53,8 @@ export default function MessageList() {
           <div className="empty-hint__logo"><Icon.Logo /></div>
           <h2>你好，我是 HiMate</h2>
           <p>我可以帮你聊天问答、分析文档、深度调研、生成图片/语音/PPT。</p>
+          {/* 草稿态可选归属项目/无项目任务；已转正的会话不显示 */}
+          <DraftOwnerPicker />
           {/* 提示词模板卡片网格（能力标签行已并入卡片，点击即用） */}
           <EmptyTemplateCards />
         </div>

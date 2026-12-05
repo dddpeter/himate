@@ -89,17 +89,17 @@
 }
 
 .tool-trace__status--running {
-  background: rgba(251, 191, 36, 0.12);
+  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   color: var(--color-warning);
 }
 
 .tool-trace__status--completed {
-  background: rgba(52, 211, 153, 0.12);
+  background: color-mix(in srgb, var(--color-success) 12%, transparent);
   color: var(--color-success);
 }
 
 .tool-trace__status--error {
-  background: rgba(248, 113, 113, 0.12);
+  background: color-mix(in srgb, var(--color-error) 12%, transparent);
   color: var(--color-error);
 }
 
@@ -108,8 +108,8 @@
   margin-top: 6px;
   padding: 10px 12px;
   border-radius: var(--radius, 10px);
-  background: rgba(251, 191, 36, 0.07);
-  border: 1px solid rgba(251, 191, 36, 0.3);
+  background: color-mix(in srgb, var(--color-warning) 7%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 30%, transparent);
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -128,7 +128,7 @@
   font-size: 11px;
   font-weight: 500;
   color: var(--color-warning);
-  background: rgba(251, 191, 36, 0.15);
+  background: color-mix(in srgb, var(--color-warning) 15%, transparent);
 }
 .tool-trace__confirm-target {
   display: inline;
@@ -159,7 +159,7 @@
   opacity: 0.55;
 }
 .tool-trace__btn--allow {
-  border-color: rgba(77, 124, 255, 0.5);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
   color: var(--color-primary);
 }
 .tool-trace__btn--allow:hover:not(:disabled) {

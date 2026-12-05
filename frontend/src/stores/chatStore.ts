@@ -14,6 +14,7 @@ import {
   pushSessionMessagesBeacon,
   putConfig,
   putSessionMeta,
+  setSessionArchived,
   updateProject,
   type ActiveStream,
   type ProjectDto,
@@ -57,10 +58,14 @@ export interface SessionMeta {
   id: string
   title: string
   updatedAt: number
+  /** 创建时间（毫秒）；旧本地数据可能缺省，服务端合并时补齐 */
+  createdAt?: number
   /** 标题来源：auto=兜底/首条消息，semantic=LLM 语义，user=用户重命名 */
   titleSource?: 'auto' | 'semantic' | 'user'
   /** 归属项目 id；null/缺省 = 未分组 */
   projectId?: string | null
+  /** 已归档（原「删除」语义：隐藏不删，可恢复）；缺省 = 未归档 */
+  archived?: boolean
 }
 
 /** 标题来源优先级（合并服务端会话时用）：user > semantic > auto */
@@ -86,17 +91,15 @@ function lsDel(key: string) {
   try { localStorage.removeItem(key) } catch { /* ignore */ }
 }
 
-/** 初始化会话列表；无历史则建首个会话 */
-function initSessions(): { list: SessionMeta[]; activeId: string } {
+/** 初始化会话列表；无历史则从「草稿会话」起步（不落盘，首条消息才真正创建） */
+function initSessions(): { list: SessionMeta[]; activeId: string; draft: SessionMeta | null } {
   const saved = lsGet<{ list: SessionMeta[]; activeId: string }>(SESSIONS_KEY, {
     list: [],
     activeId: '',
   })
-  if (saved.list.length > 0 && saved.activeId) return saved
-  const first: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), titleSource: 'auto' }
-  const state = { list: [first], activeId: first.id }
-  lsSet(SESSIONS_KEY, state)
-  return state
+  if (saved.list.length > 0 && saved.activeId) return { ...saved, draft: null }
+  const first: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
+  return { list: [], activeId: first.id, draft: first }
 }
 
 /** 从 localStorage 恢复当前会话消息；旧数据把 think 原文存在 content 里，加载时拆分迁移 */
@@ -127,6 +130,8 @@ interface ChatState {
   messages: Message[]
   sessionId: string
   sessions: SessionMeta[]
+  /** 草稿会话：点过「新会话」但还没发出首条消息——不进 sessions 列表、不落服务端，首条消息发出时才转正（惰性创建） */
+  draft: SessionMeta | null
   /** 每会话的消息缓存（后台会话的流式输出继续写入这里，切回即见） */
   messagesBySession: Record<string, Message[]>
   /** 各会话生成中的计数（含当前会话；任一>0 时全局 isProcessing=true） */
@@ -179,8 +184,14 @@ interface ChatState {
   upgradeSessionTitle: (sessionId: string) => void
   /** 新建会话；projectId 可选——在项目下创建时自动归属该项目 */
   newSession: (projectId?: string | null) => void
+  /** 修改当前草稿的归属项目（发送首条消息前可改；转正后归属即随首条消息落库） */
+  setDraftProject: (projectId: string | null) => void
   switchSession: (id: string) => void
   removeSession: (id: string) => void
+  /** 归档会话（「删除」按钮的新语义）：列表隐藏不删、可恢复；归档当前会话时自动切到最近未归档会话（全空转草稿） */
+  archiveSession: (id: string) => void
+  /** 恢复已归档会话（回到原归属分区） */
+  restoreSession: (id: string) => void
   clearMessages: () => void
 }
 
@@ -311,10 +322,15 @@ export const useChatStore = create<ChatState>((set, get) => {
             id: r.id,
             title: r.title,
             updatedAt: Math.max(local?.updatedAt ?? 0, r.updated_at),
+            createdAt: local?.createdAt ?? r.created_at,
             titleSource: remoteSource,
             // 项目归属跟随服务端（移动会话在任一窗口发生都同步）
             projectId: r.project_id ?? null,
+            archived: !!r.archived,
           })
+        } else if (!!local.archived !== !!r.archived) {
+          // 归档标志不走标题升级通道：任一窗口归档/恢复都即时同步（不改排序与标题）
+          byId.set(r.id, { ...local, archived: !!r.archived })
         }
       }
       merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -322,7 +338,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     }
     const serverActive = await getConfig('activeSessionId')
     if (serverActive && serverActive !== get().sessionId && merged.some((s) => s.id === serverActive)) {
-      set({ sessionId: serverActive, messages: loadMessages(serverActive) })
+      // 跨浏览器定位到上次活跃会话；若当前停在未发送的草稿上则一并丢弃
+      set({ sessionId: serverActive, messages: loadMessages(serverActive), draft: null })
       lsSet(SESSIONS_KEY, { list: merged, activeId: serverActive })
       void hydrateFromServer(serverActive)
     }
@@ -332,6 +349,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     messages: loadMessages(init.activeId),
     sessionId: init.activeId,
     sessions: init.list,
+    draft: init.draft,
     messagesBySession: {},
     busySessions: {},
     isProcessing: false,
@@ -561,11 +579,18 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     touchSession: (userText) => {
-      const { sessionId, sessions } = get()
+      const { sessionId, sessions, draft } = get()
       const title = userText?.trim()
       if (!title) return
       const now = Date.now()
-      const list = sessions.map((s) => {
+      // 草稿转正：首条消息发出才算真正创建会话（进列表 + 落服务端 + 记活跃位置）
+      let promoted: SessionMeta | null = null
+      if (!sessions.some((s) => s.id === sessionId) && draft?.id === sessionId) {
+        promoted = { ...draft, updatedAt: now }
+        set({ sessions: [promoted, ...sessions], draft: null })
+        void putConfig('activeSessionId', promoted.id)
+      }
+      const list = get().sessions.map((s) => {
         if (s.id !== sessionId) return s
         // 仅当标题还是占位「新会话」时才由首条消息派生（来源 auto）；已有标题则保留原来源
         if (s.title === '新会话') {
@@ -575,9 +600,17 @@ export const useChatStore = create<ChatState>((set, get) => {
       })
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: sessionId })
-      // 同步会话元数据到服务端库（首条消息/兜底标题按 auto，不会盖掉 LLM 语义标题）
+      // 同步会话元数据到服务端库（首条消息/兜底标题按 auto，不会盖掉 LLM 语义标题）；
+      // 草稿转正的全新会话必须显式带 projectId——PUT 不带该字段时新建归属为空
       const meta = list.find((s) => s.id === sessionId)
-      void putSessionMeta(sessionId, meta?.title ?? '新会话', now, now, meta?.titleSource ?? 'auto')
+      void putSessionMeta(
+        sessionId,
+        meta?.title ?? '新会话',
+        now,
+        now,
+        meta?.titleSource ?? 'auto',
+        promoted ? promoted.projectId ?? undefined : undefined,
+      )
     },
 
     /**
@@ -617,32 +650,39 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     newSession: (projectId) => {
-      const { sessionId, messages, sessions, messagesBySession } = get()
-      persistAndSync(sessionId, messages)
-      const now = Date.now()
-      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: now, titleSource: 'auto', projectId: projectId ?? null }
-      const list = [fresh, ...sessions]
-      // 旧会话转入后台缓存（若它仍在生成，流会继续写入缓存）
+      const { sessionId, messages, messagesBySession, draft } = get()
+      const wantProject = projectId ?? null
+      // 已停在目标归属的草稿上：不动作（连续点「新会话」不再堆出垃圾空会话）
+      if (draft?.id === sessionId && draft.projectId === wantProject) return
+      const onDraft = draft?.id === sessionId
+      // 草稿没内容可保存；真实会话先把当前消息落盘
+      if (!onDraft) persistAndSync(sessionId, messages)
+      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto', projectId: wantProject }
+      // 草稿不进 sessions 列表、不写 SESSIONS_KEY、不落服务端——首条消息发出时由 touchSession 转正；
+      // 刷新后草稿自然消失（SESSIONS_KEY 仍指向上一个真实会话）
       set({
-        sessions: list,
+        draft: fresh,
         sessionId: fresh.id,
         messages: [],
-        messagesBySession: { ...messagesBySession, [sessionId]: messages },
+        messagesBySession: onDraft ? messagesBySession : { ...messagesBySession, [sessionId]: messages },
       })
-      lsSet(SESSIONS_KEY, { list, activeId: fresh.id })
-      // 归属项目时显式带 projectId：服务端靠它做会话→项目反查（默认 cwd / env 覆盖）
-      void putSessionMeta(fresh.id, fresh.title, now, now, 'auto', projectId ?? undefined)
-      void putConfig('activeSessionId', fresh.id)
+    },
+
+    setDraftProject: (projectId) => {
+      const { draft, sessionId } = get()
+      if (!draft || draft.id !== sessionId) return // 仅草稿态可改归属
+      set({ draft: { ...draft, projectId } })
     },
 
     switchSession: (id) => {
       if (id === get().sessionId) return
-      const { sessionId, messages, sessions, messagesBySession } = get()
-      // 先把当前会话（含后台缓存）存入缓存表，再装载目标会话（缓存优先，其次 localStorage）
-      const cache = { ...messagesBySession, [sessionId]: messages }
+      const { sessionId, messages, sessions, messagesBySession, draft } = get()
+      // 离开未发送的草稿 = 丢弃它（无内容可缓存）；真实会话先存入缓存表再装载目标会话
+      const leavingDraft = draft?.id === sessionId
+      const cache = leavingDraft ? messagesBySession : { ...messagesBySession, [sessionId]: messages }
       const target = cache[id] ?? loadMessages(id)
       const { [id]: _dropped, ...rest } = cache
-      set({ sessionId: id, messages: target, messagesBySession: rest })
+      set({ sessionId: id, messages: target, messagesBySession: rest, draft: leavingDraft ? null : draft })
       const list = sessions.map((s) => (s.id === id ? { ...s, updatedAt: Date.now() } : s))
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: id })
@@ -660,10 +700,10 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { [id]: _removed, ...restCache } = messagesBySession
       const { [id]: _removedNotice, ...restCompactions } = get().compactions
       if (list.length === 0) {
-        // 删空后重建首个会话；当前消息属于被删会话，不落盘
-        const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now() }
-        set({ sessions: [fresh], sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions })
-        lsSet(SESSIONS_KEY, { list: [fresh], activeId: fresh.id })
+        // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
+        const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions })
+        lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
@@ -677,11 +717,66 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
     },
 
+    /** 归档 = 「删除」按钮的新语义：隐藏不删，服务端打标可恢复；生成中的会话不允许归档 */
+    archiveSession: (id) => {
+      const { sessions, sessionId, busySessions, streamingSessions } = get()
+      if (busySessions[id] || streamingSessions[id]) return
+      const list = sessions.map((s) => (s.id === id ? { ...s, archived: true } : s))
+      set({ sessions: list })
+      lsSet(SESSIONS_KEY, { list, activeId: sessionId })
+      void setSessionArchived(id, true)
+      // 归档的是当前会话：切到最近的未归档会话；全部已归档则转草稿态
+      if (id === sessionId) {
+        const visible = list.filter((s) => !s.archived)
+        if (visible.length === 0) {
+          const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
+          set({ draft: fresh, sessionId: fresh.id, messages: [] })
+          lsSet(SESSIONS_KEY, { list, activeId: '' })
+          return
+        }
+        get().switchSession(visible[0].id)
+      }
+    },
+
+    /** 恢复已归档会话（回到原归属分区，排序位置随 updatedAt） */
+    restoreSession: (id) => {
+      const { sessionId } = get()
+      const list = get().sessions.map((s) => (s.id === id ? { ...s, archived: false } : s))
+      set({ sessions: list })
+      lsSet(SESSIONS_KEY, { list, activeId: sessionId })
+      void setSessionArchived(id, false)
+    },
+
     clearMessages: () => {
-      persistAndSync(get().sessionId, [])
+      const { sessionId, draft } = get()
+      // 草稿没有服务端副本，不触发推送（避免对不存在的会话发空写）
+      if (draft?.id !== sessionId) persistAndSync(sessionId, [])
       set({ messages: [] })
     },
   }
 })
 
 export { uid }
+
+// ==================== 会话消息统计（侧栏 tooltip 用） ====================
+
+/** 统计缓存：key = `${id}:${updatedAt}`——每轮对话 touchSession 会 bump updatedAt，tooltip 自然刷新；
+ *  流式中间态不刷新计数（下一次发消息时对齐），避免侧栏高频重渲染时反复解析 localStorage。 */
+const statsCache = new Map<string, { count: number; lastPreview: string }>()
+
+/** 某会话的消息条数与最后一条内容预览（优先内存缓存，其次 localStorage 裸读，不触发迁移写） */
+export function getSessionMessageStats(id: string, updatedAt: number): { count: number; lastPreview: string } {
+  const key = `${id}:${updatedAt}`
+  const hit = statsCache.get(key)
+  if (hit) return hit
+  const cached = useChatStore.getState().messagesBySession[id]
+  const msgs = cached ?? lsGet<Message[]>(MSGS_KEY_PREFIX + id, [])
+  const last = msgs[msgs.length - 1]
+  const stats = {
+    count: msgs.length,
+    lastPreview: (last?.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 40),
+  }
+  if (statsCache.size > 200) statsCache.clear() // 粗粒径防泄漏：tooltip 数据不值得精细淘汰
+  statsCache.set(key, stats)
+  return stats
+}

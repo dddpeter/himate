@@ -1,8 +1,11 @@
 /* ============================================================
- * Design Tokens — 暗色霓虹 · 电光克莱因蓝主题
+ * Design Tokens — 多主题体系（暗/亮 × 克莱因蓝/暖橙）
+ * :root = 暗色·克莱因蓝（默认），data-theme 覆盖其余三套；
  * 单列时间线布局保持，OKLCH 色彩体系
  * ============================================================ */
 :root {
+  color-scheme: dark;
+
   /* ---- 背景层级（深蓝黑三档）---- */
   --color-bg: oklch(0.155 0.024 262);          /* 应用底色 */
   --color-surface: oklch(0.205 0.03 262);      /* 卡片/输入区 */
@@ -47,6 +50,25 @@
   --color-error: oklch(0.68 0.2 25);
   --color-cta: oklch(0.72 0.165 55);
 
+  /* ---- 语义色扩展（吸收组件内硬编码；软底 = 同色低透明背景）---- */
+  --color-error-strong: oklch(0.58 0.21 25);   /* 危险按钮底（#d0383d 档） */
+  --color-error-soft: oklch(0.68 0.2 25 / 0.12);
+  --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
+  --color-success-soft: oklch(0.76 0.165 155 / 0.14);
+  --color-highlight: rgba(255, 255, 255, 0.04);/* 容器顶部 1px 内高光（bevel） */
+  --color-codeblock-bg: rgba(28, 25, 23, 0.75);/* 代码块底色 */
+  --color-scrollbar: rgba(150, 166, 220, 0.22);
+  --color-scrollbar-hover: rgba(150, 166, 220, 0.38);
+  --shadow-scrim: rgba(0, 0, 0, 0.45);         /* 弹层遮罩 */
+
+  /* ---- body aurora 背景（随主题整块替换）---- */
+  --bg-aurora:
+    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(77, 124, 255, 0.14), transparent 60%),
+    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(56, 189, 248, 0.1), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(139, 92, 246, 0.11), transparent 60%),
+    linear-gradient(rgba(150, 166, 220, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(150, 166, 220, 0.035) 1px, transparent 1px);
+
   /* ---- 气泡 ---- */
   --color-user-bubble: rgba(77, 124, 255, 0.1);
   --color-user-text: var(--color-text);
@@ -78,7 +100,196 @@
   --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
 
   /* ---- 侧边栏宽度 ---- */
-  --sidebar-w: 260px;
+  --sidebar-w: 300px;
+}
+
+/* ============ 暗色·暖橙（品牌橙 #FA6125 血统，中性底转暖） ============ */
+[data-theme='dark-warm'] {
+  color-scheme: dark;
+
+  --color-bg: oklch(0.155 0.02 50);
+  --color-surface: oklch(0.205 0.025 50);
+  --color-surface-2: oklch(0.18 0.02 50);
+  --color-hover: oklch(0.25 0.028 50);
+  --color-sidebar: oklch(0.175 0.02 50);
+
+  --color-text: oklch(0.95 0.01 45);
+  --color-text-secondary: oklch(0.82 0.015 45);
+  --color-muted: oklch(0.68 0.02 50);
+  --color-faint: oklch(0.56 0.02 50);
+
+  --color-border: rgba(230, 180, 150, 0.16);
+  --color-border-light: rgba(230, 180, 150, 0.09);
+
+  --color-primary: oklch(0.67 0.19 45);
+  --color-primary-hover: oklch(0.72 0.18 45);
+  --color-primary-dark: oklch(0.6 0.19 45);
+  --color-primary-light: oklch(0.67 0.19 45 / 0.16);
+  --color-primary-lighter: oklch(0.67 0.19 45 / 0.09);
+  --color-cyan: oklch(0.8 0.14 75);            /* 暖档动效主色 → 琥珀 */
+  --color-cyan-soft: oklch(0.8 0.14 75 / 0.16);
+  --color-assistant-bubble: rgba(190, 160, 140, 0.08);
+
+  --grad-accent: linear-gradient(135deg,
+    oklch(0.67 0.19 45), oklch(0.75 0.15 70) 52%, oklch(0.63 0.19 12));
+  --glow-primary: 0 0 22px oklch(0.67 0.19 45 / 0.35);
+  --glow-primary-strong: 0 0 30px oklch(0.67 0.19 45 / 0.5);
+
+  --color-role-user: oklch(0.7 0.18 45);
+  --color-role-ai: oklch(0.76 0.165 155);
+  --color-role-tool: oklch(0.78 0.14 75);
+
+  --color-success: oklch(0.76 0.165 155);
+  --color-warning: oklch(0.8 0.135 80);
+  --color-error: oklch(0.68 0.2 25);
+  --color-cta: oklch(0.72 0.165 55);
+
+  --color-error-strong: oklch(0.58 0.21 25);
+  --color-error-soft: oklch(0.68 0.2 25 / 0.12);
+  --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
+  --color-success-soft: oklch(0.76 0.165 155 / 0.14);
+  --color-highlight: rgba(255, 255, 255, 0.04);
+  --color-codeblock-bg: rgba(28, 25, 23, 0.75);
+  --color-scrollbar: rgba(230, 180, 150, 0.22);
+  --color-scrollbar-hover: rgba(230, 180, 150, 0.38);
+  --shadow-scrim: rgba(0, 0, 0, 0.45);
+
+  --bg-aurora:
+    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(250, 97, 37, 0.13), transparent 60%),
+    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(245, 158, 11, 0.1), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(244, 63, 94, 0.1), transparent 60%),
+    linear-gradient(rgba(230, 180, 150, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(230, 180, 150, 0.035) 1px, transparent 1px);
+
+  --color-user-bubble: oklch(0.67 0.19 45 / 0.1);
+  --color-user-text: var(--color-text);
+  --color-ai-bubble: transparent;
+}
+
+/* ============ 亮色·克莱因蓝 ============ */
+[data-theme='light-klein'] {
+  color-scheme: light;
+
+  --color-bg: oklch(0.97 0.008 262);
+  --color-surface: oklch(0.985 0.005 262);
+  --color-surface-2: oklch(0.95 0.012 262);
+  --color-hover: oklch(0.935 0.014 262);
+  --color-sidebar: oklch(0.958 0.009 262);
+
+  --color-text: oklch(0.25 0.03 262);
+  --color-text-secondary: oklch(0.4 0.03 262);
+  --color-muted: oklch(0.52 0.025 262);
+  --color-faint: oklch(0.62 0.02 262);
+
+  --color-border: rgba(59, 76, 133, 0.18);
+  --color-border-light: rgba(59, 76, 133, 0.1);
+
+  --color-primary: oklch(0.55 0.2 262);        /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.5 0.2 262);   /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.45 0.19 262);
+  --color-primary-light: oklch(0.55 0.2 262 / 0.12);
+  --color-primary-lighter: oklch(0.55 0.2 262 / 0.06);
+  --color-cyan: oklch(0.6 0.11 210);
+  --color-cyan-soft: oklch(0.6 0.11 210 / 0.12);
+  --color-assistant-bubble: rgba(100, 116, 139, 0.07);
+
+  --grad-accent: linear-gradient(135deg,
+    oklch(0.55 0.2 262), oklch(0.6 0.15 215) 52%, oklch(0.55 0.18 300));
+  --glow-primary: 0 0 18px oklch(0.55 0.2 262 / 0.22);
+  --glow-primary-strong: 0 0 26px oklch(0.55 0.2 262 / 0.32);
+
+  --color-role-user: oklch(0.5 0.18 262);
+  --color-role-ai: oklch(0.55 0.15 155);
+  --color-role-tool: oklch(0.55 0.12 75);
+
+  --color-success: oklch(0.55 0.15 155);
+  --color-warning: oklch(0.6 0.13 80);
+  --color-error: oklch(0.55 0.2 25);
+  --color-cta: oklch(0.6 0.16 55);
+
+  --color-error-strong: oklch(0.45 0.2 25);
+  --color-error-soft: oklch(0.55 0.2 25 / 0.08);
+  --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
+  --color-success-soft: oklch(0.55 0.15 155 / 0.1);
+  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-codeblock-bg: rgba(15, 23, 42, 0.05);
+  --color-scrollbar: rgba(59, 76, 133, 0.22);
+  --color-scrollbar-hover: rgba(59, 76, 133, 0.38);
+  --shadow-scrim: rgba(15, 23, 42, 0.4);
+
+  --bg-aurora:
+    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(77, 124, 255, 0.07), transparent 60%),
+    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(56, 189, 248, 0.05), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(139, 92, 246, 0.05), transparent 60%),
+    linear-gradient(rgba(59, 76, 133, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(59, 76, 133, 0.04) 1px, transparent 1px);
+
+  --color-user-bubble: oklch(0.55 0.2 262 / 0.08);
+  --color-user-text: var(--color-text);
+  --color-ai-bubble: transparent;
+}
+
+/* ============ 亮色·暖橙 ============ */
+[data-theme='light-warm'] {
+  color-scheme: light;
+
+  --color-bg: oklch(0.975 0.008 60);
+  --color-surface: oklch(0.99 0.005 60);
+  --color-surface-2: oklch(0.95 0.014 60);
+  --color-hover: oklch(0.935 0.016 60);
+  --color-sidebar: oklch(0.962 0.009 60);
+
+  --color-text: oklch(0.25 0.03 45);
+  --color-text-secondary: oklch(0.4 0.03 45);
+  --color-muted: oklch(0.52 0.025 50);
+  --color-faint: oklch(0.62 0.02 50);
+
+  --color-border: rgba(133, 90, 60, 0.18);
+  --color-border-light: rgba(133, 90, 60, 0.1);
+
+  --color-primary: oklch(0.6 0.19 45);
+  --color-primary-hover: oklch(0.55 0.19 45);
+  --color-primary-dark: oklch(0.5 0.18 45);
+  --color-primary-light: oklch(0.6 0.19 45 / 0.12);
+  --color-primary-lighter: oklch(0.6 0.19 45 / 0.06);
+  --color-cyan: oklch(0.6 0.12 70);
+  --color-cyan-soft: oklch(0.6 0.12 70 / 0.12);
+  --color-assistant-bubble: rgba(139, 110, 90, 0.07);
+
+  --grad-accent: linear-gradient(135deg,
+    oklch(0.6 0.19 45), oklch(0.68 0.15 70) 52%, oklch(0.58 0.18 12));
+  --glow-primary: 0 0 18px oklch(0.6 0.19 45 / 0.22);
+  --glow-primary-strong: 0 0 26px oklch(0.6 0.19 45 / 0.32);
+
+  --color-role-user: oklch(0.55 0.18 45);
+  --color-role-ai: oklch(0.55 0.15 155);
+  --color-role-tool: oklch(0.55 0.12 75);
+
+  --color-success: oklch(0.55 0.15 155);
+  --color-warning: oklch(0.6 0.13 80);
+  --color-error: oklch(0.55 0.2 25);
+  --color-cta: oklch(0.6 0.16 55);
+
+  --color-error-strong: oklch(0.45 0.2 25);
+  --color-error-soft: oklch(0.55 0.2 25 / 0.08);
+  --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
+  --color-success-soft: oklch(0.55 0.15 155 / 0.1);
+  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-codeblock-bg: rgba(60, 45, 35, 0.05);
+  --color-scrollbar: rgba(133, 90, 60, 0.22);
+  --color-scrollbar-hover: rgba(133, 90, 60, 0.38);
+  --shadow-scrim: rgba(60, 45, 35, 0.4);
+
+  --bg-aurora:
+    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(250, 97, 37, 0.06), transparent 60%),
+    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(245, 158, 11, 0.05), transparent 55%),
+    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(244, 63, 94, 0.05), transparent 60%),
+    linear-gradient(rgba(133, 90, 60, 0.04) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(133, 90, 60, 0.04) 1px, transparent 1px);
+
+  --color-user-bubble: oklch(0.6 0.19 45 / 0.08);
+  --color-user-text: var(--color-text);
+  --color-ai-bubble: transparent;
 }
 
 * {
@@ -97,13 +308,8 @@ body {
   font-family: var(--font);
   color: var(--color-text);
   background-color: var(--color-bg);
-  /* 暗色 aurora：电光蓝/青/紫光斑 + 极淡网格 */
-  background-image:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(77, 124, 255, 0.14), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(56, 189, 248, 0.1), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(139, 92, 246, 0.11), transparent 60%),
-    linear-gradient(rgba(150, 166, 220, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(150, 166, 220, 0.035) 1px, transparent 1px);
+  /* aurora 光斑 + 网格：色相与浓度随主题（--bg-aurora 每主题整块定义） */
+  background-image: var(--bg-aurora);
   background-size: auto, auto, auto, 44px 44px, 44px 44px;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
@@ -132,20 +338,20 @@ a:hover {
 }
 
 ::selection {
-  background: rgba(77, 124, 255, 0.32);
+  background: color-mix(in srgb, var(--color-primary) 32%, transparent);
 }
 
-/* 滚动条美化（暗色） */
+/* 滚动条美化（色随主题 token） */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(150, 166, 220, 0.22);
+  background: var(--color-scrollbar);
   border-radius: var(--radius-full);
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(150, 166, 220, 0.38);
+  background: var(--color-scrollbar-hover);
 }
 ::-webkit-scrollbar-track {
   background: transparent;

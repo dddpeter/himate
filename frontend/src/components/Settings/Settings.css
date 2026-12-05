@@ -3,7 +3,7 @@
 .settings-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.45);
+  background: var(--shadow-scrim);
   z-index: 60;
 }
 
@@ -189,7 +189,7 @@
   vertical-align: 1px;
 }
 .settings-item--default {
-  border-color: rgba(77, 124, 255, 0.35);
+  border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
 }
 
 /* 导入向导与高级设置 */

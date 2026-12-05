@@ -46,7 +46,7 @@ export default function ContextRing() {
   const ratio = Math.min(used / windowTokens, 1)
   const pct = Math.round(ratio * 100)
   // 占用越高颜色越暖：绿 → 黄 → 红
-  const color = ratio > 0.85 ? 'var(--color-error, #ef4444)' : ratio > 0.6 ? 'var(--color-warning, #fbbf24)' : 'var(--color-success)'
+  const color = ratio > 0.85 ? 'var(--color-error)' : ratio > 0.6 ? 'var(--color-warning)' : 'var(--color-success)'
   // 缓存命中率仍按本轮输入算（contextTokens 是窗口体量，与缓存口径无关）
   const cachedPct = usage?.inputTokens && usage.inputTokens > 0 && usage.cachedTokens != null
     ? Math.round((usage.cachedTokens / usage.inputTokens) * 100)
