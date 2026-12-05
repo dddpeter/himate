@@ -437,3 +437,10 @@
   position: relative;
   z-index: 1;
 }
+
+/* textarea 包进 .input-area__autofill 后脱离了 box 的 flex 拉伸（行内替换元素回归
+   默认 ~151px 宽），块级铺满恢复全宽；幽灵层 inset:0 与之严格同尺寸 */
+.input-area__autofill .input-area__textarea {
+  display: block;
+  width: 100%;
+}
