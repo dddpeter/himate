@@ -5,14 +5,20 @@
 
 /* ==================== 空状态区块 ==================== */
 
+/* 撑满聊天窗口宽：.empty-hint 在 .message-list--empty 的 flex 列里默认收缩到内容宽
+   （align-items:center），直接给它 100%——父容器 .message-list--empty 有确定宽，
+   百分比在这里才能解析；此后 .tpl-empty 的 100% 也随之成立（MessageList.css 归主题会话在途改动，不碰） */
+.message-list--empty .empty-hint {
+  width: 100%;
+}
+
 .tpl-empty {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
-  /* 显式宽度：父级 .empty-hint 在 .message-list--empty 的 flex 列里收缩到内容宽，
-     百分宽会跟着缩水导致网格一行只剩两列；给绝对宽强制铺开 */
-  width: min(720px, 88vw);
+  /* 跟随窗口宽自适应铺开，超宽屏封顶防止一行卡片过多过碎 */
+  width: min(100%, 1360px);
   margin-top: var(--space-5);
 }
 

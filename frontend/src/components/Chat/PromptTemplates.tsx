@@ -53,7 +53,9 @@ function TemplateCard({ tpl, compact }: { tpl: PromptTemplate; compact?: boolean
 }
 
 /** 空会话页模板卡片网格：自定义在前、内置随后，超出部分走「查看全部」弹窗。 */
-const EMPTY_VISIBLE = 11
+// 17 + 新建瓦片 = 18：宽屏（~1150px 网格宽 6 列）正好 3 整行；窄屏回流多行，
+// 全部模板仍可经「查看全部」抽屉到达。
+const EMPTY_VISIBLE = 17
 
 export function EmptyTemplateCards() {
   const { loading, loadError, saving, resetToDefaults, openPicker, openEdit } = usePromptTemplateStore()
