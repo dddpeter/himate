@@ -152,6 +152,7 @@ HiMateService.chatStream
 | `MemoryTools` | OpenViking 共享记忆 recall/save；`@ConditionalOnProperty(openviking.enabled)`；失败绝不抛异常，返回可读降级文案 |
 | `UserMemoryTools` | 本机用户记忆读写（见 4.6），模型可跨会话记住用户画像与长期事实 |
 | `SkillTools` | Agent Skills 按需读取：模型经 `loadSkill` 读取技能正文，避免全部塞进上下文 |
+| `FileTools` | 内置文件操作：`readFile`（带行号、可分段、二进制拒绝、单次 ≤2 万字符）/ `listDir`（跳过 .git、node_modules 等）/ `grep`（正则，只扫 ≤2MB 文本文件，最多 200 条命中）/ `writeFile` / `editFile`（`old_text` 必须唯一匹配，行尾宽容）。**LangChain4j 没有自带文件工具，这是自建的**，签名照 `@Tool` + `@P(name=)` 显式参数名，会话 ID 经 `@ToolMemoryId` 注入。权限：路径解析真实路径后必须落在本地命令的允许目录内（新建文件按父目录真实路径校验，挡符号链接逃逸）；总闸关闭即全部拒绝。**先读后写**：覆盖或修改已有文件前，本会话必须读过它（6 小时内，按会话记）。**只有敏感文件写入才确认**（`.env*`、凭证/密钥/证书、`npmrc`/`netrc`/`gitconfig` 等、构建清单、可执行脚本，新建同样算），走 `ShellConfirmService` 的回执队列，`HiMateService` 经 SSE `confirm_required` 推给前端；其余写入直接执行 |
 | `WebFetchTools`（web 包） | 网页抓取：HTTP 直抓（script/style 清洗 + flexmark 转 Markdown）→ 正文不足 200 字符或非文本类型时降级 Jina Reader（`r.jina.ai`，独立开关）；**SSRF 防护**（`UrlGuard`：仅 http/https、拒 userinfo、DNS 解析全部 IP 须公网，**重定向逐跳重校验**——手动跟随防 302 绕过）；GBK 乱码探测（`CharsetDetector`）；会话级抓取硬预算（默认 12 次，`@ToolMemoryId` 计数）；15 分钟 URL 缓存；挂 CHAT/RESEARCH，总闸运行时可切（SQLite） |
 
 ### 4.4 search — 搜索治理
@@ -315,6 +316,7 @@ MessageItem → SceneCard 按 type 前缀查 scenes/registry.ts 分发渲染（�
 - **路径穿越防护**：上传文件路径统一经 `FileStorageService.resolve` 解析，校验绝对路径不逃逸存储根目录。
 - **上传白名单**：仅 .pdf/.docx/.pptx/.txt；multipart 上限 100MB。
 - **凭证管理**：env 凭证启动时迁入 SQLite 后由管理界面管理；`.env` 不入库（`.env.example` 提供模板）；HQAI 双凭证本体仍由 env 持有，档案仅引用。
+- **文件工具边界**：`FileTools` 不经 shell（内容原样落盘），路径按真实路径限定在允许目录内；覆盖/修改前须先读，敏感文件写入需用户回执确认（超时视同拒绝，并明确告知模型不得换方式绕过）。这是对「personal agent」定位的取舍——普通文件读写不打扰用户，风险集中在敏感文件那一个口子上。
 - **Prompt 注入面控制**：文档解析文本截断 5 万字符；LLM 结构化输出全部经防御式解析 + 字段长度钳制；研究链路工具面收敛（仅搜索 + 记忆 + MCP）；技能清单仅注入元信息，正文按需读取。
 
 ## 10. 测试策略
