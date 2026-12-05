@@ -2,6 +2,7 @@ package top.dddpeter.himate.config;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -34,6 +35,9 @@ public class LocalOnlyFilter implements Filter {
     /** 动态开关（NetworkSettings 方法引用；包内构造便于单测注入）。 */
     private final BooleanSupplier localOnly;
 
+    // 双构造器（单测走包内 BooleanSupplier 版）必须显式标注装配入口，
+    // 否则 Spring 回退无参构造直接启动失败（0.2.5 首启崩 · No default constructor found）
+    @Autowired
     public LocalOnlyFilter(NetworkSettings networkSettings) {
         this(networkSettings::localOnly);
     }
