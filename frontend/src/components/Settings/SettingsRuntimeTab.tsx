@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchRuntimeInfo, setLogDir } from '../../api/client'
-import type { PathEntry, RuntimeInfo } from '../../types'
+import { fetchAutoStartStatus, fetchRuntimeInfo, setAutoStartEnabled, setLogDir } from '../../api/client'
+import type { AutoStartStatus, PathEntry, RuntimeInfo } from '../../types'
 
 function formatBytes(n?: number): string {
   if (!n || n <= 0) return '0B'
@@ -48,9 +48,9 @@ function PathRow({ label, entry, hint }: { label: string; entry: PathEntry; hint
 
 /**
  * 运行环境 Tab：当前进程的 Java/OS 信息 + 数据库、记忆文件、上传目录、本地命令目录、
- * 日志目录、技能目录、MCP 配置的真实绝对路径，并支持切换日志输出目录。
+ * 日志目录、技能目录、MCP 配置的真实绝对路径，并支持切换日志输出目录与开机自启。
  *
- * <p>只读为主：除日志目录外都只展示（路径由 env/SQLite 决定，改在这里反而容易误配）。
+ * <p>只读为主：除日志目录和开机自启外都只展示（路径由 env/SQLite 决定，改在这里反而容易误配）。
  */
 export default function SettingsRuntimeTab() {
   const [info, setInfo] = useState<RuntimeInfo | null>(null)
@@ -59,6 +59,10 @@ export default function SettingsRuntimeTab() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [autoStart, setAutoStart] = useState<AutoStartStatus | null>(null)
+  const [asBusy, setAsBusy] = useState(false)
+  const [asMsg, setAsMsg] = useState<string | null>(null)
+  const [asError, setAsError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const data = await fetchRuntimeInfo()
@@ -69,6 +73,8 @@ export default function SettingsRuntimeTab() {
     setLoadError(null)
     setInfo(data)
     setLogDraft(data.paths.logs.dir)
+    const as = await fetchAutoStartStatus()
+    setAutoStart(as)
   }, [])
 
   useEffect(() => {
@@ -88,6 +94,22 @@ export default function SettingsRuntimeTab() {
     } else {
       setError(r.error || '切换失败')
     }
+  }
+
+  const toggleAutoStart = async () => {
+    if (asBusy || !autoStart?.supported) return
+    setAsBusy(true)
+    setAsMsg(null)
+    setAsError(null)
+    const next = !autoStart.enabled
+    const r = await setAutoStartEnabled(next)
+    setAsBusy(false)
+    if (!r.ok) {
+      setAsError(r.error || '切换失败')
+      return
+    }
+    setAsMsg(next ? '已开启：下次开机将静默启动并驻留系统托盘' : '已关闭：不再开机自启')
+    await load()
   }
 
   if (loadError) {
@@ -119,6 +141,42 @@ export default function SettingsRuntimeTab() {
           端口 {app.port} · 已运行 {formatUptime(app.uptimeSeconds)} · PID {app.pid}
           {app.profile ? ` · profile ${app.profile}` : ''}
         </p>
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">开机自启</span>
+          <span className="settings-memory__meta">
+            {autoStart?.supported ? (autoStart.enabled ? '已开启' : '未开启') : '不可用'}
+          </span>
+        </div>
+        <div className="settings-shell__switch-row">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={!!autoStart?.enabled}
+            aria-label="开机自启"
+            className={`settings-switch ${autoStart?.enabled ? 'settings-switch--on' : ''}`}
+            disabled={asBusy || !autoStart?.supported}
+            onClick={() => void toggleAutoStart()}
+          >
+            <span className="settings-switch__track">
+              <span className="settings-switch__thumb" />
+            </span>
+          </button>
+          <span className="settings-memory__meta">
+            {autoStart?.supported
+              ? '登录系统后自动启动 HiMate，静默驻留系统托盘（不弹窗）'
+              : '仅桌面安装版支持（当前环境未检测到安装目录）'}
+          </span>
+        </div>
+        {autoStart?.supported && autoStart.exePath && (
+          <p className="settings-hint" title={autoStart.exePath}>
+            注册对象：{autoStart.exePath}
+          </p>
+        )}
+        {asMsg && <p className="settings-ok">{asMsg}</p>}
+        {asError && <p className="settings-error">{asError}</p>}
       </div>
 
       <div className="settings-memory__card">

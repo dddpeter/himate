@@ -487,6 +487,21 @@ export interface WebToolsResult {
   tavilyConfigured?: boolean
 }
 
+/** 开机自启状态（设置 → 运行环境；supported=false 时 enabled 无意义） */
+export interface AutoStartStatus {
+  supported: boolean
+  enabled: boolean
+  exePath?: string
+  os?: string
+}
+
+/** 开机自启开关响应 */
+export interface AutoStartResult {
+  ok: boolean
+  enabled?: boolean
+  error?: string
+}
+
 /** 路径条目：文件/目录的绝对路径与存在性 */
 export interface PathEntry {
   path: string
