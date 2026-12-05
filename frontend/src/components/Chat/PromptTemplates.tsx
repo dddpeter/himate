@@ -22,12 +22,13 @@ function sendNow(prompt: string) {
 /** 紧凑卡片（空状态网格）：点击填入，悬停出编辑小按钮。 */
 function TemplateCard({ tpl, compact }: { tpl: PromptTemplate; compact?: boolean }) {
   const openEdit = usePromptTemplateStore((s) => s.openEdit)
+  const closePicker = usePromptTemplateStore((s) => s.closePicker)
   return (
     <div className={compact ? 'tpl-card tpl-card--compact' : 'tpl-card'}>
       <button
         type="button"
         className="tpl-card__main"
-        onClick={() => fillInput(tpl.prompt)}
+        onClick={() => { fillInput(tpl.prompt); closePicker() }}
         title={tpl.title}
       >
         <span className="tpl-card__head">
@@ -122,7 +123,7 @@ export function TemplatePickerButton() {
   )
 }
 
-/** 模板选择弹窗：全部模板大卡 + 新建瓦片 + 恢复默认。 */
+/** 模板选择抽屉（右侧滑出，同设置抽屉语言）：全部模板卡 + 新建瓦片 + 恢复默认。 */
 function TemplatePickerDialog() {
   const { pickerOpen, closePicker, openEdit, saving, loadError, resetToDefaults } = usePromptTemplateStore()
   const templates = useTemplates()
@@ -130,15 +131,15 @@ function TemplatePickerDialog() {
   if (!pickerOpen) return null
 
   return (
-    <div className="tpl-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) closePicker() }}>
-      <div className="tpl-dialog tpl-dialog--wide" role="dialog" aria-modal="true" aria-label="提示词模板">
-        <div className="tpl-dialog__head">
-          <span className="tpl-dialog__title">提示词模板</span>
+    <div className="tpl-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) closePicker() }}>
+      <aside className="tpl-drawer" role="dialog" aria-modal="true" aria-label="提示词模板">
+        <div className="tpl-drawer__head">
+          <span className="tpl-drawer__title">提示词模板</span>
           <button type="button" className="tpl-dialog__close" onClick={closePicker} aria-label="关闭">✕</button>
         </div>
-        <p className="tpl-dialog__hint">点击卡片直接填入输入框，✏️ 可编辑或删除 · 也能新增自己的模板</p>
-        {loadError && <p className="tpl-error">{loadError}</p>}
-        <div className="tpl-dialog__scroll">
+        <p className="tpl-drawer__hint">点击卡片直接填入输入框，悬停可编辑 · 也能新增自己的模板</p>
+        {loadError && <p className="tpl-error tpl-drawer__error">{loadError}</p>}
+        <div className="tpl-drawer__body">
           <div className="tpl-grid tpl-grid--full">
             {templates.map((tpl) => <TemplateCard key={tpl.id} tpl={tpl} />)}
             <button type="button" className="tpl-add-tile tpl-add-tile--full" onClick={() => openEdit()}>
@@ -150,7 +151,7 @@ function TemplatePickerDialog() {
             </button>
           </div>
         </div>
-        <div className="tpl-dialog__foot">
+        <div className="tpl-drawer__foot">
           <button
             type="button"
             className={`tpl-btn ${resetConfirm ? 'tpl-btn--danger' : ''}`}
@@ -160,7 +161,7 @@ function TemplatePickerDialog() {
             {resetConfirm ? '确认恢复默认？' : '恢复默认模板'}
           </button>
         </div>
-      </div>
+      </aside>
     </div>
   )
 }
