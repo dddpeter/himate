@@ -330,7 +330,7 @@ public class McpConfigStore {
         return out;
     }
 
-    /** 读取指定目标的 mcpServers 对象（不存在时返回空对象，不建文件）。 */
+    /** 读取整个配置文件；不存在时返回空对象，不建文件。内容不是 JSON 对象时拒绝，不替用户"重建"。 */
     private ObjectNode readServers(Target target) {
         return serversNode(readFileRoot(target)).deepCopy();
     }
@@ -345,11 +345,12 @@ public class McpConfigStore {
             if (node != null && node.isObject()) {
                 return (ObjectNode) node;
             }
-            log.warn("MCP 配置顶层不是对象，导入将重建该文件: {}", file);
+            // 语法错误走下面的 catch；能解析但顶层不是对象（数组/字符串）同样不能当空文件接着写，
+            // 否则下一次写入就把原内容整个抹掉
+            throw new IllegalStateException("MCP 配置文件顶层不是 JSON 对象，已中止（未修改原文件）：" + file);
         } catch (IOException e) {
             throw new IllegalStateException("读取 MCP 配置失败 " + file + "：" + e.getMessage(), e);
         }
-        return mapper.createObjectNode();
     }
 
     private ObjectNode serversNode(ObjectNode fileRoot) {

@@ -237,4 +237,24 @@ class McpConfigStoreTest {
         com.fasterxml.jackson.databind.JsonNode project = new ObjectMapper().readTree(projectFile.toFile());
         assertTrue(project.path("mcpServers").has("a"), "项目级同名条目不受影响");
     }
+
+    @Test
+    void 配置文件损坏时拒绝写入_不抹掉原内容() throws Exception {
+        McpConfigStore store = store();
+        Path userFile = store.configPath(McpConfigStore.Target.USER);
+        Files.createDirectories(userFile.getParent());
+        String raw = "[\"not-an-object\"]";
+        Files.writeString(userFile, raw);
+
+        assertThrows(IllegalStateException.class, () -> store.importServers(
+                "{\"mcpServers\":{\"a\":{\"url\":\"http://localhost:1/mcp\"}}}",
+                McpConfigStore.Target.USER, true));
+        assertEquals(raw, Files.readString(userFile), "拒绝写入时原文件不能动");
+
+        Files.writeString(userFile, "{\"mcpServers\":{},");   // 多一个逗号：语法错误同样拒绝
+        assertThrows(IllegalStateException.class, () -> store.importServers(
+                "{\"mcpServers\":{\"a\":{\"url\":\"http://localhost:1/mcp\"}}}",
+                McpConfigStore.Target.USER, true));
+        assertEquals("{\"mcpServers\":{},", Files.readString(userFile));
+    }
 }
