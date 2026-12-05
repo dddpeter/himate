@@ -9,6 +9,7 @@ import Lightbox from './Lightbox'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import userAvatar from '../../assets/user-avatar.jpg'
+import himateAvatar from '../../assets/himate-avatar.png'
 import dayjs from 'dayjs'
 import './MessageItem.css'
 
@@ -215,7 +216,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
         {/* 时间线 meta 行（picoclaw 风格）：头像 + 角色大写标签 + 时间戳 */}
         <div className="message-item__meta">
           <span className={`message-item__avatar ${isUser ? 'message-item__avatar--user' : 'message-item__avatar--ai'}`}>
-            {isUser ? <img src={userAvatar} alt="我" /> : <Icon.Logo />}
+            {isUser ? <img src={userAvatar} alt="我" /> : <img src={himateAvatar} alt="HiMate" />}
           </span>
           <span className={`message-item__role ${isUser ? 'message-item__role--user' : 'message-item__role--ai'}`}>
             {isUser ? '你' : 'HiMate'}

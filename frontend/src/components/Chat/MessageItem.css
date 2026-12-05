@@ -60,9 +60,14 @@
   overflow: hidden;
 }
 
-.message-item__avatar--ai svg {
-  width: calc(var(--avatar-size) - 2px);
-  height: calc(var(--avatar-size) - 2px);
+.message-item__avatar--ai {
+  border: 1px solid var(--color-border);
+}
+
+.message-item__avatar--ai img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 
 .message-item__avatar--user {
