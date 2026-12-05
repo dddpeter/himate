@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { fetchSkills, rescanSkills, setSkillEnabled } from '../../api/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchSkills, installSkill, rescanSkills, setSkillEnabled } from '../../api/client'
 import type { SkillItem } from '../../types'
 
 /**
@@ -14,6 +14,10 @@ export default function SettingsSkillTab() {
   const [busy, setBusy] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [overwrite, setOverwrite] = useState(false)
+  const [installing, setInstalling] = useState(false)
+  const [installRoot, setInstallRoot] = useState<string | null>(null)
+  const fileRef = useRef<HTMLInputElement | null>(null)
 
   const load = useCallback(async () => {
     const data = await fetchSkills()
@@ -24,6 +28,10 @@ export default function SettingsSkillTab() {
     }
     setLoadError(null)
     setSkills(data.skills)
+    if (data.roots?.length) {
+      const hit = data.roots.find((r) => r.replace(/\\/g, '/').endsWith('.himate/skills'))
+      if (hit) setInstallRoot(hit)
+    }
   }, [])
 
   useEffect(() => {
@@ -62,6 +70,25 @@ export default function SettingsSkillTab() {
     setMsg(r.message || '已重新扫描')
   }
 
+  const upload = async (file: File | null) => {
+    if (!file || installing) return
+    setInstalling(true)
+    setError(null)
+    setMsg(null)
+    const r = await installSkill(file, overwrite)
+    setInstalling(false)
+    if (fileRef.current) fileRef.current.value = ''
+    if (!r.ok) {
+      setError(r.error || '安装失败')
+      return
+    }
+    if (r.skills) setSkills(r.skills)
+    if (r.installRoot) setInstallRoot(r.installRoot)
+    const name = r.installed?.name
+    const files = r.installed?.files?.length ?? 0
+    setMsg(name ? `已安装技能「${name}」${files ? `（${files} 个文件）` : ''}，下一轮对话生效` : r.message || '已安装')
+  }
+
   const activeCount = (skills || []).filter((s) => s.enabled).length
 
   return (
@@ -83,6 +110,38 @@ export default function SettingsSkillTab() {
       </div>
       <p className="settings-hint">
         目录：~/.agents/skills、~/.himate/skills。禁用的技能不进入对话提示，也不可被模型加载；保存后下一轮对话生效。
+      </p>
+
+      <div className="settings-skill__install">
+        <input
+          ref={fileRef}
+          type="file"
+          accept=".zip,.md,.markdown"
+          className="settings-skill__file"
+          disabled={installing}
+          onChange={(e) => void upload(e.target.files?.[0] || null)}
+        />
+        <button
+          type="button"
+          className="settings-btn settings-btn--primary"
+          disabled={installing || busy !== null}
+          onClick={() => fileRef.current?.click()}
+        >
+          {installing ? '安装中…' : '上传安装'}
+        </button>
+        <label className="settings-mcp__check">
+          <input
+            type="checkbox"
+            checked={overwrite}
+            disabled={installing}
+            onChange={(e) => setOverwrite(e.target.checked)}
+          />
+          覆盖同名技能
+        </label>
+      </div>
+      <p className="settings-hint settings-skill__install-hint">
+        支持技能目录打包的 <code>.zip</code>（含 SKILL.md，可带 references/scripts）或单个 <code>SKILL.md</code>；
+        安装到 {installRoot ? <code>{installRoot}</code> : <code>~/.himate/skills</code>} 后立即重扫生效。
       </p>
 
       {loadError && (

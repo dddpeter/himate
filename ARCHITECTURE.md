@@ -191,14 +191,15 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 
 ### 4.8 skills — Agent Skills（目录式）
 
-- `SkillRegistry` 扫描 `skills.dirs`（默认 `~/.agents/skills,~/.himate/skills`），每个技能一个子目录、解析 `SKILL.md` frontmatter（name/description）。
-- 技能**清单**（名称 + 描述）经 `chatRequestTransformer` 注入 system message；模型按需经 `SkillTools.loadSkill` 读取正文，避免全量塞进上下文。
+- `SkillRegistry` 扫描 `skills.dirs`（默认 `~/.agents/skills,~/.himate/skills`），每个技能一个子目录、解析 `SKILL.md` frontmatter（name/description）；名称匹配忽略大小写与空白。
+- 技能**清单**（名称 + 截断到 160 字符的描述）经 `chatRequestTransformer` 注入 system message；模型按需经 `SkillTools.loadSkill` 读取正文，技能提到的 references/scripts 用 `readSkillResource` 按需读取（只读文本、≤512KB、路径越界拒绝），避免全量塞进上下文。
+- `SkillInstaller`：`.zip`（支持包装目录与多级 references）或单个 `SKILL.md` → `skills.install-dir`（默认 `~/.himate/skills`）；拒绝 zip 路径穿越、20MB/64MB/1000 条目限额，同名需 `overwrite=true`，装完自动 `rescan()`。
 
 ### 4.9 config + hqai — 配置与网关接入
 
 - **模型接入三协议**：`llm.provider=openai/anthropic`（通用模式，`llm.api-key/model/base-url`）；HQAI 网关（`hqai.key-id/secret-key`，X-API-Key/X-Secret-Key 自定义头，非 Bearer）。启动时把 env 凭证一次性迁移进 SQLite（`app_config: default_profile_id` → `model_profiles`）；DB 已有默认档案时 env 变更不再生效，管理界面增删改即时生效。
 - **`AiConfig` + `HqaiHttpClient`（关键决策）**：LangChain4j 的 `OpenAiChatModel` 会在 baseUrl 后无条件追加 `/chat/completions`（字节码硬编码），而 HQAI 透传端点路径固定为 `/api/v1/ai/chat/passthrough`、不吃这个后缀。解法：实现 LangChain4j `HttpClientBuilder`，自定义 `HqaiHttpClient` 在 HTTP 层**整体重写 URL** 到透传地址并注入自定义头，无需本地代理转发。底层零额外依赖（JDK HttpClient + LangChain4j 自带 SSE 解析器）。
-- **`McpConfig` + `McpClients`**：合并加载 `~/.himate/mcp.json`（用户级）与 `application.yml mcp.servers.*`（启动期），`StreamableHttpMcpTransport`（协议 2025-11-25）；`McpToolProvider` 聚合且 `failIfOneServerFails=false`——单个 server 故障不影响其余工具；连接成功但工具清单为空即报异常（fail-fast）。
+- **`McpServerLoader` + `McpManager`**：合并加载用户级/项目级 `mcp.json` 与旧版 `application.yml mcp.servers.*`（同名后者覆盖），`reload()` 建新客户端后原子替换再关闭旧的，`DelegatingMcpToolProvider` 让已缓存 assistant 即时用上新工具；`StreamableHttpMcpTransport`（协议 2025-11-25），`failIfOneServerFails=false`——单个 server 故障不影响其余工具。`McpConfigStore` 负责粘贴片段解析（stdio 逐条跳过）与临时文件原子写回，支持 `dryRun` 预览和按来源删除。
 - **`DependencyHealthChecker`**：四类依赖独立探活（2s 超时，单项失败不影响其它项）；LLM 只做配置级检查（真实补全耗 token 交给运行时）。整体判定：全 UP=UP；LLM 可用但有 DOWN=DEGRADED；LLM 不可用=DOWN。
 - 其余：`CorsConfig`（跨域）、`WebMvcConfig`（`/files/**` 静态映射上传产物）、`GlobalExceptionHandler`（统一错误响应）、`SearchConfig`（SearXNG Bean，条件装配）、`MediaProperties`（媒体配置类型化绑定）。
 

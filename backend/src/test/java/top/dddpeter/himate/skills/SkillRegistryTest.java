@@ -187,6 +187,101 @@ class SkillRegistryTest {
         assertEquals(2, registry.active().size());
     }
 
+    // ==================== 调用流程优化：名称容错与附带文件 ====================
+
+    @Test
+    void 名称匹配忽略大小写与空白() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", """
+                ---
+                name: PDF-Tool
+                description: d
+                ---
+                正文""");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+
+        assertNotNull(registry.find(" pdf-tool "));
+        assertEquals("PDF-Tool", registry.find("pdf-tool").name());
+        assertTrue(registry.isEnabled("pdf-tool"));
+        assertEquals("正文", registry.loadBody("PDF-TOOL"));
+    }
+
+    @Test
+    void 禁用使用规范名不受大小写影响() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", """
+                ---
+                name: PDF
+                description: d
+                ---
+                正文""");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+
+        assertFalse(registry.setEnabled("pdf", false));
+        assertFalse(registry.isEnabled("PDF"));
+        assertEquals(java.util.Set.of("PDF"), registry.disabled());
+    }
+
+    @Test
+    void 附带文件可枚举并按需读取() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", """
+                ---
+                name: pdf
+                description: d
+                ---
+                正文""");
+        Files.createDirectories(root.resolve("pdf/references"));
+        Files.writeString(root.resolve("pdf/references/api.md"), "# API\n细节");
+        Files.writeString(root.resolve("pdf/logo.png"), "not-really-a-png");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+
+        List<String> files = registry.resources("pdf");
+        assertTrue(files.contains("references/api.md"));
+        assertTrue(files.contains("logo.png"));
+        assertFalse(files.contains("SKILL.md"));
+        assertEquals("# API\n细节", registry.readResource("pdf", "references/api.md"));
+        assertThrows(IllegalStateException.class, () -> registry.readResource("pdf", "logo.png"),
+                "非文本类型拒绝读取");
+        assertThrows(IllegalArgumentException.class, () -> registry.readResource("pdf", "../x.md"),
+                "禁止越界");
+        assertThrows(IllegalArgumentException.class, () -> registry.readResource("pdf", "/etc/passwd"),
+                "禁止绝对路径");
+    }
+
+    @Test
+    void 禁用的技能不可读附带文件() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "pdf", """
+                ---
+                name: pdf
+                description: d
+                ---
+                正文""");
+        Files.writeString(root.resolve("pdf/notes.md"), "n");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+        registry.setEnabled("pdf", false);
+
+        assertNull(registry.readResource("pdf", "notes.md"));
+        assertEquals(List.of(), registry.resources("x"));
+    }
+
+    @Test
+    void 清单描述超长时截断() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "big", """
+                ---
+                name: big
+                description: %s
+                ---
+                正文""".formatted("很长的描述".repeat(80)));
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+        String section = registry.promptSection();
+        assertTrue(section.contains("…"));
+        assertTrue(section.length() < 400, "清单不应被超长描述撑大");
+        assertTrue(section.contains("readSkillResource"));
+    }
+
     /** 用内存 Map 模拟 app_config 行为（不碰真实 SQLite）。 */
     private static top.dddpeter.himate.db.SessionMetaStore fakeStore(java.util.Map<String, String> kv) {
         return new top.dddpeter.himate.db.SessionMetaStore(null) {

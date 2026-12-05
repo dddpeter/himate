@@ -506,6 +506,130 @@
 
 /* ==================== MCP Tab ==================== */
 
+.settings-mcp__actions { display: flex; gap: 6px; flex: none; }
+
+.settings-mcp__import {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 10px;
+}
+
+.settings-mcp__textarea {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  min-height: 120px;
+  padding: 9px 10px;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-bg-elevated, var(--color-bg));
+  border: 1px solid var(--color-border-light);
+  border-radius: 8px;
+  outline: none;
+}
+
+.settings-mcp__textarea:focus { border-color: var(--color-primary); }
+
+.settings-mcp__import-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-mcp__field {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--color-muted);
+}
+
+.settings-mcp__field select {
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--color-text);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: 6px;
+  outline: none;
+}
+
+.settings-mcp__check {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--color-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.settings-mcp__preview {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--color-border-light);
+}
+
+.settings-mcp__entries,
+.settings-mcp__warnings {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-mcp__warnings li {
+  font-size: 12px;
+  color: oklch(0.72 0.16 80);
+  line-height: 1.5;
+}
+
+.settings-mcp__entry {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--color-text-secondary);
+  min-width: 0;
+}
+
+.settings-mcp__entry--skip { opacity: 0.68; }
+
+.settings-mcp__entry-name {
+  font-weight: 600;
+  color: var(--color-text);
+  white-space: nowrap;
+}
+
+.settings-mcp__entry-reason {
+  color: var(--color-muted);
+  word-break: break-word;
+}
+
+/* Skill Tab：上传安装 */
+
+.settings-skill__install {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.settings-skill__file { display: none; }
+
+.settings-skill__install-hint { margin-top: -4px; }
+
 .settings-mcp__badge {
   font-size: 10.5px;
   padding: 1px 7px;
@@ -519,6 +643,53 @@
 .settings-mcp__badge--on {
   color: var(--color-role-ai);
   border-color: color-mix(in oklch, var(--color-role-ai) 45%, transparent);
+}
+
+/* 启停状态指示：可用 / 已连接无工具 / 不可用 / 已禁用 */
+.settings-mcp__state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 10.5px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border-light);
+  background: var(--color-bg);
+  color: var(--color-muted);
+  white-space: nowrap;
+}
+
+.settings-mcp__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  box-shadow: 0 0 0 2px color-mix(in oklch, currentColor 18%, transparent);
+  flex: none;
+}
+
+.settings-mcp__state--ok {
+  color: oklch(0.74 0.16 150);
+  border-color: color-mix(in oklch, oklch(0.74 0.16 150) 40%, transparent);
+}
+
+.settings-mcp__state--warn {
+  color: oklch(0.78 0.14 85);
+  border-color: color-mix(in oklch, oklch(0.78 0.14 85) 40%, transparent);
+}
+
+.settings-mcp__state--err {
+  color: oklch(0.68 0.17 25);
+  border-color: color-mix(in oklch, oklch(0.68 0.17 25) 40%, transparent);
+}
+
+.settings-mcp__state--off { color: var(--color-faint); }
+
+.settings-mcp__server-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
 }
 
 /* ==================== 本地工具 Tab ==================== */

@@ -29,9 +29,9 @@ public class McpManager implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(McpManager.class);
 
-    /** 单个 server 的运行状态（管理界面展示用）。 */
+    /** 单个 server 的运行状态（管理界面展示用）。source 为定义来源文件。 */
     public record ServerStatus(String name, String url, boolean enabled, boolean connected,
-                               int toolCount, List<String> tools, String error) {
+                               int toolCount, List<String> tools, String error, String source) {
     }
 
     /** 一次加载的不可变快照。 */
@@ -105,19 +105,19 @@ public class McpManager implements AutoCloseable {
         for (McpServerLoader.ServerDef def : defs.values()) {
             if (!def.enabled()) {
                 log.info("MCP server [{}] 已禁用，跳过", def.name());
-                statuses.add(new ServerStatus(def.name(), def.url(), false, false, 0, List.of(), null));
+                statuses.add(new ServerStatus(def.name(), def.url(), false, false, 0, List.of(), null, def.source()));
                 continue;
             }
             try {
                 McpClient client = buildClient(def);
                 clients.add(client);
                 List<String> tools = listToolNames(client);
-                statuses.add(new ServerStatus(def.name(), def.url(), true, true, tools.size(), tools, null));
+                statuses.add(new ServerStatus(def.name(), def.url(), true, true, tools.size(), tools, null, def.source()));
                 log.info("MCP server [{}] 已加载 → {} (timeout={}s, headers={}, tools={})",
                         def.name(), def.url(), def.timeout().toSeconds(), def.headers().keySet(), tools.size());
             } catch (Exception e) {
-                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                statuses.add(new ServerStatus(def.name(), def.url(), true, false, 0, List.of(), msg));
+                String msg = describe(e);
+                statuses.add(new ServerStatus(def.name(), def.url(), true, false, 0, List.of(), msg, def.source()));
                 log.warn("MCP server [{}] 初始化失败，跳过: {}", def.name(), msg);
             }
         }
@@ -127,6 +127,20 @@ public class McpManager implements AutoCloseable {
                 .failIfOneServerFails(false)
                 .build();
         return new Snapshot(new McpClients(clients), provider, List.copyOf(statuses), System.currentTimeMillis());
+    }
+
+    /** 取最内层异常的可读描述：避免把整串 ExecutionException 包装层级直接怼到界面上。 */
+    static String describe(Throwable e) {
+        if (e == null) {
+            return "未知错误";
+        }
+        Throwable root = e;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        String msg = root.getMessage();
+        String type = root.getClass().getSimpleName();
+        return (msg == null || msg.isBlank()) ? type : type + ": " + msg;
     }
 
     private static List<String> listToolNames(McpClient client) {

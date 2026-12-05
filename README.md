@@ -14,7 +14,8 @@
 | PPT 生成 | LLM 大纲（防御式解析 + 数量钳制）+ Apache POI 渲染 .pptx | 无（本地） |
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
 | 技能启停 | 目录式技能逐项启用/禁用 + 重新扫描；禁用不进入提示与工具 | 无 |
-| MCP 管理 | mcp.json 热重载、server 连接状态与工具清单可视化 | MCP 服务（可选） |
+| MCP 管理 | mcp.json 热重载、粘贴导入/启停/删除、可用性指示与工具清单 | MCP 服务（可选） |
+| Skill 管理 | 启停、重扫、.zip/SKILL.md 上传安装、附带文件按需读取 | — |
 | 本地命令 | 三层安全门（总闸/模式/黑名单）+ 确认回执 + 执行历史 | 需 `agent.shell.allowed=true` |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
@@ -118,8 +119,12 @@ services:
 | PUT | `/api/v1/himate/runtime/logs/dir` | 切换日志输出目录（空字符串=恢复默认，即时生效） |
 | PUT | `/api/v1/himate/skills/{name}` | 启用/禁用技能（落 SQLite） |
 | POST | `/api/v1/himate/skills/rescan` | 重新扫描技能目录 |
-| GET | `/api/v1/himate/mcp` | MCP server 列表（连接状态/工具清单） |
+| POST | `/api/v1/himate/skills/install` | 上传安装技能（.zip 或 SKILL.md，`overwrite=true` 覆盖） |
+| GET | `/api/v1/himate/mcp` | MCP server 列表（连接状态/工具清单/来源） |
 | POST | `/api/v1/himate/mcp/reload` | 热重载 mcp.json（免重启） |
+| POST | `/api/v1/himate/mcp/import` | 粘贴批量导入 mcp.json（`dryRun` 预览；stdio 条目跳过并给原因） |
+| PUT | `/api/v1/himate/mcp/servers/{name}/enabled` | 启用/禁用 server（写 enabled 并重载，返回真实连接状态） |
+| DELETE | `/api/v1/himate/mcp/servers/{name}?target=user\|project` | 从指定层级配置删除 server |
 | GET | `/api/v1/himate/tools/shell` | 本地命令状态（总闸/模式/允许目录/默认工作目录/待确认） |
 | PUT | `/api/v1/himate/tools/shell/enabled` | 开关总闸（SQLite，即时生效，无需重启） |
 | PUT | `/api/v1/himate/tools/shell/dirs` | 整体替换允许工作目录（默认 `~/.himate` + 用户目录，路径须已存在） |
@@ -158,6 +163,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 | `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
 | `skills.dirs` | ~/.agents/skills,~/.himate/skills | Agent Skills 扫描目录 |
+| `skills.install-dir` | ~/.himate/skills | 上传安装技能的落盘目录（装完自动重扫） |
 | `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算 |
 | `searxng.base-url` | http://localhost:18080 | SearXNG JSON API 地址 |
 | `media.providers.sensenova.api-key` | 空 | SenseNova 凭证 |

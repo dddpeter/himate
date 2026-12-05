@@ -35,8 +35,13 @@ public class McpServerLoader {
     /** mcp.json 相对路径（用户级相对家目录，项目级相对工作目录）。 */
     static final String CONFIG_RELATIVE_PATH = ".himate/mcp.json";
 
-    /** 单个 HTTP MCP server 的配置定义。 */
-    public record ServerDef(String name, String url, boolean enabled, Duration timeout, Map<String, String> headers) {
+    /**
+     * 单个 HTTP MCP server 的配置定义。
+     *
+     * @param source 定义来源（配置文件路径；旧版 yml 为 "application.yml"），管理界面据此定位删除目标
+     */
+    public record ServerDef(String name, String url, boolean enabled, Duration timeout,
+                            Map<String, String> headers, String source) {
     }
 
     private final ObjectMapper objectMapper;
@@ -82,6 +87,11 @@ public class McpServerLoader {
         return userConfigPath;
     }
 
+    /** 用户级 mcp.json 路径（不依赖实例，供导入/删除写配置时复用）。 */
+    public static Path defaultUserConfigPath() {
+        return Path.of(System.getProperty("user.home"), CONFIG_RELATIVE_PATH);
+    }
+
     public Path projectConfigPath() {
         return projectConfigPath;
     }
@@ -115,7 +125,8 @@ public class McpServerLoader {
                     headersNode.fields().forEachRemaining(h -> headers.put(h.getKey(), h.getValue().asText()));
                 }
                 defs.put(name, new ServerDef(name, url.asText().trim(),
-                        node.path("enabled").asBoolean(true), Duration.ofSeconds(timeoutSec), headers));
+                        node.path("enabled").asBoolean(true), Duration.ofSeconds(timeoutSec), headers,
+                        file.toString()));
             }
             log.info("已读取 MCP 配置 {}: {} 个 server", file, servers.size());
         } catch (IOException e) {
@@ -133,7 +144,8 @@ public class McpServerLoader {
             boolean enabled = env.getProperty("mcp.servers." + name + ".enabled", Boolean.class, false);
             long timeoutSec = env.getProperty("mcp.servers." + name + ".timeout", Long.class, 60L);
             // mcp.json 中同名条目优先，不覆盖
-            defs.putIfAbsent(name, new ServerDef(name, url.trim(), enabled, Duration.ofSeconds(timeoutSec), Map.of()));
+            defs.putIfAbsent(name, new ServerDef(name, url.trim(), enabled, Duration.ofSeconds(timeoutSec),
+                    Map.of(), "application.yml"));
         }
     }
 }

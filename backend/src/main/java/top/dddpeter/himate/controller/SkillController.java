@@ -8,10 +8,14 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 import top.dddpeter.himate.skills.Skill;
+import top.dddpeter.himate.skills.SkillInstaller;
 import top.dddpeter.himate.skills.SkillRegistry;
 
+import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,15 +33,50 @@ public class SkillController {
     private static final Logger log = LoggerFactory.getLogger(SkillController.class);
 
     private final SkillRegistry registry;
+    private final SkillInstaller installer;
 
-    public SkillController(SkillRegistry registry) {
+    public SkillController(SkillRegistry registry, SkillInstaller installer) {
         this.registry = registry;
+        this.installer = installer;
     }
 
     /** 已安装技能列表（含启用状态）。 */
     @GetMapping("/skills")
     public Map<String, Object> list() {
         return snapshot();
+    }
+
+    /**
+     * 上传安装技能：multipart {@code file=.zip|SKILL.md}，{@code overwrite=true} 覆盖同名技能。
+     *
+     * <p>安装到 {@link SkillInstaller#installRoot()} 后立即重扫，下一轮对话即可见（skills 清单每请求实时生成）。
+     */
+    @PostMapping("/skills/install")
+    public Map<String, Object> install(@RequestParam("file") MultipartFile file,
+                                       @RequestParam(value = "overwrite", required = false, defaultValue = "false")
+                                       boolean overwrite) {
+        SkillInstaller.Installed installed;
+        try {
+            installed = installer.install(file, overwrite);
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        } catch (IllegalStateException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        } catch (IOException e) {
+            log.warn("技能安装失败: {}", e.getMessage());
+            return Map.of("ok", false, "error", "安装失败：" + e.getMessage());
+        }
+        registry.rescan();
+        Map<String, Object> m = snapshot();
+        m.put("ok", true);
+        m.put("installed", Map.of(
+                "name", installed.name(),
+                "dir", installed.dir(),
+                "files", installed.files(),
+                "overwritten", installed.overwritten()));
+        m.put("installRoot", installer.installRoot().toString());
+        m.put("message", "已安装技能「" + installed.name() + "」，下一轮对话生效");
+        return m;
     }
 
     /** 重新扫描技能目录（新增/删除技能后使用）。 */
@@ -76,6 +115,7 @@ public class SkillController {
         m.put("skills", registry.describe());
         m.put("total", registry.list().size());
         m.put("active", registry.active().size());
+        m.put("roots", registry.roots().stream().map(p -> p.toString()).toList());
         return m;
     }
 }

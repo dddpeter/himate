@@ -287,6 +287,22 @@ export interface SkillListResponse {
   skills: SkillItem[]
   total: number
   active: number
+  /** 扫描根目录（后端实际路径） */
+  roots?: string[]
+}
+
+/** 技能上传安装结果 */
+export interface SkillInstallResult extends Partial<SkillListResponse> {
+  ok: boolean
+  error?: string
+  message?: string
+  installRoot?: string
+  installed?: {
+    name: string
+    dir: string
+    files: string[]
+    overwritten: boolean
+  }
 }
 
 /** 技能启停/重扫结果 */
@@ -306,7 +322,44 @@ export interface McpServer {
   connected: boolean
   toolCount: number
   tools: string[]
+  /** 定义来源文件（user/project 的 mcp.json 或 application.yml） */
+  source?: string
   error?: string
+}
+
+/** 粘贴导入的解析/动作条目 */
+export interface McpImportEntry {
+  name: string
+  url: string
+  action: 'add' | 'replace' | 'skip'
+  reason: string
+}
+
+/** MCP 启停结果（connected/toolCount 为启停后真实状态） */
+export interface McpToggleResult extends Partial<McpOverview> {
+  ok: boolean
+  error?: string
+  message?: string
+  name?: string
+  enabled?: boolean
+  /** 启停后该 server 是否连上（connected 计数仍在 Partial<McpOverview> 里） */
+  serverConnected?: boolean
+  toolCount?: number
+  connectError?: string
+}
+
+/** MCP 粘贴导入（预览/执行）结果 */
+export interface McpImportResult extends Partial<McpOverview> {
+  ok: boolean
+  error?: string
+  dryRun?: boolean
+  target?: string
+  configPath?: string
+  entries?: McpImportEntry[]
+  addCount?: number
+  replaceCount?: number
+  skipCount?: number
+  warnings?: string[]
 }
 
 /** MCP 状态总览 */

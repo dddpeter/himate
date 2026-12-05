@@ -70,7 +70,9 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 ### R3 MCP 热加载 + Tab（D5-D6）
 
-> **状态（2026-12-04）：已落地。** `McpServerLoader`（配置合并层，可单测）→ `McpManager`（持有快照，`reload()` 建新客户端后原子替换再关闭旧的）→ `DelegatingMcpToolProvider`（稳定 bean，每次 provideTools 取当前 provider，**已缓存的 assistant 也即时用上新工具**）。端点 `GET /mcp`、`POST /mcp/reload`；前端「设置 → MCP」Tab 展示 server/连接状态/工具清单。
+> **状态（2026-12-04）：已落地；2026-12-05 补齐批量导入与删除。** `McpServerLoader`（配置合并层，可单测）→ `McpManager`（持有快照，`reload()` 建新客户端后原子替换再关闭旧的）→ `DelegatingMcpToolProvider`（稳定 bean，每次 provideTools 取当前 provider，**已缓存的 assistant 也即时用上新工具**）。端点 `GET /mcp`、`POST /mcp/reload`；前端「设置 → MCP」Tab 展示 server/连接状态/工具清单。
+>
+> **粘贴批量导入/删除（2026-12-05）**：`McpConfigStore` 解析 Claude Desktop 风格片段（`mcpServers` / 裸映射 / 单 server 对象），stdio 与非法名称/URL 逐条跳过并给原因；`POST /mcp/import` 支持 `dryRun` 预览与 `target=user|project`，写入走临时文件原子替换并保留其他字段；`DELETE /mcp/servers/{name}?target=` 按来源删除；`ServerStatus` 增加 `source` 供界面定位来源。前端导入面板含预览、覆盖开关、警告与逐条动作，application.yml 来源禁用删除按钮。**启停（2026-12-05）**：`PUT /mcp/servers/{name}/enabled` 写回目标层级 enabled 后重载，返回 `serverConnected/toolCount/connectError`；界面每个 server 有启停开关与四态指示（可用/已连接无工具/不可用/已禁用），启用后连不上直接红点并展示原因；application.yml 来源不可启停。
 
 文件已是配置事实源（user/project/yml 三级合并已落地），本项只补**运行时生效**与**可视化**，不做编辑器（文件由用户维护，Tab 提示路径）。
 
@@ -91,7 +93,9 @@ ModelProfile { id, name, protocol: 'openai'|'anthropic'|'hqai',
 
 > **状态（2026-12-04）：已落地。** 禁用名单存 SQLite `app_config`（键 `skills.disabled`）；`SkillRegistry` 提供 `active()/setEnabled()/rescan()`，`promptSection()` 与 `loadBody()` 均按启停过滤（清单是每请求实时生成，改完立即生效）。`SkillTools` 去掉启动期条件装配，禁用技能返回明确提示。端点 `GET /skills`、`PUT /skills/{name}`、`POST /skills/rescan`；前端「设置 → Skill」Tab 逐项开关 + 重新扫描。
 
-目录式安装与 loadSkill 按需加载已落地，本项补**启停控制**与**可视化**；安装仍走目录（v1 不做上传安装）。
+目录式安装与 loadSkill 按需加载已落地，本项补**启停控制**与**可视化**。
+>
+> **上传安装与调用流程优化（2026-12-05）**：`SkillInstaller` 支持 `.zip`（含包装目录/多级 references）与单个 `SKILL.md`，安装到 `~/.himate/skills/<name>`（`skills.install-dir` 可覆盖），拒绝 zip 路径穿越、限制 20MB/64MB/1000 条、同名需 `overwrite=true`；`POST /skills/install` 装完即重扫。`SkillRegistry` 名称匹配忽略大小写与空白、新增 `dirOf/resources/readResource`（只读文本、≤512KB、路径越界拒绝）；`SkillTools` 新增 `readSkillResource` 按需读取附带文件，清单描述截断到 160 字符避免 prompt 膨胀。前端 Skill Tab 增加上传入口与覆盖开关。
 
 **后端**
 

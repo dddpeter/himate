@@ -42,6 +42,15 @@ public class SkillRegistry {
     static final List<String> DEFAULT_DIRS = List.of(".agents/skills", ".himate/skills");
     /** 禁用名单在 app_config 中的键（JSON 字符串数组）。 */
     public static final String DISABLED_KEY = "skills.disabled";
+    /** 技能清单里单个描述的最大展示长度（超出截断，避免 prompt 膨胀）。 */
+    static final int MAX_PROMPT_DESCRIPTION = 160;
+    /** 单个附带文件可读上限（readSkillResource）。 */
+    static final long MAX_RESOURCE_BYTES = 512 * 1024;
+    /** 允许 readSkillResource 读取的文本扩展名。 */
+    private static final List<String> TEXT_EXTENSIONS = List.of(
+            ".md", ".markdown", ".txt", ".json", ".jsonl", ".yaml", ".yml", ".csv",
+            ".xml", ".html", ".css", ".js", ".ts", ".tsx", ".py", ".sh", ".ps1", ".bat",
+            ".java", ".go", ".sql", ".toml", ".ini", ".env");
 
     private final List<Path> roots;
     private final top.dddpeter.himate.db.SessionMetaStore store;
@@ -80,14 +89,33 @@ public class SkillRegistry {
         return skills.stream().filter(s -> !disabled.contains(s.name())).toList();
     }
 
-    /** 技能是否启用（不存在视为 false）。 */
+    /** 技能是否启用（不存在视为 false；名称忽略大小写）。 */
     public boolean isEnabled(String name) {
-        return skills.stream().anyMatch(s -> s.name().equalsIgnoreCase(name))
-                && !disabled.contains(name);
+        Skill skill = find(name);
+        return skill != null && !disabled.contains(skill.name());
     }
 
     public boolean exists(String name) {
-        return skills.stream().anyMatch(s -> s.name().equalsIgnoreCase(name));
+        return find(name) != null;
+    }
+
+    /**
+     * 按名称查找技能：先精确匹配，再忽略大小写与首尾空白匹配（模型偶尔写错大小写）。
+     *
+     * @return 未找到返回 null
+     */
+    public Skill find(String name) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        String wanted = name.trim();
+        return skills.stream()
+                .filter(s -> s.name().equals(wanted))
+                .findFirst()
+                .orElseGet(() -> skills.stream()
+                        .filter(s -> s.name().equalsIgnoreCase(wanted))
+                        .findFirst()
+                        .orElse(null));
     }
 
     /** 当前禁用名单（快照）。 */
@@ -102,15 +130,17 @@ public class SkillRegistry {
      * @throws IllegalArgumentException 技能不存在
      */
     public boolean setEnabled(String name, boolean enabled) {
-        if (!exists(name)) {
+        Skill skill = find(name);
+        if (skill == null) {
             throw new IllegalArgumentException("技能不存在：" + name);
         }
-        boolean changed = enabled ? disabled.remove(name) : disabled.add(name);
+        String canonical = skill.name();
+        boolean changed = enabled ? disabled.remove(canonical) : disabled.add(canonical);
         if (changed) {
             persistDisabled();
-            log.info("技能{}: {}（当前启用 {} 个）", enabled ? "启用" : "禁用", name, active().size());
+            log.info("技能{}: {}（当前启用 {} 个）", enabled ? "启用" : "禁用", canonical, active().size());
         }
-        return isEnabled(name);
+        return isEnabled(canonical);
     }
 
     /** 重新扫描技能目录；禁用名单保留仍存在的技能。 */
@@ -129,14 +159,86 @@ public class SkillRegistry {
 
     /** 按名称加载技能正文（SKILL.md 去掉 frontmatter 后的指令部分）；禁用或不存在返回 null。 */
     public String loadBody(String name) {
-        if (!isEnabled(name)) {
+        Skill skill = find(name);
+        if (skill == null || !isEnabled(skill.name())) {
             return null;
         }
-        return skills.stream()
-                .filter(s -> s.name().equalsIgnoreCase(name))
-                .findFirst()
-                .flatMap(SkillRegistry::readBody)
-                .orElse(null);
+        return readBody(skill).orElse(null);
+    }
+
+    /** 技能目录（SKILL.md 所在目录）；不存在返回 null。 */
+    public Path dirOf(String name) {
+        Skill skill = find(name);
+        if (skill == null) {
+            return null;
+        }
+        return skill.skillMdPath().getParent();
+    }
+
+    /**
+     * 读取技能目录内的附带文件（references/、scripts/ 等），按需加载避免一次拉全文。
+     *
+     * <p>路径必须相对技能目录且不越界；只允许文本类扩展名，单文件 ≤512KB。
+     *
+     * @return 文件文本；技能不存在或已禁用返回 null
+     * @throws IllegalArgumentException 路径非法/为空
+     * @throws IllegalStateException    文件不存在、过大或非文本类型
+     */
+    public String readResource(String name, String relativePath) {
+        Skill skill = find(name);
+        if (skill == null || !isEnabled(skill.name())) {
+            return null;
+        }
+        if (relativePath == null || relativePath.isBlank()) {
+            throw new IllegalArgumentException("文件路径为空");
+        }
+        Path dir = skill.skillMdPath().getParent().toAbsolutePath().normalize();
+        Path rel = Path.of(relativePath.trim().replace('\\', '/')).normalize();
+        if (rel.isAbsolute() || rel.startsWith("..") || rel.toString().isBlank() || rel.toString().equals(".")) {
+            throw new IllegalArgumentException("只能读取技能目录内的相对路径：" + relativePath);
+        }
+        Path target = dir.resolve(rel).normalize();
+        if (!target.startsWith(dir)) {
+            throw new IllegalArgumentException("路径越界：" + relativePath);
+        }
+        if (!Files.isRegularFile(target)) {
+            throw new IllegalStateException("技能「" + skill.name() + "」内不存在文件：" + relativePath
+                    + "（可用文件：" + String.join("、", resources(skill.name())) + "）");
+        }
+        String fileName = target.getFileName().toString().toLowerCase();
+        boolean textual = TEXT_EXTENSIONS.stream().anyMatch(fileName::endsWith);
+        if (!textual) {
+            throw new IllegalStateException("仅支持读取文本类文件（md/txt/json/yaml/py/js/sh 等）：" + relativePath);
+        }
+        try {
+            long size = Files.size(target);
+            if (size > MAX_RESOURCE_BYTES) {
+                throw new IllegalStateException("文件超过 512KB 上限，请改用 shell 命令分段查看：" + relativePath);
+            }
+            return Files.readString(target, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new IllegalStateException("读取失败：" + e.getMessage());
+        }
+    }
+
+    /** 技能目录内的附带文件（相对路径，最多 200 条，不含 SKILL.md）。 */
+    public List<String> resources(String name) {
+        Skill skill = find(name);
+        if (skill == null) {
+            return List.of();
+        }
+        Path dir = skill.skillMdPath().getParent();
+        try (var stream = Files.walk(dir, 4)) {
+            return stream.filter(Files::isRegularFile)
+                    .map(p -> dir.relativize(p).toString().replace('\\', '/'))
+                    .filter(p -> !p.equalsIgnoreCase("SKILL.md"))
+                    .sorted()
+                    .limit(200)
+                    .toList();
+        } catch (IOException e) {
+            log.warn("技能资源枚举失败 {}: {}", name, e.getMessage());
+            return List.of();
+        }
     }
 
     /** 生成注入 system prompt 的技能清单段落（仅启用技能）；无启用技能时返回空串。 */
@@ -148,15 +250,22 @@ public class SkillRegistry {
         StringBuilder sb = new StringBuilder("""
                 【可用技能】
                 以下是已安装的技能。当用户请求与某技能描述相关时，先调用 loadSkill(name) 加载该技能全文，并严格遵循其中的指令执行任务：
+                技能若提到 references/、scripts/ 等附带文件，用 readSkillResource(name, path) 按需读取，不要一次加载无关内容。
                 """);
         for (Skill s : usable) {
             sb.append("- ").append(s.name());
             if (!s.description().isBlank()) {
-                sb.append("：").append(s.description());
+                sb.append("：").append(shorten(s.description(), MAX_PROMPT_DESCRIPTION));
             }
             sb.append('\n');
         }
         return sb.toString();
+    }
+
+    /** 描述截断：清单只用于判断相关性，截断避免几十个技能把 system prompt 撑大。 */
+    private static String shorten(String text, int max) {
+        String flat = text.replaceAll("\\s+", " ").trim();
+        return flat.length() <= max ? flat : flat.substring(0, max) + "…";
     }
 
     // ==================== 持久化 ====================

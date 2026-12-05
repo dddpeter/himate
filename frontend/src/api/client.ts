@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -336,6 +336,22 @@ export async function setSkillEnabled(name: string, enabled: boolean): Promise<S
   }
 }
 
+/** 上传安装技能（.zip 或 SKILL.md）；不抛错 */
+export async function installSkill(file: File, overwrite: boolean): Promise<SkillInstallResult> {
+  try {
+    const form = new FormData()
+    form.append('file', file)
+    const { data } = await http.post<SkillInstallResult>('/skills/install', form, {
+      params: { overwrite },
+      headers: { 'Content-Type': 'multipart/form-data' },
+      timeout: 180_000,
+    })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '安装失败' }
+  }
+}
+
 /** 重新扫描技能目录；不抛错 */
 export async function rescanSkills(): Promise<SkillMutationResponse> {
   try {
@@ -355,6 +371,53 @@ export async function fetchMcp(): Promise<McpOverview | null> {
     return data
   } catch {
     return null
+  }
+}
+
+/** 粘贴导入 MCP（dryRun=true 只预览）；不抛错 */
+export async function importMcpServers(input: {
+  json: string
+  target: 'user' | 'project'
+  overwrite: boolean
+  dryRun: boolean
+}): Promise<McpImportResult> {
+  try {
+    const { data } = await http.post<McpImportResult>('/mcp/import', input)
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '导入失败' }
+  }
+}
+
+/** 启用/禁用指定层级配置里的 MCP server（返回启停后的真实连接状态）；不抛错 */
+export async function setMcpEnabled(
+  name: string,
+  enabled: boolean,
+  target: 'user' | 'project',
+): Promise<McpToggleResult> {
+  try {
+    const { data } = await http.put<McpToggleResult>(
+      `/mcp/servers/${encodeURIComponent(name)}/enabled`,
+      { enabled, target },
+    )
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '启停失败' }
+  }
+}
+
+/** 删除指定目标配置里的 MCP server；不抛错 */
+export async function deleteMcpServer(
+  name: string,
+  target: 'user' | 'project',
+): Promise<McpImportResult> {
+  try {
+    const { data } = await http.delete<McpImportResult>(`/mcp/servers/${encodeURIComponent(name)}`, {
+      params: { target },
+    })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '删除失败' }
   }
 }
 
