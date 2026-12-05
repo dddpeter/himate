@@ -160,11 +160,21 @@ public class HiMateController {
     }
 
     /**
-     * 删除指定会话（清空服务端记忆 + 持久化文件）。
+     * 删除指定会话（清空服务端记忆 + 持久化文件）。前端「删除」已全面改为「归档」，此端点保留给彻底清理。
      */
     @DeleteMapping("/sessions/{sessionId}")
     public Map<String, String> deleteSession(@PathVariable String sessionId) {
         service.deleteSession(sessionId);
+        return Map.of("status", "ok");
+    }
+
+    /** 归档/恢复会话（前端删除按钮语义 = 归档：隐藏不删，可恢复）。 */
+    @PutMapping("/sessions/{sessionId}/archived")
+    public Map<String, String> setSessionArchived(@PathVariable String sessionId,
+                                                  @RequestBody Map<String, Object> body) {
+        boolean archived = Boolean.TRUE.equals(body.get("archived"))
+                || "true".equals(String.valueOf(body.get("archived")));
+        sessionMetaStore.setArchived(sessionId, archived);
         return Map.of("status", "ok");
     }
 

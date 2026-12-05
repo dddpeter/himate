@@ -35,10 +35,10 @@ public class SessionMetaStore {
 
     // ==================== 历史会话 ====================
 
-    /** 全部会话元数据（按更新时间倒序，含项目归属）。 */
+    /** 全部会话元数据（按更新时间倒序，含项目归属与归档标志）。 */
     public List<Map<String, Object>> listSessions() {
         return jdbc.queryForList(
-                "SELECT id, title, created_at, updated_at, title_source, project_id "
+                "SELECT id, title, created_at, updated_at, title_source, project_id, archived "
                         + "FROM sessions ORDER BY updated_at DESC");
     }
 
@@ -128,6 +128,16 @@ public class SessionMetaStore {
     public void deleteSession(String sessionId) {
         checkId(sessionId);
         jdbc.update("DELETE FROM sessions WHERE id = ?", sessionId);
+    }
+
+    /**
+     * 设置会话归档标志（前端「删除」语义=归档：隐藏不删，可恢复）。
+     *
+     * @return false = 该会话服务端无元数据行（前端本地移除即可，无需报错）
+     */
+    public boolean setArchived(String sessionId, boolean archived) {
+        checkId(sessionId);
+        return jdbc.update("UPDATE sessions SET archived = ? WHERE id = ?", archived ? 1 : 0, sessionId) > 0;
     }
 
     /** 仅更新标题（LLM 生成后回写，不动 updated_at 排序）；行不存在或已被用户改名返回 false。 */

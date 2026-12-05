@@ -69,7 +69,8 @@ public class DbConfig {
                     title        TEXT NOT NULL DEFAULT '新会话',
                     created_at   INTEGER NOT NULL DEFAULT 0,
                     updated_at   INTEGER NOT NULL DEFAULT 0,
-                    title_source TEXT NOT NULL DEFAULT 'auto'  -- auto=兜底/首条摘要 / semantic=LLM 语义标题 / user=用户重命名
+                    title_source TEXT NOT NULL DEFAULT 'auto',  -- auto=兜底/首条摘要 / semantic=LLM 语义标题 / user=用户重命名
+                    archived     INTEGER NOT NULL DEFAULT 0     -- 1=已归档（隐藏不删，可恢复）
                 )""");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS projects (
@@ -164,6 +165,8 @@ public class DbConfig {
         // 旧库补列：会话归属项目（NULL=未分组）；索引依赖该列，必须在补列之后建
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN project_id TEXT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id)");
+        // 旧库补列：会话归档标志（1=已归档，列表隐藏可恢复；「删除」语义全面改为「归档」）
+        addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
         // 旧库补列：项目多目录（JSON 数组；旧 dir 列保留为主目录兼容读）
         addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN dirs_json TEXT");
         // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
