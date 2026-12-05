@@ -6,8 +6,15 @@ name: Desktop Build
 on:
   workflow_dispatch:
 
+# 手动防双击：同分支重复触发时取消在跑的旧构建（三平台全量编译很重）
+concurrency:
+  group: desktop-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
+    # 首跑无 Rust 缓存，全量编译 + jlink + WiX 都慢，显式上限防默认 6 小时空烧
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
