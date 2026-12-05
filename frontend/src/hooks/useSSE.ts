@@ -1,5 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
+import { fetchActiveStreams } from '../api/client'
 import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, SsePayload } from '../types'
 
@@ -39,12 +40,15 @@ export function useSSE() {
     setSessionStreaming,
     setCompaction,
     attachConfirm,
+    dropMessage,
   } = useChatStore()
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
-  // streamChat 的最新引用（供观看模式结束后在回调内部递归重发）
-  const streamChatRef = useRef<(req: ChatRequest) => Promise<void>>()
+  // 观看模式排队重发次数：同会话已有流时，等它结束后重发；超过上限则提示用户，避免无限重连
+  const watchRetries = useRef<Map<string, number>>(new Map())
+  // streamChat 的最新引用（供观看模式结束后在回调内部重发）
+  const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
 
   /** 取消正在进行的 SSE 请求：会话在跑时取消当前会话的流，否则取消所有（兜底）。 */
   const abort = useCallback(() => {
@@ -227,9 +231,10 @@ export function useSSE() {
     // 兜底：流结束时若仍在 streaming，关闭标记并做最终拆分
     applySplit(true)
     if (ids.assistantId) {
-      // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案
+      // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案；
+      // 观看模式不显示占位（真正的内容属于被观看的那条消息）
       updateMessage(ids.assistantId, { isStreaming: false }, sid)
-      if (!raw.trim() && !errored && !hasMedia && !hasScene) {
+      if (!watching && !raw.trim() && !errored && !hasMedia && !hasScene) {
         updateMessage(ids.assistantId, { content: EMPTY_REPLY }, sid)
       }
     }
@@ -296,9 +301,9 @@ export function useSSE() {
   )
 
   const streamChat = useCallback(
-    async (req: ChatRequest) => {
-      // 发起时刻的会话固化：后续即使用户切走，流与消息仍归属该会话（闭包快照）
-      const sid = useChatStore.getState().sessionId
+    async (req: ChatRequest, targetSid?: string) => {
+      // 发起时刻的会话固化：排队重发时仍归属原会话，不受用户切走影响
+      const sid = targetSid ?? useChatStore.getState().sessionId
       // steer 模式：该会话已有流在进行时打断它，新消息立即接管（而非忽略本次提交）
       const existing = abortRefs.current.get(sid)
       if (existing) {
@@ -314,7 +319,7 @@ export function useSSE() {
         isStreaming: true,
         toolCalls: [],
       }, sid)
-      setProcessing(true)
+      setProcessing(true, sid)
       setSessionStreaming(sid, true)
 
       // 为每次 SSE 请求创建独立的 AbortController
@@ -338,10 +343,34 @@ export function useSSE() {
         }
 
         watching = await consumeSSE(resp, sid, { assistantId })
-        // 观看模式结束：自动重发被挡下的原消息（排队语义；重发不会再带出本消息的重复用户气泡）
+        // 观看模式结束：本次消息没有真正发出（服务端仍在跑别的流），先退掉本地占位气泡，
+        // 等当前流真正结束后再重发（有限排队）。绝不立即递归重发——否则会在流未结束时反复重连。
         if (watching) {
-          void streamChatRef.current?.(req)
+          const retried = watchRetries.current.get(sid) ?? 0
+          if (retried >= 3) {
+            watchRetries.current.delete(sid)
+            updateMessage(assistantId, {
+              isStreaming: false,
+              error: '该会话仍在生成，本条消息未能排队发送，请稍候再试。',
+              errorCode: 'SESSION_BUSY',
+            }, sid)
+            return
+          }
+          // 占位气泡退掉：本次没有真正发出，真正的内容属于被观看的那条消息
+          dropMessage(assistantId, sid)
+          watchRetries.current.set(sid, retried + 1)
+          // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）
+          void (async () => {
+            for (let i = 0; i < 90; i++) {
+              await new Promise((r) => setTimeout(r, 1000))
+              const active = await fetchActiveStreams()
+              if (!active.some((a) => a.sessionId === sid)) break
+            }
+            void streamChatRef.current?.(req, sid)
+          })()
+          return
         }
+        watchRetries.current.delete(sid)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           // 用户主动取消：关闭流式标记但保留已生成的部分内容，不显示错误
@@ -358,7 +387,7 @@ export function useSSE() {
         // 防止被 steer 打断的旧流在异步 catch 后把新流的处理状态误关
         if (abortRefs.current.get(sid) === controller) {
           abortRefs.current.delete(sid)
-          setProcessing(false)
+          setProcessing(false, sid)
           setSessionStreaming(sid, false)
           clearStaleCompacting(sid)
           // 首轮对话结束，尝试把自动兜底标题升级为 LLM 语义化标题（内部有去重与守卫）
@@ -369,6 +398,7 @@ export function useSSE() {
     [
       addMessage,
       updateMessage,
+      dropMessage,
       setProcessing,
       setSessionStreaming,
     ],

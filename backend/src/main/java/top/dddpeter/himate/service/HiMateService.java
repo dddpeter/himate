@@ -63,6 +63,8 @@ public class HiMateService {
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
+    /** 会话流的收尾器：sessionId → finishUp（SSE 超时/取消时由此显式释放锁并收尾）。 */
+    private final ConcurrentHashMap<String, Runnable> streamFinishers = new ConcurrentHashMap<>();
     /** 研究链路每会话搜索调用硬预算（application.yml 可覆盖）。 */
     private final int researchMaxSearches;
 
@@ -578,9 +580,35 @@ public class HiMateService {
         } catch (Exception ignored) {}
     }
 
+    /**
+     * 显式取消某会话的流：执行已登记的收尾器（关闭所有订阅者、移除 hub、释放会话锁）。
+     * <p>用于 SSE 超时：上游迟迟不回调时，会话锁不能一直挂着，否则同会话后续请求只能空转。
+     * 幂等：收尾器执行前已从 streamFinishers 摘除，正常完成路径重复调用无副作用。
+     */
+    public void cancelStream(String sessionId) {
+        if (sessionId == null) {
+            return;
+        }
+        Runnable finisher = streamFinishers.remove(sessionId);
+        if (finisher == null) {
+            return;
+        }
+        log.warn("SSE 超时/取消，显式收尾会话流: sessionId={}", sessionId);
+        try {
+            finisher.run();
+        } catch (Exception e) {
+            log.warn("会话流收尾失败: sessionId={} error={}", sessionId, e.getMessage());
+            // 收尾器本身失败也要把锁放掉，否则会话永久卡死
+            unlockSession(sessionId);
+        }
+    }
+
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId, ProfileRef ref) {
-        // 流结束（完成或出错）时释放会话锁——锁在 chatStream 获取、经 doChatStream 移交到这里
+        // 流结束（完成或出错）时释放会话锁——锁在 chatStream 获取、经 doChatStream 移交到这里。
+        // 收尾器登记到 streamFinishers：SSE 超时（上游迟迟不回调）时由 cancelStream 显式执行一次，
+        // 否则会话锁会一直挂到模型流自己结束；finishUp 幂等，正常回调与取消路径重复执行无副作用。
         Runnable finishUp = () -> {
+            streamFinishers.remove(sessionId);
             hub.completeAll();
             streamHubs.remove(sessionId);
             registry.setCompactionListener(sessionId, null);
@@ -588,6 +616,7 @@ public class HiMateService {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
         };
+        streamFinishers.put(sessionId, finishUp);
         stream.onPartialResponse(token -> {
                     try {
                         hub.broadcastText(token);

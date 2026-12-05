@@ -136,9 +136,11 @@ interface ChatState {
 
   addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
   updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
+  /** 删除某条消息（观看模式回退占位气泡用） */
+  dropMessage: (id: string, targetSessionId?: string) => void
   addToolCall: (messageId: string, tool: ToolCall, targetSessionId?: string) => void
   updateToolCall: (messageId: string, toolId: string, patch: Partial<ToolCall>, targetSessionId?: string) => void
-  setProcessing: (v: boolean) => void
+  setProcessing: (v: boolean, targetSessionId?: string) => void
   /** 标记/清除某会话的"生成中"状态（跨标签页可见） */
   setSessionStreaming: (sessionId: string, streaming: boolean) => void
   /** 轮询服务端活跃流列表（跨浏览器动效数据源） */
@@ -408,6 +410,19 @@ export const useChatStore = create<ChatState>((set, get) => {
       persistAndSync(sid, next)
     },
 
+    dropMessage: (id, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.filter((m) => m.id !== id)
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
+    },
+
     addToolCall: (messageId, tool, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
@@ -447,10 +462,10 @@ export const useChatStore = create<ChatState>((set, get) => {
       persistAndSync(sid, next)
     },
 
-    setProcessing: (v) => {
-      // v=true → 当前会话开始生成；v=false → 清当前会话的生成计数。
-      // 计数制让同一会话的流/观看叠加时状态不互相踩踏
-      const sid = get().sessionId
+    setProcessing: (v, targetSessionId) => {
+      // v=true → 指定会话（缺省当前）开始生成；v=false → 清该会话的生成计数。
+      // 计数制让同一会话的流/观看叠加时状态不互相踩踏；后台会话收尾也不会误减前台会话
+      const sid = targetSessionId ?? get().sessionId
       const busy = get().busySessions
       const next = { ...busy }
       if (v) {

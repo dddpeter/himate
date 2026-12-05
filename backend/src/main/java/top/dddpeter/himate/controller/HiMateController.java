@@ -98,7 +98,8 @@ public class HiMateController {
     @PostMapping("/chat")
     public ChatResponse chat(@RequestBody ChatRequest request) {
         requireMessage(request);
-        log.info("chat: sessionId={}, message={}", request.getSessionId(), request.getMessage());
+        log.info("chat: sessionId={}, messageChars={}", request.getSessionId(),
+                request.getMessage() == null ? 0 : request.getMessage().length());
         return service.chat(request);
     }
 
@@ -110,11 +111,14 @@ public class HiMateController {
     @PostMapping(value = "/chat/stream", produces = "text/event-stream;charset=UTF-8")
     public SseEmitter chatStream(@RequestBody ChatRequest request) {
         requireMessage(request);
-        log.info("chatStream: sessionId={}, message={}", request.getSessionId(), request.getMessage());
+        log.info("chatStream: sessionId={}, messageChars={}", request.getSessionId(),
+                request.getMessage() == null ? 0 : request.getMessage().length());
         // 超时 5 分钟，覆盖长调研场景
         SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);
         emitter.onTimeout(() -> {
             log.warn("SSE 超时: sessionId={}", request.getSessionId());
+            // 上游迟迟不回调时，会话锁不能一直挂着：显式收尾（关闭订阅、移除 hub、解锁）。幂等。
+            service.cancelStream(request.getSessionId());
             emitter.complete();
         });
         emitter.onCompletion(() -> log.debug("SSE 完成: sessionId={}", request.getSessionId()));

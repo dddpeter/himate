@@ -18,8 +18,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 class StreamHub {
 
     private final List<SseEmitter> subscribers = new CopyOnWriteArrayList<>();
-    /** 已广播的正文积累（供后接入窗口重放）。 */
+    /** 已广播的正文积累（供后接入窗口重放）。读写都要进 bufferLock：join 在 HTTP 线程、广播在流线程。 */
     private final StringBuilder replayBuffer = new StringBuilder();
+    /** 保护 replayBuffer 的锁（StringBuilder 非线程安全）。 */
+    private final Object bufferLock = new Object();
     /** 流开始时间（活跃流列表展示用）。 */
     private final long startedAt = System.currentTimeMillis();
     /** 触发本流的消息（前端自动接入时用于合成用户气泡）。 */
@@ -45,10 +47,14 @@ class StreamHub {
 
     /** 观看窗口接入：先推 watching 通知（携带消息 id）与已积累文本，再订阅后续事件。 */
     void join(SseEmitter emitter) {
+        String replay;
+        synchronized (bufferLock) {
+            replay = replayBuffer.toString();
+        }
         try {
             emitter.send(SseEvent.watching(userMessageId, assistantId, userMessage));
-            if (replayBuffer.length() > 0) {
-                emitter.send(SseEvent.text(replayBuffer.toString()));
+            if (!replay.isEmpty()) {
+                emitter.send(SseEvent.text(replay));
             }
         } catch (Exception ignored) {
             return;
@@ -58,7 +64,9 @@ class StreamHub {
 
     /** 广播一个正文 token（并记入重放缓冲）。 */
     void broadcastText(String token) {
-        replayBuffer.append(token);
+        synchronized (bufferLock) {
+            replayBuffer.append(token);
+        }
         send(SseEvent.text(token));
     }
 
@@ -73,19 +81,25 @@ class StreamHub {
      * 因此后接入窗口的重放内容与实时流一致（不会出现 1 字节偏差）。
      */
     void ensureParagraphBreak() {
-        int len = replayBuffer.length();
-        if (len == 0) {
-            return;
-        }
-        if (replayBuffer.charAt(len - 1) == '\n') {
-            // 已以换行结尾：单换行补成空行，空行则不动
-            if (len >= 2 && replayBuffer.charAt(len - 2) == '\n') {
+        String separator;
+        synchronized (bufferLock) {
+            int len = replayBuffer.length();
+            if (len == 0) {
                 return;
             }
-            broadcastText("\n");
-            return;
+            if (replayBuffer.charAt(len - 1) == '\n') {
+                // 已以换行结尾：单换行补成空行，空行则不动
+                if (len >= 2 && replayBuffer.charAt(len - 2) == '\n') {
+                    return;
+                }
+                separator = "\n";
+            } else {
+                separator = "\n\n";
+            }
+            replayBuffer.append(separator);
         }
-        broadcastText("\n\n");
+        // 锁外发送：避免订阅者 send 阻塞时把 buffer 锁一起拖住
+        send(SseEvent.text(separator));
     }
 
     /** 广播任意事件；发送失败的订阅者移除。 */

@@ -85,4 +85,20 @@ class StreamHubBreakTest {
         hub.ensureParagraphBreak();
         assertEquals("旁白：" + NL + NL, joined(em));
     }
+
+    @Test
+    void 后接入窗口重放已积累文本() {
+        CapturingEmitter main = new CapturingEmitter();
+        StreamHub hub = new StreamHub(main, "u", "uid", "aid");
+        hub.broadcastText("第一段");
+        hub.broadcastText("第二段");
+
+        CapturingEmitter watcher = new CapturingEmitter();
+        hub.join(watcher);
+        assertEquals("第一段第二段", joined(watcher));
+
+        // 接入后的实时 token 继续到达，重放缓冲与实时流一致
+        hub.broadcastText("第三段");
+        assertEquals("第一段第二段第三段", joined(watcher));
+    }
 }
