@@ -290,4 +290,14 @@ class WebFetchToolsTest {
         String internal = tools().webFetch("http://10.0.0.5:8080/", "s-internal");
         assertTrue(internal.contains("内网"));
     }
+
+    @Test
+    void 日志里的URL抹掉查询参数的值() {
+        assertEquals("https://a.b/c?token=<redacted>&code=<redacted>",
+                WebFetchTools.redactUrl("https://a.b/c?token=abc&code=x y"));
+        assertEquals("https://a.b/c?flag", WebFetchTools.redactUrl("https://a.b/c?flag"));
+        assertEquals("https://a.b/c", WebFetchTools.redactUrl("https://a.b/c"));
+        assertEquals("https://a.b/p?x=<redacted>#frag", WebFetchTools.redactUrl("https://a.b/p?x=1#frag"));
+        assertEquals("", WebFetchTools.redactUrl(null));
+    }
 }

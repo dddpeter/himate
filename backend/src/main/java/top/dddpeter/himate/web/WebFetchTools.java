@@ -99,7 +99,7 @@ public class WebFetchTools {
             // UrlGuard 拦截：消息本身是给模型看的中文原因
             return "【网页抓取失败】" + e.getMessage();
         } catch (Exception e) {
-            log.warn("web_fetch 失败: {}", url, e);
+            log.warn("web_fetch 失败: {} error={}", redactUrl(url), rootMessage(e));
             return "【网页抓取失败】" + rootMessage(e);
         }
     }
@@ -110,7 +110,7 @@ public class WebFetchTools {
         String key = url == null ? "" : url.trim();
         CachedPage hit = cache.get(key);
         if (hit != null && System.currentTimeMillis() - hit.at() < CACHE_TTL_MS) {
-            log.info("web_fetch 缓存命中: {}", key);
+            log.info("web_fetch 缓存命中: {}", redactUrl(key));
             return hit.content();
         }
         String content = fetchAndProcess(key);
@@ -235,6 +235,30 @@ public class WebFetchTools {
     /** 会话结束后清理计数与缓存（AssistantRegistry.clearSession 调用）。 */
     public void clearSession(String sessionId) {
         fetchCounters.remove(sessionId);
+    }
+
+    /** 日志用：query 里的值全部抹掉（token/code/签名这类凭证常挂在 URL 上，日志会被贴出去）。 */
+    static String redactUrl(String url) {
+        if (url == null) {
+            return "";
+        }
+        int q = url.indexOf('?');
+        if (q < 0) {
+            return url;
+        }
+        int hash = url.indexOf('#', q);
+        String query = hash < 0 ? url.substring(q + 1) : url.substring(q + 1, hash);
+        StringBuilder sb = new StringBuilder(url.substring(0, q)).append('?');
+        for (String pair : query.split("&")) {
+            int eq = pair.indexOf('=');
+            if (!pair.isEmpty()) {
+                sb.append(eq < 0 ? pair : pair.substring(0, eq + 1) + "<redacted>").append('&');
+            }
+        }
+        if (sb.charAt(sb.length() - 1) == '&') {
+            sb.setLength(sb.length() - 1);
+        }
+        return hash < 0 ? sb.toString() : sb.append(url, hash, url.length()).toString();
     }
 
     private static String rootMessage(Exception e) {
