@@ -336,7 +336,11 @@ export interface SkillMutationResponse extends Partial<SkillListResponse> {
 /** 单个 MCP server 状态 */
 export interface McpServer {
   name: string
+  /** 传输类型：http / sse / stdio */
+  type: 'http' | 'sse' | 'stdio'
   url: string
+  /** stdio 完整命令行（仅 stdio 类型有值） */
+  command?: string
   enabled: boolean
   connected: boolean
   toolCount: number
@@ -349,6 +353,8 @@ export interface McpServer {
 /** 粘贴导入的解析/动作条目 */
 export interface McpImportEntry {
   name: string
+  /** 传输类型：http / sse / stdio（解析失败时可能为空） */
+  type?: string
   url: string
   action: 'add' | 'replace' | 'skip'
   reason: string

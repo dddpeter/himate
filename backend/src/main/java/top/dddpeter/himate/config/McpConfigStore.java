@@ -2,6 +2,7 @@ package top.dddpeter.himate.config;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -18,6 +19,7 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -30,7 +32,10 @@ import java.util.regex.Pattern;
  * 再合并写回用户级 {@code ~/.himate/mcp.json} 或项目级 {@code .himate/mcp.json}。
  * 写入走同目录临时文件 + 原子替换，保留原文件中的其他字段。
  *
- * <p>仅支持 http(s) 条目；stdio（command/args）条目会被跳过并给出原因，不静默丢弃。
+ * <p>支持 http / sse / stdio 三类条目（{@code type} 字段声明；带 command 的条目自动按 stdio
+ * 识别，兼容 Claude Desktop 风格片段）。stdio 写回规范化为
+ * {@code {"type":"stdio","command":...,"args":[...],"env":{...}}}；http/sse 条目剔除误入的
+ * stdio 字段并补显式 {@code type}。
  */
 @Component
 public class McpConfigStore {
@@ -61,11 +66,11 @@ public class McpConfigStore {
     }
 
     /** 解析出的单个条目（config 为写回 mcp.json 的规范节点；skipReason 非空表示不支持）。 */
-    public record Parsed(String name, String url, ObjectNode config, String skipReason) {
+    public record Parsed(String name, String type, String url, ObjectNode config, String skipReason) {
     }
 
     /** 导入预览/结果中的单条动作。action: add / replace / skip。 */
-    public record Entry(String name, String url, String action, String reason) {
+    public record Entry(String name, String type, String url, String action, String reason) {
     }
 
     /** 导入预览或执行结果。 */
@@ -160,23 +165,64 @@ public class McpConfigStore {
             String name = e.getKey() == null ? "" : e.getKey().trim();
             JsonNode node = e.getValue();
             if (!seen.add(name)) {
-                out.add(new Parsed(name, "", null, "同一段内容里名称重复，仅保留最后一条"));
+                out.add(new Parsed(name, "", "", null, "同一段内容里名称重复，仅保留最后一条"));
                 continue;
             }
             if (!NAME_PATTERN.matcher(name).matches()) {
-                out.add(new Parsed(name, "", null, "名称只能包含字母/数字/._-（≤64 字符）"));
+                out.add(new Parsed(name, "", "", null, "名称只能包含字母/数字/._-（≤64 字符）"));
                 continue;
             }
+            String rawType = node == null ? "" : node.path("type").asText("").trim().toLowerCase(Locale.ROOT);
+            String type = McpServerLoader.normalizeType(rawType);
+            boolean hasCommand = node != null && node.has("command");
             String url = extractUrl(node);
-            if (url.isEmpty()) {
-                out.add(new Parsed(name, "", null,
-                        node != null && node.has("command")
-                                ? "stdio（command/args）类型暂不支持，仅支持 http(s) MCP"
-                                : "缺少 url 字段"));
+
+            // stdio：显式 type=stdio，或未声明 type 但带 command（Claude Desktop 风格）
+            if (McpServerLoader.TYPE_STDIO.equals(type) || (type == null && hasCommand)) {
+                List<String> command = McpServerLoader.parseCommand(node);
+                if (command.isEmpty()) {
+                    out.add(new Parsed(name, McpServerLoader.TYPE_STDIO, "", null,
+                            "stdio 条目缺少有效 command"));
+                    continue;
+                }
+                ObjectNode config = mapper.createObjectNode();
+                config.put("type", McpServerLoader.TYPE_STDIO);
+                config.put("command", command.get(0));
+                if (command.size() > 1) {
+                    ArrayNode argsNode = config.putArray("args");
+                    command.subList(1, command.size()).forEach(argsNode::add);
+                }
+                Map<String, String> env = McpServerLoader.parseEnv(node);
+                if (!env.isEmpty()) {
+                    ObjectNode envNode = config.putObject("env");
+                    env.forEach(envNode::put);
+                }
+                config.put("enabled", node.path("enabled").asBoolean(true));
+                if (node.has("timeout")) {
+                    config.put("timeout", node.path("timeout").asInt(60));
+                }
+                if (!node.path("envInherit").asBoolean(true)) {
+                    config.put("envInherit", false);
+                }
+                out.add(new Parsed(name, McpServerLoader.TYPE_STDIO, "", config, null));
                 continue;
             }
+            if (type != null && hasCommand) {
+                out.add(new Parsed(name, type, url, null, "type=" + rawType + " 与 command 字段冲突"));
+                continue;
+            }
+            if (type == null && !rawType.isEmpty()) {
+                out.add(new Parsed(name, "", url, null,
+                        "不支持的 type=" + rawType + "（支持 http/sse/stdio）"));
+                continue;
+            }
+            if (url.isEmpty()) {
+                out.add(new Parsed(name, "", "", null, "缺少 url 或 command 字段"));
+                continue;
+            }
+            String resolvedType = type == null ? McpServerLoader.TYPE_HTTP : type;
             if (!HTTP_URL_PATTERN.matcher(url).matches()) {
-                out.add(new Parsed(name, url, null, "仅支持 http(s) URL"));
+                out.add(new Parsed(name, resolvedType, url, null, "仅支持 http(s) URL"));
                 continue;
             }
             ObjectNode config;
@@ -187,7 +233,8 @@ public class McpConfigStore {
                 config = mapper.createObjectNode();
             }
             config.put("url", url);
-            out.add(new Parsed(name, url, config, null));
+            config.put("type", resolvedType);
+            out.add(new Parsed(name, resolvedType, url, config, null));
         }
         return out;
     }
@@ -296,20 +343,20 @@ public class McpConfigStore {
         Set<String> names = new LinkedHashSet<>();
         for (Parsed p : parsed) {
             if (p.skipReason() != null) {
-                entries.add(new Entry(p.name(), p.url(), "skip", p.skipReason()));
+                entries.add(new Entry(p.name(), p.type(), p.url(), "skip", p.skipReason()));
                 continue;
             }
             if (!names.add(p.name())) {
-                entries.add(new Entry(p.name(), p.url(), "skip", "同一段内容里名称重复，仅保留第一条"));
+                entries.add(new Entry(p.name(), p.type(), p.url(), "skip", "同一段内容里名称重复，仅保留第一条"));
                 continue;
             }
             boolean exists = existing.has(p.name());
             if (!exists) {
-                entries.add(new Entry(p.name(), p.url(), "add", "新增"));
+                entries.add(new Entry(p.name(), p.type(), p.url(), "add", "新增"));
             } else if (overwrite) {
-                entries.add(new Entry(p.name(), p.url(), "replace", "同名 server 已存在，将覆盖"));
+                entries.add(new Entry(p.name(), p.type(), p.url(), "replace", "同名 server 已存在，将覆盖"));
             } else {
-                entries.add(new Entry(p.name(), p.url(), "skip", "同名 server 已存在，未勾选覆盖"));
+                entries.add(new Entry(p.name(), p.type(), p.url(), "skip", "同名 server 已存在，未勾选覆盖"));
             }
         }
         // 项目级同名会覆盖用户级：导入用户级时提醒，避免「导入成功但看不到新的」

@@ -235,7 +235,11 @@ public class McpController {
         for (McpManager.ServerStatus s : manager.statuses()) {
             Map<String, Object> item = new LinkedHashMap<>();
             item.put("name", s.name());
+            item.put("type", s.type());
             item.put("url", s.url());
+            if (s.commandSummary() != null && !s.commandSummary().isEmpty()) {
+                item.put("command", s.commandSummary());
+            }
             item.put("enabled", s.enabled());
             item.put("connected", s.connected());
             item.put("toolCount", s.toolCount());

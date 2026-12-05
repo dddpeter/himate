@@ -9,7 +9,7 @@ import type { McpImportEntry, McpImportResult, McpOverview, McpServer } from '..
  * <ul>
  *   <li>重新加载：重读三级配置并重建客户端；</li>
  *   <li>粘贴导入：解析 Claude Desktop 风格片段 → 预览 add/replace/skip → 批量写入用户级/项目级
- *       mcp.json（stdio 条目明确跳过，不静默丢弃）；</li>
+ *       mcp.json（支持 http / sse / stdio 三类条目，带 command 的自动按 stdio 识别）；</li>
  *   <li>删除：按 server 的配置来源（user/project）移除条目。</li>
  * </ul>
  * 重载后已缓存的 assistant 也会用上新工具（后端 DelegatingMcpToolProvider 动态委托）。
@@ -191,7 +191,7 @@ export default function SettingsMcpTab() {
             }}
             rows={7}
             spellCheck={false}
-            placeholder={'粘贴 Claude Desktop 风格的 mcpServers 片段，可一次多个：\n{\n  "mcpServers": {\n    "weather": {"url": "http://localhost:3002/mcp"}\n  }\n}'}
+            placeholder={'粘贴 mcpServers 片段（支持 http / sse / stdio），可一次多个：\n{\n  "mcpServers": {\n    "weather": {"url": "http://localhost:3002/mcp"},\n    "files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\\\tmp"],\n              "env": {"SOME_VAR": "x"}}\n  }\n}'}
           />
           <div className="settings-mcp__import-row">
             <label className="settings-mcp__field">
@@ -225,8 +225,8 @@ export default function SettingsMcpTab() {
             </div>
           </div>
           <p className="settings-hint">
-            支持 <code>mcpServers</code> / 裸 name→server 映射 / 单个 server 对象；仅导入 http(s) 条目，
-            stdio（command/args）会跳过并注明原因。
+            支持 <code>mcpServers</code> / 裸 name→server 映射 / 单个 server 对象；http / sse /
+            stdio 三类条目均可导入（带 command 的自动按 stdio 识别，本地子进程自动继承用户环境）。
           </p>
           {preview && <ImportPreview preview={preview} />}
         </div>
@@ -249,13 +249,14 @@ export default function SettingsMcpTab() {
               <div className="settings-skill__main">
                 <div className="settings-skill__head">
                   <span className="settings-skill__name">{s.name}</span>
+                  <span className="settings-skill__source">{s.type === 'stdio' ? 'stdio 本地' : s.type.toUpperCase()}</span>
                   <span className={`settings-mcp__state settings-mcp__state--${serverState(s)}`}>
                     <span className="settings-mcp__dot" />
                     {stateLabel(s)}
                   </span>
                   {source && <span className="settings-skill__source">{source === 'user' ? '用户级' : '项目级'}</span>}
                 </div>
-                <p className="settings-memory__path">{s.url}</p>
+                <p className="settings-memory__path">{s.command || s.url}</p>
                 {s.error && <p className="settings-error">{s.error}</p>}
                 {!!s.tools.length && (
                   <p className="settings-skill__desc">{s.tools.slice(0, 8).join('、')}{s.tools.length > 8 ? ' …' : ''}</p>
@@ -359,6 +360,7 @@ function ImportPreview({ preview }: { preview: McpImportResult }) {
               {label[e.action]}
             </span>
             <span className="settings-mcp__entry-name">{e.name}</span>
+            {e.type && <span className="settings-skill__source">{e.type}</span>}
             <span className="settings-mcp__entry-reason">{e.reason}</span>
           </li>
         ))}

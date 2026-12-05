@@ -8,6 +8,7 @@ import org.springframework.mock.env.MockEnvironment;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -58,19 +59,62 @@ class McpServerLoaderTest {
     }
 
     @Test
-    void 缺url或stdio条目跳过() throws Exception {
+    void stdio条目解析为完整命令行() throws Exception {
         Path file = tempDir.resolve("mcp.json");
         Files.writeString(file, """
                 {
                   "mcpServers": {
-                    "stdio-entry": {"command": "npx", "args": ["-y", "some-server"]},
-                    "http-entry": {"url": "http://localhost:3002/mcp"}
+                    "stdio-entry": {"type": "stdio", "command": "npx", "args": ["-y", "some-server"],
+                                    "env": {"X": "1"}, "envInherit": false, "timeout": 90},
+                    "stdio-claude": {"command": "uvx", "args": ["mcp-server-fetch"]},
+                    "stdio-array": {"command": ["python", "-m", "server"]}
                   }
                 }
                 """);
         var defs = loader(file, tempDir.resolve("none.json"), new MockEnvironment()).load();
-        assertEquals(1, defs.size());
-        assertEquals("http-entry", defs.keySet().iterator().next());
+
+        assertEquals(3, defs.size());
+        var stdio = defs.get("stdio-entry");
+        assertEquals("stdio", stdio.type());
+        assertEquals(List.of("npx", "-y", "some-server"), stdio.command(), "command + args 拼为完整命令行");
+        assertEquals("npx -y some-server", stdio.target());
+        assertEquals("1", stdio.env().get("X"));
+        assertFalse(stdio.envInherit(), "显式 envInherit=false 生效");
+        assertEquals(90, stdio.timeout().toSeconds());
+        assertTrue(defs.get("stdio-claude").envInherit(), "envInherit 缺省继承用户环境");
+        assertTrue(defs.get("stdio-claude").env().isEmpty());
+        assertEquals(List.of("python", "-m", "server"), defs.get("stdio-array").command(),
+                "command 支持完整数组形式");
+    }
+
+    @Test
+    void sse与streamableHttp别名解析_非法type与冲突跳过() throws Exception {
+        Path file = tempDir.resolve("mcp.json");
+        Files.writeString(file, """
+                {
+                  "mcpServers": {
+                    "sse-entry": {"type": "sse", "url": "http://localhost:3001/sse"},
+                    "alias": {"type": "streamable-http", "url": "http://localhost:3002/mcp"},
+                    "bad-type": {"type": "ws", "url": "ws://localhost/x"},
+                    "conflict": {"type": "sse", "url": "http://a/mcp", "command": "npx"}
+                  }
+                }
+                """);
+        var defs = loader(file, tempDir.resolve("none.json"), new MockEnvironment()).load();
+
+        assertEquals(2, defs.size());
+        assertEquals("sse", defs.get("sse-entry").type());
+        assertEquals("http", defs.get("alias").type(), "streamable-http 别名归一化为 http");
+    }
+
+    @Test
+    void 缺url且缺command条目跳过() throws Exception {
+        Path file = tempDir.resolve("mcp.json");
+        Files.writeString(file, """
+                {"mcpServers": {"no-target": {"enabled": true}}}
+                """);
+        var defs = loader(file, tempDir.resolve("none.json"), new MockEnvironment()).load();
+        assertTrue(defs.isEmpty());
     }
 
     @Test

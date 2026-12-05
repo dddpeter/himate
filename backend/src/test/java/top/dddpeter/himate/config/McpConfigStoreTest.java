@@ -30,7 +30,7 @@ class McpConfigStoreTest {
     }
 
     @Test
-    void 解析标准mcpServers片段并跳过不支持项() {
+    void 解析标准mcpServers片段_含stdio条目() {
         String raw = """
                 这是 Claude Desktop 的配置：
                 {
@@ -48,18 +48,48 @@ class McpConfigStoreTest {
         assertEquals(5, parsed.size());
         McpConfigStore.Parsed weather = parsed.get(0);
         assertEquals("weather", weather.name());
+        assertEquals("http", weather.type());
         assertEquals("http://localhost:3002/mcp", weather.url());
         assertEquals(null, weather.skipReason());
         assertEquals(30, weather.config().path("timeout").asInt());
-        assertFalse(weather.config().has("command"), "stdio 字段应被剔除");
+        assertFalse(weather.config().has("command"), "远程条目的 stdio 字段应被剔除");
+        assertEquals("http", weather.config().path("type").asText(), "远程条目补显式 type");
+
+        McpConfigStore.Parsed stdio = parsed.get(1);
+        assertEquals("stdio", stdio.type());
+        assertEquals(null, stdio.skipReason(), "带 command 的条目按 stdio 支持");
+        assertEquals("npx", stdio.config().path("command").asText());
+        assertEquals("x", stdio.config().path("args").get(1).asText());
 
         Map<String, String> reasons = parsed.stream()
                 .filter(p -> p.skipReason() != null)
                 .collect(java.util.stream.Collectors.toMap(McpConfigStore.Parsed::name, McpConfigStore.Parsed::skipReason));
-        assertTrue(reasons.get("stdio").contains("stdio"));
         assertTrue(reasons.get("bad-name!").contains("名称"));
         assertTrue(reasons.get("ftp").contains("http"));
-        assertTrue(reasons.get("no-url").contains("url"));
+        assertTrue(reasons.get("no-url").contains("url 或 command"));
+    }
+
+    @Test
+    void stdio导入写回并可被加载器读回() throws Exception {
+        McpConfigStore store = store();
+        Path userFile = store.configPath(McpConfigStore.Target.USER);
+        Files.createDirectories(userFile.getParent());
+
+        store.importServers("""
+                {"mcpServers": {"fetch": {"command": "uvx", "args": ["mcp-server-fetch"], "env": {"A": "b"}}}}
+                """, McpConfigStore.Target.USER, true);
+
+        com.fasterxml.jackson.databind.JsonNode saved = new ObjectMapper().readTree(userFile.toFile());
+        com.fasterxml.jackson.databind.JsonNode fetch = saved.path("mcpServers").path("fetch");
+        assertEquals("stdio", fetch.path("type").asText());
+        assertEquals("uvx", fetch.path("command").asText());
+        assertEquals("mcp-server-fetch", fetch.path("args").get(0).asText());
+        assertEquals("b", fetch.path("env").path("A").asText());
+
+        var defs = new McpServerLoader(new ObjectMapper(),
+                new org.springframework.mock.env.MockEnvironment(), userFile, tempDir.resolve("none.json")).load();
+        assertEquals(java.util.List.of("uvx", "mcp-server-fetch"), defs.get("fetch").command());
+        assertTrue(defs.get("fetch").envInherit());
     }
 
     @Test
@@ -99,9 +129,11 @@ class McpConfigStoreTest {
                 }}
                 """, McpConfigStore.Target.USER, true);
 
-        assertEquals(1, preview.addCount());
+        assertEquals(2, preview.addCount(), "search 与 stdio 均为新增");
         assertEquals(1, preview.replaceCount());
-        assertEquals(1, preview.skipCount());
+        assertEquals(0, preview.skipCount());
+        assertEquals("stdio", preview.entries().stream()
+                .filter(e -> "stdio".equals(e.name())).findFirst().orElseThrow().type());
         assertTrue(Files.readString(userFile).contains("http://old/mcp"), "预览不得改写文件");
         assertFalse(Files.exists(store.configPath(McpConfigStore.Target.PROJECT)));
     }

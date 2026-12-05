@@ -56,14 +56,17 @@ agent:
     classify:
       temperature: ${LLM_TEMP_CLASSIFY:0.0}
 
-# MCP 服务器（仅 HTTP 类型，StreamableHttp 传输）
+# MCP 服务器（http/sse/stdio 三类传输；带 command 的条目自动按 stdio 识别）
 # 推荐：在 ~/.himate/mcp.json 或项目根 .himate/mcp.json 配置任意数量的 server（项目级同名覆盖用户级），格式：
 # {
 #   "mcpServers": {
-#     "weather": {"url": "http://localhost:3002/mcp", "enabled": true, "timeout": 60, "headers": {"Authorization": "Bearer xxx"}}
+#     "weather": {"url": "http://localhost:3002/mcp", "enabled": true, "timeout": 60, "headers": {"Authorization": "Bearer xxx"}},
+#     "old-sse": {"type": "sse", "url": "http://localhost:3001/sse"},
+#     "files": {"type": "stdio", "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\tmp"],
+#               "env": {"SOME_VAR": "x"}, "envInherit": true}
 #   }
 # }
-# 以下旧版 yml 配置仍兼容（search/database 两个固定 server）
+# 以下旧版 yml 配置仍兼容（search/database 两个固定 server，http 类型）
 mcp:
   servers:
     search:

@@ -4,11 +4,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
+import dev.langchain4j.mcp.client.transport.McpTransport;
+import dev.langchain4j.mcp.client.transport.http.HttpMcpTransport;
 import dev.langchain4j.mcp.client.transport.http.StreamableHttpMcpTransport;
+import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
 import dev.langchain4j.service.tool.ToolProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.runtime.SubprocessEnv;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -17,6 +21,11 @@ import java.util.Map;
 
 /**
  * MCP 客户端管理器（PLAN-V3 R3）：持有当前生效的客户端集合与工具提供方，支持热重载。
+ *
+ * <p>传输类型三选一（按 mcp.json 条目 type）：http → StreamableHttpMcpTransport；
+ * sse → HttpMcpTransport（旧版远程）；stdio → StdioMcpTransport 本地子进程
+ * （环境由 {@link SubprocessEnv#forMcpStdio} 装配：完整用户环境 + 条目 env 覆盖，
+ * envInherit=false 时仅极简基础环境 + env）。
  *
  * <p>热重载语义：{@link #reload()} 重新读取配置 → 建新客户端 → 原子替换快照 → 关闭旧客户端。
  * assistant 缓存里持有的是 {@link DelegatingMcpToolProvider}（稳定对象），它每次调用都取当前
@@ -29,8 +38,9 @@ public class McpManager implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(McpManager.class);
 
-    /** 单个 server 的运行状态（管理界面展示用）。source 为定义来源文件。 */
-    public record ServerStatus(String name, String url, boolean enabled, boolean connected,
+    /** 单个 server 的运行状态（管理界面展示用）。source 为定义来源文件；commandSummary 仅 stdio 有值。 */
+    public record ServerStatus(String name, String type, String url, String commandSummary,
+                               boolean enabled, boolean connected,
                                int toolCount, List<String> tools, String error, String source) {
     }
 
@@ -43,10 +53,13 @@ public class McpManager implements AutoCloseable {
     }
 
     private final McpServerLoader loader;
+    private final SubprocessEnv subprocessEnv;
     private volatile Snapshot snapshot;
 
-    public McpManager(ObjectMapper objectMapper, org.springframework.core.env.Environment env) {
+    public McpManager(ObjectMapper objectMapper, org.springframework.core.env.Environment env,
+                      SubprocessEnv subprocessEnv) {
         this.loader = new McpServerLoader(objectMapper, env);
+        this.subprocessEnv = subprocessEnv;
         this.snapshot = load();
     }
 
@@ -105,19 +118,22 @@ public class McpManager implements AutoCloseable {
         for (McpServerLoader.ServerDef def : defs.values()) {
             if (!def.enabled()) {
                 log.info("MCP server [{}] 已禁用，跳过", def.name());
-                statuses.add(new ServerStatus(def.name(), def.url(), false, false, 0, List.of(), null, def.source()));
+                statuses.add(new ServerStatus(def.name(), def.type(), def.url(), def.target(),
+                        false, false, 0, List.of(), null, def.source()));
                 continue;
             }
             try {
                 McpClient client = buildClient(def);
                 clients.add(client);
                 List<String> tools = listToolNames(client);
-                statuses.add(new ServerStatus(def.name(), def.url(), true, true, tools.size(), tools, null, def.source()));
-                log.info("MCP server [{}] 已加载 → {} (timeout={}s, headers={}, tools={})",
-                        def.name(), def.url(), def.timeout().toSeconds(), def.headers().keySet(), tools.size());
+                statuses.add(new ServerStatus(def.name(), def.type(), def.url(), def.target(),
+                        true, true, tools.size(), tools, null, def.source()));
+                log.info("MCP server [{}] 已加载 → {} (type={}, timeout={}s, tools={})",
+                        def.name(), def.target(), def.type(), def.timeout().toSeconds(), tools.size());
             } catch (Exception e) {
                 String msg = describe(e);
-                statuses.add(new ServerStatus(def.name(), def.url(), true, false, 0, List.of(), msg, def.source()));
+                statuses.add(new ServerStatus(def.name(), def.type(), def.url(), def.target(),
+                        true, false, 0, List.of(), msg, def.source()));
                 log.warn("MCP server [{}] 初始化失败，跳过: {}", def.name(), msg);
             }
         }
@@ -152,17 +168,35 @@ public class McpManager implements AutoCloseable {
         }
     }
 
-    private static McpClient buildClient(McpServerLoader.ServerDef def) {
-        var transportBuilder = StreamableHttpMcpTransport.builder()
-                .url(def.url())
-                .timeout(def.timeout());
-        if (!def.headers().isEmpty()) {
-            transportBuilder.customHeaders(def.headers());
-        }
+    private McpClient buildClient(McpServerLoader.ServerDef def) {
+        McpTransport transport = switch (def.type()) {
+            case McpServerLoader.TYPE_STDIO -> StdioMcpTransport.builder()
+                    .command(def.command())
+                    .environment(subprocessEnv.forMcpStdio(def.env(), def.envInherit()))
+                    .build();
+            case McpServerLoader.TYPE_SSE -> {
+                var builder = HttpMcpTransport.builder()
+                        .sseUrl(def.url())
+                        .timeout(def.timeout());
+                if (!def.headers().isEmpty()) {
+                    builder.customHeaders(def.headers());
+                }
+                yield builder.build();
+            }
+            default -> {
+                var builder = StreamableHttpMcpTransport.builder()
+                        .url(def.url())
+                        .timeout(def.timeout());
+                if (!def.headers().isEmpty()) {
+                    builder.customHeaders(def.headers());
+                }
+                yield builder.build();
+            }
+        };
         return DefaultMcpClient.builder()
                 .key(def.name())
                 .protocolVersion("2025-11-25")
-                .transport(transportBuilder.build())
+                .transport(transport)
                 .toolExecutionTimeout(def.timeout())
                 .build();
     }
