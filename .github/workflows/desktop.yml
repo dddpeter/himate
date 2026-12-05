@@ -1,0 +1,87 @@
+name: Desktop Build
+
+# PLAN-DESKTOP 阶段 2：三平台桌面构建（Tauri 2 壳 + Java sidecar）
+# v1 用 workflow_dispatch 手动触发；tag→release 自动化与签名/公证留阶段 3。
+# 流水线口径镜像 scripts/build-package.sh：前端构建产物拷进 jar 静态资源。
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            bundles: msi
+          - os: macos-latest
+            bundles: dmg
+          - os: ubuntu-22.04
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+
+      - name: 安装 Linux 依赖（WebKitGTK / GTK / 托盘指示器）
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
+
+      - name: 构建前端
+        shell: bash
+        run: |
+          cd frontend
+          npm install --no-audit --no-fund
+          npm run build
+
+      - name: 前端产物拷入后端静态资源（镜像 build-package.sh）
+        shell: bash
+        run: |
+          rm -rf backend/src/main/resources/static
+          mkdir -p backend/src/main/resources/static
+          cp -r frontend/dist/. backend/src/main/resources/static/
+
+      - name: 打包后端 jar（finalName=himate-app）
+        run: mvn -B -DskipTests -f backend/pom.xml package
+
+      - name: 组装桌面资源（jar + jlink 运行时）
+        shell: bash
+        run: |
+          mkdir -p desktop/src-tauri/resources
+          cp backend/target/himate-app.jar desktop/src-tauri/resources/himate-app.jar
+          MODULES=$(java --list-modules | sed 's/@.*//' | paste -sd, -)
+          jlink --add-modules "$MODULES" --strip-native-commands --no-header-files --no-man-pages --compress zip-6 --output desktop/src-tauri/resources/runtime
+
+      - name: 安装桌面 CLI（用锁文件保证可复现）
+        working-directory: desktop
+        run: npm install --no-audit --no-fund
+
+      - name: Tauri 构建
+        working-directory: desktop
+        run: npx tauri build --bundles ${{ matrix.bundles }}
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: himate-desktop-${{ matrix.os }}
+          if-no-files-found: error
+          path: |
+            desktop/src-tauri/target/release/bundle/**/*.msi
+            desktop/src-tauri/target/release/bundle/**/*.dmg
+            desktop/src-tauri/target/release/bundle/**/*.deb
+            desktop/src-tauri/target/release/bundle/**/*.AppImage
