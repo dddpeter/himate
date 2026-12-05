@@ -2,7 +2,7 @@
 
 - **范围**：`318f1ef..53a179e`（PLAN 文档、`/runtime/ready` 端点、Tauri 2 壳、desktop.yml CI、ARCHITECTURE 2.1）
 - **方法**：假设每个环节以最坏方式失败——竞态抢占、资源泄漏、平台差异、构建成功但产物不可用、共享文件双写——逐条定级处置
-- **结论**：**6 项修复 / 6 项记录在案不改 / 3 项 CI 首跑观察**
+- **结论**：**8 项修复 / 6 项记录在案 / 3 项 CI 首跑观察**（其中 O3 已由本机首次全量编译+运行实测关闭）
 
 ## 已修复
 
@@ -45,12 +45,13 @@ logback root 同时挂 CONSOLE appender（`logback-spring.xml:60-63`）→ 桌�
 
 **修复**（本次）：导航失败先 `eval` 写入错误文案再 `show()`，与其他失败路径口径一致。
 
-### F6（P3）托盘 API 用了 Tauri 2.2 已改名的旧方法
+### F6（P3）托盘 API 名称随 Tauri 版本反复——以编译警告为准
 
-`show_menu_on_left_click` 在 Tauri 2.2 起弃用、更名 `menu_on_left_click`；依赖解析 `tauri = "2"`
-会拿到最新 2.x，弃用名随时可能在某个 minor 版本移除——CI 上是定时炸弹。
-
-**修复**（本次）：改用 `menu_on_left_click(true)`。
+初判（方向错误）：以为 2.2 起 `show_menu_on_left_click` 弃用改名 `menu_on_left_click`，遂改名。
+本机装好工具链（tauri 实际解析 **2.13.0**）编译后警告显示事实相反：**2.2 曾改名 `menu_on_left_click`，
+后续版本弃用新名、回归 `show_menu_on_left_click`**——原脚本的名称本来就是现行 API。
+处置：回退原名并注释记录改名反复史。教训：无本地工具链时对「新旧 API 谁弃用」的方向判断不可信，
+以编译警告/文档版本线为准；两个名字在 2.13 均可编译（弃用仅警告）。
 
 ### F7（P3）desktop.yml 无超时与并发防护
 
@@ -58,6 +59,22 @@ logback root 同时挂 CONSOLE appender（`logback-spring.xml:60-63`）→ 桌�
 时构建挂死按默认 6 小时上限计费。
 
 **修复**（本次）：workflow 级 `concurrency`（同 ref 取消旧构建）+ job 级 `timeout-minutes: 90`（首跑无 Rust 缓存留足余量）。
+
+### F8（P1）本地开发链路两处断裂——「装好 rustup 就能 tauri dev」按文档走不通
+
+PLAN-DESKTOP 与 ARCHITECTURE 2.1 的本机开发路径在本机首编译时双双失败：
+
+1. **resources glob 编译期校验**：`bundle.resources: ["resources/*"]` 由 `tauri-build` 在 build.rs
+   阶段校验，`desktop/src-tauri/resources/` 只有 CI 流水线才组装，本地 `tauri dev`/`cargo run` 直接
+   `glob pattern resources/* path not found`——且失败后 `tauri dev` 进入 watch 模式静默等待，
+   配合管道缓冲的日志表现为「卡死」（实为 CLI 等文件变更重试）。
+2. **E0597 借用错误（自脚手架就带病）**：`reap_backend`（原 `kill_backend` 同模式）中 if-let 是函数
+   尾表达式，`lock()` 的临时 `Result` 借住 `state` 绑定活到析构之后。整个工程此前从未被任何工具链
+   编译过，CI 首跑同样会栽在这里。
+
+**修复**（本次）：E0597 尾表达式补分号 + 注释；`desktop/src-tauri/resources/` 入 .gitignore（构建组装物，
+目录须存在）；ARCHITECTURE 2.1 本机开发条目补充前置说明；本机开发直接 `cargo run`（等同 dev，日志
+实时不缓冲）。另：首次编译顺带验证 O3——tauri 2.13.0 下全部 API（navigate/eval/TrayIcon/envs）编译通过。
 
 ## 记录在案，不改
 
@@ -98,7 +115,7 @@ loopback connect 拒绝即时返回，空转成本可忽略；120s 对冷启动�
 
 - **O1 AppImage/deb 里 jlink 二进制的执行位**：`runtime/bin/java` 若在打包链路丢 +x 则 Linux 包首启失败
 - **O2 WiX 组件数**：jlink 全镜像约上千文件进 MSI，构建时长可能明显变长（F7 的 90 分钟上限留了余量）
-- **O3 `tauri = "2"` 实际解析版本**与全部用到的 API 签名（`navigate`/`eval`/`menu_on_left_click`）的兼容性——CI 首跑即全量编译验证
+- **O3 `tauri = "2"` 实际解析版本**与全部用到的 API 签名的兼容性——**已关闭**：本机首次全量编译解析为 tauri 2.13.0，全部 API（navigate/eval/TrayIcon/envs）编译通过（托盘方法名曲折见 F6）
 
 ## 顺带核实的信任项
 
@@ -107,3 +124,16 @@ loopback connect 拒绝即时返回，空转成本可忽略；120s 对冷启动�
 - `desktop/dist` 入库的 gitignore 放行（`!desktop/dist/` + `**` 双条目）真实生效
 - `tauri.conf.json` `resources/*` glob 落点与 Rust 侧 `resource_dir()` 拼接路径一致
 - `RuntimeInfoService.readyInfo` 轻量口径与单测覆盖（含「不含 paths/java」负断言）
+
+## 本机全链路实测（2026-12-05 14:06）
+
+工具链：rustc/cargo 1.100.1（rsproxy 镜像安装）+ VS Build Tools 17.14（MSVC 14.44.35207 + Win SDK 10.0.26100）。
+`cargo run`（env 覆盖 `HIMATE_DESKTOP_JAVA`/`HIMATE_DESKTOP_JAR`）实跑结果：
+
+- 壳 `himate.exe` 拉起 → bind 空闲端口 **54743** → sidecar 4.1s 就绪（Spring 日志正确落到 `desktop-sidecar.log`）
+- `/api/v1/himate/runtime/ready` 返回 `{"ready":true,"port":"54743","pid":42188,...}`，壳据此导航主窗口成功
+- 本次走 env 覆盖路径；**打包资源路径（resource_dir + jlink）仍以 CI 产物为准**（O1/O2 待 CI 首跑）
+
+运维备注：`tauri dev` 编译失败会进 watch 模式静默等文件变更重试，配合缓冲日志极像「卡死」——
+本机开发一律 `cargo run`。关闭主窗口 = 应用退出 = `RunEvent::Exit` 按 state 强杀 sidecar，可在
+任务管理器观察到 java 进程随之消失（F2 修复的可观测验证点）。
