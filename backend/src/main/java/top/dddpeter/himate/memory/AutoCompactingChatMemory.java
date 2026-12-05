@@ -8,6 +8,7 @@ import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import top.dddpeter.himate.llm.MessageSanitizer;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +29,8 @@ import java.util.function.UnaryOperator;
  * 一定赶在下一次模型请求之前完成。摘要失败则保留原窗口并退避 {@link #COMPACT_FAILURE_BACKOFF_MS}。
  *
  * <p>工具调用序列（AiMessage+toolRequests → ToolExecutionResultMessage）不跨压缩边界切开。
+ * 缺 id 的工具调用/结果在 add 时就地补齐，恢复历史与 LLM 失败后可用 {@link #sanitize()}
+ * 修复畸形序列（详见 {@link MessageSanitizer}），避免会话被「messages 参数非法」类错误卡死。
  */
 public class AutoCompactingChatMemory implements ChatMemory {
 
@@ -136,6 +139,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
             new AtomicReference<>(new ArrayList<>());
     /** 冷却期截止时间（摘要/归档失败后置位）。 */
     private volatile long noCompactBeforeAt = 0L;
+    /** 缺 id 工具调用的合成 id 序列（call_mem_N），AtomicInteger 防并发 add 撞号。 */
+    private final java.util.concurrent.atomic.AtomicInteger idSeq = new java.util.concurrent.atomic.AtomicInteger();
     /** 当前生效的压缩总时限（默认 {@link #SUMMARY_TIMEOUT_MS}，单测可调）。 */
     volatile long summaryTimeoutMs = SUMMARY_TIMEOUT_MS;
     private volatile dev.langchain4j.store.memory.chat.ChatMemoryStore store;
@@ -157,10 +162,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
         this.listener = listener;
     }
 
-    /** 绑定持久化 store 并恢复历史（构建后调用一次）。 */
+    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列。 */
     public void bindStore(dev.langchain4j.store.memory.chat.ChatMemoryStore store) {
         this.store = store;
         messages.set(new ArrayList<>(store.getMessages(memoryId)));
+        sanitize();
     }
 
     @Override
@@ -175,10 +181,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // CAS 重试：与压缩写回共用 AtomicReference，避免谁后 set 谁覆盖另一端的结果
         do {
             cur = messages.get();
-            if (message instanceof SystemMessage) {
+            // 缺 id 的工具调用/结果就地归一化：源头消除脏数据，压缩配对（按 id）才能正常工作
+            ChatMessage normalized = normalizeToolIds(message, cur);
+            if (normalized instanceof SystemMessage) {
                 // 框架语义：system 唯一且在首位，重复 add 视为替换
                 next = new ArrayList<>(cur.size() + 1);
-                next.add(message);
+                next.add(normalized);
                 for (ChatMessage m : cur) {
                     if (!(m instanceof SystemMessage)) {
                         next.add(m);
@@ -186,7 +194,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 }
             } else {
                 next = new ArrayList<>(cur);
-                next.add(message);
+                next.add(normalized);
             }
             if (next.size() > HARD_MAX_MESSAGES) {
                 next = hardTrim(next);
@@ -194,6 +202,82 @@ public class AutoCompactingChatMemory implements ChatMemory {
         } while (!messages.compareAndSet(cur, next));
         persist();
         compactIfNeeded();
+    }
+
+    /**
+     * 就地归一化缺失的 tool_call / tool 结果 id（流式上游偶发不带 id，回传严格网关会被
+     * 「messages 参数非法」类错误拒绝）：AiMessage 的请求补合成 id；结果消息认领尾部最近
+     * 一组未消费的请求 id。认领不到时保持 null，由出站净化器按孤儿结果处理。
+     */
+    private ChatMessage normalizeToolIds(ChatMessage message, List<ChatMessage> current) {
+        if (message instanceof AiMessage ai && ai.hasToolExecutionRequests()) {
+            boolean hasBlank = ai.toolExecutionRequests().stream().anyMatch(r -> isBlank(r.id()));
+            if (!hasBlank) {
+                return ai;
+            }
+            List<dev.langchain4j.agent.tool.ToolExecutionRequest> rebuilt = new ArrayList<>(ai.toolExecutionRequests());
+            for (int i = 0; i < rebuilt.size(); i++) {
+                dev.langchain4j.agent.tool.ToolExecutionRequest r = rebuilt.get(i);
+                if (isBlank(r.id())) {
+                    rebuilt.set(i, r.toBuilder().id("call_mem_" + idSeq.incrementAndGet()).build());
+                }
+            }
+            return ai.toBuilder().toolExecutionRequests(rebuilt).build();
+        }
+        if (message instanceof ToolExecutionResultMessage tr && isBlank(tr.id())) {
+            String claim = claimUnfulfilledRequestId(current);
+            if (claim != null) {
+                return tr.toBuilder().id(claim).build();
+            }
+        }
+        return message;
+    }
+
+    /** 从尾部向前找最近一组 AiMessage tool_calls，返回其中第一个还没有结果认领的请求 id。 */
+    private static String claimUnfulfilledRequestId(List<ChatMessage> list) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i) instanceof AiMessage ai && ai.hasToolExecutionRequests()) {
+                List<String> unfulfilled = new ArrayList<>();
+                for (dev.langchain4j.agent.tool.ToolExecutionRequest r : ai.toolExecutionRequests()) {
+                    if (!isBlank(r.id())) {
+                        unfulfilled.add(r.id());
+                    }
+                }
+                for (int j = i + 1; j < list.size(); j++) {
+                    if (list.get(j) instanceof ToolExecutionResultMessage res && !isBlank(res.id())) {
+                        unfulfilled.remove(res.id());
+                    }
+                }
+                return unfulfilled.isEmpty() ? null : unfulfilled.get(0);
+            }
+        }
+        return null;
+    }
+
+    private static boolean isBlank(String s) {
+        return s == null || s.isBlank();
+    }
+
+    /**
+     * 修复存储中已存在的畸形消息序列（工具链中途失败残留、缺 id 等），见
+     * {@link MessageSanitizer}。在会话恢复与 LLM 调用失败后调用；没有畸形时零成本返回。
+     *
+     * @return 是否发生了修复写回
+     */
+    public boolean sanitize() {
+        List<ChatMessage> cur;
+        List<ChatMessage> next;
+        do {
+            cur = messages.get();
+            MessageSanitizer.Result result = MessageSanitizer.sanitize(cur);
+            if (!result.changed()) {
+                return false;
+            }
+            next = new ArrayList<>(result.messages());
+        } while (!messages.compareAndSet(cur, next));
+        persist();
+        log.info("会话记忆已修复畸形消息序列: id={} {} 条", memoryId, next.size());
+        return true;
     }
 
     @Override
