@@ -232,8 +232,8 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
   const [confirmDeleteProject, setConfirmDeleteProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
-  /** 打开「移动到项目」菜单的会话 id（同时只开一个） */
-  const [moveMenuFor, setMoveMenuFor] = useState<string | null>(null)
+  /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
+  const [moveMenu, setMoveMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<ProjectDto | null>(null)
   const sessionListRef = useRef<HTMLDivElement>(null)
@@ -329,12 +329,16 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
           <LiveIndicator on={liveSessionIds.has(s.id)} />
           <span className="sidebar__session-title">{s.title}</span>
         </span>
-        {confirmDelete !== s.id && moveMenuFor !== s.id && (
+        {confirmDelete !== s.id && moveMenu?.sessionId !== s.id && (
           <span className="sidebar__session-time">{relTime(s.updatedAt)}</span>
         )}
       </button>
-      {moveMenuFor === s.id && (
-        <div className="sidebar__move-menu" role="menu">
+      {moveMenu?.sessionId === s.id && (
+        <div
+          className="sidebar__move-menu"
+          role="menu"
+          style={{ top: moveMenu.top, right: moveMenu.right }}
+        >
           {projects.map((p) => (
             <button
               key={p.id}
@@ -343,7 +347,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
               className={`sidebar__move-item ${s.projectId === p.id ? 'sidebar__move-item--current' : ''}`}
               onClick={() => {
                 assignSession(s.id, p.id)
-                setMoveMenuFor(null)
+                setMoveMenu(null)
               }}
             >
               <Icon.Folder />
@@ -358,7 +362,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
               className="sidebar__move-item"
               onClick={() => {
                 assignSession(s.id, null)
-                setMoveMenuFor(null)
+                setMoveMenu(null)
               }}
             >
               <span className="sidebar__move-sep" />
@@ -373,7 +377,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
             <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
               onClick={() => handleDelete(s.id)} title="确认删除">删</button>
             <button type="button" className="sidebar__session-del"
-              onClick={() => { setConfirmDelete(null); setMoveMenuFor(null) }} title="取消">✕</button>
+              onClick={() => { setConfirmDelete(null); setMoveMenu(null) }} title="取消">✕</button>
           </span>
         ) : (
           <>
@@ -381,7 +385,15 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
               <button
                 type="button"
                 className="sidebar__session-del"
-                onClick={() => setMoveMenuFor(moveMenuFor === s.id ? null : s.id)}
+                onClick={(e) => {
+                  // fixed 定位锚定视口：贴按钮右下角弹出，列表底部也不被滚动容器裁剪
+                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+                  setMoveMenu(moveMenu?.sessionId === s.id ? null : {
+                    sessionId: s.id,
+                    top: Math.min(rect.bottom + 4, window.innerHeight - 120),
+                    right: Math.max(4, window.innerWidth - rect.right + 4),
+                  })
+                }}
                 title="移动到项目"
               >
                 <Icon.Move />
@@ -390,7 +402,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
             <button
               type="button"
               className="sidebar__session-del"
-              onClick={() => { setMoveMenuFor(null); handleDelete(s.id) }}
+              onClick={() => { setMoveMenu(null); handleDelete(s.id) }}
               disabled={!!busySessions[s.id]}
               title={busySessions[s.id] ? '会话正在生成中，无法删除' : '删除会话'}
             >
@@ -474,7 +486,11 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                       </button>
                       <span className="sidebar__project-actions">
                         <button type="button" className="sidebar__session-del"
-                          onClick={() => { newSession(p.id); toggleProjectCollapse(p.id) }} title="在此项目下新建会话">
+                          onClick={() => {
+                            newSession(p.id)
+                            // 只展开不折叠：新会话要立刻可见地出现在该项目分区里
+                            if (collapsedProjects.has(p.id)) toggleProjectCollapse(p.id)
+                          }} title="在此项目下新建会话">
                           <Icon.Plus />
                         </button>
                         <button type="button" className="sidebar__session-del" onClick={() => openEditDialog(p)} title="编辑项目">
@@ -516,6 +532,10 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
         </div>
       )}
 
+      {/* 移动菜单打开时的透明遮罩：点任何其他位置都收起菜单 */}
+      {moveMenu && (
+        <div className="sidebar__move-backdrop" onClick={() => setMoveMenu(null)} aria-hidden="true" />
+      )}
       <ProjectDialog open={dialogOpen} project={editingProject} onClose={() => setDialogOpen(false)} />
 
       {/* 快捷入口 */}

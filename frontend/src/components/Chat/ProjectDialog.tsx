@@ -42,7 +42,12 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
     setEnvRows(Object.entries(project?.env ?? {}).map(([key, value]) => ({ key, value })))
     setAdvanced(!!project && Object.keys(project.env ?? {}).length > 0)
     setError(null)
-  }, [open, project])
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !pickerOpen) onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, project, pickerOpen, onClose])
 
   if (!open) return null
 

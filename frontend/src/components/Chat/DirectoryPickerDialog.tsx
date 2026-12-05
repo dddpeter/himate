@@ -37,15 +37,22 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
   }, [])
 
   useEffect(() => {
-    if (open) {
-      setError(null)
-      void load('')
+    if (!open) return
+    setError(null)
+    void load('')
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose()
     }
-  }, [open, load])
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [open, load, onClose])
 
   if (!open) return null
 
   const canSelect = currentPath !== ''
+  // 根视图（currentPath 为空）时两个导航按钮都无意义；盘符根（parent=null 但已进入）
+  // 「上一级」不可用，但「此电脑」必须可用——否则进了盘符就回不去盘符列表
+  const atRootsView = currentPath === ''
 
   return (
     <div className="dir-picker__overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
@@ -60,10 +67,19 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
           <button
             type="button"
             className="dir-picker__up"
-            disabled={!parent}
+            disabled={loading || !parent}
             onClick={() => void load(parent ?? '')}
           >
             上一级
+          </button>
+          <button
+            type="button"
+            className="dir-picker__up"
+            disabled={loading || atRootsView}
+            onClick={() => void load('')}
+            title="回到盘符列表"
+          >
+            此电脑
           </button>
         </div>
 
