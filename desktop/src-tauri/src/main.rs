@@ -21,6 +21,7 @@ fn main() {
     tauri::Builder::default()
         // 单实例必须最先注册：二次启动聚焦已有窗口后自动退出
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            log_line("[desktop] single-instance callback fired");
             show_main_window(app);
         }))
         .plugin(tauri_plugin_notification::init())
@@ -49,8 +50,11 @@ fn main() {
 fn show_main_window(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
-        let _ = w.show();
+        let shown = w.show();
         let _ = w.set_focus();
+        log_line(&format!("[desktop] show_main_window: show={shown:?}"));
+    } else {
+        log_line("[desktop] show_main_window: main window NOT FOUND");
     }
 }
 
