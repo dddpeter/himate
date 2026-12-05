@@ -3,7 +3,7 @@
 - **审查范围**：`backend/src` 152 个 Java 类 + `frontend/src` 44 个文件，重点为信任边界（文件/命令/抓取/技能/MCP）、会话并发、数据保全、资源上限。
 - **审查方式**：全库危险模式扫描（进程/线程池/无界集合/吞异常/路径/HTTP/密钥）→ 精读 18 个核心类与 4 条前端链路 → 对每个疑点构造攻击或故障路径 → 强制重编译 + 371 项单测 + 前端生产构建。
 - **总评**：上一轮修复方向正确，但**工作区当前源码原本无法编译**（2 处硬编译错误，测试和发布都会失败），另有一处路径穿越可读任意本机文件。已修复 7 项（4 项硬伤 + 3 项会话流问题）并补 2 个回归测试；其余见「C. 复审处置」。
-- **二次复核（2026-12-05）**：A/B 段修复属实；C 段 B4–B9、B12 多数已补修并加回归，B10 需单独设计、B11 复核不成立。详见 F 段。
+- **二次复核（2026-12-05）**：A/B 段修复属实；C 段 B4–B9、B12 多数已补修并加回归，B10 已按 title_source 补做、B11 复核不成立。详见 F 段。
 
 ---
 
@@ -16,7 +16,7 @@
 | 功能承诺落空 | 1 | 已修复 |
 | 会话流重连/超时兜底 | 2 | 已修复 |
 | SSE 广播并发 | 1 | 已修复 |
-| 中（数据保全/资源） | 7 | 6 已修复 + 1 待单独设计（B10） |
+| 中（数据保全/资源） | 7 | 7 已修复（B10 已补做 title_source） |
 | 低/提示 | 10 | 已修 6 项；B11 复核不成立；其余保留提示 |
 
 验证证据：首轮 `mvn test` → **371/371 通过**；本轮复核删除 `target` 后 clean 重编 + 全量 `mvn test` → **377/377 通过**；`npm run build` → **通过**（1264 模块，2.98s）。
@@ -124,11 +124,12 @@
 - **故障**：前端全量 PUT，`messages` 主键 `(session_id,id)`。若一次列表里出现重复 id（前端 uid 碰撞、观看模式复用 id、旧数据混入），`INSERT` 抛唯一约束 → 整批事务回滚，前端 `catch` 静默，服务端副本永远停在旧版本。
 - **修复方向**：`INSERT OR REPLACE` 或先按 id 去重；单条失败只跳过该条并留痕。
 
-### B10【中低】【保留：需单独设计】标题升级仍有跨窗口竞态
+### B10【中低】【已修复】标题升级仍有跨窗口竞态
 
 - **位置**：`frontend/src/stores/chatStore.ts:486` `upgradeSessionTitle` + 服务端 `SessionMetaStore.upsertSession`
 - **故障**：前端先判断本地标题仍是自动兜底再 `putSessionMeta`，但另一窗口的 `touchSession` / `putSession` 可能在此期间把同一行更新为新标题，服务端 `upsertSession` 不区分 `title_source`，后到者覆盖。
 - **修复方向**：sessions 表加 `title_source` 或版本列，服务端只允许「自动标题 → 语义标题」单向升级；前端按版本回写。
+- **处置**：`sessions` 新增 `title_source`（`auto/semantic/user`，旧库用 `addColumnIfMissing` 补列默认 `auto`）。`upsertSession` 按 `user > semantic > auto` 单向升级：auto 只覆盖 auto；semantic 可覆盖 auto/semantic，但不覆盖 user；`updateTitle`（LLM 回写）只更新非 user 行。前端 `putSessionMeta` 带 `titleSource`：`touchSession/newSession` 传 `auto`、`upgradeSessionTitle` 传 `semantic`；合并服务端会话时按来源优先级采纳，旧 auto 快照不会压低语义标题。
 
 ### B11【低】【复核：不成立】`HistoryRecallTools` 的「未检索检查点数」多算 1
 
@@ -151,14 +152,14 @@
 
 ## D. 验证与未覆盖
 
-- **已执行**：删除 `target` 后全量重编 + `mvn test` **377/377**；`npm run build` 通过；`DocumentToolsTest` 2/2、`StreamHubBreakTest` 5/5；新增 6 个回归（FileChatMemoryStore 2、CouponAuthStore 1、MediaStorageService 1、UserMemoryStore 1、ModelProfileCatalog 迁移 1）。
+- **已执行**：删除 `target` 后全量重编 + `mvn test` **381/381**；`npm run build` 通过；`DocumentToolsTest` 2/2、`StreamHubBreakTest` 5/5；新增 10 个回归（FileChatMemoryStore 2、CouponAuthStore 1、MediaStorageService 1、UserMemoryStore 1、ModelProfileCatalog 迁移 1、SessionMetaStore 标题来源 4）。
 - **未执行**：8080/5173 端到端联调（本机并存多实例，避免杀错进程）；浏览器内多窗口观看模式的真实复现（B1 由代码路径推演得出，建议按修复方向补一次手工回归）；SSE 超时（B2）需要至少 5 分钟的挂起上游才能复现。
 
 ## E. 建议的合入顺序
 
 1. 先以当前工作区跑一次 **clean build + 全量测试**（A1/A2 证明此前没有）。
 2. B1/B2/B3 已在本轮修复；合入前用「同会话多窗口 + 长生成 + 手动断开」场景手工回归一次（排队重发、超时解锁、观看接入三个点）。
-3. B4–B9、B11、B12 已在本轮处置（B10 待单独设计）；合入前确保 `mvn test` 仍为 377/377。
+3. B4–B12 已在本轮全部处置（B10 已按 title_source 补做）；合入前确保 `mvn test` 仍为 381/381。
 4. A3、B3 的回归测试保留，后续路径校验/广播缓冲改动先跑它们。
 
 ## F. 本轮复审执行记录（2026-12-05 复核）
@@ -171,11 +172,11 @@
 - **B7 已修复**：解析失败先备份 `.corrupt-<时间戳>`，不再让下一次 `save` 覆盖唯一 token 副本。
 - **B8 已修复**：摘要线程池改为有界（4 线程 + 16 队列，满即按摘要失败）；`add` 与压缩写回改用 `AtomicReference` CAS 重试，避免互相覆盖。
 - **B9 已修复**：改为 `INSERT OR REPLACE`，列表内重复 id 不再让整批回滚。
-- **B10 保留（需单独设计）**：复核时曾尝试用 `updated_at` 做单向守卫，但现有契约是「同 id 更新无论时间戳新旧，标题以最后一次写入为准」（`SessionMetaStoreTest` 明确断言），时间戳守卫会破坏重命名语义，已回退。正确方案需 `sessions.title_source` 字段 + 前端回传来源，属跨端协议改动，留待单独设计。
+- **B10 已修复（title_source）**：`sessions` 新增 `title_source`；服务端按 `user > semantic > auto` 单向升级（auto 只覆盖 auto，semantic 可升 auto 但不动 user，`updateTitle` 只改非 user 行）；前端 `putSessionMeta` 携带来源（touch/new 传 auto、LLM 升级传 semantic），合并服务端会话时按来源优先级采纳。新增 4 例测试覆盖。
 - **B11 复核不成立**：`unsearched = c + 1` 在「中断发生在该检查点首条消息、该检查点整段未扫」时正确；现有单测正是该场景。改成 `c` 会漏报并破坏既有测试，保持原样。
 - **B12 已修子项**：#2 `chat/chatStream` 日志只记消息字数不记正文；#3 `web_fetch` 缓存键 trim + query 排序归一；#4 `ShellGuard` 构造时预编译正则；#5 USER/MEMORY 覆盖写加大小上限；#6 `SkillInstaller` 恢复失败不再掩盖原始异常。#1 `ensureSession` UUID 校验、#7 `McpConfigStore` 串行化、#8 明文落库（既有取舍）、#9 `cleanHtml` 时限按要求保留提示。
 
-**验证**：删除 `target` 后全量重编 + `mvn test` → **377/377 通过**；`npm run build` → 通过（1264 模块）。
+**验证**：删除 `target` 后全量重编 + `mvn test` → **381/381 通过**；`npm run build` → 通过（1264 模块）。
 
 内容由AI生成
 

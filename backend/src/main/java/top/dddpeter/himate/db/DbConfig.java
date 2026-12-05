@@ -65,10 +65,11 @@ public class DbConfig {
         jdbc.execute("PRAGMA journal_mode=WAL");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS sessions (
-                    id         TEXT PRIMARY KEY,
-                    title      TEXT NOT NULL DEFAULT '新会话',
-                    created_at INTEGER NOT NULL DEFAULT 0,
-                    updated_at INTEGER NOT NULL DEFAULT 0
+                    id           TEXT PRIMARY KEY,
+                    title        TEXT NOT NULL DEFAULT '新会话',
+                    created_at   INTEGER NOT NULL DEFAULT 0,
+                    updated_at   INTEGER NOT NULL DEFAULT 0,
+                    title_source TEXT NOT NULL DEFAULT 'auto'  -- auto=兜底/首条摘要 / semantic=LLM 语义标题 / user=用户重命名
                 )""");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS messages (
@@ -149,6 +150,8 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN vision INTEGER");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
+        // 旧库补列：标题来源（单向升级：auto → semantic，用户重命名 user 最高）
+        addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'");
         // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
         // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
         // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留

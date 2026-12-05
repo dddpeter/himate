@@ -92,11 +92,12 @@ public class SessionTitleService {
         }
     }
 
-    /** 标题落库；会话行不存在时（极端时序）补插一行。 */
+    /** 标题落库（语义来源）；会话行不存在时（极端时序）补插一行。 */
     private String persist(String sessionId, String title) {
         try {
             if (!metaStore.updateTitle(sessionId, title)) {
-                metaStore.upsertSession(sessionId, title, System.currentTimeMillis(), System.currentTimeMillis());
+                metaStore.upsertSession(sessionId, title, System.currentTimeMillis(), System.currentTimeMillis(),
+                        SessionMetaStore.TITLE_SOURCE_SEMANTIC);
             }
         } catch (Exception e) {
             log.warn("会话标题写库失败: sessionId={} {}", sessionId, e.getMessage());

@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -71,6 +72,51 @@ class SessionMetaStoreTest {
 
         store.deleteSession("b");
         assertEquals(1, store.listSessions().size());
+    }
+
+    @Test
+    void 标题按来源单向升级_auto不覆盖semantic() throws Exception {
+        SessionMetaStore store = newMetaStore();
+        store.upsertSession("s", "语义标题", 100, 100, SessionMetaStore.TITLE_SOURCE_SEMANTIC);
+        // 旧窗口的 auto 推送（时间更新）不能盖掉语义标题
+        store.upsertSession("s", "首条消息摘录", 100, 200, SessionMetaStore.TITLE_SOURCE_AUTO);
+
+        Map<String, Object> row = store.listSessions().get(0);
+        assertEquals("语义标题", row.get("title"));
+        assertEquals("semantic", row.get("title_source"));
+        assertEquals(200L, ((Number) row.get("updated_at")).longValue(), "updated_at 仍取较大值");
+    }
+
+    @Test
+    void 语义标题可覆盖auto_用户重命名最高() throws Exception {
+        SessionMetaStore store = newMetaStore();
+        store.upsertSession("s", "首条消息", 100, 100, "auto");
+        store.upsertSession("s", "语义标题", 100, 110, "semantic");
+        assertEquals("语义标题", store.listSessions().get(0).get("title"), "semantic 可升级 auto");
+
+        // 用户重命名后，semantic / auto 都不能覆盖
+        store.upsertSession("s", "我的名字", 100, 120, "user");
+        store.upsertSession("s", "语义标题2", 100, 130, "semantic");
+        store.upsertSession("s", "自动标题", 100, 140, "auto");
+        Map<String, Object> row = store.listSessions().get(0);
+        assertEquals("我的名字", row.get("title"));
+        assertEquals("user", row.get("title_source"));
+    }
+
+    @Test
+    void LLM回写不覆盖用户重命名() throws Exception {
+        SessionMetaStore store = newMetaStore();
+        store.upsertSession("s", "我的名字", 100, 100, "user");
+        assertFalse(store.updateTitle("s", "LLM 标题"), "用户改名后 LLM 回写应被拒");
+        assertEquals("我的名字", store.listSessions().get(0).get("title"));
+    }
+
+    @Test
+    void 未知来源按auto处理() {
+        assertEquals("auto", SessionMetaStore.normalizeSource(null));
+        assertEquals("auto", SessionMetaStore.normalizeSource("bogus"));
+        assertEquals("semantic", SessionMetaStore.normalizeSource("semantic"));
+        assertEquals("user", SessionMetaStore.normalizeSource("user"));
     }
 
     @Test

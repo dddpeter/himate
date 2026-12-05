@@ -218,7 +218,10 @@ public class HiMateController {
         String title = String.valueOf(body.getOrDefault("title", "新会话"));
         long createdAt = body.get("createdAt") instanceof Number n ? n.longValue() : System.currentTimeMillis();
         long updatedAt = body.get("updatedAt") instanceof Number n ? n.longValue() : System.currentTimeMillis();
-        sessionMetaStore.upsertSession(sessionId, title, createdAt, updatedAt);
+        // 标题来源（可选）：auto=兜底/首条消息、semantic=LLM 语义、user=用户重命名；缺省按 auto
+        String titleSource = body.get("titleSource") == null
+                ? top.dddpeter.himate.db.SessionMetaStore.TITLE_SOURCE_AUTO : String.valueOf(body.get("titleSource"));
+        sessionMetaStore.upsertSession(sessionId, title, createdAt, updatedAt, titleSource);
         return Map.of("status", "ok");
     }
 

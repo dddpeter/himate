@@ -20,6 +20,13 @@ public class SessionMetaStore {
     public static final Pattern SAFE_ID = Pattern.compile("^[A-Za-z0-9._-]{1,120}$");
     private static final Pattern SAFE_KEY = Pattern.compile("^[A-Za-z0-9._:-]{1,120}$");
 
+    /** 标题来源：兜底/首条消息。 */
+    public static final String TITLE_SOURCE_AUTO = "auto";
+    /** 标题来源：LLM 语义标题。 */
+    public static final String TITLE_SOURCE_SEMANTIC = "semantic";
+    /** 标题来源：用户手动重命名。 */
+    public static final String TITLE_SOURCE_USER = "user";
+
     private final JdbcTemplate jdbc;
 
     public SessionMetaStore(JdbcTemplate appJdbcTemplate) {
@@ -30,18 +37,46 @@ public class SessionMetaStore {
 
     /** 全部会话元数据（按更新时间倒序）。 */
     public List<Map<String, Object>> listSessions() {
-        return jdbc.queryForList("SELECT id, title, created_at, updated_at FROM sessions ORDER BY updated_at DESC");
+        return jdbc.queryForList(
+                "SELECT id, title, created_at, updated_at, title_source FROM sessions ORDER BY updated_at DESC");
     }
 
-    /** 新增/更新会话元数据。 */
+    /** 新增/更新会话元数据（来源默认 auto）。 */
     public void upsertSession(String sessionId, String title, long createdAt, long updatedAt) {
+        upsertSession(sessionId, title, createdAt, updatedAt, TITLE_SOURCE_AUTO);
+    }
+
+    /**
+     * 新增/更新会话元数据，标题按其来源单向升级。
+     *
+     * <p>优先级 {@code user > semantic > auto}：
+     * <ul>
+     *   <li>{@code auto}（兜底/首条消息）只能覆盖仍为 auto 的标题，不会盖掉 LLM 语义标题；</li>
+     *   <li>{@code semantic}（LLM 生成）可覆盖 auto 与 semantic，但不覆盖用户重命名；</li>
+     *   <li>{@code user}（手动重命名）最高优先级，永远生效。</li>
+     * </ul>
+     * 这样多窗口下旧快照的 auto 推送不会把已生成的新标题盖掉。
+     */
+    public void upsertSession(String sessionId, String title, long createdAt, long updatedAt,
+                              String titleSource) {
         checkId(sessionId);
+        String source = normalizeSource(titleSource);
         jdbc.update("""
-                INSERT INTO sessions (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)
+                INSERT INTO sessions (id, title, created_at, updated_at, title_source) VALUES (?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
-                    title = excluded.title,
+                    title = CASE
+                        WHEN excluded.title_source = 'user' THEN excluded.title
+                        WHEN sessions.title_source = 'user' THEN sessions.title
+                        WHEN excluded.title_source = 'semantic' THEN excluded.title
+                        WHEN sessions.title_source = 'auto' THEN excluded.title
+                        ELSE sessions.title END,
+                    title_source = CASE
+                        WHEN excluded.title_source = 'user' THEN 'user'
+                        WHEN sessions.title_source = 'user' THEN 'user'
+                        WHEN excluded.title_source = 'semantic' THEN 'semantic'
+                        ELSE sessions.title_source END,
                     updated_at = MAX(sessions.updated_at, excluded.updated_at)""",
-                sessionId, title == null || title.isBlank() ? "新会话" : title, createdAt, updatedAt);
+                sessionId, normalizedTitle(title), createdAt, updatedAt, source);
     }
 
     /** 删除会话元数据。 */
@@ -50,11 +85,12 @@ public class SessionMetaStore {
         jdbc.update("DELETE FROM sessions WHERE id = ?", sessionId);
     }
 
-    /** 仅更新标题（LLM 生成后回写，不动 updated_at 排序）；行不存在返回 false。 */
+    /** 仅更新标题（LLM 生成后回写，不动 updated_at 排序）；行不存在或已被用户改名返回 false。 */
     public boolean updateTitle(String sessionId, String title) {
         checkId(sessionId);
-        return jdbc.update("UPDATE sessions SET title = ? WHERE id = ?",
-                title == null || title.isBlank() ? "新会话" : title, sessionId) > 0;
+        return jdbc.update("UPDATE sessions SET title = ?, title_source = 'semantic' "
+                        + "WHERE id = ? AND title_source <> 'user'",
+                normalizedTitle(title), sessionId) > 0;
     }
 
     // ==================== 键值配置 ====================
@@ -85,5 +121,17 @@ public class SessionMetaStore {
         if (key == null || !SAFE_KEY.matcher(key).matches()) {
             throw new IllegalArgumentException("非法的配置键");
         }
+    }
+
+    /** 只允许 auto / semantic / user，其余（含 null）一律按 auto 处理。 */
+    static String normalizeSource(String source) {
+        if (TITLE_SOURCE_USER.equals(source) || TITLE_SOURCE_SEMANTIC.equals(source)) {
+            return source;
+        }
+        return TITLE_SOURCE_AUTO;
+    }
+
+    private static String normalizedTitle(String title) {
+        return title == null || title.isBlank() ? "新会话" : title;
     }
 }

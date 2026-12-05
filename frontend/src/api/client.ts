@@ -109,6 +109,7 @@ export interface SessionMetaDto {
   title: string
   created_at: number
   updated_at: number
+  title_source?: 'auto' | 'semantic' | 'user'
 }
 
 /** 服务端历史会话列表（SQLite）；失败返回空 */
@@ -121,15 +122,16 @@ export async function fetchServerSessions(): Promise<SessionMetaDto[]> {
   }
 }
 
-/** 新增/更新会话元数据（失败静默） */
+/** 新增/更新会话元数据（失败静默）；titleSource 决定服务端单向升级优先级 */
 export async function putSessionMeta(
   sessionId: string,
   title: string,
   updatedAt: number,
   createdAt: number = updatedAt,
+  titleSource: 'auto' | 'semantic' | 'user' = 'auto',
 ): Promise<void> {
   try {
-    await http.put(`/sessions/${sessionId}`, { title, updatedAt, createdAt })
+    await http.put(`/sessions/${sessionId}`, { title, updatedAt, createdAt, titleSource })
   } catch { /* ignore */ }
 }
 

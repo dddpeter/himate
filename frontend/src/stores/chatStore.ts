@@ -52,6 +52,15 @@ export interface SessionMeta {
   id: string
   title: string
   updatedAt: number
+  /** 标题来源：auto=兜底/首条消息，semantic=LLM 语义，user=用户重命名 */
+  titleSource?: 'auto' | 'semantic' | 'user'
+}
+
+/** 标题来源优先级（合并服务端会话时用）：user > semantic > auto */
+function titleRank(source?: string): number {
+  if (source === 'user') return 3
+  if (source === 'semantic') return 2
+  return 1
 }
 
 /** localStorage 安全读写（隐私模式降级为内存态） */
@@ -77,7 +86,7 @@ function initSessions(): { list: SessionMeta[]; activeId: string } {
     activeId: '',
   })
   if (saved.list.length > 0 && saved.activeId) return saved
-  const first: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now() }
+  const first: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), titleSource: 'auto' }
   const state = { list: [first], activeId: first.id }
   lsSet(SESSIONS_KEY, state)
   return state
@@ -272,8 +281,18 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       for (const r of remote) {
         const local = byId.get(r.id)
-        if (!local || r.updated_at > local.updatedAt) {
-          byId.set(r.id, { id: r.id, title: r.title, updatedAt: r.updated_at })
+        const remoteSource = (r.title_source ?? 'auto') as SessionMeta['titleSource']
+        const localSource = local?.titleSource ?? 'auto'
+        const remoteHigher = titleRank(remoteSource) > titleRank(localSource)
+        const sameRankNewer = titleRank(remoteSource) === titleRank(localSource) && (!local || r.updated_at > local.updatedAt)
+        // 只在「服务端来源更高」或「同来源但更新」时采纳，避免旧 auto 推送压过本地 semantic
+        if (!local || remoteHigher || sameRankNewer) {
+          byId.set(r.id, {
+            id: r.id,
+            title: r.title,
+            updatedAt: Math.max(local?.updatedAt ?? 0, r.updated_at),
+            titleSource: remoteSource,
+          })
         }
       }
       merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -482,16 +501,19 @@ export const useChatStore = create<ChatState>((set, get) => {
       const title = userText?.trim()
       if (!title) return
       const now = Date.now()
-      const list = sessions.map((s) =>
-        s.id === sessionId
-          ? { ...s, title: s.title === '新会话' ? deriveTitle(title) : s.title, updatedAt: now }
-          : s,
-      )
+      const list = sessions.map((s) => {
+        if (s.id !== sessionId) return s
+        // 仅当标题还是占位「新会话」时才由首条消息派生（来源 auto）；已有标题则保留原来源
+        if (s.title === '新会话') {
+          return { ...s, title: deriveTitle(title), updatedAt: now, titleSource: 'auto' as const }
+        }
+        return { ...s, updatedAt: now }
+      })
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: sessionId })
-      // 同步会话元数据到服务端库
+      // 同步会话元数据到服务端库（首条消息/兜底标题按 auto，不会盖掉 LLM 语义标题）
       const meta = list.find((s) => s.id === sessionId)
-      void putSessionMeta(sessionId, meta?.title ?? '新会话', now)
+      void putSessionMeta(sessionId, meta?.title ?? '新会话', now, now, meta?.titleSource ?? 'auto')
     },
 
     /**
@@ -520,10 +542,13 @@ export const useChatStore = create<ChatState>((set, get) => {
           return
         }
         const now = Date.now()
-        const list = get().sessions.map((s) => (s.id === sessionId ? { ...s, title, updatedAt: now } : s))
+        const list = get().sessions.map((s) =>
+          s.id === sessionId ? { ...s, title, updatedAt: now, titleSource: 'semantic' as const } : s,
+        )
         set({ sessions: list })
         lsSet(SESSIONS_KEY, { list, activeId: get().sessionId })
-        void putSessionMeta(sessionId, title, now)
+        // 语义标题按 semantic 回写：服务端只允许 auto → semantic 单向升级
+        void putSessionMeta(sessionId, title, now, now, 'semantic')
       })()
     },
 
@@ -531,7 +556,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { sessionId, messages, sessions, messagesBySession } = get()
       persistAndSync(sessionId, messages)
       const now = Date.now()
-      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: now }
+      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: now, titleSource: 'auto' }
       const list = [fresh, ...sessions]
       // 旧会话转入后台缓存（若它仍在生成，流会继续写入缓存）
       set({
