@@ -21,6 +21,8 @@
         <java.version>21</java.version>
         <langchain4j.version>1.18.0</langchain4j.version>
         <langchain4j-mcp.version>1.18.0-beta28</langchain4j-mcp.version>
+        <langchain4j-websearch.version>1.18.0-beta28</langchain4j-websearch.version>
+        <flexmark.version>0.64.8</flexmark.version>
     </properties>
 
     <dependencies>
@@ -61,6 +63,19 @@
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-anthropic</artifactId>
             <version>${langchain4j.version}</version>
+        </dependency>
+        <!-- Web 搜索云端引擎：Tavily（与 SearXNG 按 SQLite 配置运行时切换） -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-web-search-engine-tavily</artifactId>
+            <version>${langchain4j-websearch.version}</version>
+        </dependency>
+
+        <!-- 网页抓取：HTML → Markdown -->
+        <dependency>
+            <groupId>com.vladsch.flexmark</groupId>
+            <artifactId>flexmark-html2md-converter</artifactId>
+            <version>${flexmark.version}</version>
         </dependency>
 
         <!-- Document parsing -->

@@ -20,6 +20,18 @@ agent:
   research:
     # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）
     max-searches: ${AGENT_RESEARCH_MAX_SEARCHES:8}
+  # 联网工具（PLAN-WEB-TOOLS）：网页抓取 + 搜索引擎选择
+  # 总闸/引擎选择以 SQLite app_config 为准（设置 → 联网），yml/env 仅作首次默认值
+  web:
+    fetch:
+      enabled: ${AGENT_WEB_FETCH_ENABLED:true}        # 网页抓取总闸首次默认值
+      jina-enabled: ${AGENT_WEB_FETCH_JINA:true}      # 直抓正文不足时降级 r.jina.ai（URL 会发给该第三方）
+      max-content-length: ${AGENT_WEB_FETCH_MAX_CONTENT:100000}
+      timeout-seconds: ${AGENT_WEB_FETCH_TIMEOUT:20}
+      max-fetches: ${AGENT_WEB_FETCH_MAX:12}          # 每会话抓取硬预算
+    search:
+      provider: ${AGENT_SEARCH_PROVIDER:searxng}      # searxng | tavily（tavily 未配 key 自动回退 searxng）
+      tavily-api-key: ${TAVILY_API_KEY:}              # Tavily 免费额度 1000 次/月
   # 本地命令执行（PLAN-V3 R5）：总闸默认关闭，关闭时该工具对模型完全不可见
   shell:
     allowed: ${AGENT_SHELL_ALLOWED:false}
