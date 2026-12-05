@@ -9,6 +9,9 @@ import dev.langchain4j.data.message.TextContent;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
 import dev.langchain4j.data.message.UserMessage;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * 聊天消息 → 纯文本的统一渲染（token 估算、摘要 transcript、检查点检索共用）。
  *
@@ -41,6 +44,58 @@ public final class ChatMessageText {
             return toolResultText(tr);
         }
         return String.valueOf(m);
+    }
+
+    /**
+     * {@link #fullText} 的字符数，但不拼字符串：每条消息 add 都要估算 token，
+     * 窗口里若有上兆的工具输出，拼字符串就是每轮几十兆的临时分配。
+     */
+    public static int textLength(ChatMessage m) {
+        if (m instanceof SystemMessage sm) {
+            return len(sm.text());
+        }
+        if (m instanceof UserMessage um) {
+            int total = 0;
+            List<String> texts = new ArrayList<>();
+            for (Content c : um.contents()) {
+                if (c instanceof TextContent tc && tc.text() != null) {
+                    total += tc.text().length() + 1;   // 每段文本后补一个换行
+                    texts.add(tc.text());
+                }
+            }
+            // fullText 末尾会 stripTrailing：从最后一段往前数被剥掉的空白
+            for (int i = texts.size() - 1; i >= 0; i--) {
+                int ws = trailingWhitespace(texts.get(i));
+                total -= 1 + ws;                       // 本段的换行 + 自身尾部空白
+                if (ws < texts.get(i).length()) {
+                    break;                             // 碰到非空白字符就停
+                }
+            }
+            return Math.max(total, 0);
+        }
+        if (m instanceof AiMessage am) {
+            int total = len(am.text());
+            for (ToolExecutionRequest req : am.toolExecutionRequests()) {
+                total += 1 + "[调用工具 ".length() + len(req.name()) + "] ".length() + len(req.arguments());
+            }
+            return total;
+        }
+        if (m instanceof ToolExecutionResultMessage tr) {
+            return 1 + len(tr.toolName()) + 2 + len(tr.text());
+        }
+        return String.valueOf(m).length();
+    }
+
+    private static int len(String s) {
+        return s == null ? 0 : s.length();
+    }
+
+    private static int trailingWhitespace(String s) {
+        int n = 0;
+        while (n < s.length() && Character.isWhitespace(s.charAt(s.length() - 1 - n))) {
+            n++;
+        }
+        return n;
     }
 
     /** 摘要 transcript 的一行：带角色标签，超长部分截断并注明原始长度。 */

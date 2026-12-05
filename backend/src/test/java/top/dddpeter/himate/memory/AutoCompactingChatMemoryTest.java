@@ -391,4 +391,47 @@ class AutoCompactingChatMemoryTest {
         assertTrue(summaryText.contains("另有 4 段较早的对话未纳入摘要"), summaryText);
         assertEquals(60, newStore(newDb(true)).list("test-session").get(0).messageCount());
     }
+
+    @Test
+    void summaryCallTimesOutInsteadOfBlockingTheTurn() {
+        ChatModel slow = new ChatModel() {
+            @Override public String chat(String prompt) {
+                try {
+                    Thread.sleep(3_000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                return "迟到的摘要";
+            }
+        };
+        List<ChatMessage> seed = bigHistory(6);
+        AutoCompactingChatMemory.ModelProfileRef ref =
+                new AutoCompactingChatMemory.ModelProfileRef(new top.dddpeter.himate.model.ModelProfile(), p -> slow);
+        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory(
+                "test-session", r -> ref, 1, newStore(newDb(true)), events::add);
+        m.summaryTimeoutMs = 200;
+        m.bindStore(new InMemoryStore(seed));
+
+        long start = System.currentTimeMillis();
+        m.add(UserMessage.from("第一条"));
+
+        assertTrue(System.currentTimeMillis() - start < 2_000, "超时后应很快返回，不能等模型睡醒");
+        assertEquals(seed.size() + 1, m.messages().size(), "压缩失败窗口不动");
+        assertEquals(List.of("compacting", "compaction_failed"), phases(new Fixture(m, null, events)));
+    }
+
+    @Test
+    void textLengthMatchesFullTextWithoutBuildingTheString() {
+        List<ChatMessage> samples = List.of(
+                SystemMessage.from("sys"),
+                UserMessage.from("带尾部空白  \n "),
+                UserMessage.from(List.of(dev.langchain4j.data.message.TextContent.from("a\n"), dev.langchain4j.data.message.TextContent.from("  "))),
+                AiMessage.from("回答"),
+                AiMessage.from(List.of(ToolExecutionRequest.builder().id("t1").name("read_file").arguments("{\"k\":\"v\"}").build())),
+                ToolExecutionResultMessage.from("t1", "read_file", "result\nwith\nlines"));
+        for (ChatMessage m : samples) {
+            assertEquals(ChatMessageText.fullText(m).length(), ChatMessageText.textLength(m), m.toString());
+        }
+    }
 }

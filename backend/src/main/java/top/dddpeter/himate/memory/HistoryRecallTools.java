@@ -34,6 +34,13 @@ public class HistoryRecallTools {
     /** 单条命中片段的最大字符数（关键词前后各取一段）。 */
     static final int SNIPPET_CHARS = 600;
     private static final int MAX_KEYWORDS = 8;
+    /**
+     * 单次检索的扫描上限（字符）：从最新的检查点往前扫，够了就停。
+     * 检查点里是全量原文（含工具输出），一个会话攒几十兆很正常，模型又能反复调这个工具。
+     */
+    static final long MAX_SCAN_CHARS = 2_000_000L;
+    /** 当前生效的扫描上限（默认 {@link #MAX_SCAN_CHARS}，单测可调）。 */
+    long maxScanChars = MAX_SCAN_CHARS;
     private static final int SUMMARY_PREVIEW_CHARS = 300;
     private static final DateTimeFormatter TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm").withZone(ZoneId.systemDefault());
@@ -114,9 +121,20 @@ public class HistoryRecallTools {
                           List<String> words) {
         List<Hit> hits = new ArrayList<>();
         int scanned = 0;
-        for (MemoryCheckpointStore.Checkpoint cp : checkpoints) {
+        long scannedChars = 0;
+        int unsearched = 0;
+        // 从最新的检查点往前扫：越近的越可能被追问；达到扫描上限就停
+        outer:
+        for (int c = checkpoints.size() - 1; c >= 0; c--) {
+            MemoryCheckpointStore.Checkpoint cp = checkpoints.get(c);
             List<ChatMessage> msgs = store.messagesOf(sessionId, cp.seq());
             for (int i = 0; i < msgs.size(); i++) {
+                long len = ChatMessageText.textLength(msgs.get(i));
+                if (scannedChars > 0 && scannedChars + len > maxScanChars) {
+                    unsearched = c + 1;   // 当前这个和它之前的都没扫
+                    break outer;
+                }
+                scannedChars += len;
                 scanned++;
                 String text = ChatMessageText.fullText(msgs.get(i));
                 if (text.isBlank()) {
@@ -134,8 +152,10 @@ public class HistoryRecallTools {
                 }
             }
         }
+        String unsearchedNote = unsearched > 0
+                ? "（已达到单次扫描上限，更早的 " + unsearched + " 个检查点未检索）" : "";
         if (hits.isEmpty()) {
-            return "在 " + scanned + " 条归档消息里没有找到这些关键词。"
+            return "在 " + scanned + " 条归档消息里没有找到这些关键词。" + unsearchedNote
                     + "可换更短、更有区分度的词再试；或留空先看检查点摘要。";
         }
         // 命中关键词多的在前；相同时越新越靠前
@@ -161,6 +181,9 @@ public class HistoryRecallTools {
         sb.append(shown < hits.size() ? "（显示前 " + shown + " 条）：" : "：").append('\n').append(body);
         if (shown < hits.size()) {
             sb.append("（另有 ").append(hits.size() - shown).append(" 条未显示，可换更具体的关键词缩小范围）");
+        }
+        if (unsearched > 0) {
+            sb.append(unsearchedNote);
         }
         return sb.toString();
     }

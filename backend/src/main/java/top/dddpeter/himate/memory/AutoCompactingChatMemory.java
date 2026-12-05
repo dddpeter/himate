@@ -47,6 +47,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final int MAX_SUMMARY_CHUNKS = 4;
     /** 摘要失败后的冷却期：期间不再尝试，避免每条消息都打一次模型。 */
     static final long COMPACT_FAILURE_BACKOFF_MS = 60_000L;
+    /**
+     * 单次压缩（全部分块合计）的时间上限。压缩在 {@code add()} 里同步执行、挡着下一次模型请求，
+     * 摘要模型迟迟不回时不能让整轮聊天跟着等：超时按压缩失败处理（窗口不动、退避后再试）。
+     * 取值要小于前端 SSE 的 5 分钟超时。
+     */
+    static final long SUMMARY_TIMEOUT_MS = 120_000L;
+    /** 摘要调用的线程池：只是为了让等待方能超时走人，调用本身仍是串行的。 */
+    private static final java.util.concurrent.ExecutorService SUMMARY_EXECUTOR =
+            java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                Thread t = new Thread(r, "memory-summary");
+                t.setDaemon(true);
+                return t;
+            });
 
     static final String SUMMARY_HEAD = "【历史对话摘要】以下是本会话较早对话的浓缩，作为背景知识使用";
 
@@ -117,6 +130,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
             new AtomicReference<>(new ArrayList<>());
     /** 冷却期截止时间（摘要/归档失败后置位）。 */
     private volatile long noCompactBeforeAt = 0L;
+    /** 当前生效的压缩总时限（默认 {@link #SUMMARY_TIMEOUT_MS}，单测可调）。 */
+    volatile long summaryTimeoutMs = SUMMARY_TIMEOUT_MS;
     private volatile dev.langchain4j.store.memory.chat.ChatMemoryStore store;
 
     /** 摘要模型引用：档案 + 模型构建函数（压缩执行时才解析，档案热更即生效）。 */
@@ -322,13 +337,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // 块太多时：首块（含上一轮摘要，是最早内容的浓缩）+ 最近的若干块；中间的块只归档不进摘要
         int total = chunks.size();
         int tailFrom = Math.max(1, total - (MAX_SUMMARY_CHUNKS - 1));
+        long deadline = System.currentTimeMillis() + summaryTimeoutMs;
         StringBuilder merged = new StringBuilder();
         int summarized = 0;
         for (int i = 0; i < total; i++) {
             if (i != 0 && i < tailFrom) {
                 continue;
             }
-            String part = summarizeChunk(model, chunks.get(i));
+            String part = summarizeChunk(model, chunks.get(i), deadline);
             if (part == null) {
                 return null;
             }
@@ -345,10 +361,23 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return merged.toString().trim();
     }
 
-    private String summarizeChunk(ChatModel model, List<ChatMessage> chunk) {
+    /** 一块摘要；超出 {@code deadline} 没回就放弃这一块（整次压缩随之失败）。 */
+    private String summarizeChunk(ChatModel model, List<ChatMessage> chunk, long deadline) {
+        long remaining = deadline - System.currentTimeMillis();
+        if (remaining <= 0) {
+            log.warn("压缩摘要超时（总时限 {} ms 用完）: id={}", summaryTimeoutMs, memoryId);
+            return null;
+        }
+        String prompt = SUMMARY_PROMPT.formatted(transcript(chunk));
+        java.util.concurrent.CompletableFuture<String> call =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> model.chat(prompt), SUMMARY_EXECUTOR);
         try {
-            String out = model.chat(SUMMARY_PROMPT.formatted(transcript(chunk)));
+            String out = call.get(remaining, java.util.concurrent.TimeUnit.MILLISECONDS);
             return out == null ? null : out.trim();
+        } catch (java.util.concurrent.TimeoutException e) {
+            call.cancel(true);   // 尽力打断还在跑的调用；打不断也只是后台多跑一会儿
+            log.warn("压缩摘要调用超时（{} ms）: id={}", remaining, memoryId);
+            return null;
         } catch (Exception e) {
             log.warn("压缩摘要调用失败: id={} error={}", memoryId, e.getMessage());
             return null;
@@ -387,7 +416,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static int estimateTokens(List<ChatMessage> msgs) {
         int total = 0;
         for (ChatMessage m : msgs) {
-            total += PER_MESSAGE_OVERHEAD + ChatMessageText.fullText(m).length() / CHARS_PER_TOKEN;
+            total += PER_MESSAGE_OVERHEAD + ChatMessageText.textLength(m) / CHARS_PER_TOKEN;
         }
         return total;
     }

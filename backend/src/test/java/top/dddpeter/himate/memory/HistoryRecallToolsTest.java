@@ -154,4 +154,19 @@ class HistoryRecallToolsTest {
         assertEquals(8, HistoryRecallTools.parseKeywords("1 2 3 4 5 6 7 8 9 10").size());
         assertTrue(HistoryRecallTools.parseKeywords(null).isEmpty());
     }
+
+    @Test
+    void 扫描达到上限就停_更早的检查点留到下次() {
+        // 检查点 #1（早）：有命中但比较长；#2（新）：无命中
+        archive("s1", "摘要一", UserMessage.from("early-needle " + "a".repeat(2_500)));
+        archive("s1", "摘要二", UserMessage.from("b".repeat(2_000)));
+
+        tools.maxScanChars = 3_000;
+        String limited = tools.recallHistory("early-needle", "s1");
+        assertTrue(limited.contains("未检索"), limited);
+        assertFalse(limited.contains("early-needle "), "超预算的检查点不该被扫描");
+
+        tools.maxScanChars = top.dddpeter.himate.memory.HistoryRecallTools.MAX_SCAN_CHARS;
+        assertTrue(tools.recallHistory("early-needle", "s1").contains("early-needle"));
+    }
 }
