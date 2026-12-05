@@ -55,7 +55,9 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = tauri::tray::TrayIconBuilder::with_id("main-tray")
         .tooltip("HiMate")
         .menu(&menu)
-        .menu_on_left_click(true)
+        // 注意：tauri 2.2 曾把此方法改名为 menu_on_left_click，后续版本又弃用新名
+        // 回归本名；以实际依赖版本编译警告为准
+        .show_menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
                 if let Some(w) = app.get_webview_window("main") {
@@ -261,13 +263,15 @@ fn ready_once(port: u16) -> bool {
 /// 所有失败路径与 RunEvent::Exit 都走这里，保证子进程不留孤儿。
 fn reap_backend(app: &AppHandle, why: &str) {
     let state = app.state::<Backend>();
+    // 尾部 if-let 必须带分号：作为尾表达式时 lock() 的临时 Result 会借住 state
+    // 活到绑定析构之后（E0597），分号让临时值先落地
     if let Ok(mut guard) = state.0.lock() {
         if let Some(mut child) = guard.take() {
             log_line(&format!("[desktop] 回收 sidecar（{why}）"));
             let _ = child.kill();
             let _ = child.wait();
         }
-    }
+    };
 }
 
 fn sidecar_log_path() -> Option<PathBuf> {
