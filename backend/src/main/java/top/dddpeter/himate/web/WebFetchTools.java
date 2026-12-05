@@ -7,6 +7,7 @@ import dev.langchain4j.agent.tool.Tool;
 import dev.langchain4j.agent.tool.ToolMemoryId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -64,6 +65,11 @@ public class WebFetchTools {
     private final Map<String, CachedPage> cache = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> fetchCounters = new ConcurrentHashMap<>();
 
+    /**
+     * Spring 装配构造：本类存在第二个（包私有测试）构造器，多构造器时必须用
+     * {@code @Autowired} 显式指定，否则 Spring 回退找默认构造器导致启动失败。
+     */
+    @Autowired
     public WebFetchTools(WebFetchSettings settings, WebFetchProperties properties) {
         this(settings, properties, new UrlGuard());
     }
