@@ -17,6 +17,17 @@ export interface ScenePayload {
 /** 工具调用状态 */
 export type ToolStatus = 'running' | 'completed' | 'error'
 
+/** 待用户确认的危险操作（工具在服务端阻塞等待回执） */
+export interface ConfirmRequest {
+  confirmId: string
+  /** 给人看的操作说明，如「覆盖敏感文件：xxx/package.json」 */
+  description: string
+  /** 操作类别：write_file / edit_file / shell */
+  kind: string
+  /** 用户是否已回执（回执后按钮变为处理中，防止重复点击） */
+  settled?: boolean
+}
+
 /** 单条工具调用记录 */
 export interface ToolCall {
   id: string
@@ -24,6 +35,8 @@ export interface ToolCall {
   input: string
   output?: string
   status: ToolStatus
+  /** 工具在等待用户确认时存在 */
+  confirm?: ConfirmRequest
 }
 
 /** 模型思考片段（reasoning 模型 think 标签内内容） */
@@ -213,6 +226,12 @@ export interface SsePayload {
   estTokens?: number
   estTokensAfter?: number
   checkpointSeq?: number
+  /** confirm_required：危险操作待确认（挂到当前正在运行的工具调用上） */
+  confirmId?: string
+  /** 操作类别：write_file / edit_file / shell */
+  kind?: string
+  /** 工具操作说明 / 文件路径 */
+  description?: string
   /** scene 事件：场景卡数据（type 复用上面的 type 字段携带场景类型） */
   data?: Record<string, unknown>
 }
