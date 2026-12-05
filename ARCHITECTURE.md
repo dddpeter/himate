@@ -73,7 +73,7 @@ React 18 + Vite (5173)                Spring Boot 3.4 (8080)
 - **启动链路**：壳 bind 空闲端口 → 用内置 jlink 运行时拉起 `java -jar himate-app.jar --server.port=<p>`（stdout/stderr → `~/.himate/logs/desktop-sidecar.log`）→ 隐藏窗口先显示本地兜底页（`desktop/dist/index.html`）→ 裸 TCP 探测 `/api/v1/himate/runtime/ready`（120s 超时；sidecar 提前退出则带退出码快速失败）→ 就绪后导航主窗口
 - **停机语义**：spawn 后 sidecar 即入壳内 state，失败路径与 `RunEvent::Exit` 统一回收（kill + wait），不留孤儿 JVM；Windows 强杀不走 Spring shutdown hook，SQLite 可崩溃恢复，与「关掉 jar 控制台」同级容忍，优雅停机留阶段 3
 - **打包分发**：`.github/workflows/desktop.yml` 三平台矩阵（Windows MSI / macOS DMG / Linux deb+AppImage），流水线：前端构建 → 产物拷入 jar 静态资源 → fat jar → 全模块 jlink 运行时（**不能带 `--strip-native-commands`**，它会把 bin/java 启动器剥掉，sidecar 起不来）→ `npx tauri build`；v1 不签名，SmartScreen/Gatekeeper 提示属预期
-- **本机开发**：`HIMATE_DESKTOP_JAVA` / `HIMATE_DESKTOP_JAR` 指向本机 JDK 与后端 jar 后 `cd desktop && npx tauri dev`（需 rustup）
+- **本机开发**：需 rustup + MSVC（VS Build Tools）；`desktop/src-tauri/resources/` 目录必须存在（tauri-build 在编译期校验 `resources/*` glob，空目录即可、已 gitignore；本地完整测试再组装 jar 与 jlink 运行时），然后 `HIMATE_DESKTOP_JAVA` / `HIMATE_DESKTOP_JAR` 指向本机 JDK 与后端 jar，在 `desktop/src-tauri` 下 `cargo run`（等同 tauri dev 且日志实时；`tauri dev` 失败后 watch 模式静默等变更，勿误判卡死）
 
 ## 3. 请求处理流程（流式链路为例）
 

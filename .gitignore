@@ -112,6 +112,9 @@ frontend/preview-tmp/
 desktop/node_modules/
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+# sidecar 资源组装目录（jar + jlink 运行时）：CI 每次构建现装、本地自备，纯构建产物不入库；
+# 但目录本身必须存在（tauri-build 在编译期校验 bundle.resources 的 resources/* glob，空目录也行）
+desktop/src-tauri/resources/
 # desktop/dist 是壳的本地启动/错误兜底页，需入库；上面的全局 dist/ 规则会误伤，这里放行
 !desktop/dist/
 !desktop/dist/**
