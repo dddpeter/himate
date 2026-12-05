@@ -52,6 +52,19 @@ public class SkillRegistry {
             ".xml", ".html", ".css", ".js", ".ts", ".tsx", ".py", ".sh", ".ps1", ".bat",
             ".java", ".go", ".sql", ".toml", ".ini", ".env");
 
+    /**
+     * 不读进上下文的密钥类文件。第三方技能包自带这些时，内容会原样进入模型输入（进而发往云端）；
+     * 模板类（.env.example 等）是示例，放行。
+     */
+    private static boolean isSecretFile(String lowerName) {
+        if (lowerName.equals(".pem") || lowerName.endsWith(".pem") || lowerName.endsWith(".key")
+                || lowerName.endsWith(".p12") || lowerName.endsWith(".pfx")) {
+            return true;
+        }
+        return lowerName.equals(".env") || lowerName.startsWith(".env.")
+                && !List.of(".example", ".sample", ".template").stream().anyMatch(lowerName::endsWith);
+    }
+
     private final List<Path> roots;
     private final top.dddpeter.himate.db.SessionMetaStore store;
     private final ObjectMapper mapper;
@@ -209,6 +222,9 @@ public class SkillRegistry {
         boolean textual = TEXT_EXTENSIONS.stream().anyMatch(fileName::endsWith);
         if (!textual) {
             throw new IllegalStateException("仅支持读取文本类文件（md/txt/json/yaml/py/js/sh 等）：" + relativePath);
+        }
+        if (isSecretFile(fileName)) {
+            throw new IllegalStateException("出于安全考虑，不读取密钥类文件（.env / *.pem / *.key 等）：" + relativePath);
         }
         try {
             long size = Files.size(target);

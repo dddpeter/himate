@@ -296,4 +296,23 @@ class SkillRegistryTest {
             }
         };
     }
+
+    @Test
+    void 技能目录里的密钥类文件不读进上下文() throws IOException {
+        Path root = tempDir.resolve("agents");
+        writeSkill(root, "sec", "---\nname: sec\ndescription: d\n---\n正文");
+        Files.writeString(root.resolve("sec/.env"), "API_KEY=sk-live");
+        Files.writeString(root.resolve("sec/.env.example"), "API_KEY=");
+        Files.writeString(root.resolve("sec/prod.env"), "KEY=v");
+        Files.writeString(root.resolve("sec/server.key"), "PRIVATE");
+        Files.writeString(root.resolve("sec/.env.production"), "API_KEY=sk-live");
+        SkillRegistry registry = new SkillRegistry(envOf(root.toString()));
+
+        assertThrows(IllegalStateException.class, () -> registry.readResource("sec", ".env"));
+        assertThrows(IllegalStateException.class, () -> registry.readResource("sec", ".env.production"));
+        assertThrows(IllegalStateException.class, () -> registry.readResource("sec", "server.key"));
+        assertThrows(IllegalStateException.class, () -> registry.readResource("sec", ".env.example"),
+                "模板不再按 .env 通行（不在文本白名单），想读示例请改名");
+        assertEquals("KEY=v", registry.readResource("sec", "prod.env"), "普通 *.env 配置不受影响");
+    }
 }

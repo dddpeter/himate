@@ -105,10 +105,7 @@ public class SkillInstaller {
             if (existed && !overwrite) {
                 throw new IllegalStateException("技能「" + name + "」已存在，勾选「覆盖同名技能」后重试");
             }
-            if (existed) {
-                deleteTree(targetDir);
-            }
-            copyTree(skillRoot, targetDir);
+            replaceDirectory(skillRoot, targetDir);
             List<String> files = listFiles(targetDir);
             log.info("技能安装成功: {} → {}（{} 个文件，覆盖={}）", original, targetDir, files.size(), existed);
             return new Installed(name, targetDir.toString(), files, existed);
@@ -261,6 +258,39 @@ public class SkillInstaller {
                     .forEach(out::add);
         }
         return out;
+    }
+
+    /**
+     * 用新内容替换目标目录：先在同级把新目录完整拷新，再换名顶替。
+     * 不先删旧的——拷贝中途失败（磁盘满、单文件超限、文件被占用）时旧技能原样还在，
+     * 最坏也只是留下一个临时目录。
+     */
+    private static void replaceDirectory(Path source, Path targetDir) throws IOException {
+        Path parent = targetDir.getParent();
+        Path fresh = Files.createTempDirectory(parent, ".install-new-");
+        Path backup = null;
+        boolean done = false;
+        try {
+            copyTree(source, fresh);
+            if (Files.exists(targetDir)) {
+                backup = Files.createTempDirectory(parent, ".install-old-");
+                Files.delete(backup);
+                Files.move(targetDir, backup);
+            }
+            Files.move(fresh, targetDir);
+            done = true;
+        } catch (IOException e) {
+            if (backup != null && !Files.exists(targetDir)) {
+                Files.move(backup, targetDir);   // 顶替失败：把旧技能放回去
+            }
+            throw e;
+        } finally {
+            deleteTree(fresh);
+            // 旧目录已成功让位才清理；放回去也失败时留着，别把用户仅剩的一份删了
+            if (backup != null && (done || Files.exists(targetDir))) {
+                deleteTree(backup);
+            }
+        }
     }
 
     private static void copyTree(Path source, Path target) throws IOException {
