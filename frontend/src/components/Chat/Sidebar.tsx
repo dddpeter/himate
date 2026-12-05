@@ -171,7 +171,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       {/* 品牌区 */}
       <div className="sidebar__brand">
         <Icon.Logo />
-        {!collapsed && <span className="sidebar__brand-name">himate-agent</span>}
+        {!collapsed && <span className="sidebar__brand-name">HiMate</span>}
       </div>
 
       {/* 新会话 */}

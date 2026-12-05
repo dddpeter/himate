@@ -161,7 +161,7 @@ export default function InputArea() {
         <textarea
           ref={textareaRef}
           className="input-area__textarea"
-          placeholder="给 himate-agent 发送消息…"
+          placeholder="给 HiMate 发送消息…"
           value={text}
           rows={1}
           onChange={(e) => setText(e.target.value)}
@@ -191,7 +191,7 @@ export default function InputArea() {
         </button>
       </div>
 
-      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · himate-agent 可能出错,请核实重要信息</p>
+      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · HiMate 可能出错,请核实重要信息</p>
 
       {/* 后端白名单：.pdf/.docx/.pptx/.txt（老格式解析器不支持）+ 图片（多模态理解），accept 与之对齐 */}
       <input

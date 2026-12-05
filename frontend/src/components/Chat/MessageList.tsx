@@ -26,7 +26,7 @@ export default function MessageList() {
       <div className="message-list message-list--empty">
         <div className="empty-hint">
           <div className="empty-hint__logo"><Icon.Logo /></div>
-          <h2>你好，我是 himate-agent</h2>
+          <h2>你好，我是 HiMate</h2>
           <p>我可以帮你聊天问答、分析文档、深度调研、生成图片/语音/PPT。</p>
           <div className="empty-hint__tags">
             <span><Icon.Doc /> 文档问答</span>
