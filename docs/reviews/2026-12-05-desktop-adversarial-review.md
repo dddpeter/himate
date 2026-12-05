@@ -2,7 +2,7 @@
 
 - **范围**：`318f1ef..53a179e`（PLAN 文档、`/runtime/ready` 端点、Tauri 2 壳、desktop.yml CI、ARCHITECTURE 2.1）
 - **方法**：假设每个环节以最坏方式失败——竞态抢占、资源泄漏、平台差异、构建成功但产物不可用、共享文件双写——逐条定级处置
-- **结论**：**8 项修复 / 6 项记录在案 / 3 项 CI 首跑观察**（其中 O3 已由本机首次全量编译+运行实测关闭）
+- **结论**：**10 项修复 / 6 项记录在案 / 3 项 CI 首跑观察**（O2 已由本机 MSI 打包实测部分关闭，O3 已由本机首次全量编译+运行实测关闭）
 
 ## 已修复
 
@@ -75,6 +75,40 @@ PLAN-DESKTOP 与 ARCHITECTURE 2.1 的本机开发路径在本机首编译时双�
 **修复**（本次）：E0597 尾表达式补分号 + 注释；`desktop/src-tauri/resources/` 入 .gitignore（构建组装物，
 目录须存在）；ARCHITECTURE 2.1 本机开发条目补充前置说明；本机开发直接 `cargo run`（等同 dev，日志
 实时不缓冲）。另：首次编译顺带验证 O3——tauri 2.13.0 下全部 API（navigate/eval/TrayIcon/envs）编译通过。
+
+### F9（P0，本机安装实测连环暴露）打包资源三重坑——glob 丢目录 / 显式路径布局 / verbatim 路径 CNFE
+
+三个复合问题让「构建成功」的 MSI 装出来根本起不来，且 CI 首跑完全发现不了：
+
+1. **glob 丢目录**：`bundle.resources: ["resources/*"]` 下，文件条目（himate-app.jar）进包、
+   目录条目（runtime/）整个被丢弃——MSI 文件表只有 2 条（exe+jar），内置 JRE 缺失，
+   F1 的 jlink 修复会以「缺少内置 JRE」换个姿势复发。
+2. **显式路径保留完整布局**：改成显式条目（`resources/himate-app.jar`、`resources/runtime`）后，
+   产物按 `<resource_dir>/resources/...` 落位（非 glob 路径保留全相对路径），
+   壳内 resource_dir 拼接需同步带 `resources/` 前缀。
+3. **verbatim 路径 CNFE**：tauri `resource_dir()` 在 Windows 返回 `\\?\D:\...` verbatim 路径，
+   java 启动器对它**读得出 jar 清单却加载不了类条目**（CNFE JarLauncher）——手动同命令正常、
+   壳 spawn 必挂，一度像灵异问题（stdin/CWD/spawn 上下文逐一排除后才锁定）。
+   `plain_path()` 剥前缀（含 `\\?\UNC\` 还原）后一次通过。
+
+修复：tauri.conf.json 显式两条 + main.rs 前缀拼接 + plain_path。实测：MSI 文件表 404 条
+（java.exe/88 dll/jar 全在），安装后 runtime API 指向 D:\apps\himate\data、原 8090 库
+10 个会话全量可见。
+
+**教训：`msiexec REINSTALL=ALL REINSTALLMODE=vomus` 在同版本维护式安装下会静默空转**
+（/passive 吞掉全部提示，「REINSTALL-DONE」是假象，产物 exe mtime 不变）——
+三轮「修复无效」的假结论皆源于此。升级验证必须核对产物 exe 的 mtime；
+「CI 首跑」验证不了产物内容与安装行为，本机安装实测是唯一可靠的端到端手段。
+
+### F10（P2，新增能力）desktop.env 实例配置机制
+
+桌面版要能沿用既有安装（D:\apps\himate）的数据目录，对位 jar+bat 版的 config.bat：
+壳在 jar 旁支持可选 `desktop.env`——`KEY=VALUE` 注入 sidecar 环境变量（Spring relaxed
+binding：HIMATE_DB_PATH→himate.db.path、STORAGE_LOCALPATH→storage.local-path、
+HIMATE_MEMORYDIR→himate.memory-dir、HIMATE_LOGDIR→himate.log.dir），`JAVA_ARGS=` 追加
+JVM 参数（置于 -jar 之前）。本机实测：runtime API 四路径全部指到 D:\apps\himate\data，
+原库 10 个会话全量可见，数据零迁移；桌面版与 bat 版可共存同目录、共用同一套 data\
+（注意：同一数据库不要两实例同时写）。
 
 ## 记录在案，不改
 
