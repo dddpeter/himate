@@ -141,6 +141,33 @@ class ModelProfileCatalogTest {
     }
 
     @Test
+    void legacyVisionNotNullMigratedToNullable() throws Exception {
+        JdbcTemplate jdbc = newJdbc();
+        // 构造上一版遗留表：vision NOT NULL DEFAULT 0
+        jdbc.execute("CREATE TABLE model_providers ("
+                + "id TEXT PRIMARY KEY, name TEXT NOT NULL, protocol TEXT NOT NULL, base_url TEXT, "
+                + "api_key TEXT, model TEXT, max_tokens INTEGER, streaming INTEGER NOT NULL DEFAULT 1, "
+                + "reasoning INTEGER NOT NULL DEFAULT 0, vision INTEGER NOT NULL DEFAULT 0, "
+                + "enabled INTEGER NOT NULL DEFAULT 1, context_window INTEGER, "
+                + "created_at INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0)");
+        jdbc.update("INSERT INTO model_providers (id, name, protocol, vision) VALUES ('p1', '旧档案', 'openai', 0)");
+
+        // 重启语义：initSchema 触发事务内重建表
+        DbConfig.initSchema(jdbc);
+
+        var rows = jdbc.queryForList("SELECT vision FROM model_providers WHERE id = 'p1'");
+        assertEquals(1, rows.size());
+        assertNull(rows.get(0).get("vision"), "历史 0 应迁移为 NULL（未标注）");
+        boolean visionNullable = jdbc.queryForList("PRAGMA table_info(model_providers)").stream()
+                .filter(c -> "vision".equals(String.valueOf(c.get("name"))))
+                .anyMatch(c -> c.get("notnull") != null && ((Number) c.get("notnull")).intValue() == 0);
+        assertTrue(visionNullable, "vision 列应已改为可空");
+        var legacy = jdbc.queryForList(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'model_providers_legacy'");
+        assertTrue(legacy.isEmpty(), "重建后不应残留 legacy 半套状态");
+    }
+
+    @Test
     void 额度字段三态_null继承_正数写入_零清除() throws Exception {
         ModelProfileCatalog catalog = newCatalog();
         ModelProfile created = profile("glm");

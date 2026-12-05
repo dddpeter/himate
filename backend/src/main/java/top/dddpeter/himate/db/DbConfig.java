@@ -11,6 +11,7 @@ import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Driver;
+import java.sql.Statement;
 import java.util.Properties;
 
 /**
@@ -195,35 +196,52 @@ public class DbConfig {
         if (!hasColumn || !notNull) {
             return;
         }
-        jdbc.execute("ALTER TABLE model_providers RENAME TO model_providers_legacy");
-        jdbc.execute("""
-                CREATE TABLE model_providers (
-                    id          TEXT PRIMARY KEY,
-                    name        TEXT NOT NULL,
-                    protocol    TEXT NOT NULL,
-                    base_url    TEXT,
-                    api_key     TEXT,
-                    model       TEXT,
-                    max_tokens  INTEGER,
-                    streaming   INTEGER NOT NULL DEFAULT 1,
-                    reasoning   INTEGER NOT NULL DEFAULT 0,
-                    vision      INTEGER,
-                    enabled     INTEGER NOT NULL DEFAULT 1,
-                    context_window INTEGER,
-                    created_at  INTEGER NOT NULL DEFAULT 0,
-                    updated_at  INTEGER NOT NULL DEFAULT 0
-                )""");
-        int copied = jdbc.update("""
-                INSERT INTO model_providers
-                    (id, name, protocol, base_url, api_key, model, max_tokens, streaming,
-                     reasoning, vision, enabled, context_window, created_at, updated_at)
-                SELECT id, name, protocol, base_url, api_key, model, max_tokens, streaming,
-                       reasoning,
-                       CASE WHEN vision = 0 THEN NULL ELSE vision END,
-                       enabled, context_window, created_at, updated_at
-                FROM model_providers_legacy""");
-        jdbc.execute("DROP TABLE model_providers_legacy");
-        log.info("vision 列已改为可空（迁移 {} 条档案，历史 0 归为未标注）", copied);
+        // 整段重建放进同一事务：任一步失败（磁盘满/库锁）整体回滚，原表保持完整。
+        // 否则可能留下 model_providers_legacy 存在、model_providers 缺失或半套的状态，
+        // 下次启动 PRAGMA 查不到列又不会自动修复。
+        int[] copied = {0};
+        jdbc.execute((org.springframework.jdbc.core.ConnectionCallback<Void>) con -> {
+            boolean autoCommit = con.getAutoCommit();
+            con.setAutoCommit(false);
+            try (Statement st = con.createStatement()) {
+                st.execute("ALTER TABLE model_providers RENAME TO model_providers_legacy");
+                st.execute("""
+                        CREATE TABLE model_providers (
+                            id          TEXT PRIMARY KEY,
+                            name        TEXT NOT NULL,
+                            protocol    TEXT NOT NULL,
+                            base_url    TEXT,
+                            api_key     TEXT,
+                            model       TEXT,
+                            max_tokens  INTEGER,
+                            streaming   INTEGER NOT NULL DEFAULT 1,
+                            reasoning   INTEGER NOT NULL DEFAULT 0,
+                            vision      INTEGER,
+                            enabled     INTEGER NOT NULL DEFAULT 1,
+                            context_window INTEGER,
+                            created_at  INTEGER NOT NULL DEFAULT 0,
+                            updated_at  INTEGER NOT NULL DEFAULT 0
+                        )""");
+                copied[0] = st.executeUpdate("""
+                        INSERT INTO model_providers
+                            (id, name, protocol, base_url, api_key, model, max_tokens, streaming,
+                             reasoning, vision, enabled, context_window, created_at, updated_at)
+                        SELECT id, name, protocol, base_url, api_key, model, max_tokens, streaming,
+                               reasoning,
+                               CASE WHEN vision = 0 THEN NULL ELSE vision END,
+                               enabled, context_window, created_at, updated_at
+                        FROM model_providers_legacy""");
+                st.execute("DROP TABLE model_providers_legacy");
+                con.commit();
+                return null;
+            } catch (Exception e) {
+                con.rollback();
+                throw e;
+            } finally {
+                con.setAutoCommit(autoCommit);
+            }
+        });
+        log.info("vision 列已改为可空（迁移 {} 条档案，历史 0 归为未标注）", copied[0]);
     }
 
     /** 把 app_config.model_profiles（JSON 数组）迁入 model_providers 表（幂等，迁完删除 KV）。 */
