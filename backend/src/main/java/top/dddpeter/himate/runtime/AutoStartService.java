@@ -110,12 +110,21 @@ public class AutoStartService {
             throw new IllegalArgumentException("仅桌面安装版支持开机自启（当前为开发环境运行）");
         }
         if (isWindows()) {
-            // Run 键数据支持引号包路径 + 参数；路径含空格必须带引号
-            windowsWriteValue(winValueName, "\"" + exe + "\" " + LAUNCH_ARG);
+            windowsWriteValue(winValueName, windowsRunValueData(exe));
         } else {
             writeEntryFile(entryFile(homeDir, isMac()), exe);
         }
         log.info("开机自启已开启: exe={} arg={}", exe, LAUNCH_ARG);
+    }
+
+    /**
+     * Run 键值数据（纯函数，供单测）：目标存储形态 {@code "路径" --minimized}（引号包路径，
+     * 路径含空格的安装目录下不带引号会被错误切分）。Java ProcessBuilder 不转义内嵌引号，
+     * 裸引号经 MSVCRT 命令行解析会被吞掉（0.2.6 实测注册表值丢引号）——这里以
+     * {@code \"} 形式给出，原样穿透解析后 reg 收到的即带引号的完整数据。
+     */
+    static String windowsRunValueData(Path exe) {
+        return "\\\"" + exe + "\\\" " + LAUNCH_ARG;
     }
 
     /** 用户主目录（Linux/macOS 条目落盘基准；包内可注入以便测试）。 */

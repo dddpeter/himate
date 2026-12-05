@@ -214,6 +214,17 @@ class AutoStartServiceTest {
     private static final String TEST_VALUE = "HiMateSelfTest";
 
     @Test
+    void WindowsRun键数据以反斜杠转义引号() {
+        Path exe = Path.of("C:\\test space\\himate.exe");
+        String data = AutoStartService.windowsRunValueData(exe);
+        // 含空格路径必须引号包裹；引号以 \" 形态穿透 Java→MSVCRT→reg 两层解析
+        assertTrue(data.startsWith("\\\""));
+        assertTrue(data.endsWith("\\\" --minimized"));
+        assertTrue(data.contains(exe.toString()));
+        assertEquals("\\\"C:\\test space\\himate.exe\\\" --minimized", data);
+    }
+
+    @Test
     void Windows注册表真读写删roundtrip() throws Exception {
         org.junit.jupiter.api.Assumptions.assumeTrue(isWindowsMachine(), "仅 Windows 上运行");
         Path fakeRoot = tempDir.resolve("app").resolve("resources");
