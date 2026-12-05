@@ -152,7 +152,7 @@ HiMateService.chatStream
 | `MemoryTools` | OpenViking 共享记忆 recall/save；`@ConditionalOnProperty(openviking.enabled)`；失败绝不抛异常，返回可读降级文案 |
 | `UserMemoryTools` | 本机用户记忆读写（见 4.6），模型可跨会话记住用户画像与长期事实 |
 | `SkillTools` | Agent Skills 按需读取：模型经 `loadSkill` 读取技能正文，避免全部塞进上下文 |
-| `FileTools` | 内置文件操作：`readFile`（带行号、可分段、二进制拒绝、单次 ≤2 万字符）/ `listDir`（跳过 .git、node_modules 等）/ `grep`（正则，只扫 ≤2MB 文本文件，最多 200 条命中）/ `writeFile` / `editFile`（`old_text` 必须唯一匹配，行尾宽容）。**LangChain4j 没有自带文件工具，这是自建的**，签名照 `@Tool` + `@P(name=)` 显式参数名，会话 ID 经 `@ToolMemoryId` 注入。权限：路径解析真实路径后必须落在本地命令的允许目录内（新建文件按父目录真实路径校验，挡符号链接逃逸）；总闸关闭即全部拒绝。**先读后写**：覆盖或修改已有文件前，本会话必须读过它（6 小时内，按会话记）。**只有敏感文件写入才确认**（`.env*`、凭证/密钥/证书、`npmrc`/`netrc`/`gitconfig` 等、构建清单、可执行脚本，新建同样算），走 `ShellConfirmService` 的回执队列，`HiMateService` 经 SSE `confirm_required` 推给前端；其余写入直接执行 |
+| `FileTools` | 内置文件操作：`readFile`（带行号、可分段、二进制拒绝、单文件 ≤8MB、单次输出 ≤2 万字符）/ `listDir`（跳过 .git、node_modules 等）/ `grep`（正则，只扫 ≤2MB 文本文件、深度 ≤12、最多 200 条命中、**10 秒匹配总时限**——正则引擎每读一个字符经 `DeadlineCharSequence` 查截止时间，灾难性回溯跑不完就收手）/ `writeFile` / `editFile`（`old_text` 必须唯一匹配，行尾宽容，单文件 ≤8MB）。**LangChain4j 没有自带文件工具，这是自建的**，签名照 `@Tool` + `@P(name=)` 显式参数名，会话 ID 经 `@ToolMemoryId` 注入。权限：路径解析真实路径后必须落在本地命令的允许目录内；新建文件按最近已存在祖先的真实路径校验；**悬空符号链接（目标不存在）直接拒绝**——写入会跟随链接把文件建到链接指向处，不能像读类那样退回未解析路径；总闸关闭即全部拒绝。**先读后写**：覆盖或修改已有文件前，本会话必须读过它（6 小时内，按会话记）。**只有敏感文件写入才确认**（`.env*`、凭证/密钥/证书、`npmrc`/`netrc`/`gitconfig` 等、构建清单、可执行脚本，新建同样算），确认通知器**按会话持有**（`Map<sessionId, ConfirmNotifier>`，各会话的流可并发，全局单字段会互相覆盖/误摘），走 `ShellConfirmService` 的回执队列，`HiMateService` 经 SSE `confirm_required` 推给发起会话的窗口；其余写入直接执行 |
 | `WebFetchTools`（web 包） | 网页抓取：HTTP 直抓（script/style 清洗 + flexmark 转 Markdown）→ 正文不足 200 字符或非文本类型时降级 Jina Reader（`r.jina.ai`，独立开关）；**SSRF 防护**（`UrlGuard`：仅 http/https、拒 userinfo、DNS 解析全部 IP 须公网，**重定向逐跳重校验**——手动跟随防 302 绕过）；GBK 乱码探测（`CharsetDetector`）；会话级抓取硬预算（默认 12 次，`@ToolMemoryId` 计数）；15 分钟 URL 缓存；挂 CHAT/RESEARCH，总闸运行时可切（SQLite） |
 
 ### 4.4 search — 搜索治理
@@ -195,7 +195,7 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 ### 4.8 skills — Agent Skills（目录式）
 
 - `SkillRegistry` 扫描 `skills.dirs`（默认 `~/.agents/skills,~/.himate/skills`），每个技能一个子目录、解析 `SKILL.md` frontmatter（name/description）；名称匹配忽略大小写与空白。
-- 技能**清单**（名称 + 截断到 160 字符的描述）经 `chatRequestTransformer` 注入 system message；模型按需经 `SkillTools.loadSkill` 读取正文，技能提到的 references/scripts 用 `readSkillResource` 按需读取（只读文本、≤512KB、路径越界拒绝），避免全量塞进上下文。
+- 技能**清单**（名称 + 截断到 160 字符的描述）经 `chatRequestTransformer` 注入 system message；模型按需经 `SkillTools.loadSkill` 读取正文，技能提到的 references/scripts 用 `readSkillResource` 按需读取（只读文本、≤512KB、路径越界拒绝，`.env` / `*.pem` / `*.key` 等密钥类文件一律不读——第三方技能包自带时其内容会原样进入模型输入），避免全量塞进上下文。
 - `SkillInstaller`：`.zip`（支持包装目录与多级 references）或单个 `SKILL.md` → `skills.install-dir`（默认 `~/.himate/skills`）；拒绝 zip 路径穿越、20MB/64MB/1000 条目限额，同名需 `overwrite=true`，装完自动 `rescan()`。
 
 ### 4.9 config + hqai — 配置与网关接入
@@ -232,7 +232,7 @@ Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非
 
 `AutoCompactingChatMemory` 按顺序保留全部消息，按全文估算 token（≈4 字符/token，工具结果与工具调用参数全额计入——agent 会话里工具输出占大头，漏算会让阈值永远够不着；200 条硬上限兜底）超 `agent.memory.compact-threshold-tokens`（默认 24000）时，在下一次模型调用前**同步**压缩：把旧轮次摘要成一条 AiMessage 塞回头部，尾部保留最近 8 条原文（边界避开孤儿 tool result）。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩。
 
-**检查点归档**：每次压缩（含硬裁剪）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`）；摘要消息注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次压缩（宁可不压缩也不丢原文）；摘要失败退避 60 秒再试，窗口保持完整。超长历史分块摘要（每块 ≤6 万字符，最多首块+最近 3 块，中间块只归档），不再静默丢弃最旧部分。
+**检查点归档**：每次压缩（含硬裁剪）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`）；摘要消息注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限；从最新检查点往前扫，单次扫描上限 200 万字符，够了就停——模型可反复调用，不能每次都全量扫库）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次压缩（宁可不压缩也不丢原文）；摘要调用有 **120 秒总时限**（压缩在 `add()` 内同步执行、挡着下一次模型请求，模型迟迟不回时超时按失败处理，不能让整轮聊天无限等），失败退避 60 秒再试，窗口保持完整。超长历史分块摘要（每块 ≤6 万字符，最多首块+最近 3 块，中间块只归档），不再静默丢弃最旧部分。
 
 并发语义：压缩在 `add()` 内同步执行、每会话单飞（AtomicBoolean 去重）；压缩期间新增消息写回时重算边界不丢失；工具调用序列（AiMessage + toolRequests）不跨压缩边界切开。压缩进度经 SSE `notice`（compacting / compacted / compaction_failed）推给前端顶栏提示；usage 事件携带 `contextTokens`（记忆窗口当前估算体量），前端上下文环按它计算占用——`inputTokens` 是一轮内多次模型调用的累计值，不能当占用率用。长期事实另由 UserMemoryTools / OpenViking 链路承接，三层互补。
 
