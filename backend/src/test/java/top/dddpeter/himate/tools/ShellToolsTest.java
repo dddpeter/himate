@@ -7,6 +7,7 @@ import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import org.springframework.mock.env.MockEnvironment;
 import top.dddpeter.himate.db.DbConfig;
 import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.runtime.SubprocessEnv;
 
 import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
@@ -68,7 +69,7 @@ class ShellToolsTest {
 
     private ShellTools tools(ShellProperties p, ShellSettings s) throws Exception {
         return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(), s,
-                new ShellHistoryStore(jdbc(), p));
+                new ShellHistoryStore(jdbc(), p), new SubprocessEnv());
     }
 
     private JdbcTemplate jdbc() throws Exception {
@@ -91,14 +92,21 @@ class ShellToolsTest {
     // ==================== 环境隔离 ====================
 
     @Test
-    void 子进程环境剔除敏感凭证() {
-        Map<String, String> env = ShellTools.safeEnv();
+    void 子进程环境剔除敏感凭证且保留PATH() {
+        Map<String, String> env = new SubprocessEnv().forShell(Map.of());
         assertTrue(env.keySet().stream().noneMatch(k -> {
             String u = k.toUpperCase();
             return u.contains("KEY") || u.contains("TOKEN") || u.contains("SECRET") || u.contains("PASSWORD");
         }), "敏感变量不得进子进程：" + env.keySet());
-        // PATH 必须保留，否则子进程找不到命令
-        assertTrue(env.containsKey("PATH") || env.containsKey("Path"), "PATH 应保留");
+        // PATH 必须保留（大小写不敏感），否则子进程找不到命令
+        assertTrue(env.keySet().stream().anyMatch(k -> k.equalsIgnoreCase("PATH")), "PATH 应保留");
+    }
+
+    @Test
+    void 子进程环境显式覆盖不被凭证过滤且优先() {
+        SubprocessEnv envService = new SubprocessEnv();
+        Map<String, String> env = envService.forShell(Map.of("MY_API_KEY", "explicit-value"));
+        assertEquals("explicit-value", env.get("MY_API_KEY"), "显式覆盖是用户意图，不参与凭证过滤");
     }
 
     // ==================== 门禁 ====================

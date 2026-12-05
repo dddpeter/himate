@@ -5,13 +5,13 @@ import dev.langchain4j.agent.tool.Tool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.runtime.SubprocessEnv;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
-import java.util.HashMap;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
@@ -25,6 +25,9 @@ import java.util.concurrent.TimeUnit;
  * 工作目录必须落在 {@link ShellSettings} 的允许目录内（默认 {@code ~/.himate} 与用户目录，
  * 可在管理界面追加）；stdout/stderr 各截断 {@code max-output-bytes}；
  * 每次执行写 {@link ShellHistoryStore} 环形历史。
+ *
+ * <p>子进程环境由 {@link SubprocessEnv} 装配：完整用户环境（Windows 含注册表合并）
+ * − 凭证名变量（KEY/TOKEN/SECRET/PASSWORD 子串），保证 OS 工具（node/git 等）可用。
  */
 @Component
 public class ShellTools {
@@ -36,17 +39,20 @@ public class ShellTools {
     private final ShellConfirmService confirmService;
     private final ShellSettings settings;
     private final ShellHistoryStore history;
+    private final SubprocessEnv subprocessEnv;
 
     public ShellTools(ShellProperties properties,
                       ShellGuard guard,
                       ShellConfirmService confirmService,
                       ShellSettings settings,
-                      ShellHistoryStore history) {
+                      ShellHistoryStore history,
+                      SubprocessEnv subprocessEnv) {
         this.properties = properties;
         this.guard = guard;
         this.confirmService = confirmService;
         this.settings = settings;
         this.history = history;
+        this.subprocessEnv = subprocessEnv;
     }
 
     /** 总闸是否打开（关闭时工具调用直接返回未开启提示，无需重建 assistant 缓存）。 */
@@ -112,7 +118,7 @@ public class ShellTools {
             ProcessBuilder pb = new ProcessBuilder(shellCommand(command))
                     .directory(workDir.toFile());
             pb.environment().clear();
-            pb.environment().putAll(safeEnv());
+            pb.environment().putAll(subprocessEnv.forShell(Map.of()));
             process = pb.start();
             process.getOutputStream().close();
 
@@ -158,25 +164,6 @@ public class ShellTools {
             history.append(command, mode, -1, System.currentTimeMillis() - started, false, "执行失败：" + msg);
             return "执行失败：" + msg;
         }
-    }
-
-    /** 子进程环境：只保留 PATH、系统路径与用户目录，剔除 API Key/Token 等凭证。 */
-    static Map<String, String> safeEnv() {
-        Map<String, String> env = new HashMap<>();
-        for (Map.Entry<String, String> entry : System.getenv().entrySet()) {
-            String key = entry.getKey();
-            String upper = key.toUpperCase();
-            if (upper.contains("KEY") || upper.contains("TOKEN")
-                    || upper.contains("SECRET") || upper.contains("PASSWORD")) {
-                continue;
-            }
-            if (key.equals("PATH") || key.equals("HOME") || key.equals("USERPROFILE")
-                    || key.equals("SYSTEMROOT") || key.equals("SYSTEMDRIVE")
-                    || key.equals("TEMP") || key.equals("TMP") || key.equals("COMSPEC")) {
-                env.put(key, entry.getValue());
-            }
-        }
-        return env;
     }
 
     /** 子进程被强杀后，管道可能被子进程的子进程继续持有：限时读取，拿不到就返回空。 */
