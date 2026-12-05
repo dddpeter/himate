@@ -22,6 +22,7 @@
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
+| 项目上下文 | 会话归属带工作目录的项目时，自动读取项目主目录下的约定文档（AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md）注入 system message；单文件 ≤8K 字符、整段 ≤20K、内容相同去重，文件改动即时生效 | 无 |
 | Agent Skills | 目录式技能（SKILL.md），清单注入 system message，模型按需读取正文 | 技能目录（可选） |
 | 可观测 | 意图遥测（分类分布/兜底率/延迟）、决策链 trace 日志、深度健康自检 | 无 |
 | MCP 工具 | MCP Server 工具接入（StreamableHTTP，fail-fast 工具清单断言） | MCP 服务（可选） |

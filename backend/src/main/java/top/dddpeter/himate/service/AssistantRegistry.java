@@ -69,6 +69,7 @@ public class AssistantRegistry {
     private final CouponTools couponTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
+    private final top.dddpeter.himate.project.ProjectDocsReader projectDocs;
     private final FileChatMemoryStore fileChatMemoryStore;
     private final top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore;
     private final top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools;
@@ -102,6 +103,7 @@ public class AssistantRegistry {
                              ObjectProvider<MemoryTools> memoryToolsProvider,
                              top.dddpeter.himate.memory.UserMemoryStore userMemoryStore,
                              top.dddpeter.himate.memory.UserMemoryTools userMemoryTools,
+                             top.dddpeter.himate.project.ProjectDocsReader projectDocs,
                              SkillRegistry skillRegistry,
                              SkillTools skillTools,
                              ShellTools shellTools,
@@ -120,6 +122,7 @@ public class AssistantRegistry {
         this.memoryTools = memoryToolsProvider.getIfAvailable();
         this.userMemoryStore = userMemoryStore;
         this.userMemoryTools = userMemoryTools;
+        this.projectDocs = projectDocs;
         this.skillRegistry = skillRegistry;
         this.skillTools = skillTools;
         this.shellTools = shellTools;
@@ -350,9 +353,12 @@ public class AssistantRegistry {
         return builder.build();
     }
 
-    /** chat 链路基础 transformer：技能清单 + 用户记忆追加。 */
+    /** chat 链路基础 transformer：技能清单 + 用户记忆 + 项目上下文追加。 */
     private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
-        return composeTransformers(skillAppendingTransformer(), userMemoryAppendingTransformer());
+        return composeTransformers(
+                skillAppendingTransformer(),
+                userMemoryAppendingTransformer(),
+                projectDocsAppendingTransformer());
     }
 
     /**
@@ -373,11 +379,16 @@ public class AssistantRegistry {
         };
     }
 
-    /** 顺序组合两个 transformer（先 first 后 second）。 */
+    /** 顺序组合多个 transformer（按参数顺序依次应用）。 */
+    @SafeVarargs
     private static UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> composeTransformers(
-            UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> first,
-            UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> second) {
-        return request -> second.apply(first.apply(request));
+            UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest>... transformers) {
+        return request -> {
+            for (var transformer : transformers) {
+                request = transformer.apply(request);
+            }
+            return request;
+        };
     }
 
     private void registerSearchToolWithBudget(AiServices<?> builder) {
@@ -509,6 +520,20 @@ public class AssistantRegistry {
      */
     private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> userMemoryAppendingTransformer() {
         return request -> appendSystemSection(request, userMemorySection());
+    }
+
+    /**
+     * 项目上下文段落：会话归属带工作目录的项目时，把主目录下的 AGENTS.md / CLAUDE.md / README.md 等
+     * 约定文档追加进 system message（{@link top.dddpeter.himate.project.ProjectDocsReader}）。与技能清单同理：每次请求实时解析
+     * 会话→项目→主目录并读文件，会话移动项目 / 项目改目录 / 文件改动下一轮即生效；未归属项目或无
+     * 候选文件时返回空串原样放行。会话 ID 从 ThreadLocal 取——transformer 在请求构建线程上执行，
+     * chat/chatStream 已绑定 CURRENT_SESSION_ID；缺席时返回空串。
+     */
+    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> projectDocsAppendingTransformer() {
+        return request -> {
+            String section = projectDocs.sectionFor(CURRENT_SESSION_ID.get());
+            return section.isEmpty() ? request : appendSystemSection(request, section);
+        };
     }
 
     private String userMemorySection() {

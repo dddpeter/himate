@@ -52,6 +52,10 @@ class AssistantRegistryTest {
         when(skillRegistry.active()).thenReturn(List.of());
         Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
 
+        top.dddpeter.himate.project.ProjectDocsReader projectDocs =
+                mock(top.dddpeter.himate.project.ProjectDocsReader.class);
+        Mockito.lenient().when(projectDocs.sectionFor(Mockito.<String>any())).thenReturn("");
+
         ModelProfileCatalog profileCatalog = mock(ModelProfileCatalog.class);
         when(profileCatalog.findById(Mockito.anyString())).thenReturn(null);
 
@@ -59,6 +63,7 @@ class AssistantRegistryTest {
                 mcpProvider,
                 searchProvider, memoryProvider,
                 userMemoryStore, mock(top.dddpeter.himate.memory.UserMemoryTools.class),
+                projectDocs,
                 skillRegistry, mock(SkillTools.class),
                 mock(top.dddpeter.himate.tools.ShellTools.class),
                 mock(top.dddpeter.himate.tools.FileTools.class),
