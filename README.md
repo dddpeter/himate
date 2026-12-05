@@ -24,6 +24,7 @@
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
 | 项目上下文 | 会话归属带工作目录的项目时，自动读取项目主目录下的约定文档（AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md）注入 system message；单文件 ≤8K 字符、整段 ≤20K、内容相同去重，文件改动即时生效 | 无 |
 | Agent Skills | 目录式技能（SKILL.md），清单注入 system message，模型按需读取正文 | 技能目录（可选） |
+| 提示词模板 | 聊天空状态模板卡片 + 输入框工具栏选择器（31 个内置：编码工作流 + 调研/文档/PPT 等助手场景），点击填入/直接发送；自定义、覆盖、隐藏内置，存 `~/.himate/prompt-templates.json` | 无 |
 | 可观测 | 意图遥测（分类分布/兜底率/延迟）、决策链 trace 日志、深度健康自检 | 无 |
 | MCP 工具 | MCP Server 工具接入（StreamableHTTP，fail-fast 工具清单断言） | MCP 服务（可选） |
 

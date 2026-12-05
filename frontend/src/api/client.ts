@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -695,5 +695,27 @@ export async function setCouponEnabled(enabled: boolean): Promise<CouponEnabledR
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+// ==================== 提示词模板 ====================
+
+/** 拉取模板用户增量（自定义/内置覆盖/隐藏标记）；失败返回空列表（前端按内置默认展示） */
+export async function fetchPromptTemplates(): Promise<StoredPromptTemplate[]> {
+  try {
+    const { data } = await http.get<PromptTemplatesResponse>('/prompt-templates')
+    return Array.isArray(data.templates) ? data.templates : []
+  } catch {
+    return []
+  }
+}
+
+/** 覆盖写模板用户增量（全量 PUT）；返回服务端规范化后的列表 */
+export async function savePromptTemplates(templates: StoredPromptTemplate[]): Promise<PromptTemplatesSaveResult> {
+  try {
+    const { data } = await http.put<PromptTemplatesSaveResult>('/prompt-templates', { templates })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '模板保存失败' }
   }
 }

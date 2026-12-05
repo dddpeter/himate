@@ -7,6 +7,7 @@ import { fmtTokens } from './ContextRing'
 
 import SettingsDrawer from '../Settings/SettingsDrawer'
 import SceneCenterDrawer from '../Scenes/SceneCenterDrawer'
+import { PromptTemplateDialogs } from './PromptTemplates'
 import './ChatWindow.css'
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
@@ -138,6 +139,9 @@ export default function ChatWindow() {
 
         {/* 场景中心抽屉 */}
         {scenesOpen && <SceneCenterDrawer onClose={() => setScenesOpen(false)} />}
+
+        {/* 提示词模板弹窗（空状态卡片与输入框工具栏按钮共用） */}
+        <PromptTemplateDialogs />
 
         {/* 消息列表 */}
         <div className="chat-body">

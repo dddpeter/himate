@@ -131,7 +131,7 @@ HiMateService.chatStream
 - **有界线程池**：SSE 处理走独立 `ThreadPoolExecutor`（core 4 / max 32 / queue 64 / CallerRunsPolicy），防止长连接耗尽容器线程或 OOM。
 - **SSE 编码**：`produces = text/event-stream;charset=UTF-8` 显式声明；`SseEvent` 统一用 fastjson2 序列化载荷后交 String converter 以 UTF-8 写出（Spring SSE 通道默认只注册 String converter，直接塞 Map 会触发异常路径导致中文变 `?`）。
 - **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / IMAGE_INVALID / UPSTREAM_PARAM_ERROR / UPSTREAM_FAIL / INTERNAL）与可缺省的 detail（上游原始错误 body），前端按 code 区分提示与重试按钮。
-- **端点清单**：`/chat`、`/chat/stream`、`/chat/stream/join`、`/chat/streams/active`、`/sessions`（GET/PUT）、`/sessions/{id}`（DELETE/PUT）、`/sessions/{id}/messages`（GET/PUT）、`/config/{key}`（GET/PUT）、`/upload`、`/health`、`/health/deep`、`/metrics`；模型档案：`/model-profiles`（GET/POST）、`/model-profiles/{id}`（DELETE）、`/model-profiles/test`（连通性测试）、`/model-catalog/discover`（端点发现）；记忆管理（`MemoryController`）：`/memory/user-profile`、`/memory/longterm`（GET/PUT，8KB/16KB 钳制，保存后下一轮对话即时生效）、`/memories`（GET 检索代理 / DELETE 失败降级只读）。
+- **端点清单**：`/chat`、`/chat/stream`、`/chat/stream/join`、`/chat/streams/active`、`/sessions`（GET/PUT）、`/sessions/{id}`（DELETE/PUT）、`/sessions/{id}/messages`（GET/PUT）、`/config/{key}`（GET/PUT）、`/upload`、`/health`、`/health/deep`、`/metrics`；模型档案：`/model-profiles`（GET/POST）、`/model-profiles/{id}`（DELETE）、`/model-profiles/test`（连通性测试）、`/model-catalog/discover`（端点发现）；记忆管理（`MemoryController`）：`/memory/user-profile`、`/memory/longterm`（GET/PUT，8KB/16KB 钳制，保存后下一轮对话即时生效）、`/memories`（GET 检索代理 / DELETE 失败降级只读）；提示词模板（`PromptTemplateController`）：`/prompt-templates`（GET/PUT，只存用户增量，内置模板在前端，落 `~/.himate/prompt-templates.json`）。
 
 ### 4.2 service — 编排核心
 
@@ -281,6 +281,8 @@ src/
 │   └ coupon/              → 美团领券场景（CouponCard 七变体 + CouponPanel 状态/记录/开关）
 ├── hooks/useSSE.ts        → fetch+ReadableStream SSE 解析、AbortController、防重入、join 观看
 ├── stores/chatStore.ts    → zustand：消息/会话状态；localStorage 持久化（隐私模式降级内存态）
+├── stores/promptTemplateStore.ts → zustand：提示词模板用户增量（全量 PUT 保存，保存中禁写防并发覆盖）
+├── templates/builtinTemplates.ts → 内置提示词模板注册表（26 编码工作流 + 5 HiMate 特色，mergeTemplates 合并用户增量）
 ├── api/client.ts          → axios 实例（baseURL /api/v1/himate），统一错误提取拦截器
 └── types/index.ts         → Message / ToolCall / ChatRequest / SsePayload / ModelProfile 类型契约
 ```

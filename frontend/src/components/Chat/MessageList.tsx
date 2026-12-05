@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
+import { EmptyTemplateCards } from './PromptTemplates'
 import './MessageList.css'
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。 */
@@ -28,11 +29,8 @@ export default function MessageList() {
           <div className="empty-hint__logo"><Icon.Logo /></div>
           <h2>你好，我是 HiMate</h2>
           <p>我可以帮你聊天问答、分析文档、深度调研、生成图片/语音/PPT。</p>
-          <div className="empty-hint__tags">
-            <span><Icon.Doc /> 文档问答</span>
-            <span><Icon.Search /> 深度调研</span>
-            <span><Icon.Image /> 图片生成</span>
-          </div>
+          {/* 提示词模板卡片网格（能力标签行已并入卡片，点击即用） */}
+          <EmptyTemplateCards />
         </div>
       </div>
     )

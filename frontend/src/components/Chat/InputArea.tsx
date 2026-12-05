@@ -5,6 +5,7 @@ import { uploadFile } from '../../api/client'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
+import { TemplatePickerButton } from './PromptTemplates'
 import './InputArea.css'
 
 /** 输入区域: 快捷动作行 + 输入框(上传 + 文本框 + 发送)。 */
@@ -91,8 +92,8 @@ export default function InputArea() {
     return () => window.removeEventListener('quick-prompt', handler)
   }, [])
 
-  const send = async () => {
-    const message = text.trim()
+  const send = async (override?: string) => {
+    const message = (override ?? text).trim()
     if (!message && !attached) return
 
     // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重
@@ -132,6 +133,24 @@ export default function InputArea() {
     }
     send()
   }
+
+  // 监听 quick-send 事件（提示词模板「直接发送」）：填入并立即发出；生成中忽略。
+  // send/currentBusy 每渲染重建，经 ref 中转让监听只注册一次
+  const sendRef = useRef(send)
+  sendRef.current = send
+  const currentBusyRef = useRef(currentBusy)
+  currentBusyRef.current = currentBusy
+  useEffect(() => {
+    const handler = (e: Event) => {
+      if (currentBusyRef.current) return
+      const prompt = (e as CustomEvent<string>).detail
+      setText(prompt)
+      textareaRef.current?.focus()
+      void sendRef.current(prompt)
+    }
+    window.addEventListener('quick-send', handler)
+    return () => window.removeEventListener('quick-send', handler)
+  }, [])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -215,6 +234,8 @@ export default function InputArea() {
             >
               {uploading ? <span className="input-area__spinner" /> : <Icon.Paperclip />}
             </button>
+            {/* 提示词模板选择器（弹窗挂在 ChatWindow，本按钮只负责开） */}
+            <TemplatePickerButton />
           </div>
 
           <div className="input-area__toolbar-right">

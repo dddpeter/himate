@@ -610,3 +610,28 @@ export interface CouponEnabledResult {
   enabled?: boolean
   error?: string
 }
+
+// ==================== 提示词模板 ====================
+
+/** 服务端持久化的单条模板用户增量：完整条目（自定义或内置覆盖）或隐藏标记 {id, hidden}。
+ *  内置模板定义在前端 builtinTemplates.ts，服务端不感知其内容 */
+export interface StoredPromptTemplate {
+  id: string
+  icon?: string
+  title?: string
+  desc?: string
+  prompt?: string
+  hidden?: boolean
+}
+
+/** GET /prompt-templates 返回 */
+export interface PromptTemplatesResponse {
+  templates: StoredPromptTemplate[]
+}
+
+/** PUT /prompt-templates 返回 */
+export interface PromptTemplatesSaveResult {
+  ok: boolean
+  error?: string
+  templates?: StoredPromptTemplate[]
+}
