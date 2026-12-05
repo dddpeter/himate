@@ -66,6 +66,15 @@ React 18 + Vite (5173)                Spring Boot 3.4 (8080)
       StreamHub(多窗口) · IntentTelemetry · DependencyHealthChecker
 ```
 
+### 2.1 桌面形态（desktop/，Tauri 2 壳 + Java sidecar）
+
+桌面版不改变上图架构：Rust 壳（`desktop/src-tauri`）只负责窗口/托盘/单实例/sidecar 生命周期，窗口直接加载 Spring 伺服的 `http://127.0.0.1:<port>/`——UI 与 API 同源，Tauri IPC 不用，前端与后端代码零改动；数据布局 `~/.himate` 与 jar+bat 版共用。决策记录见 `docs/plans/PLAN-DESKTOP.md`。
+
+- **启动链路**：壳 bind 空闲端口 → 用内置 jlink 运行时拉起 `java -jar himate-app.jar --server.port=<p>`（stdout/stderr → `~/.himate/logs/desktop-sidecar.log`）→ 隐藏窗口先显示本地兜底页（`desktop/dist/index.html`）→ 裸 TCP 探测 `/api/v1/himate/runtime/ready`（120s 超时；sidecar 提前退出则带退出码快速失败）→ 就绪后导航主窗口
+- **停机语义**：spawn 后 sidecar 即入壳内 state，失败路径与 `RunEvent::Exit` 统一回收（kill + wait），不留孤儿 JVM；Windows 强杀不走 Spring shutdown hook，SQLite 可崩溃恢复，与「关掉 jar 控制台」同级容忍，优雅停机留阶段 3
+- **打包分发**：`.github/workflows/desktop.yml` 三平台矩阵（Windows MSI / macOS DMG / Linux deb+AppImage），流水线：前端构建 → 产物拷入 jar 静态资源 → fat jar → 全模块 jlink 运行时（**不能带 `--strip-native-commands`**，它会把 bin/java 启动器剥掉，sidecar 起不来）→ `npx tauri build`；v1 不签名，SmartScreen/Gatekeeper 提示属预期
+- **本机开发**：`HIMATE_DESKTOP_JAVA` / `HIMATE_DESKTOP_JAR` 指向本机 JDK 与后端 jar 后 `cd desktop && npx tauri dev`（需 rustup）
+
 ## 3. 请求处理流程（流式链路为例）
 
 ```
