@@ -146,11 +146,16 @@ public class SubprocessEnv {
             lookup = new LinkedHashMap<>(merged);
             lookup.putAll(user);
             putAllExpanded(merged, user, lookup);
-            // PATH 重组：父进程 + 机器级 + 用户级 追加去重
+            // PATH 重组：父进程 + 机器级 + 用户级 追加去重。
+            // 注册表 PATH 本身是 REG_EXPAND_SZ（%SystemRoot% 等引用），必须同样展开，
+            // 否则子进程拿到字面量 %VAR% 死条目（父进程展开版会掩盖它，父 PATH 缺失时暴露）
+            Map<String, String> pathLookup = new LinkedHashMap<>(merged);
+            pathLookup.putAll(machine);
+            pathLookup.putAll(user);
             List<String> segments = new ArrayList<>();
             splitPath(parentPath, ';', segments);
-            splitPath(getVarIgnoreCase(machine, "PATH"), ';', segments);
-            splitPath(getVarIgnoreCase(user, "PATH"), ';', segments);
+            splitPath(expandVars(getVarIgnoreCase(machine, "PATH"), pathLookup, 5), ';', segments);
+            splitPath(expandVars(getVarIgnoreCase(user, "PATH"), pathLookup, 5), ';', segments);
             putVar(merged, "Path", String.join(";", mergePathSegments(segments, true)));
         } else {
             appendUnixPaths(merged);

@@ -86,6 +86,14 @@ class SubprocessEnvTest {
     // ==================== 凭证过滤 ====================
 
     @Test
+    void 合并PATH不得残留未展开变量() {
+        // 回归：注册表机器级 PATH 是 REG_EXPAND_SZ（%SystemRoot% 引用），
+        // 追加合并时漏了展开会让子进程拿到字面量 %VAR% 死条目
+        String path = new SubprocessEnv().mergedPath();
+        assertFalse(path.contains("%"), "PATH 存在未展开的 %VAR%: " + path);
+    }
+
+    @Test
     void 凭证名判定_大小写不敏感() {
         assertTrue(SubprocessEnv.isCredentialName("MY_API_KEY"));
         assertTrue(SubprocessEnv.isCredentialName("OPENAI_API_KEY"));
