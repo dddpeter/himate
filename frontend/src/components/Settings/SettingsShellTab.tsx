@@ -302,10 +302,26 @@ export default function SettingsShellTab() {
                 保存目录
               </button>
             </div>
+            {!!status.projectDirs?.length && (
+              <>
+                <span className="settings-memory__title">项目目录（自动并入，随项目增删生效）</span>
+                <ul className="settings-skill__list">
+                  {status.projectDirs.map((dir) => (
+                    <li key={dir} className="settings-skill__item">
+                      <div className="settings-skill__main">
+                        <code className="settings-shell__cmd">{dir}</code>
+                        <span className="settings-mcp__badge settings-mcp__badge--on">项目</span>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <p className="settings-hint">
               默认允许 <code>{status.defaultDirs[0]}</code>（应用数据）与{' '}
               <code>{status.defaultDirs[1]}</code>（用户目录）；目录必须已存在。
               约束的是<b>工作目录</b>，不是文件系统沙箱——命令自身仍可访问其他路径，涉及写操作建议用「需确认」模式。
+              项目绑定的工作目录自动并入允许目录，在 项目 侧边栏维护。
             </p>
             <p className="settings-hint">
               默认工作目录 <code>{status.cwd}</code>，超时 {status.maxTimeoutSeconds}s 强杀，

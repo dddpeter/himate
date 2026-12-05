@@ -1,6 +1,8 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
-import { deleteSession, health } from '../../api/client'
+import { deleteSession, health, type ProjectDto } from '../../api/client'
+import type { SessionMeta } from '../../stores/chatStore'
+import ProjectDialog from './ProjectDialog'
 import './Sidebar.css'
 
 /** 相对时间：刚刚 / n 分钟前 / n 小时前 / 昨天 / n 天前 / M/D */
@@ -103,6 +105,26 @@ const Icon = {
       <path d="M13 5v2" /><path d="M13 11v2" /><path d="M13 17v2" />
     </svg>
   ),
+  Folder: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+    </svg>
+  ),
+  Chevron: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="6 9 12 15 18 9" />
+    </svg>
+  ),
+  Pencil: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
+    </svg>
+  ),
+  Move: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="9 18 15 12 9 6" transform="rotate(-90 12 12)" />
+    </svg>
+  ),
 }
 
 export interface QuickAction {
@@ -188,11 +210,32 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
   )
 }
 
-/** 左侧边栏: 品牌区 + 新会话 + 会话列表 + 快捷入口 + 底部。 */
+/** 项目分区折叠状态的 localStorage 键 */
+const PROJECT_COLLAPSE_KEY = 'sidebar-project-collapsed'
+
+function readCollapsedProjects(): Set<string> {
+  try {
+    const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY)
+    return new Set(raw ? (JSON.parse(raw) as string[]) : [])
+  } catch {
+    return new Set()
+  }
+}
+
+/** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 快捷入口 + 底部。 */
 export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
-  const { newSession, switchSession, removeSession, sessionId, sessions, busySessions, streamingSessions, activeStreams } = useChatStore()
+  const {
+    newSession, switchSession, removeSession, sessionId, sessions, busySessions, streamingSessions, activeStreams,
+    projects, loadProjects, removeProject, assignSession,
+  } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const [confirmDeleteProject, setConfirmDeleteProject] = useState<string | null>(null)
+  const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
+  /** 打开「移动到项目」菜单的会话 id（同时只开一个） */
+  const [moveMenuFor, setMoveMenuFor] = useState<string | null>(null)
+  const [dialogOpen, setDialogOpen] = useState(false)
+  const [editingProject, setEditingProject] = useState<ProjectDto | null>(null)
   const sessionListRef = useRef<HTMLDivElement>(null)
 
   // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）
@@ -200,6 +243,11 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
     ...Object.keys(streamingSessions),
     ...activeStreams.map((s) => s.sessionId),
   ])
+
+  // 项目清单：挂载时拉取一次（创建/编辑/删除后由 store 同步更新）
+  useEffect(() => {
+    void loadProjects()
+  }, [loadProjects])
 
   // 服务健康轮询（30s；失败也反映真实状态而非硬编码"在线"）
   useEffect(() => {
@@ -229,6 +277,143 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
     void deleteSession(id)
   }
 
+  const handleDeleteProject = (id: string) => {
+    if (confirmDeleteProject !== id) {
+      setConfirmDeleteProject(id)
+      return
+    }
+    setConfirmDeleteProject(null)
+    void removeProject(id)
+  }
+
+  const toggleProjectCollapse = (id: string) => {
+    setCollapsedProjects((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) {
+        next.delete(id)
+      } else {
+        next.add(id)
+      }
+      try { localStorage.setItem(PROJECT_COLLAPSE_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
+      return next
+    })
+  }
+
+  // 会话按项目分组：项目内保持 updatedAt 倒序（sessions 本身已排序，过滤保序）
+  const byProject = new Map<string, SessionMeta[]>()
+  const ungrouped: SessionMeta[] = []
+  for (const s of sessions) {
+    if (s.projectId && projects.some((p) => p.id === s.projectId)) {
+      const list = byProject.get(s.projectId!) ?? []
+      list.push(s)
+      byProject.set(s.projectId!, list)
+    } else {
+      ungrouped.push(s)
+    }
+  }
+
+  /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
+  const renderSession = (s: SessionMeta) => (
+    <div
+      key={s.id}
+      data-session-id={s.id}
+      className={`sidebar__session ${s.id === sessionId ? 'sidebar__session--active' : ''}`}
+    >
+      <button
+        type="button"
+        className="sidebar__session-btn"
+        onClick={() => switchSession(s.id)}
+        title={s.title}
+      >
+        <span className="sidebar__session-title-wrap">
+          <LiveIndicator on={liveSessionIds.has(s.id)} />
+          <span className="sidebar__session-title">{s.title}</span>
+        </span>
+        {confirmDelete !== s.id && moveMenuFor !== s.id && (
+          <span className="sidebar__session-time">{relTime(s.updatedAt)}</span>
+        )}
+      </button>
+      {moveMenuFor === s.id && (
+        <div className="sidebar__move-menu" role="menu">
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="menuitem"
+              className={`sidebar__move-item ${s.projectId === p.id ? 'sidebar__move-item--current' : ''}`}
+              onClick={() => {
+                assignSession(s.id, p.id)
+                setMoveMenuFor(null)
+              }}
+            >
+              <Icon.Folder />
+              <span>{p.name}</span>
+              {s.projectId === p.id && <span className="sidebar__move-current-tag">当前</span>}
+            </button>
+          ))}
+          {s.projectId && (
+            <button
+              type="button"
+              role="menuitem"
+              className="sidebar__move-item"
+              onClick={() => {
+                assignSession(s.id, null)
+                setMoveMenuFor(null)
+              }}
+            >
+              <span className="sidebar__move-sep" />
+              <span>移出项目（未分组）</span>
+            </button>
+          )}
+        </div>
+      )}
+      {sessions.length > 1 && (
+        confirmDelete === s.id ? (
+          <span className="sidebar__session-confirm">
+            <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
+              onClick={() => handleDelete(s.id)} title="确认删除">删</button>
+            <button type="button" className="sidebar__session-del"
+              onClick={() => { setConfirmDelete(null); setMoveMenuFor(null) }} title="取消">✕</button>
+          </span>
+        ) : (
+          <>
+            {!!projects.length && (
+              <button
+                type="button"
+                className="sidebar__session-del"
+                onClick={() => setMoveMenuFor(moveMenuFor === s.id ? null : s.id)}
+                title="移动到项目"
+              >
+                <Icon.Move />
+              </button>
+            )}
+            <button
+              type="button"
+              className="sidebar__session-del"
+              onClick={() => { setMoveMenuFor(null); handleDelete(s.id) }}
+              disabled={!!busySessions[s.id]}
+              title={busySessions[s.id] ? '会话正在生成中，无法删除' : '删除会话'}
+            >
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              </svg>
+            </button>
+          </>
+        )
+      )}
+    </div>
+  )
+
+  const openCreateDialog = () => {
+    setEditingProject(null)
+    setDialogOpen(true)
+  }
+
+  const openEditDialog = (p: ProjectDto) => {
+    setEditingProject(p)
+    setDialogOpen(true)
+  }
+
   return (
     <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''}`}>
       {/* 品牌区 */}
@@ -241,64 +426,90 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       <button
         type="button"
         className="sidebar__new"
-        onClick={newSession}
+        onClick={() => newSession()}
         title="新会话"
       >
         <Icon.Plus />
         {!collapsed && <span>新会话</span>}
       </button>
 
-      {/* 会话列表 */}
+      {/* 项目 + 会话列表 */}
       {!collapsed && (
         <div className="sidebar__sessions" ref={sessionListRef}>
-          <p className="sidebar__nav-title">历史会话</p>
           <SessionIndicator listRef={sessionListRef} activeId={sessionId} />
-          {sessions.map((s) => (
-            <div
-              key={s.id}
-              data-session-id={s.id}
-              className={`sidebar__session ${s.id === sessionId ? 'sidebar__session--active' : ''}`}
-            >
-              <button
-                type="button"
-                className="sidebar__session-btn"
-                onClick={() => switchSession(s.id)}
-                title={s.title}
-              >
-                <span className="sidebar__session-title-wrap">
-                  <LiveIndicator on={liveSessionIds.has(s.id)} />
-                  <span className="sidebar__session-title">{s.title}</span>
-                </span>
-                {confirmDelete !== s.id && (
-                  <span className="sidebar__session-time">{relTime(s.updatedAt)}</span>
-                )}
-              </button>
-              {sessions.length > 1 && (
-                confirmDelete === s.id ? (
-                  <span className="sidebar__session-confirm">
-                    <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
-                      onClick={() => handleDelete(s.id)} title="确认删除">删</button>
-                    <button type="button" className="sidebar__session-del"
-                      onClick={() => setConfirmDelete(null)} title="取消">✕</button>
-                  </span>
-                ) : (
-                  <button
-                    type="button"
-                    className="sidebar__session-del"
-                    onClick={() => handleDelete(s.id)}
-                    disabled={!!busySessions[s.id]}
-                    title={busySessions[s.id] ? '会话正在生成中，无法删除' : '删除会话'}
-                  >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                      <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                    </svg>
-                  </button>
+
+          {projects.length > 0 && (
+            <>
+              <div className="sidebar__project-bar">
+                <p className="sidebar__nav-title">项目</p>
+                <button type="button" className="sidebar__project-add" onClick={openCreateDialog} title="新建项目">
+                  <Icon.Plus />
+                </button>
+              </div>
+              {projects.map((p) => {
+                const list = byProject.get(p.id) ?? []
+                const isCollapsed = collapsedProjects.has(p.id)
+                return (
+                  <div key={p.id} className="sidebar__project">
+                    <div className="sidebar__project-head">
+                      <button
+                        type="button"
+                        className="sidebar__project-toggle"
+                        onClick={() => toggleProjectCollapse(p.id)}
+                        title={isCollapsed ? '展开' : '折叠'}
+                      >
+                        <span className={`sidebar__project-chevron ${isCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                          <Icon.Chevron />
+                        </span>
+                        <Icon.Folder />
+                        <span className="sidebar__project-name" title={p.dir ?? p.name}>{p.name}</span>
+                        <span className="sidebar__project-count">{list.length}</span>
+                      </button>
+                      <span className="sidebar__project-actions">
+                        <button type="button" className="sidebar__session-del"
+                          onClick={() => { newSession(p.id); toggleProjectCollapse(p.id) }} title="在此项目下新建会话">
+                          <Icon.Plus />
+                        </button>
+                        <button type="button" className="sidebar__session-del" onClick={() => openEditDialog(p)} title="编辑项目">
+                          <Icon.Pencil />
+                        </button>
+                        <button type="button" className="sidebar__session-del"
+                          onClick={() => handleDeleteProject(p.id)} title="删除项目（会话回落未分组）">
+                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+                          </svg>
+                        </button>
+                      </span>
+                    </div>
+                    {confirmDeleteProject === p.id && (
+                      <div className="sidebar__project-confirm">
+                        <span>删除后其下 {list.length} 个会话将移至未分组</span>
+                        <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
+                          onClick={() => handleDeleteProject(p.id)}>确认删除</button>
+                        <button type="button" className="sidebar__session-del"
+                          onClick={() => setConfirmDeleteProject(null)}>✕</button>
+                      </div>
+                    )}
+                    {!isCollapsed && list.map(renderSession)}
+                    {!isCollapsed && !list.length && (
+                      <p className="sidebar__project-empty">暂无会话，点 + 在此项目下开始</p>
+                    )}
+                  </div>
                 )
-              )}
-            </div>
-          ))}
+              })}
+              <p className="sidebar__nav-title sidebar__nav-title--gap">未分组</p>
+            </>
+          )}
+          {projects.length === 0 && <p className="sidebar__nav-title">历史会话</p>}
+
+          {ungrouped.map(renderSession)}
+          {projects.length > 0 && !ungrouped.length && (
+            <p className="sidebar__project-empty">全部会话都已归类到项目</p>
+          )}
         </div>
       )}
+
+      <ProjectDialog open={dialogOpen} project={editingProject} onClose={() => setDialogOpen(false)} />
 
       {/* 快捷入口 */}
       {!collapsed && (

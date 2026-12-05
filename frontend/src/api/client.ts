@@ -110,6 +110,8 @@ export interface SessionMetaDto {
   created_at: number
   updated_at: number
   title_source?: 'auto' | 'semantic' | 'user'
+  /** 归属项目 id；null/缺省 = 未分组 */
+  project_id?: string | null
 }
 
 /** 服务端历史会话列表（SQLite）；失败返回空 */
@@ -122,17 +124,70 @@ export async function fetchServerSessions(): Promise<SessionMetaDto[]> {
   }
 }
 
-/** 新增/更新会话元数据（失败静默）；titleSource 决定服务端单向升级优先级 */
+/**
+ * 新增/更新会话元数据（失败静默）；titleSource 决定服务端单向升级优先级。
+ * projectId 传 undefined = 不动归属；传 null = 移出项目；传值 = 归入该项目。
+ */
 export async function putSessionMeta(
   sessionId: string,
   title: string,
   updatedAt: number,
   createdAt: number = updatedAt,
   titleSource: 'auto' | 'semantic' | 'user' = 'auto',
+  projectId?: string | null,
 ): Promise<void> {
   try {
-    await http.put(`/sessions/${sessionId}`, { title, updatedAt, createdAt, titleSource })
+    const body: Record<string, unknown> = { title, updatedAt, createdAt, titleSource }
+    if (projectId !== undefined) body.projectId = projectId
+    await http.put(`/sessions/${sessionId}`, body)
   } catch { /* ignore */ }
+}
+
+// ==================== 项目（会话分组 + 工作目录） ====================
+
+/** 项目定义；dir=null 为纯分组，env 为该项目下 shell 执行的环境变量覆盖 */
+export interface ProjectDto {
+  id: string
+  name: string
+  dir: string | null
+  env: Record<string, string>
+  createdAt: number
+  updatedAt: number
+  sessionCount: number
+}
+
+/** 项目清单（含会话数）；失败返回空 */
+export async function fetchProjects(): Promise<ProjectDto[]> {
+  try {
+    const { data } = await http.get<{ projects: ProjectDto[] }>('/projects')
+    return Array.isArray(data.projects) ? data.projects : []
+  } catch {
+    return []
+  }
+}
+
+/** 创建项目；失败抛错（错误信息已由拦截器提取） */
+export async function createProject(name: string, dir?: string, env?: Record<string, string>): Promise<ProjectDto> {
+  const { data } = await http.post<{ project: ProjectDto }>('/projects', {
+    name,
+    ...(dir ? { dir } : {}),
+    ...(env && Object.keys(env).length ? { env } : {}),
+  })
+  return data.project
+}
+
+/** 更新项目（部分更新：显式传 null 清除字段）；失败抛错 */
+export async function updateProject(
+  id: string,
+  patch: { name?: string; dir?: string | null; env?: Record<string, string> | null },
+): Promise<ProjectDto> {
+  const { data } = await http.put<{ project: ProjectDto }>(`/projects/${id}`, patch)
+  return data.project
+}
+
+/** 删除项目（其下会话回落未分组）；失败抛错 */
+export async function deleteProject(id: string): Promise<void> {
+  await http.delete(`/projects/${id}`)
 }
 
 /** 会话标题 LLM 生成（服务端落库并返回；失败返回 null，前端保持现标题） */

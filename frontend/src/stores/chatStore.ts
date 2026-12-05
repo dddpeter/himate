@@ -2,7 +2,10 @@ import { create } from 'zustand'
 import type { CompactionNotice, ConfirmRequest, Message, ToolCall } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
+  createProject,
+  deleteProject,
   fetchActiveStreams,
+  fetchProjects,
   fetchServerSessions,
   fetchSessionMessages,
   generateSessionTitle,
@@ -11,7 +14,9 @@ import {
   pushSessionMessagesBeacon,
   putConfig,
   putSessionMeta,
+  updateProject,
   type ActiveStream,
+  type ProjectDto,
 } from '../api/client'
 
 /** 生成简单唯一 ID */
@@ -54,6 +59,8 @@ export interface SessionMeta {
   updatedAt: number
   /** 标题来源：auto=兜底/首条消息，semantic=LLM 语义，user=用户重命名 */
   titleSource?: 'auto' | 'semantic' | 'user'
+  /** 归属项目 id；null/缺省 = 未分组 */
+  projectId?: string | null
 }
 
 /** 标题来源优先级（合并服务端会话时用）：user > semantic > auto */
@@ -130,6 +137,14 @@ interface ChatState {
   streamingSessions: Record<string, number>
   /** 服务端活跃流列表（跨浏览器"聊天中"动效与自动接入），轮询刷新 */
   activeStreams: ActiveStream[]
+  /** 项目清单（会话分组），loadProjects 拉取 */
+  projects: ProjectDto[]
+  loadProjects: () => Promise<void>
+  createProject: (name: string, dir?: string, env?: Record<string, string>) => Promise<ProjectDto>
+  editProject: (id: string, patch: { name?: string; dir?: string | null; env?: Record<string, string> | null }) => Promise<void>
+  removeProject: (id: string) => Promise<void>
+  /** 把会话移入/移出项目（null = 回落未分组）；本地即时生效并推送服务端 */
+  assignSession: (id: string, projectId: string | null) => void
   /** 当前选用的模型档案 id；空串=服务端默认模型 */
   activeModelId: string
   setActiveModelId: (id: string) => void
@@ -158,7 +173,8 @@ interface ChatState {
   touchSession: (userText: string) => void
   /** 首轮对话后让服务端 LLM 生成语义化标题并回填（每会话只试一次） */
   upgradeSessionTitle: (sessionId: string) => void
-  newSession: () => void
+  /** 新建会话；projectId 可选——在项目下创建时自动归属该项目 */
+  newSession: (projectId?: string | null) => void
   switchSession: (id: string) => void
   removeSession: (id: string) => void
   clearMessages: () => void
@@ -292,6 +308,8 @@ export const useChatStore = create<ChatState>((set, get) => {
             title: r.title,
             updatedAt: Math.max(local?.updatedAt ?? 0, r.updated_at),
             titleSource: remoteSource,
+            // 项目归属跟随服务端（移动会话在任一窗口发生都同步）
+            projectId: r.project_id ?? null,
           })
         }
       }
@@ -315,8 +333,45 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
+    projects: [],
     activeModelId: lsGet<string>(ACTIVE_MODEL_KEY, ''),
     compactions: {},
+
+    loadProjects: async () => {
+      set({ projects: await fetchProjects() })
+    },
+
+    createProject: async (name, dir, env) => {
+      const project = await createProject(name, dir, env)
+      set({ projects: [...get().projects, project] })
+      return project
+    },
+
+    editProject: async (id, patch) => {
+      const updated = await updateProject(id, patch)
+      set({ projects: get().projects.map((p) => (p.id === id ? { ...updated, sessionCount: p.sessionCount } : p)) })
+    },
+
+    removeProject: async (id) => {
+      await deleteProject(id)
+      // 项目没了：其下会话回落未分组（服务端已把 project_id 置空）
+      set({
+        projects: get().projects.filter((p) => p.id !== id),
+        sessions: get().sessions.map((s) => (s.projectId === id ? { ...s, projectId: null } : s)),
+      })
+      lsSet(SESSIONS_KEY, { list: get().sessions, activeId: get().sessionId })
+    },
+
+    assignSession: (id, projectId) => {
+      const list = get().sessions.map((s) => (s.id === id ? { ...s, projectId } : s))
+      set({ sessions: list })
+      lsSet(SESSIONS_KEY, { list, activeId: get().sessionId })
+      // 服务端同步：显式带 projectId（null=移出项目）。title/来源原样透传，标题不会被降级
+      const meta = list.find((s) => s.id === id)
+      if (meta) {
+        void putSessionMeta(id, meta.title, meta.updatedAt, meta.updatedAt, meta.titleSource ?? 'auto', projectId)
+      }
+    },
 
     setActiveModelId: (id) => {
       lsSet(ACTIVE_MODEL_KEY, id)
@@ -552,11 +607,11 @@ export const useChatStore = create<ChatState>((set, get) => {
       })()
     },
 
-    newSession: () => {
+    newSession: (projectId) => {
       const { sessionId, messages, sessions, messagesBySession } = get()
       persistAndSync(sessionId, messages)
       const now = Date.now()
-      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: now, titleSource: 'auto' }
+      const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: now, titleSource: 'auto', projectId: projectId ?? null }
       const list = [fresh, ...sessions]
       // 旧会话转入后台缓存（若它仍在生成，流会继续写入缓存）
       set({
@@ -566,7 +621,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         messagesBySession: { ...messagesBySession, [sessionId]: messages },
       })
       lsSet(SESSIONS_KEY, { list, activeId: fresh.id })
-      void putSessionMeta(fresh.id, fresh.title, now, now)
+      // 归属项目时显式带 projectId：服务端靠它做会话→项目反查（默认 cwd / env 覆盖）
+      void putSessionMeta(fresh.id, fresh.title, now, now, 'auto', projectId ?? undefined)
       void putConfig('activeSessionId', fresh.id)
     },
 

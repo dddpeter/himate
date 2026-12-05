@@ -412,8 +412,10 @@ export interface ShellStatus {
   allowed: boolean
   mode: 'off' | 'confirm' | 'auto'
   modes: string[]
-  /** 当前允许的工作目录（绝对路径） */
+  /** 当前允许的工作目录（绝对路径，仅用户配置项；项目目录见 projectDirs） */
   dirs: string[]
+  /** 项目工作目录（自动并入允许目录，只读，来源为各项目配置） */
+  projectDirs?: string[]
   /** 推荐加入的默认目录（~/.himate 与用户目录），仅展示提示 */
   defaultDirs: string[]
   cwd: string
