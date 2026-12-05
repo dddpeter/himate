@@ -147,11 +147,15 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
                     api.prevent_close();
                     if let Some(w) = app_for_close.get_webview_window("main") {
                         let _ = w.hide();
+                        log_line("[desktop] X close: prevent_close + hide done");
                     }
-                    // 首次提示的 WinRT toast 初始化会阻塞主线程数秒（仅系统第一次），
-                    // 挪到独立线程保证点 X 后窗口立即消失
+                    // 首次提示的 WinRT toast 初始化会干扰主循环数秒，把 hide 拖到
+                    // 5 秒后才落地（真机实测）——延后 3 秒再发，点 X 立即消失
                     let app = app_for_close.clone();
-                    std::thread::spawn(move || notify_tray_hint_once(&app));
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_millis(3000));
+                        notify_tray_hint_once(&app);
+                    });
                 }
             });
             w
