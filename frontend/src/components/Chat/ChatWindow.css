@@ -171,6 +171,7 @@
   justify-content: center;
   width: 30px;
   height: 30px;
+  margin-left: auto; /* 模型选择器迁至输入框工具栏后由设置按钮顶到最右 */
   border: none;
   border-radius: 8px;
   background: transparent;

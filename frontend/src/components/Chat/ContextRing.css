@@ -2,8 +2,18 @@
   position: relative;
   display: inline-flex;
   align-items: center;
-  justify-content: center;
+  gap: 4px;
   cursor: default;
+}
+
+/* 用量文字（<已使用>/<窗口总量>）：颜色由内联 style 按占用程度着色（绿 → 黄 → 红） */
+.ctx-ring__label {
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  transition: color 0.3s ease;
 }
 
 .ctx-ring__track {
@@ -33,8 +43,8 @@
 
 .ctx-ring__tip {
   position: absolute;
-  top: calc(100% + 8px);
-  right: 0;
+  bottom: calc(100% + 8px); /* 工具栏在屏幕底部，明细向上弹出 */
+  right: 0; /* 环位于模型选择前（右侧群组），明细向左展开，避免伸出输入框右缘 */
   z-index: 60;
   white-space: nowrap;
   font-size: 11.5px;

@@ -18,8 +18,9 @@ export function fmtTokens(n: number): string {
 }
 
 /**
- * 顶栏在线状态：环形图显示当前会话上下文占用（记忆窗口体量 / 上下文窗口）。
- * 悬停显示明细；流式期间跟随最新消息实时更新（usage 在 done 前到达，无需等流结束）。
+ * 输入框工具栏上下文指示：环形图 + 用量文字（<已使用>/<窗口总量>）显示当前会话上下文占用。
+ * 文字与环同色，占用越高越暖（绿 → 黄 → 红）；无 usage 数据时只显示环（窗口量可能为估算，不展示假数字）；
+ * 悬停显示明细（向上弹出，工具栏位于屏幕底部）；流式期间跟随最新消息实时更新（usage 在 done 前到达，无需等流结束）。
  */
 export default function ContextRing() {
   const messages = useChatStore((s) => s.messages)
@@ -62,7 +63,13 @@ export default function ContextRing() {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      <svg width="18" height="18" viewBox="0 0 20 20" role="img" aria-label={`上下文占用 ${pct}%`}>
+      {/* 用量文字与环同色：<已使用>/<窗口总量>；无 usage 时窗口可能是估算值，不显示 */}
+      {usage && (
+        <span className="ctx-ring__label" style={{ color }}>
+          {fmtTokens(used)} / {fmtTokens(windowTokens)}
+        </span>
+      )}
+      <svg width="18" height="18" viewBox="0 0 20 20" role="img" aria-label={usage ? `上下文 ${pct}% · ${fmtTokens(used)}/${fmtTokens(windowTokens)} tokens` : '上下文占用'}>
         <circle className="ctx-ring__track" cx="10" cy="10" r={R} />
         <circle
           className="ctx-ring__arc"

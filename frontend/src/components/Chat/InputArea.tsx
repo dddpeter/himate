@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
 import { useSSE } from '../../hooks/useSSE'
 import { uploadFile } from '../../api/client'
+import ModelPicker from '../ModelPicker/ModelPicker'
+import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
 import './InputArea.css'
 
@@ -188,20 +190,8 @@ export default function InputArea() {
         ))}
       </div>
 
+      {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下——左上传，右模型选择 + 发送/停止 */}
       <div className="input-area__box">
-        <div className="input-area__tools">
-          <button
-            type="button"
-            className="input-area__tool-btn"
-            onClick={() => fileRef.current?.click()}
-            disabled={uploading}
-            title="上传文档"
-            aria-label="上传文档"
-          >
-            {uploading ? <span className="input-area__spinner" /> : <Icon.Doc />}
-          </button>
-        </div>
-
         <textarea
           ref={textareaRef}
           className="input-area__textarea"
@@ -212,30 +202,45 @@ export default function InputArea() {
           onKeyDown={handleKeyDown}
         />
 
-        <button
-          type="button"
-          className="input-area__send"
-          onClick={handleSendClick}
-          disabled={!currentBusy && !text.trim() && !attached}
-          aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}
-        >
-          {currentBusy ? (
-            text.trim() || attached ? (
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
-              </svg>
-            ) : (
-              <span className="input-area__spinner input-area__spinner--light" />
-            )
-          ) : (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="22" y1="2" x2="11" y2="13" /><polygon points="22 2 15 22 11 13 2 9 22 2" />
-            </svg>
-          )}
-        </button>
+        <div className="input-area__toolbar">
+          <div className="input-area__toolbar-left">
+            {/* 后端白名单：.pdf/.docx/.pptx/.txt（老格式解析器不支持）+ 图片（多模态理解），accept 与之对齐 */}
+            <button
+              type="button"
+              className="input-area__tool-btn"
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading}
+              title="上传文件"
+              aria-label="上传文件"
+            >
+              {uploading ? <span className="input-area__spinner" /> : <Icon.Paperclip />}
+            </button>
+          </div>
+
+          <div className="input-area__toolbar-right">
+            {/* 上下文占用环（原顶栏迁来）：悬停显示 token 明细 */}
+            <ContextRing />
+            <ModelPicker />
+            <button
+              type="button"
+              className={`input-area__send ${currentBusy && !text.trim() && !attached ? 'input-area__send--stop' : ''}`}
+              onClick={handleSendClick}
+              disabled={!currentBusy && !text.trim() && !attached}
+              aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}
+            >
+              {currentBusy && !(text.trim() || attached) ? (
+                <span className="input-area__stop-square" />
+              ) : (
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <line x1="12" y1="19" x2="12" y2="5" /><polyline points="5 12 12 5 19 12" />
+                </svg>
+              )}
+            </button>
+          </div>
+        </div>
       </div>
 
-      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · HiMate 可能出错,请核实重要信息</p>
+      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · HiMate 可能出错，请核实重要信息</p>
 
       {/* 后端白名单：.pdf/.docx/.pptx/.txt（老格式解析器不支持）+ 图片（多模态理解），accept 与之对齐 */}
       <input

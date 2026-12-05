@@ -1,8 +1,7 @@
-/* 顶栏模型选择器（下拉卡片） */
+/* 输入框工具栏模型选择器（下拉卡片，向上弹出） */
 
 .model-picker {
   position: relative;
-  margin-left: auto;
 }
 
 .model-picker__trigger {
@@ -10,17 +9,17 @@
   align-items: center;
   gap: 6px;
   background: transparent;
-  border: 1px solid var(--color-border);
-  border-radius: 9px;
+  border: none;
+  border-radius: 8px;
   color: var(--color-text-secondary);
   font-size: 12.5px;
-  padding: 5px 10px;
+  padding: 5px 8px;
   cursor: pointer;
   max-width: 220px;
 }
 .model-picker__trigger:hover,
 .model-picker__trigger:focus-visible {
-  border-color: var(--color-primary);
+  background: var(--color-hover);
   color: var(--color-text);
 }
 .model-picker__name {
@@ -38,7 +37,7 @@
 
 .model-picker__menu {
   position: absolute;
-  top: calc(100% + 8px);
+  bottom: calc(100% + 8px);
   right: 0;
   width: 300px;
   background: var(--color-surface);
@@ -51,7 +50,7 @@
 }
 
 @keyframes model-picker-pop {
-  from { opacity: 0; transform: translateY(-4px); }
+  from { opacity: 0; transform: translateY(4px); }
   to { opacity: 1; transform: translateY(0); }
 }
 

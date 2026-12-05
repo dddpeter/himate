@@ -11,14 +11,10 @@ const PROTOCOL_LABEL: Record<string, string> = {
   demo: '演示端点',
 }
 
-export interface ModelPickerRefresh {
-  version: number
-}
-
-/** 顶栏模型选择器：下拉卡片列出全部档案（协议/模型名/默认标记），底部直达设置。
- *  refresh.version 变化时重新拉取（设置抽屉关闭后触发）。
+/** 输入框工具栏模型选择器：下拉卡片列出全部档案（协议/模型名/默认标记），底部直达设置。
+ *  挂载与每次展开时重新拉取档案（设置抽屉改动后回到输入框即最新）。
  */
-export default function ModelPicker({ refresh }: { refresh: ModelPickerRefresh }) {
+export default function ModelPicker() {
   const { activeModelId, setActiveModelId } = useChatStore()
   const [open, setOpen] = useState(false)
   const [profiles, setProfiles] = useState<ModelProfileView[]>([])
@@ -33,7 +29,12 @@ export default function ModelPicker({ refresh }: { refresh: ModelPickerRefresh }
       }
     })
   }
-  useEffect(load, [refresh.version])
+  // 挂载拉一次；之后每次展开重拉，替代旧的 refresh.version 外部驱动
+  useEffect(load, [])
+  const toggle = () => {
+    if (!open) load()
+    setOpen(!open)
+  }
 
   // 点击外部关闭
   useEffect(() => {
@@ -64,7 +65,7 @@ export default function ModelPicker({ refresh }: { refresh: ModelPickerRefresh }
       <button
         type="button"
         className="model-picker__trigger"
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         title={current?.model || '服务端默认模型'}
         aria-label="选择模型"
         aria-expanded={open}

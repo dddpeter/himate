@@ -3,10 +3,10 @@ import { COMPACTION_TTL_MS, useChatStore } from '../../stores/chatStore'
 import Sidebar, { Icon } from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
-import ContextRing, { fmtTokens } from './ContextRing'
+import { fmtTokens } from './ContextRing'
+
 import SettingsDrawer from '../Settings/SettingsDrawer'
 import SceneCenterDrawer from '../Scenes/SceneCenterDrawer'
-import ModelPicker from '../ModelPicker/ModelPicker'
 import './ChatWindow.css'
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
@@ -22,9 +22,6 @@ export default function ChatWindow() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   // 场景中心抽屉（Sidebar「场景」入口经 open-scenes 事件打开）
   const [scenesOpen, setScenesOpen] = useState(false)
-  // 模型选择器刷新版本号：抽屉关闭 / open-settings 事件后 +1
-  const [pickerVersion, setPickerVersion] = useState(0)
-  const [initialVersion] = useState(() => 1)
 
   // ModelPicker「管理模型档案」派发的 open-settings 事件 → 打开设置抽屉
   useEffect(() => {
@@ -38,10 +35,6 @@ export default function ChatWindow() {
       window.removeEventListener('open-scenes', openScenes)
     }
   }, [])
-  // 抽屉关闭后刷新档案列表（模型选择器保持最新）
-  useEffect(() => {
-    if (!drawerOpen) setPickerVersion((v) => v + 1)
-  }, [drawerOpen])
 
   // 跨过断点时自动收起/展开，与 CSS 覆盖层模式保持同步
   useEffect(() => {
@@ -124,10 +117,8 @@ export default function ChatWindow() {
             <h1>{sessionTitle}</h1>
           </div>
           <span className={`chat-header__status ${busy ? 'busy' : 'idle'}`} title={statusTitle || undefined}>
-            <ContextRing />
             {statusText}
           </span>
-          <ModelPicker refresh={{ version: initialVersion + pickerVersion }} />
           <button
             type="button"
             className="chat-header__settings"
