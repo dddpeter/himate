@@ -55,7 +55,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let mut builder = tauri::tray::TrayIconBuilder::with_id("main-tray")
         .tooltip("HiMate")
         .menu(&menu)
-        .show_menu_on_left_click(true)
+        .menu_on_left_click(true)
         .on_menu_event(|app, event| match event.id().as_ref() {
             "show" => {
                 if let Some(w) = app.get_webview_window("main") {
@@ -113,6 +113,11 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
                 .map_err(|e| format!("URL 解析失败: {e}"))?;
             if let Err(e) = window.navigate(url) {
                 reap_backend(app, "导航失败");
+                // 别把用户晾在看不见的隐藏窗口里：给出错误文案再亮窗
+                let _ = window.eval(
+                    "document.querySelector('.status').textContent = '主窗口加载失败，请查看 ~/.himate/logs/ 下的日志';",
+                );
+                let _ = window.show();
                 return Err(format!("导航失败: {e}"));
             }
             let _ = window.show();
@@ -274,9 +279,33 @@ fn sidecar_log_path() -> Option<PathBuf> {
     Some(dir.join("desktop-sidecar.log"))
 }
 
+/// sidecar 日志是后端 CONSOLE appender 的全量镜像（logback 只对 himate.log 轮转），
+/// 壳在每次启动前做兜底轮转：超 32MB 翻一代（.log → .log.1），防长期挂机撑爆磁盘。
+const SIDECAR_LOG_ROTATE_BYTES: u64 = 32 * 1024 * 1024;
+
+fn rotate_sidecar_log_if_needed(path: &std::path::Path) {
+    let Ok(meta) = std::fs::metadata(path) else {
+        return; // 首次启动文件还不存在
+    };
+    if meta.len() < SIDECAR_LOG_ROTATE_BYTES {
+        return;
+    }
+    let mut old = path.as_os_str().to_owned();
+    old.push(".1");
+    let old = PathBuf::from(old);
+    let _ = std::fs::remove_file(&old); // Windows 下 rename 不能覆盖已存在目标
+    if std::fs::rename(path, &old).is_ok() {
+        log_line(&format!(
+            "[desktop] sidecar 日志超 32MB，已翻代为 {}",
+            old.display()
+        ));
+    }
+}
+
 fn sidecar_log_file() -> Result<std::fs::File, String> {
     let path = sidecar_log_path()
         .unwrap_or_else(|| std::env::temp_dir().join("himate-desktop-sidecar.log"));
+    rotate_sidecar_log_if_needed(&path);
     std::fs::OpenOptions::new()
         .create(true)
         .append(true)
