@@ -98,8 +98,26 @@ class RuntimeInfoServiceTest {
         String path = String.valueOf(envSection.get("path"));
         assertFalse(path.isBlank(), "任何系统都有 PATH");
         assertTrue((Integer) envSection.get("pathEntries") >= 1);
-        // 合并结果包含父进程 PATH 的全部段（merged ⊇ parent）
-        assertTrue((Integer) envSection.get("pathEntries") >= (Integer) envSection.get("parentPathEntries"));
+        // 不变量是集合包含（merged ⊇ parent）而非条数比较：合并会去重，
+        // 而父进程 PATH 常有重复项，条数少于父进程属正常
+        java.util.Set<String> mergedLower = new java.util.HashSet<>();
+        for (String seg : path.split(java.util.regex.Pattern.quote(
+                System.getProperty("os.name", "").toLowerCase().contains("win") ? ";" : ":"))) {
+            if (!seg.isBlank()) {
+                mergedLower.add(seg.strip().toLowerCase(java.util.Locale.ROOT));
+            }
+        }
+        for (Map.Entry<String, String> e : System.getenv().entrySet()) {
+            if (e.getKey().equalsIgnoreCase("PATH")) {
+                for (String seg : e.getValue().split(java.util.regex.Pattern.quote(
+                        System.getProperty("os.name", "").toLowerCase().contains("win") ? ";" : ":"))) {
+                    if (!seg.isBlank()) {
+                        assertTrue(mergedLower.contains(seg.strip().toLowerCase(java.util.Locale.ROOT)),
+                                "父进程 PATH 段必须保留在合并结果里: " + seg);
+                    }
+                }
+            }
+        }
         assertNotNull(envSection.get("pathAdded"));
     }
 
