@@ -424,6 +424,38 @@ export interface ShellResult {
   items?: ShellHistoryItem[]
 }
 
+/** 联网工具：网页抓取状态 */
+export interface WebFetchStatus {
+  enabled: boolean
+  jinaEnabled: boolean
+  maxFetches: number
+  maxContentLength: number
+  timeoutSeconds: number
+}
+
+/** 联网工具：搜索引擎状态（key 不回传明文，只回是否已配置） */
+export interface WebSearchStatus {
+  provider: string
+  providers: string[]
+  tavilyConfigured: boolean
+  searxngEnabled: boolean
+}
+
+/** 联网工具状态总览（设置 → 联网） */
+export interface WebToolsStatus {
+  fetch: WebFetchStatus
+  search: WebSearchStatus
+}
+
+/** 联网工具通用响应 */
+export interface WebToolsResult {
+  ok?: boolean
+  error?: string
+  enabled?: boolean
+  provider?: string
+  tavilyConfigured?: boolean
+}
+
 /** 路径条目：文件/目录的绝对路径与存在性 */
 export interface PathEntry {
   path: string

@@ -31,14 +31,20 @@ public class ShellConfirmService {
     public static final class Pending {
         private final String id;
         private final String command;
+        /** 给人看的操作说明（如「写入文件 xxx」）；命令类确认与 command 相同。 */
+        private final String description;
+        /** 操作类别：shell / write_file / edit_file（界面据此选择图标与文案）。 */
+        private final String kind;
         private final long createdAt;
         private final CountDownLatch latch = new CountDownLatch(1);
         private volatile Boolean approved; // true=放行 false=拒绝 null=待定
         private volatile boolean expired;
 
-        Pending(String id, String command) {
+        Pending(String id, String command, String description, String kind) {
             this.id = id;
             this.command = command;
+            this.description = description == null || description.isBlank() ? command : description;
+            this.kind = kind == null || kind.isBlank() ? "shell" : kind;
             this.createdAt = System.currentTimeMillis();
         }
 
@@ -48,6 +54,14 @@ public class ShellConfirmService {
 
         public String command() {
             return command;
+        }
+
+        public String description() {
+            return description;
+        }
+
+        public String kind() {
+            return kind;
         }
 
         public long createdAt() {
@@ -67,10 +81,25 @@ public class ShellConfirmService {
 
     /** 登记一条待确认命令，返回确认 id。 */
     public String request(String command) {
+        return request(command, null, "shell");
+    }
+
+    /**
+     * 登记一条待确认操作（文件写入等非命令类操作也走这里）。
+     * 返回的 id 用于 {@link #await} 阻塞等待，以及界面回执 {@link #settle}。
+     */
+    public String request(String command, String description, String kind) {
         String id = "sh-" + System.currentTimeMillis() + "-" + seq.incrementAndGet();
-        pending.put(id, new Pending(id, command));
-        log.info("本地命令待确认: id={} command={}", id, command);
+        Pending p = new Pending(id, command, description, kind);
+        // 先入表再通知：界面拿到 id 时一定能查到，不会出现「确认项不存在」
+        pending.put(id, p);
+        log.info("本地操作待确认: id={} kind={} description={}", id, p.kind(), p.description());
         return id;
+    }
+
+    /** 按 id 查待确认项（流式链路推确认卡时取描述用）；不存在返回 null。 */
+    public Pending get(String id) {
+        return pending.get(id);
     }
 
     /** 等待确认；true=放行，false=拒绝/超时/不存在。 */
@@ -113,6 +142,8 @@ public class ShellConfirmService {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", p.id());
             m.put("command", p.command());
+            m.put("description", p.description());
+            m.put("kind", p.kind());
             m.put("createdAt", p.createdAt());
             m.put("state", p.state());
             out.add(m);

@@ -38,6 +38,7 @@ export function useSSE() {
     setProcessing,
     setSessionStreaming,
     setCompaction,
+    attachConfirm,
   } = useChatStore()
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
@@ -171,6 +172,17 @@ export function useSSE() {
               keptCount: payload.keptCount,
               estTokensAfter: payload.estTokensAfter,
               checkpointSeq: payload.checkpointSeq,
+            })
+          }
+          break
+        case 'confirm_required':
+          // 危险操作确认：挂到该会话正在运行的工具调用上，卡片里出现允许/拒绝按钮。
+          // 同一会话同一时刻只有一个工具在执行，所以按"最新的 running 调用"定位
+          if (payload.confirmId) {
+            attachConfirm(sid, {
+              confirmId: payload.confirmId,
+              description: payload.description ?? '',
+              kind: payload.kind ?? 'shell',
             })
           }
           break

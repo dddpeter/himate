@@ -9,7 +9,8 @@
 | 流式对话 | SSE 逐 token 输出，意图路由自动分发 | 任意 OpenAI 兼容 / Anthropic 协议凭证（`llm.api-key`） |
 | 意图分类 | 规则命中 + LLM 兜底（含多轮调图上下文融合），失败自动降级 | 无 |
 | 文档问答 | 上传 .pdf/.docx/.pptx/.txt，基于文档内容问答，支持多轮追问 | 无 |
-| 联网调研 | SearXNG 搜索（去重/截断/缓存）+ 每会话搜索硬预算，输出带来源链接的结构化报告 | SearXNG（可选） |
+| 联网调研 | SearXNG/Tavily 双引擎搜索（设置界面运行时切换，去重/截断/缓存）+ 每会话搜索硬预算，输出带来源链接的结构化报告 | SearXNG 或 Tavily（可选） |
+| 网页抓取 | web_fetch 工具：HTTP 直抓 + Jina Reader 降级转 Markdown；SSRF 防护（含重定向逐跳校验）、会话预算、缓存、截断 | 默认开启（设置 → 联网） |
 | 图片生成 | SenseNova 文生图，b64/URL 双模式，产物本地化 | SENSENOVA_API_KEY（可选） |
 | PPT 生成 | LLM 大纲（防御式解析 + 数量钳制）+ Apache POI 渲染 .pptx | 无（本地） |
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
@@ -165,6 +166,10 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 | `skills.dirs` | ~/.agents/skills,~/.himate/skills | Agent Skills 扫描目录 |
 | `skills.install-dir` | ~/.himate/skills | 上传安装技能的落盘目录（装完自动重扫） |
 | `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算 |
+| `agent.web.fetch.enabled` / `agent.web.fetch.jina-enabled` | true / true | 网页抓取总闸与 Jina Reader 降级（首次默认值，运行时以 SQLite 为准，设置 → 联网） |
+| `agent.web.fetch.max-fetches` / `max-content-length` | 12 / 100000 | 每会话抓取硬预算 / 单次返回字符截断 |
+| `agent.web.search.provider` | searxng | 搜索引擎：`searxng` / `tavily`（运行时可切，tavily 未配 key 自动回退） |
+| `agent.web.search.tavily-api-key` | 空（`TAVILY_API_KEY`） | Tavily 凭证（也可在设置 → 联网 填写，只存本机不回显） |
 | `searxng.base-url` | http://localhost:18080 | SearXNG JSON API 地址 |
 | `media.providers.sensenova.api-key` | 空 | SenseNova 凭证 |
 | `storage.local-path` | /data/files | 上传/生成文件根目录（会话元数据已迁 SQLite，用户记忆在 ~/.himate） |
@@ -175,7 +180,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类�
 ## 测试
 
 ```bash
-cd backend && mvn test   # 128 用例 / 22 测试类全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错等
+cd backend && mvn test   # 356 用例全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错/网页抓取全链路(SSRF/GBK/降级)/搜索引擎路由等
 ```
 
 ## 架构速览
@@ -184,7 +189,8 @@ cd backend && mvn test   # 128 用例 / 22 测试类全绿：解析器/预算守
 React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
                                  ├─ IntentClassifier（规则 + LLM 兜底 + 遥测）
                                  ├─ AssistantRegistry（模型档案 × 链路 × 同步/流式，动态构建缓存）
-                                 │   ├─ 工具：MCP(mcp.json) / SearXNG(预算守卫+治理) / Media /
+                                 │   ├─ 工具：MCP(mcp.json) / 搜索(SearXNG|Tavily 路由+预算守卫) /
+                                 │   │        WebFetch(直抓+Jina降级+SSRF防护) / Media /
                                  │   │        Memory(OpenViking) / UserMemory / Skills
                                  │   └─ 记忆：AutoCompactingChatMemory（token 阈值自动摘要）
                                  │           + FileChatMemoryStore(JSON 落盘)

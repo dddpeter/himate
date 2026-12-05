@@ -13,7 +13,7 @@ HiMate 是一个**单 Agent、多链路**的个人智能体（Personal Agent）�
 | 链路 | 能力 | 关键依赖 |
 |---|---|---|
 | SIMPLE_CHAT | 多轮流式对话、知识问答 | LLM（必需） |
-| RESEARCH | 联网调研，输出带来源的结构化报告 | LLM + SearXNG（可选）+ MCP（可选） |
+| RESEARCH | 联网调研，输出带来源的结构化报告 | LLM + 搜索引擎（SearXNG/Tavily 可选）+ WebFetch + MCP（可选） |
 | FILE_QA | 上传 PDF/Word/PPT/TXT 后基于文档问答 | LLM（本地解析） |
 | MEDIA_GENERATION | 文生图 / TTS / PPT 生成 | SenseNova（可选）/ 本地 POI |
 
@@ -152,10 +152,12 @@ HiMateService.chatStream
 | `MemoryTools` | OpenViking 共享记忆 recall/save；`@ConditionalOnProperty(openviking.enabled)`；失败绝不抛异常，返回可读降级文案 |
 | `UserMemoryTools` | 本机用户记忆读写（见 4.6），模型可跨会话记住用户画像与长期事实 |
 | `SkillTools` | Agent Skills 按需读取：模型经 `loadSkill` 读取技能正文，避免全部塞进上下文 |
+| `WebFetchTools`（web 包） | 网页抓取：HTTP 直抓（script/style 清洗 + flexmark 转 Markdown）→ 正文不足 200 字符或非文本类型时降级 Jina Reader（`r.jina.ai`，独立开关）；**SSRF 防护**（`UrlGuard`：仅 http/https、拒 userinfo、DNS 解析全部 IP 须公网，**重定向逐跳重校验**——手动跟随防 302 绕过）；GBK 乱码探测（`CharsetDetector`）；会话级抓取硬预算（默认 12 次，`@ToolMemoryId` 计数）；15 分钟 URL 缓存；挂 CHAT/RESEARCH，总闸运行时可切（SQLite） |
 
 ### 4.4 search — 搜索治理
 
 - `SearXNGSearchEngine`：实现 LangChain4j `WebSearchEngine`，桥接 SearXNG `/search?format=json`（官方无 SearXNG 模块）。治理内建于引擎：URL 去重（host+path）、snippet 截断、查询缓存。
+- `RoutingSearchEngine`：双引擎路由——按 `WebSearchSettings`（SQLite `app_config`，设置 → 联网）当前选择委托 SearXNG 或 Tavily（官方 `langchain4j-web-search-engine-tavily`），切换下一次搜索即生效；Tavily 引擎**惰性构建**（key 变更自动重建，改 key 无需重启）；选 tavily 未配 key 自动回退 SearXNG；两引擎均不可用返回空结果不影响启动。
 - `SearchResultsSanitizer`：面向 WebSearchTool 渲染后纯文本的兜底治理（URL 去重 + 1200 字符截断 + 5 分钟 TTL 查询缓存，上限 64 条）。解析不出结构时原样截断，保证任何输入都有安全出口。
 
 ### 4.5 media — 媒体生成（可插拔 Provider）
@@ -201,7 +203,7 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 - **`AiConfig` + `HqaiHttpClient`（关键决策）**：LangChain4j 的 `OpenAiChatModel` 会在 baseUrl 后无条件追加 `/chat/completions`（字节码硬编码），而 HQAI 透传端点路径固定为 `/api/v1/ai/chat/passthrough`、不吃这个后缀。解法：实现 LangChain4j `HttpClientBuilder`，自定义 `HqaiHttpClient` 在 HTTP 层**整体重写 URL** 到透传地址并注入自定义头，无需本地代理转发。底层零额外依赖（JDK HttpClient + LangChain4j 自带 SSE 解析器）。
 - **`McpServerLoader` + `McpManager`**：合并加载用户级/项目级 `mcp.json` 与旧版 `application.yml mcp.servers.*`（同名后者覆盖），`reload()` 建新客户端后原子替换再关闭旧的，`DelegatingMcpToolProvider` 让已缓存 assistant 即时用上新工具；`StreamableHttpMcpTransport`（协议 2025-11-25），`failIfOneServerFails=false`——单个 server 故障不影响其余工具。`McpConfigStore` 负责粘贴片段解析（stdio 逐条跳过）与临时文件原子写回，支持 `dryRun` 预览和按来源删除。
 - **`DependencyHealthChecker`**：四类依赖独立探活（2s 超时，单项失败不影响其它项）；LLM 只做配置级检查（真实补全耗 token 交给运行时）。整体判定：全 UP=UP；LLM 可用但有 DOWN=DEGRADED；LLM 不可用=DOWN。
-- 其余：`CorsConfig`（跨域）、`WebMvcConfig`（`/files/**` 静态映射上传产物）、`GlobalExceptionHandler`（统一错误响应）、`SearchConfig`（SearXNG Bean，条件装配）、`MediaProperties`（媒体配置类型化绑定）。
+- 其余：`CorsConfig`（跨域）、`WebMvcConfig`（`/files/**` 静态映射上传产物）、`GlobalExceptionHandler`（统一错误响应）、`SearchConfig`（SearXNG Bean 条件装配 + `RoutingSearchEngine`/`WebSearchTool` 无条件装配——SearXNG 关闭时仍可切 Tavily）、`MediaProperties`（媒体配置类型化绑定）。
 
 ## 5. 关键设计决策
 
@@ -215,7 +217,7 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 
 ### 5.3 循环硬终止：预算守卫内建于工具
 
-Agent 循环失控（无限搜索）靠**工具层硬约束**而非系统提示词：`GuardedSearchTool` 按会话计数，超 `agent.research.max-searches`（默认 8）后不再执行真实搜索，返回"【系统提示】请立即基于已获取信息收敛输出"。配合 `maxToolCallingRoundTrips=12` 双保险。
+Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非系统提示词：`GuardedSearchTool` 按会话计数，超 `agent.research.max-searches`（默认 8）后不再执行真实搜索，返回"【系统提示】请立即基于已获取信息收敛输出"；`WebFetchTools` 同模式限 `agent.web.fetch.max-fetches`（默认 12 次/会话）。配合 `maxToolCallingRoundTrips=12` 双保险。
 
 ### 5.4 会话互斥 + 有界资源
 

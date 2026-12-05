@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { CompactionNotice, Message, ToolCall } from '../types'
+import type { CompactionNotice, ConfirmRequest, Message, ToolCall } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   fetchActiveStreams,
@@ -128,6 +128,11 @@ interface ChatState {
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
   setCompaction: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
+  /**
+   * 把待确认的危险操作挂到某会话「正在运行的最新工具调用」上。
+   * 同一会话同一时刻只有一个工具在执行；找不到运行中的调用时不做任何事。
+   */
+  attachConfirm: (sessionId: string, request: ConfirmRequest) => void
 
   addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
   updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
@@ -305,6 +310,41 @@ export const useChatStore = create<ChatState>((set, get) => {
         delete next[sessionId]
       }
       set({ compactions: next })
+    },
+
+    attachConfirm: (sessionId, request) => {
+      const inCurrent = sessionId === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sessionId] ?? loadMessages(sessionId))
+      // 从后往前找：最后一条带 running 调用的消息里，最新的那个 running 调用
+      let targetMessageId: string | null = null
+      let targetToolId: string | null = null
+      for (let i = source.length - 1; i >= 0 && !targetToolId; i--) {
+        const calls = source[i].toolCalls ?? []
+        for (let j = calls.length - 1; j >= 0; j--) {
+          if (calls[j].status === 'running') {
+            targetMessageId = source[i].id
+            targetToolId = calls[j].id
+            break
+          }
+        }
+      }
+      if (!targetMessageId || !targetToolId) return
+      const next = source.map((m) =>
+        m.id === targetMessageId
+          ? {
+              ...m,
+              toolCalls: (m.toolCalls ?? []).map((t) =>
+                t.id === targetToolId ? { ...t, confirm: request } : t,
+              ),
+            }
+          : m,
+      )
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sessionId]: next } })
+      }
+      persistAndSync(sessionId, next)
     },
 
     setSessionStreaming: (sessionId, streaming) => {

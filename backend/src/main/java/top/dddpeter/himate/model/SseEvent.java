@@ -29,6 +29,8 @@ import java.util.Map;
  *       FILE_PARSE/UPSTREAM_FAIL/INTERNAL</li>
  *   <li>{@code notice}      — 通知 {@code {type,...}}：type ∈ watching（观看接入，见 {@link #watching}）/
  *       compacting / compacted / compaction_failed（上下文自动压缩进度，载荷由 HiMateService 组装）</li>
+ *   <li>{@code confirm_required} — 危险操作待确认 {@code {confirmId,description,kind}}，
+ *       见 {@link #confirmRequired}</li>
  * </ul>
  */
 public final class SseEvent {
@@ -94,5 +96,16 @@ public final class SseEvent {
                 "userMessageId", userMessageId == null ? "" : userMessageId,
                 "assistantId", assistantId == null ? "" : assistantId,
                 "userMessage", userMessage == null ? "" : userMessage));
+    }
+
+    /**
+     * 危险操作确认请求（{@code confirm_required}）：工具在等待用户放行，阻塞中。
+     * 前端在聊天窗口里渲染确认卡；回执走 {@code POST /tools/shell/{confirmId}}。
+     */
+    public static SseEmitter.SseEventBuilder confirmRequired(String confirmId, String description, String kind) {
+        return of("confirm_required", Map.of(
+                "confirmId", confirmId == null ? "" : confirmId,
+                "description", description == null ? "" : description,
+                "kind", kind == null ? "shell" : kind));
     }
 }

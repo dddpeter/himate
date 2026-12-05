@@ -1,0 +1,557 @@
+package top.dddpeter.himate.tools;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.mock.env.MockEnvironment;
+import top.dddpeter.himate.db.SessionMetaStore;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * FileTools 单测：路径越界、防盲写、唯一替换、行尾宽容、二进制、敏感文件确认、开关三档。
+ *
+ * <p>允许目录先收紧到 @TempDir——默认允许目录含用户主目录，而 @TempDir 就在其下，
+ * 不收紧的话所有越界用例都会被放行，测不出任何东西。确认流程用真实线程：工具线程阻塞等待，
+ * 测试线程回执。
+ */
+class FileToolsTest {
+
+    @TempDir
+    Path root;
+
+    /** 允许目录：root/inside。越界目标：root/outside（同在 @TempDir 下，但不在允许范围内）。 */
+    private Path inside;
+    private Path outside;
+    private final Map<String, String> kv = new HashMap<>();
+    private ShellProperties props;
+    private ShellSettings settings;
+    private ShellConfirmService confirm;
+    private FileTools tools;
+
+    @BeforeEach
+    void setUp() throws Exception {
+        inside = Files.createDirectories(root.resolve("inside"));
+        outside = Files.createDirectories(root.resolve("outside"));
+        props = new ShellProperties();
+        props.setAllowed(true);
+        props.setMode("auto");
+        props.setCwd(inside.toString());
+        props.setConfirmTimeoutSeconds(5);
+        SessionMetaStore store = new SessionMetaStore(null) {
+            @Override public String getConfig(String key) { return kv.get(key); }
+            @Override public void putConfig(String key, String value) { kv.put(key, value); }
+        };
+        settings = new ShellSettings(store, props, new MockEnvironment());
+        settings.setDirs(List.of(inside.toString()));
+        confirm = new ShellConfirmService();
+        tools = new FileTools(settings, confirm, props);
+    }
+
+    private Path file(String name, String content) throws Exception {
+        Path p = inside.resolve(name);
+        Files.createDirectories(p.getParent());
+        Files.writeString(p, content, StandardCharsets.UTF_8);
+        return p;
+    }
+
+    private static String read(Path p) throws Exception {
+        return Files.readString(p, StandardCharsets.UTF_8);
+    }
+
+    // ==================== 开关 ====================
+
+    @Test
+    void 总闸关闭时五个工具都不可用() throws Exception {
+        Path f = file("a.txt", "hello");
+        settings.setEnabled(false);
+        assertTrue(tools.readFile(f.toString(), null, null, "s").contains("未开启"));
+        assertTrue(tools.listDir(null, null, "s").contains("未开启"));
+        assertTrue(tools.grep("hello", null, null, "s").contains("未开启"));
+        assertTrue(tools.writeFile(inside.resolve("b.txt").toString(), "x", "s").contains("未开启"));
+        assertTrue(tools.editFile(f.toString(), "hello", "bye", "s").contains("未开启"));
+        assertEquals("hello", read(f), "关闭时不能有任何写入");
+    }
+
+    @Test
+    void 模式为off时同样不可用() throws Exception {
+        settings.setMode("off");
+        assertTrue(tools.listDir(null, null, "s").contains("未开启"));
+    }
+
+    // ==================== 路径越界 ====================
+
+    @Test
+    void 允许目录外的文件读写都被拒绝() throws Exception {
+        Path secret = outside.resolve("secret.txt");
+        Files.writeString(secret, "top secret");
+
+        String r = tools.readFile(secret.toString(), null, null, "s");
+        assertTrue(r.contains("不在允许范围"), r);
+        assertEquals("top secret", read(secret), "越界文件内容不能泄露");
+
+        String w = tools.writeFile(secret.toString(), "clobbered", "s");
+        assertTrue(w.contains("不在允许范围"), w);
+        assertEquals("top secret", read(secret), "越界文件不能被改写");
+    }
+
+    @Test
+    void 用点点点穿越出去也被拒绝() {
+        String rel = inside.resolve("../outside/x.txt").toString();
+        assertTrue(tools.readFile(rel, null, null, "s").contains("不在允许范围"));
+        assertTrue(tools.writeFile(rel, "x", "s").contains("不在允许范围"));
+        assertFalse(Files.exists(outside.resolve("x.txt")));
+    }
+
+    @Test
+    void 新建文件时父目录的真实路径也要在范围内() throws Exception {
+        // inside/link → outside：新建 outside 里的文件，路径却写成 inside/link/...
+        Path link = inside.resolve("link");
+        try {
+            Files.createSymbolicLink(link, outside);
+        } catch (Exception e) {
+            // Windows 无符号链接权限时跳过（需要开发者模式或提权）
+            assumeTrue(false, "无法创建符号链接，跳过: " + e.getMessage());
+        }
+        String w = tools.writeFile(link.resolve("via-link.txt").toString(), "x", "s");
+        assertTrue(w.contains("不在允许范围"), w);
+        assertFalse(Files.exists(outside.resolve("via-link.txt")), "不能借符号链接写到允许目录外");
+    }
+
+    @Test
+    void 已存在文件的符号链接按真实目标校验() throws Exception {
+        Path target = outside.resolve("target.txt");
+        Files.writeString(target, "orig");
+        Path link = inside.resolve("alias.txt");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (Exception e) {
+            assumeTrue(false, "无法创建符号链接，跳过: " + e.getMessage());
+        }
+        assertTrue(tools.readFile(link.toString(), null, null, "s").contains("不在允许范围"));
+        assertTrue(tools.writeFile(link.toString(), "x", "s").contains("不在允许范围"));
+        assertEquals("orig", read(target));
+    }
+
+    @Test
+    void 不存在的路径给出明确提示而不是抛异常() {
+        assertTrue(tools.readFile(inside.resolve("nope.txt").toString(), null, null, "s").contains("不存在"));
+        assertTrue(tools.editFile(inside.resolve("nope.txt").toString(), "a", "b", "s").contains("不存在"));
+        assertTrue(tools.grep("x", inside.resolve("nope").toString(), null, "s").contains("不存在"));
+    }
+
+    @Test
+    void grep不会走出允许目录() throws Exception {
+        Files.createDirectories(inside.resolve("sub"));
+        Files.writeString(inside.resolve("sub/ok.txt"), "needle here");
+        Files.writeString(outside.resolve("o.txt"), "needle outside");
+        // 搜索根目录设为上一级：walk 会走进 outside，但越界文件必须被跳过
+        String out = tools.grep("needle", root.toString(), null, "s");
+        assertFalse(out.contains("o.txt"), "越界文件不能出现在结果里: " + out);
+    }
+
+    // ==================== 读 ====================
+
+    @Test
+    void 读取带行号并可分段() throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 50; i++) {
+            sb.append("line").append(i).append('\n');
+        }
+        Path f = file("lines.txt", sb.toString());
+
+        String all = tools.readFile(f.toString(), null, null, "s");
+        assertTrue(all.contains("共 50 行"), all);
+        assertTrue(all.contains(" 1│ line1"), all);
+
+        String part = tools.readFile(f.toString(), 10, 3, "s");
+        assertTrue(part.contains("显示第 10–12 行"), part);
+        assertTrue(part.contains("10│ line10"), part);
+        assertTrue(part.contains("12│ line12"), part);
+        assertFalse(part.contains("line13"), part);
+        assertTrue(part.contains("start_line=13"), "应提示如何继续读: " + part);
+    }
+
+    @Test
+    void 大文件读取有输出上限并提示续读位置() throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 5000; i++) {
+            sb.append(String.format("%04d|%s%n", i, "x".repeat(60)));
+        }
+        Path f = file("big.txt", sb.toString());
+        String out = tools.readFile(f.toString(), null, null, "s");
+        assertTrue(out.length() < 21_000, "输出应被封顶: " + out.length());
+        assertTrue(out.contains("已达单次读取上限"), out);
+    }
+
+    @Test
+    void 二进制文件不按文本读取也不可编辑() throws Exception {
+        byte[] bytes = new byte[]{'P', 'K', 3, 4, 0, 0, 0, 0, 'a', 'b'};
+        Path f = inside.resolve("blob.bin");
+        Files.write(f, bytes);
+
+        assertTrue(tools.readFile(f.toString(), null, null, "s").contains("二进制"));
+        assertTrue(tools.editFile(f.toString(), "PK", "xy", "s").contains("二进制"));
+    }
+
+    @Test
+    void 短文本文件不会被误判为二进制() throws Exception {
+        Path f = file("tiny.txt", "hi");
+        String out = tools.readFile(f.toString(), null, null, "s");
+        assertFalse(out.contains("二进制"), out);
+        assertTrue(out.contains("hi"), out);
+    }
+
+    @Test
+    void 列目录跳过无关信息并标注目录() throws Exception {
+        Files.createDirectories(inside.resolve("pkg"));
+        file("pkg/a.java", "x");
+        file("top.md", "# hi");
+        String out = tools.listDir(null, null, "s");
+        assertTrue(out.contains("top.md"), "实际输出: " + out);
+        assertTrue(out.contains("B"), "应带文件大小: " + out);
+        // 子目录在 list_dir 里只列名字（不递归）
+        assertTrue(out.contains("pkg/"), out);
+        assertFalse(out.contains("a.java"), "不应递归列出子目录内容: " + out);
+    }
+
+    @Test
+    void grep返回路径行号与内容并支持glob() throws Exception {
+        Files.createDirectories(inside.resolve("src"));
+        Files.writeString(inside.resolve("src/A.java"), "class A {\n  int needle = 1;\n}");
+        Files.writeString(inside.resolve("src/B.txt"), "needle in txt");
+        String out = tools.grep("needle", null, "*.java", "s");
+        assertTrue(out.contains("匹配 1 处"), "实际输出: " + out);
+        // 路径相对搜索根目录；行内容做了 strip；路径分隔符随平台
+        String norm = out.replace('\\', '/');
+        assertTrue(norm.contains("src/A.java:2: int needle = 1;"), out);
+        assertFalse(out.contains("B.txt"), "glob 应过滤掉非 java 文件: " + out);
+    }
+
+    @Test
+    void grep跳过node_modules与无匹配时给出提示() throws Exception {
+        Files.createDirectories(inside.resolve("node_modules/pkg"));
+        Files.writeString(inside.resolve("node_modules/pkg/index.js"), "needle");
+        String out = tools.grep("needle", null, null, "s");
+        assertFalse(out.contains("index.js"), out);
+        assertTrue(out.contains("没有找到匹配"), out);
+    }
+
+    @Test
+    void grep非法正则给出可读提示() {
+        assertTrue(tools.grep("([unclosed", null, null, "s").contains("正则表达式无效"));
+    }
+
+    // ==================== 写：防盲写 ====================
+
+    @Test
+    void 新建文件自动通过并自动创建父目录() throws Exception {
+        Path f = inside.resolve("deep/nested/new.txt");
+        String out = tools.writeFile(f.toString(), "内容\n第二行", "s");
+        assertTrue(out.contains("已创建"), out);
+        assertEquals("内容\n第二行", read(f));
+    }
+
+    @Test
+    void 没读过的已有文件不能覆盖() throws Exception {
+        Path f = file("exist.txt", "original");
+        String out = tools.writeFile(f.toString(), "clobbered", "s");
+        assertTrue(out.contains("还没读过"), out);
+        assertEquals("original", read(f));
+    }
+
+    @Test
+    void 读过之后才能覆盖() throws Exception {
+        Path f = file("exist.txt", "original");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.writeFile(f.toString(), "updated", "s");
+        assertTrue(out.contains("已覆盖"), out);
+        assertEquals("updated", read(f));
+    }
+
+    @Test
+    void 已读记录按会话隔离() throws Exception {
+        Path f = file("shared.txt", "v1");
+        tools.readFile(f.toString(), null, null, "session-A");
+        String out = tools.writeFile(f.toString(), "v2", "session-B");
+        assertTrue(out.contains("还没读过"), "另一个会话没读过，不该放行: " + out);
+        assertEquals("v1", read(f));
+    }
+
+    @Test
+    void 写入内容原样落盘不过shell() throws Exception {
+        // 这些内容在 shell 里都要转义，或者会被 ShellGuard 黑名单整条拦下
+        String nasty = "echo \"quoted\" && rm -rf x\nshutdown now\nsudo su\nline <<EOF\n tab\there\t\n";
+        Path f = inside.resolve("nasty.txt");
+        assertTrue(tools.writeFile(f.toString(), nasty, "s").contains("已创建"));
+        assertEquals(nasty, read(f), "内容必须逐字节一致");
+    }
+
+    @Test
+    void 目录不能当文件写() throws Exception {
+        Files.createDirectories(inside.resolve("dir"));
+        tools.readFile(inside.resolve("dir").toString(), null, null, "s");
+        String out = tools.writeFile(inside.resolve("dir").toString(), "x", "s");
+        assertTrue(out.contains("是一个目录"), out);
+    }
+
+    // ==================== 编辑 ====================
+
+    @Test
+    void 精确替换并保留文件原有行尾风格() throws Exception {
+        Path f = file("crlf.txt", "a\r\nb\r\nc\r\n");
+        tools.readFile(f.toString(), null, null, "s");
+        // old_text 用 LF 写，文件是 CRLF：要能命中，且替换后仍是 CRLF
+        String out = tools.editFile(f.toString(), "a\nb", "a\nB", "s");
+        assertTrue(out.contains("已修改"), out);
+        assertEquals("a\r\nB\r\nc\r\n", read(f));
+    }
+
+    @Test
+    void 没匹配到时文件不变() throws Exception {
+        Path f = file("e.txt", "alpha beta");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFile(f.toString(), "gamma", "x", "s");
+        assertTrue(out.contains("没有找到"), out);
+        assertEquals("alpha beta", read(f));
+    }
+
+    @Test
+    void 多处匹配时拒绝修改而不是随便改一处() throws Exception {
+        Path f = file("dup.txt", "x = 1\ny = 2\nx = 1\n");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFile(f.toString(), "x = 1", "x = 9", "s");
+        assertTrue(out.contains("多处"), out);
+        assertEquals("x = 1\ny = 2\nx = 1\n", read(f), "有歧义时文件必须保持原样");
+    }
+
+    @Test
+    void 多处匹配时带上下文可唯一定位() throws Exception {
+        Path f = file("dup.txt", "a\nx = 1\nb\nx = 1\n");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFile(f.toString(), "b\nx = 1", "b\nx = 2", "s");
+        assertTrue(out.contains("已修改"), out);
+        assertEquals("a\nx = 1\nb\nx = 2\n", read(f));
+    }
+
+    @Test
+    void 没读过的文件不能编辑() throws Exception {
+        Path f = file("unread.txt", "a b c");
+        assertTrue(tools.editFile(f.toString(), "b", "B", "s").contains("必须先用 read_file"));
+        assertEquals("a b c", read(f));
+    }
+
+    @Test
+    void 空old与相同内容被拒绝() throws Exception {
+        Path f = file("z.txt", "same");
+        tools.readFile(f.toString(), null, null, "s");
+        assertTrue(tools.editFile(f.toString(), "", "x", "s").contains("不能为空"));
+        assertTrue(tools.editFile(f.toString(), "same", "same", "s").contains("相同"));
+    }
+
+    @Test
+    void 返回替换前后的差异() throws Exception {
+        Path f = file("d.txt", "keep\nold line\nkeep");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFile(f.toString(), "old line", "new line", "s");
+        assertTrue(out.contains("【替换前】"), out);
+        assertTrue(out.contains("old line"), out);
+        assertTrue(out.contains("【替换后】"), out);
+        assertTrue(out.contains("new line"), out);
+    }
+
+    // ==================== 敏感文件确认 ====================
+
+    @Test
+    void 敏感文件名判定() {
+        for (String name : List.of(".env", ".env.local", "id_rsa", "server.pem", "package.json",
+                "run.bat", "deploy.sh", "app.exe", "api-keys.json", "credentials.txt", "gradlew")) {
+            assertTrue(FileTools.isSensitive(Path.of(name)), "应判定为敏感: " + name);
+        }
+        for (String name : List.of("README.md", "Main.java", "notes.txt", "app.tsx", "data.csv",
+                "settings.yaml", "package-notes.md")) {
+            assertFalse(FileTools.isSensitive(Path.of(name)), "不应判定为敏感: " + name);
+        }
+    }
+
+    @Test
+    void 普通文件写入不需要确认() throws Exception {
+        Path f = inside.resolve("notes.md");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        String out = tools.writeFile(f.toString(), "hi", "s");
+        assertTrue(out.contains("已创建"), out);
+        assertTrue(notified.isEmpty(), "普通文件不该触发确认");
+        assertTrue(confirm.pending().isEmpty());
+    }
+
+    /** 在别的线程里执行一次写入（会在确认处阻塞），返回 future。 */
+    private CompletableFuture<String> writeAsync(String path, String content, String session) {
+        return CompletableFuture.supplyAsync(() -> tools.writeFile(path, content, session));
+    }
+
+    private CompletableFuture<String> editAsync(String path, String oldText, String newText, String session) {
+        return CompletableFuture.supplyAsync(() -> tools.editFile(path, oldText, newText, session));
+    }
+
+    @Test
+    void 覆盖敏感文件要确认_用户允许则写入() throws Exception {
+        Path f = file("package.json", "{\"name\":\"a\"}");
+        tools.readFile(f.toString(), null, null, "s");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+
+        CompletableFuture<String> fut = writeAsync(f.toString(), "{\"name\":\"b\"}", "s");
+        // 通知先于阻塞：拿到 id 时请求一定已入表
+        waitFor(() -> !notified.isEmpty());
+        String id = notified.get(0);
+        assertNotNull(confirm.get(id), "界面拿到 id 时请求必须已登记");
+        assertEquals("write_file", confirm.get(id).kind());
+        assertTrue(confirm.get(id).description().contains("package.json"));
+        assertEquals("{\"name\":\"a\"}", read(f), "确认前不能落盘");
+
+        assertTrue(confirm.settle(id, true));
+        assertTrue(fut.get(5, TimeUnit.SECONDS).contains("已覆盖"));
+        assertEquals("{\"name\":\"b\"}", read(f));
+    }
+
+    @Test
+    void 覆盖敏感文件要确认_用户拒绝则保持原样() throws Exception {
+        Path f = file("package.json", "{\"name\":\"a\"}");
+        tools.readFile(f.toString(), null, null, "s");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+
+        CompletableFuture<String> fut = writeAsync(f.toString(), "{\"name\":\"b\"}", "s");
+        waitFor(() -> !notified.isEmpty());
+        confirm.settle(notified.get(0), false);
+
+        String out = fut.get(5, TimeUnit.SECONDS);
+        assertTrue(out.contains("未允许"), out);
+        assertFalse(out.contains("已覆盖"));
+        assertEquals("{\"name\":\"a\"}", read(f));
+    }
+
+    @Test
+    void 修改敏感文件同样要确认() throws Exception {
+        Path f = file("deploy.sh", "#!/bin/sh\necho v1\n");
+        tools.readFile(f.toString(), null, null, "s");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+
+        CompletableFuture<String> fut = editAsync(f.toString(), "echo v1", "echo v2", "s");
+        waitFor(() -> !notified.isEmpty());
+        assertEquals("edit_file", confirm.get(notified.get(0)).kind());
+        confirm.settle(notified.get(0), true);
+
+        assertTrue(fut.get(5, TimeUnit.SECONDS).contains("已修改"));
+        assertEquals("#!/bin/sh\necho v2\n", read(f));
+    }
+
+    @Test
+    void 新建敏感文件也要确认() throws Exception {
+        Path f = inside.resolve(".env");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+
+        CompletableFuture<String> fut = writeAsync(f.toString(), "TOKEN=abc", "s");
+        waitFor(() -> !notified.isEmpty());
+        assertEquals("write_file", confirm.get(notified.get(0)).kind());
+        confirm.settle(notified.get(0), false);
+
+        assertTrue(fut.get(5, TimeUnit.SECONDS).contains("未允许"));
+        assertFalse(Files.exists(f), "被拒绝的敏感文件不能被创建");
+    }
+
+    @Test
+    void 确认超时自动拒绝() throws Exception {
+        Path f = file("run.bat", "@echo off");
+        tools.readFile(f.toString(), null, null, "s");
+        props.setConfirmTimeoutSeconds(1);
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+
+        long start = System.currentTimeMillis();
+        String out = writeAsync(f.toString(), "format c:", "s").get(10, TimeUnit.SECONDS);
+        assertTrue(out.contains("未允许"), out);
+        assertTrue(System.currentTimeMillis() - start >= 900, "应等到超时");
+        assertEquals("@echo off", read(f));
+    }
+
+    @Test
+    void 没有监听器时确认仍可在设置页完成() throws Exception {
+        Path f = file("config", "old");
+        tools.readFile(f.toString(), null, null, "s");
+        CompletableFuture<String> fut = writeAsync(f.toString(), "new", "s");
+        // 轮询设置页看到的待确认列表
+        waitFor(() -> !confirm.pending().isEmpty());
+        confirm.settle(confirm.pending().get(0).get("id").toString(), true);
+        assertTrue(fut.get(5, TimeUnit.SECONDS).contains("已覆盖"));
+    }
+
+    @Test
+    void 待确认列表带描述与类别() throws Exception {
+        Path f = file("run.bat", "x");
+        tools.readFile(f.toString(), null, null, "s");
+        CompletableFuture<String> fut = writeAsync(f.toString(), "y", "s");
+        waitFor(() -> !confirm.pending().isEmpty());
+        Map<String, Object> p = confirm.pending().get(0);
+        assertEquals("write_file", p.get("kind"));
+        assertTrue(p.get("description").toString().contains("run.bat"));
+        confirm.settle(p.get("id").toString(), false);
+        fut.get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void shell命令类确认保持原行为() {
+        String id = confirm.request("dir");
+        Map<String, Object> p = confirm.pending().get(0);
+        assertEquals("dir", p.get("command"));
+        assertEquals("dir", p.get("description"), "命令类确认的描述就是命令本身");
+        assertEquals("shell", p.get("kind"));
+        assertTrue(confirm.settle(id, true));
+    }
+
+    @Test
+    void 删会话清理已读记录() throws Exception {
+        Path f = file("gone.txt", "v1");
+        tools.readFile(f.toString(), null, null, "s-del");
+        tools.clearSession("s-del");
+        assertTrue(tools.writeFile(f.toString(), "v2", "s-del").contains("还没读过"));
+    }
+
+    // ==================== 纯函数 ====================
+
+    @Test
+    void glob只按文件名匹配() {
+        assertTrue(FileTools.matchesGlob("Main.java", "*.java"));
+        assertTrue(FileTools.matchesGlob("MAIN.JAVA", "*.java"), "不区分大小写");
+        assertTrue(FileTools.matchesGlob("a.txt", "a.?xt"));
+        assertFalse(FileTools.matchesGlob("Main.kt", "*.java"));
+        assertFalse(FileTools.matchesGlob("Main.java", "M*va.java"), "整名匹配");
+    }
+
+    private static void waitFor(java.util.function.BooleanSupplier cond) {
+        long until = System.currentTimeMillis() + 5_000;
+        while (!cond.getAsBoolean() && System.currentTimeMillis() < until) {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError(e);
+            }
+        }
+        assertTrue(cond.getAsBoolean(), "等待条件超时");
+    }
+}

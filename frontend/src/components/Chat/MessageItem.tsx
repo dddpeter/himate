@@ -209,7 +209,7 @@ export default function MessageItem({ message }: { message: Message }) {
 
         {/* 工具调用追踪（仅 assistant 渲染一次） */}
         {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
-          <ToolTrace toolCalls={message.toolCalls} />
+          <ToolTrace messageId={message.id} toolCalls={message.toolCalls} />
         )}
 
         {/* 场景卡（scene 信封事件写入，随消息持久化；PptCard 同位渲染） */}

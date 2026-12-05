@@ -536,6 +536,9 @@ public class HiMateService {
         streamHubs.put(sessionId, hub);
         registry.setCompactionListener(sessionId,
                 event -> hub.send(SseEvent.of("notice", compactionPayload(event))));
+        // 危险文件写入的确认卡：工具登记确认后经此把 id 推给聊天窗口（多窗口经 hub 同步看到）
+        registry.setFileConfirmNotifier(sessionId,
+                (confirmId, description, kind) -> hub.send(SseEvent.confirmRequired(confirmId, description, kind)));
         return hub;
     }
 
@@ -581,6 +584,7 @@ public class HiMateService {
             hub.completeAll();
             streamHubs.remove(sessionId);
             registry.setCompactionListener(sessionId, null);
+            registry.setFileConfirmNotifier(sessionId, null);
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
         };

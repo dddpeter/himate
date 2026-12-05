@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -503,6 +503,58 @@ export async function fetchShellHistory(limit = 20): Promise<ShellHistoryItem[]>
     return data.items || []
   } catch {
     return []
+  }
+}
+
+// ==================== 联网工具（网页抓取 + 搜索引擎） ====================
+
+/** 联网工具状态（失败返回 null） */
+export async function fetchWebToolsStatus(): Promise<WebToolsStatus | null> {
+  try {
+    const { data } = await http.get<WebToolsStatus>('/tools/web')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 开关网页抓取总闸（即时生效）；不抛错 */
+export async function setWebFetchEnabled(enabled: boolean): Promise<WebToolsResult> {
+  try {
+    const { data } = await http.put<WebToolsResult>('/tools/web/fetch/enabled', { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+/** 开关 Jina Reader 降级（关闭后绝不向 r.jina.ai 发送 URL）；不抛错 */
+export async function setWebFetchJina(enabled: boolean): Promise<WebToolsResult> {
+  try {
+    const { data } = await http.put<WebToolsResult>('/tools/web/fetch/jina', { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+/** 切换搜索引擎（searxng/tavily）；不抛错 */
+export async function setWebSearchProvider(provider: string): Promise<WebToolsResult> {
+  try {
+    const { data } = await http.put<WebToolsResult>('/tools/web/search/provider', { provider })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+/** 保存/清除 Tavily API key（空串 = 清除）；不抛错 */
+export async function setWebTavilyKey(apiKey: string): Promise<WebToolsResult> {
+  try {
+    const { data } = await http.put<WebToolsResult>('/tools/web/search/tavily-key', { apiKey })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
   }
 }
 

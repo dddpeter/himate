@@ -1,0 +1,666 @@
+package top.dddpeter.himate.tools;
+
+import dev.langchain4j.agent.tool.P;
+import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolMemoryId;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
+import java.util.stream.Stream;
+
+/**
+ * 暴露给 LLM 的本地文件工具：读 / 写 / 精确编辑 / 列目录 / 正则检索。
+ *
+ * <p>为什么不让模型用 shell 读写文件：命令层走 {@code cmd /c}，heredoc、引号、换行转义都容易出错，
+ * 写文件正文还要过 ShellGuard 黑名单（正文里出现 {@code shutdown} 这类词会被整条拦下）。
+ * 本工具的写入内容不经过 shell 解析，路径也由服务端校验，模型只需要给「路径 + 内容」。
+ *
+ * <p>权限：
+ * <ul>
+ *   <li>路径必须落在 {@link ShellSettings} 的允许目录内（与本地命令共用一套目录，不另设配置）。
+ *       存在的文件按真实路径校验；新建文件按父目录的真实路径校验，符号链接绕不过去。</li>
+ *   <li>总闸与模式沿用本地命令的 {@code off / confirm / auto}：off 时五个工具都不可用。</li>
+ *   <li>只有<b>危险写入</b>才弹确认：修改已存在的敏感文件（密钥、构建清单、可执行脚本等）。
+ *       其余写入自动通过；读类工具从不弹确认。</li>
+ *   <li>覆盖已有文件前必须先读过它（按会话记录），防止模型凭想象盲写。</li>
+ * </ul>
+ *
+ * <p>工具始终注册，开关在调用时读取——管理界面改设置后，已缓存的 assistant 即时生效。
+ * 失败不抛异常，返回可读提示。
+ */
+@Component
+public class FileTools {
+
+    private static final Logger log = LoggerFactory.getLogger(FileTools.class);
+
+    /** 单次读取/检索输出的字符上限：工具输出会进上下文，不能让一个大文件把窗口吃光。 */
+    static final int MAX_OUTPUT_CHARS = 20_000;
+    /** grep 每个文件最多读取的字节数：超出直接跳过（多半是数据文件或产物）。 */
+    static final long GREP_MAX_FILE_BYTES = 2L * 1024 * 1024;
+    /** grep / list_dir 的结果条数上限。 */
+    static final int MAX_MATCHES = 200;
+    /** 检索深度上限，防止在巨大的目录树里走太久。 */
+    static final int MAX_DEPTH = 12;
+    /** 检索时跳过的目录。 */
+    static final Set<String> SKIP_DIRS = Set.of(
+            ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", ".idea", ".cache", "__pycache__");
+    /** 读文件时先探测是否二进制：看开头这段里有没有 NUL 字节。 */
+    private static final int BINARY_SNIFF_BYTES = 8192;
+
+    /**
+     * 敏感文件判定：命中文件名（不区分大小写）即视为敏感。修改<b>已存在</b>的这类文件需要确认。
+     * 只看路径不看内容——新建一个叫 {@code .env} 的文件也要确认。
+     */
+    static final List<Pattern> SENSITIVE = List.of(
+            Pattern.compile("^\\.env($|\\..*$)"),                                   // .env / .env.local / .env.production
+            Pattern.compile(".*(credentials|secrets?|tokens?|password|api[-_]?keys?).*",
+                    Pattern.CASE_INSENSITIVE),                                     // api-keys.json / secrets.yaml …
+            Pattern.compile("^(id_(rsa|dsa|ecdsa|ed25519)|authorized_keys)$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile(".*\\.(pem|key|p12|pfx|jks|keystore|crt|cer)$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^\\.?(npmrc|pypirc|netrc|gitconfig|git-credentials|dockerconfigjson|hgignore)$",
+                    Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^config$", Pattern.CASE_INSENSITIVE),                   // ssh config / 工具配置，名字太泛，宁可多问
+            Pattern.compile("^(pom\\.xml|build\\.gradle(\\.kts)?|settings\\.gradle(\\.kts)?|package\\.json|package-lock\\.json|"
+                    + "pnpm-lock\\.yaml|yarn\\.lock|go\\.mod|go\\.sum|cargo\\.toml|cargo\\.lock|requirements.*\\.txt|poetry\\.lock|"
+                    + "pyproject\\.toml|gemfile(\\.lock)?|composer\\.(json|lock))$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile(".*(\\.bat|\\.cmd|\\.ps1|\\.sh|\\.bash|\\.zsh|\\.exe|\\.dll|\\.so|\\.dylib|\\.msi|\\.jar)$",
+                    Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^(gradlew|mvnw|mvnw\\.cmd)$", Pattern.CASE_INSENSITIVE)); // 无后缀的包装脚本
+
+    /** 本会话已读过的文件（按会话隔离，防止模型没看过内容就覆盖）。值是写入时刻，供过期清理。 */
+    private final ConcurrentHashMap<String, ConcurrentHashMap<Path, Long>> readBefore = new ConcurrentHashMap<>();
+    /** 已读记录的保留时长：过期的在下次写入记录时顺手清掉，避免长期运行无限增长。 */
+    static final long READ_MARK_TTL_MS = 6 * 60 * 60 * 1000L;
+
+    private final ShellSettings settings;
+    private final ShellConfirmService confirmService;
+    private final ShellProperties properties;
+    /** 确认请求的监听：登记后立刻通知（流式链路据此往聊天窗口推确认卡）。可为 null。 */
+    private volatile ConfirmNotifier notifier;
+
+    /** 确认请求登记通知：id 已入表，界面可以立即回执。 */
+    @FunctionalInterface
+    public interface ConfirmNotifier {
+        void onRequested(String confirmId, String description, String kind);
+    }
+
+    public FileTools(ShellSettings settings,
+                     ShellConfirmService confirmService,
+                     ShellProperties properties) {
+        this.settings = settings;
+        this.confirmService = confirmService;
+        this.properties = properties;
+    }
+
+    /** 挂/摘确认通知（流式链路进 hub 前挂上，流结束摘除）。单飞流：同一时刻只有一个会话在等确认。 */
+    public void setConfirmNotifier(ConfirmNotifier notifier) {
+        this.notifier = notifier;
+    }
+
+    /** 删会话时清理该会话的已读记录。 */
+    public void clearSession(String sessionId) {
+        if (sessionId != null) {
+            readBefore.remove(sessionId);
+        }
+    }
+
+    // ==================== 读 ====================
+
+    @Tool("读取本地文本文件的内容，带行号。大文件可分段读（start_line 从 1 起）。"
+            + "路径必须在允许目录内；二进制文件不会被读取。需要了解或引用某个文件时优先用它，而不是用 shell 的 cat/type。")
+    public String readFile(
+            @P(value = "文件路径，绝对路径或 ~ 开头", name = "path", required = true) String path,
+            @P(value = "起始行号（从 1 起，可省略）", name = "start_line", required = false) Integer startLine,
+            @P(value = "最多读取的行数，可省略", name = "max_lines", required = false) Integer maxLines,
+            @ToolMemoryId Object memoryId) {
+        String gate = gate();
+        if (gate != null) {
+            return gate;
+        }
+        try {
+            Path file = resolve(path);
+            if (!Files.exists(file)) {
+                return "文件不存在：" + file;
+            }
+            if (Files.isDirectory(file)) {
+                return "这是一个目录，请用 list_dir 查看：" + file;
+            }
+            if (!Files.isReadable(file)) {
+                return "文件不可读：" + file;
+            }
+            if (isBinary(file)) {
+                return "这是二进制文件，无法按文本读取：" + file;
+            }
+            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+            int from = Math.max(1, startLine == null ? 1 : startLine);
+            int count = maxLines == null ? Integer.MAX_VALUE : Math.max(1, maxLines);
+            int to = Math.min(lines.size(), from - 1 + count);
+
+            StringBuilder sb = new StringBuilder();
+            sb.append("【").append(file).append("｜共 ").append(lines.size()).append(" 行");
+            if (from > 1 || to < lines.size()) {
+                sb.append("｜显示第 ").append(from).append("–").append(Math.max(from, to)).append(" 行");
+            }
+            sb.append("】\n");
+            int width = String.valueOf(lines.size()).length();
+            int shown = 0;
+            for (int i = from - 1; i < to; i++) {
+                String line = String.format(Locale.ROOT, "%" + width + "d│ %s", i + 1, lines.get(i)) + "\n";
+                if (sb.length() + line.length() > MAX_OUTPUT_CHARS) {
+                    sb.append("…【已达单次读取上限，请用 start_line=").append(i + 1).append(" 继续读取】\n");
+                    break;
+                }
+                sb.append(line);
+                shown++;
+            }
+            if (to < lines.size() && sb.indexOf("已达单次读取上限") < 0) {
+                sb.append("…【还有 ").append(lines.size() - to).append(" 行未显示，请用 start_line=")
+                        .append(to + 1).append(" 继续读取】\n");
+            }
+            // 记录"读过"：之后才允许覆盖这个文件
+            markRead(memoryId, file);
+            log.info("readFile: {} lines={}", file, shown);
+            return sb.toString();
+        } catch (IOException e) {
+            return "读取失败：" + e.getMessage();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    @Tool("列出目录内容（文件与子目录，带大小），用于了解项目结构。会跳过 .git、node_modules、target 等目录。")
+    public String listDir(
+            @P(value = "目录路径，可省略（默认工作目录）", name = "path", required = false) String path,
+            @P(value = "最多返回的条数，可省略", name = "max_entries", required = false) Integer maxEntries,
+            @ToolMemoryId Object memoryId) {
+        String gate = gate();
+        if (gate != null) {
+            return gate;
+        }
+        try {
+            Path dir = (path == null || path.isBlank()) ? settings.defaultCwd() : resolve(path);
+            if (!Files.isDirectory(dir)) {
+                return "目录不存在：" + dir;
+            }
+            int limit = maxEntries == null ? MAX_MATCHES : Math.max(1, Math.min(maxEntries, MAX_MATCHES));
+            List<String> dirs = new ArrayList<>();
+            List<String> files = new ArrayList<>();
+            int truncated = 0;
+            try (Stream<Path> children = Files.list(dir)) {
+                for (Path c : (Iterable<Path>) children.sorted()::iterator) {
+                    if (dirs.size() + files.size() >= limit) {
+                        truncated++;
+                        continue;
+                    }
+                    String name = c.getFileName().toString();
+                    if (Files.isDirectory(c)) {
+                        dirs.add(name + "/");
+                    } else {
+                        files.add(name + "  (" + humanSize(Files.size(c)) + ")");
+                    }
+                }
+            }
+            StringBuilder sb = new StringBuilder("【").append(dir).append("】\n");
+            dirs.forEach(d -> sb.append(d).append('\n'));
+            files.forEach(f -> sb.append(f).append('\n'));
+            if (truncated > 0) {
+                sb.append("…【另有 ").append(truncated).append(" 项未显示，可用 max_entries 调整】\n");
+            }
+            if (dirs.isEmpty() && files.isEmpty()) {
+                sb.append("（空目录）\n");
+            }
+            return sb.toString();
+        } catch (IOException e) {
+            return "读取目录失败：" + e.getMessage();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    @Tool("在目录中按正则检索文本文件内容，返回 路径:行号: 内容。只在需要定位代码/配置里的某段文字时使用；"
+            + "知道文件路径时直接 read_file 更快。会跳过二进制文件、大文件与 .git/node_modules 等目录。")
+    public String grep(
+            @P(value = "正则表达式（Java 语法）", name = "pattern", required = true) String pattern,
+            @P(value = "搜索目录，可省略（默认工作目录）", name = "path", required = false) String path,
+            @P(value = "只搜索匹配此 glob 的文件名，如 *.java", name = "glob", required = false) String glob,
+            @ToolMemoryId Object memoryId) {
+        String gate = gate();
+        if (gate != null) {
+            return gate;
+        }
+        Pattern rx;
+        try {
+            rx = Pattern.compile(pattern == null ? "" : pattern);
+        } catch (PatternSyntaxException e) {
+            return "正则表达式无效：" + e.getDescription();
+        }
+        Path root;
+        try {
+            root = (path == null || path.isBlank()) ? settings.defaultCwd() : resolve(path);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        if (!Files.isDirectory(root)) {
+            return "目录不存在：" + root;
+        }
+        String nameGlob = glob == null || glob.isBlank() ? null : glob;
+        List<String> hits = new ArrayList<>();
+        int[] scanned = {0};
+        try {
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    if (!dir.equals(root) && SKIP_DIRS.contains(dir.getFileName().toString().toLowerCase(Locale.ROOT))) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    if (dir.equals(root) || isAllowedAny(dir)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    // 目录本身在允许范围外（如指向别处的链接）：不进去
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                    if (hits.size() >= MAX_MATCHES || Thread.currentThread().isInterrupted()) {
+                        return FileVisitResult.TERMINATE;
+                    }
+                    if (attrs.size() > GREP_MAX_FILE_BYTES || attrs.size() == 0) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    if (nameGlob != null && !matchesGlob(file.getFileName().toString(), nameGlob)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    if (!isAllowedAny(file)) {
+                        return FileVisitResult.CONTINUE;
+                    }
+                    scanned[0]++;
+                    try {
+                        // 一次读入：既当二进制探测，也当正文来源，避免每个文件开两次流
+                        byte[] bytes = Files.readAllBytes(file);
+                        if (containsNul(bytes)) {
+                            return FileVisitResult.CONTINUE;
+                        }
+                        List<String> lines = List.of(new String(bytes, StandardCharsets.UTF_8).split("\\r?\\n", -1));
+                        for (int i = 0; i < lines.size() && hits.size() < MAX_MATCHES; i++) {
+                            String line = lines.get(i);
+                            if (rx.matcher(line).find()) {
+                                String text = line.length() > 300 ? line.substring(0, 300) + "…" : line;
+                                hits.add(root.relativize(file) + ":" + (i + 1) + ": " + text.strip());
+                            }
+                        }
+                    } catch (IOException | RuntimeException ignored) {
+                        // 单个文件读不了（被占用/编码异常）不影响其余结果
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (IOException e) {
+            return "检索失败：" + e.getMessage();
+        }
+        if (hits.isEmpty()) {
+            return "在 " + scanned[0] + " 个文件里没有找到匹配 \"" + pattern + "\"。";
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("【匹配 ").append(hits.size()).append(" 处");
+        if (hits.size() >= MAX_MATCHES) {
+            sb.append("，已达上限，可缩小目录或加 glob");
+        }
+        sb.append("】\n");
+        for (String hit : hits) {
+            if (sb.length() + hit.length() > MAX_OUTPUT_CHARS) {
+                sb.append("…【输出已达上限，请缩小范围】\n");
+                break;
+            }
+            sb.append(hit).append('\n');
+        }
+        return sb.toString();
+    }
+
+    // ==================== 写 ====================
+
+    @Tool("把一段内容整体写入本地文件（覆盖已有文件，或新建文件）。父目录不存在会自动创建。"
+            + "写入内容原样落盘，不经过 shell，不需要转义。覆盖已有文件前必须先用 read_file 读过它；"
+            + "只改文件的一小部分时优先用 edit_file。")
+    public String writeFile(
+            @P(value = "文件路径，绝对路径或 ~ 开头", name = "path", required = true) String path,
+            @P(value = "完整的文件内容", name = "content", required = true) String content,
+            @ToolMemoryId Object memoryId) {
+        String gate = gate();
+        if (gate != null) {
+            return gate;
+        }
+        if (content == null) {
+            return "content 不能为空（要清空文件请传空字符串）。";
+        }
+        try {
+            Path file = resolveForWrite(path);
+            boolean exists = Files.exists(file);
+            if (exists && Files.isDirectory(file)) {
+                return "这是一个目录，不能当文件写入：" + file;
+            }
+            if (exists && !hasRead(memoryId, file))                {
+                return "要覆盖的文件还没读过。请先 read_file 了解现有内容，再决定是整体覆盖还是用 edit_file 修改："
+                        + file;
+            }
+            // 敏感文件不管新建还是覆盖都要确认：新建一个 .env 同样可能埋下隐患
+            String denied = confirmIfDangerous(file, isSensitive(file),
+                    (exists ? "覆盖敏感文件：" : "新建敏感文件：") + file, "write_file");
+            if (denied != null) {
+                return denied;
+            }
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, content, StandardCharsets.UTF_8);
+            log.info("writeFile: {} bytes={} existed={}", file, content.getBytes(StandardCharsets.UTF_8).length, exists);
+            // 刚写的内容视为已读：连续写入不必重读
+            markRead(memoryId, file);
+            return "已" + (exists ? "覆盖" : "创建") + "文件 " + file + "（"
+                    + content.getBytes(StandardCharsets.UTF_8).length + " 字节）。";
+        } catch (IOException e) {
+            return "写入失败：" + e.getMessage();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    @Tool("精确修改文件：把 old_text 替换成 new_text。old_text 必须在文件中恰好出现一次（包含足够上下文以保证唯一），"
+            + "行尾差异会被宽容处理。修改前必须先用 read_file 读过该文件。返回修改前后的差异。")
+    public String editFile(
+            @P(value = "文件路径", name = "path", required = true) String path,
+            @P(value = "要被替换的原文（必须唯一匹配）", name = "old_text", required = true) String oldText,
+            @P(value = "替换后的新内容", name = "new_text", required = true) String newText,
+            @ToolMemoryId Object memoryId) {
+        String gate = gate();
+        if (gate != null) {
+            return gate;
+        }
+        if (oldText == null || oldText.isEmpty()) {
+            return "old_text 不能为空。";
+        }
+        if (oldText.equals(newText)) {
+            return "old_text 与 new_text 相同，没有需要修改的地方。";
+        }
+        try {
+            Path file = resolveForWrite(path);
+            if (!Files.exists(file)) {
+                return "文件不存在：" + file + "（新建文件请用 write_file）";
+            }
+            if (Files.isDirectory(file)) {
+                return "这是一个目录：" + file;
+            }
+            if (isBinary(file)) {
+                return "这是二进制文件，无法按文本编辑：" + file;
+            }
+            if (!hasRead(memoryId, file)) {
+                return "修改前必须先用 read_file 读过这个文件：" + file;
+            }
+            String denied = confirmIfDangerous(file, isSensitive(file), "修改敏感文件：" + file, "edit_file");
+            if (denied != null) {
+                return denied;
+            }
+            String source = Files.readString(file, StandardCharsets.UTF_8);
+            ReplaceResult result = replaceOnce(source, oldText, newText == null ? "" : newText);
+            if (result.error() != null) {
+                return result.error();
+            }
+            Files.writeString(file, result.after(), StandardCharsets.UTF_8);
+            log.info("editFile: {} deltaChars={}", file, result.after().length() - result.before().length());
+            markRead(memoryId, file);
+            return "已修改 " + file + "（" + result.changedLines() + " 行变化）。\n"
+                    + "【替换前】\n" + clip(result.oldBlock()) + "\n【替换后】\n" + clip(result.newBlock());
+        } catch (IOException e) {
+            return "修改失败：" + e.getMessage();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    // ==================== 权限与安全 ====================
+
+    /** off 时返回拒绝提示；否则返回 null。 */
+    private String gate() {
+        if (!settings.enabled() || "off".equals(settings.mode())) {
+            return "本地文件能力未开启（可在 设置 → 本地工具 打开开关）。";
+        }
+        return null;
+    }
+
+    /** 解析并校验一个已存在文件的路径（读类用）。 */
+    private Path resolve(String raw) {
+        Path target = expand(raw);
+        Path real = realOf(target);
+        if (!isAllowedAny(real)) {
+            throw new IllegalArgumentException("路径不在允许范围内：" + real
+                    + "（可在 设置 → 本地工具 中添加允许目录）");
+        }
+        return real;
+    }
+
+    /**
+     * 解析并校验一个写入目标：文件存在则按真实路径校验；不存在（新建）则解析父目录的真实路径，
+     * 符号链接指向允许目录之外时在这里被挡下。
+     */
+    private Path resolveForWrite(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("path 不能为空");
+        }
+        Path target = expand(raw);
+        Path existing = target;
+        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+            existing = existing.getParent();
+        }
+        Path anchor = realOf(existing == null ? target.getRoot() : existing);
+        Path real = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                ? anchor
+                : anchor.resolve(existing == null ? target : existing.relativize(target)).normalize();
+        if (!isAllowedAny(real)) {
+            throw new IllegalArgumentException("路径不在允许范围内：" + real
+                    + "（可在 设置 → 本地工具 中添加允许目录）");
+        }
+        return real;
+    }
+
+    /** 是否落在任一允许目录内。允许目录本身按真实路径比较，防「允许目录是链接」的误判。 */
+    private boolean isAllowedAny(Path real) {
+        for (Path dir : settings.dirs()) {
+            if (real.startsWith(realOf(dir))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 真实路径：存在的解析符号链接，不存在（或解析失败）的退回归一化绝对路径。 */
+    private static Path realOf(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return path.toAbsolutePath().normalize();
+        }
+    }
+
+    /** {@code ~} 展开 + 绝对化（默认工作目录下解析相对路径）。 */
+    private Path expand(String raw) {
+        String home = System.getProperty("user.home");
+        String s = raw.trim();
+        if (s.equals("~")) {
+            s = home;
+        } else if (s.startsWith("~/") || s.startsWith("~\\")) {
+            s = home + s.substring(1);
+        }
+        Path p = Path.of(s);
+        return p.isAbsolute() ? p.normalize() : settings.defaultCwd().resolve(p).normalize();
+    }
+
+    /** 敏感文件判定：文件名命中名单。 */
+    static boolean isSensitive(Path file) {
+        String name = file.getFileName() == null ? "" : file.getFileName().toString();
+        for (Pattern p : SENSITIVE) {
+            if (p.matcher(name).matches()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 危险写入 → 登记确认并阻塞等待回执。返回 null 表示放行，否则是给模型看的拒绝说明。
+     * 登记先于通知：界面拿到 id 时请求一定已入表。
+     */
+    private String confirmIfDangerous(Path file, boolean dangerous, String description, String kind) {
+        if (!dangerous) {
+            return null;
+        }
+        String id = confirmService.request(description, description, kind);
+        ConfirmNotifier n = notifier;
+        if (n != null) {
+            try {
+                n.onRequested(id, description, kind);
+            } catch (Exception e) {
+                log.debug("确认通知失败: {}", e.getMessage());
+            }
+        }
+        boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
+        if (!approved) {
+            return "用户未允许这次操作（" + description + "）。不要换别的方式达成同一件事，请向用户说明后等待指示。";
+        }
+        return null;
+    }
+
+    private void markRead(Object memoryId, Path file) {
+        String sid = sessionIdOf(memoryId);
+        if (sid != null) {
+            long now = System.currentTimeMillis();
+            ConcurrentHashMap<Path, Long> set =
+                    readBefore.computeIfAbsent(sid, k -> new ConcurrentHashMap<>());
+            // 顺手清理过期记录（6 小时前的"已读"不再算数：文件可能早就变了）
+            set.entrySet().removeIf(e -> now - e.getValue() > READ_MARK_TTL_MS);
+            set.put(file, now);
+        }
+    }
+
+    private boolean hasRead(Object memoryId, Path file) {
+        String sid = sessionIdOf(memoryId);
+        ConcurrentHashMap<Path, Long> set = sid == null ? null : readBefore.get(sid);
+        Long at = set == null ? null : set.get(file);
+        return at != null && System.currentTimeMillis() - at <= READ_MARK_TTL_MS;
+    }
+
+    private static String sessionIdOf(Object memoryId) {
+        return memoryId == null ? null : memoryId.toString();
+    }
+
+    // ==================== 纯函数：替换与探测 ====================
+
+    /** 一次替换的结果。error 非空表示失败（未匹配 / 多处匹配）。 */
+    record ReplaceResult(String before, String after, String oldBlock, String newBlock,
+                         int changedLines, String error) {
+    }
+
+    /**
+     * 恰好一次的替换。匹配时把文件与 old_text 的行尾都归一成 {@code \n} 再比较，
+     * 所以 CRLF 文件里用 LF 写的 old_text 也能命中；替换后沿用文件原有的行尾风格。
+     */
+    static ReplaceResult replaceOnce(String source, String oldText, String newText) {
+        String eol = source.contains("\r\n") ? "\r\n" : "\n";
+        String norm = normalize(source);
+        String needle = normalize(oldText);
+        int at = norm.indexOf(needle);
+        if (at < 0) {
+            return new ReplaceResult(null, null, null, null, 0,
+                    "没有找到要替换的内容。请用 read_file 核对原文（注意缩进与空白字符）后重试。");
+        }
+        if (norm.indexOf(needle, at + 1) >= 0) {
+            return new ReplaceResult(null, null, null, null, 0,
+                    "要替换的内容在文件里出现了多处，无法确定改哪一处。请在 old_text 里多带上几行上下文，保证唯一匹配。");
+        }
+        String replacement = normalize(newText);
+        String afterNorm = norm.substring(0, at) + replacement + norm.substring(at + needle.length());
+        String after = eol.equals("\r\n") ? afterNorm.replace("\n", "\r\n") : afterNorm;
+        int changed = countLines(oldText) + countLines(newText);
+        return new ReplaceResult(source, after, oldText, newText, changed, null);
+    }
+
+    private static String normalize(String s) {
+        return s.replace("\r\n", "\n");
+    }
+
+    private static int countLines(String s) {
+        return (int) normalize(s).split("\n", -1).length;
+    }
+
+    /** 探测二进制：开头一段里有 NUL 字节即视为二进制。只看实际读到的字节，未读满的缓冲尾部不算。 */
+    static boolean isBinary(Path file) throws IOException {
+        byte[] head = new byte[BINARY_SNIFF_BYTES];
+        int read;
+        try (var in = Files.newInputStream(file)) {
+            read = in.readNBytes(head, 0, BINARY_SNIFF_BYTES);
+        }
+        for (int i = 0; i < read; i++) {
+            if (head[i] == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 前 {@link #BINARY_SNIFF_BYTES} 字节内是否出现 NUL。 */
+    static boolean containsNul(byte[] bytes) {
+        int limit = Math.min(bytes.length, BINARY_SNIFF_BYTES);
+        for (int i = 0; i < limit; i++) {
+            if (bytes[i] == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** 简化的 glob：仅支持 {@code *} 与 {@code ?}，按整个文件名匹配，不区分大小写。 */
+    static boolean matchesGlob(String name, String glob) {
+        StringBuilder rx = new StringBuilder();
+        for (char c : glob.toCharArray()) {
+            if (c == '*') {
+                rx.append(".*");
+            } else if (c == '?') {
+                rx.append('.');
+            } else {
+                rx.append(Pattern.quote(String.valueOf(c)));
+            }
+        }
+        return Pattern.compile(rx.toString(), Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE).matcher(name).matches();
+    }
+
+    private static String clip(String block) {
+        if (block == null) {
+            return "";
+        }
+        return block.length() > 1500 ? block.substring(0, 1500) + "…[截断，共 " + block.length() + " 字符]" : block;
+    }
+
+    private static String humanSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024 * 1024) {
+            return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
+        }
+        return String.format(Locale.ROOT, "%.1f MB", bytes / 1024.0 / 1024.0);
+    }
+}

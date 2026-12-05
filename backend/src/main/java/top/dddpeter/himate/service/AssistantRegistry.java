@@ -21,6 +21,7 @@ import top.dddpeter.himate.model.ModelProfile;
 import top.dddpeter.himate.skills.SkillRegistry;
 import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
+import top.dddpeter.himate.tools.FileTools;
 import top.dddpeter.himate.tools.ShellTools;
 
 import java.util.ArrayList;
@@ -62,6 +63,7 @@ public class AssistantRegistry {
     private final SkillRegistry skillRegistry;
     private final SkillTools skillTools;
     private final ShellTools shellTools;
+    private final FileTools fileTools;
     private final CouponTools couponTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
@@ -90,6 +92,9 @@ public class AssistantRegistry {
     /** 搜索预算守卫单例（同步/流式研究链路共用）。 */
     private volatile GuardedSearchTool searchBudgetGuard;
 
+    /** 当前挂在文件写入确认上的会话（无人在听时为 null）。 */
+    private volatile String fileConfirmSession;
+
     public AssistantRegistry(ModelFactory modelFactory,
                              AiConfig aiConfig,
                              ModelProfileCatalog profileCatalog,
@@ -101,6 +106,7 @@ public class AssistantRegistry {
                              SkillRegistry skillRegistry,
                              SkillTools skillTools,
                              ShellTools shellTools,
+                             FileTools fileTools,
                              CouponTools couponTools,
                              FileChatMemoryStore fileChatMemoryStore,
                              top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
@@ -117,6 +123,7 @@ public class AssistantRegistry {
         this.skillRegistry = skillRegistry;
         this.skillTools = skillTools;
         this.shellTools = shellTools;
+        this.fileTools = fileTools;
         this.couponTools = couponTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.memoryCheckpointStore = memoryCheckpointStore;
@@ -198,6 +205,11 @@ public class AssistantRegistry {
         compactionListeners.remove(sessionId);
         fileChatMemoryStore.deleteMessages(sessionId);
         memoryCheckpointStore.deleteSession(sessionId);
+        fileTools.clearSession(sessionId);
+        if (fileConfirmSession != null && fileConfirmSession.equals(sessionId)) {
+            fileTools.setConfirmNotifier(null);
+            fileConfirmSession = null;
+        }
         if (searchBudgetGuard != null) {
             searchBudgetGuard.clearSession(sessionId);
         }
@@ -393,6 +405,22 @@ public class AssistantRegistry {
     private void registerShellTools(AiServices<?> builder) {
         // 始终注册：总闸在工具内部按当前值判断，管理界面开关后已缓存的 assistant 也即时生效
         builder.tools(shellTools);
+        // 本地文件工具与本地命令共用同一套总闸/模式/允许目录，一并挂上
+        builder.tools(fileTools);
+    }
+
+    /** 网页抓取：始终注册（CHAT/RESEARCH），总闸在工具内部按当前值判断，管理界面开关即时生效。 */
+    }
+
+    // ==================== 文件写入确认 ====================
+
+    /**
+     * 挂/摘文件写入的确认通知（流式链路进 hub 前挂上，流结束摘除）。
+     * 危险写入登记确认后，经此把 id 交给流式链路推成聊天窗口里的确认卡。
+     */
+    public void setFileConfirmNotifier(String sessionId, FileTools.ConfirmNotifier notifier) {
+        fileConfirmSession = notifier == null ? null : sessionId;
+        fileTools.setConfirmNotifier(notifier);
     }
 
     /**

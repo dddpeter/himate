@@ -4,6 +4,7 @@ import SettingsMemoryTab from './SettingsMemoryTab'
 import SettingsSkillTab from './SettingsSkillTab'
 import SettingsMcpTab from './SettingsMcpTab'
 import SettingsShellTab from './SettingsShellTab'
+import SettingsWebTab from './SettingsWebTab'
 import SettingsRuntimeTab from './SettingsRuntimeTab'
 import './Settings.css'
 
@@ -13,6 +14,7 @@ const TABS = [
   { key: 'mcp', label: 'MCP' },
   { key: 'skill', label: 'Skill' },
   { key: 'shell', label: '本地工具' },
+  { key: 'web', label: '联网' },
   { key: 'runtime', label: '运行环境' },
 ] as const
 
@@ -49,6 +51,7 @@ export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
           <div hidden={tab !== 'skill'}><SettingsSkillTab /></div>
           <div hidden={tab !== 'mcp'}><SettingsMcpTab /></div>
           <div hidden={tab !== 'shell'}><SettingsShellTab /></div>
+          <div hidden={tab !== 'web'}><SettingsWebTab /></div>
           <div hidden={tab !== 'runtime'}><SettingsRuntimeTab /></div>
         </div>
       </aside>
