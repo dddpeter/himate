@@ -107,7 +107,8 @@ HiMateService.chatStream
   ├─ onPartialResponse → text 事件（StreamHub 同时广播给观看窗口）
   ├─ beforeToolExecution → tool_call 事件；onToolExecuted → tool_result 事件
   ├─ onCompleteResponse → done 事件 → emitter.complete()
-  └─ onError → error(UPSTREAM_FAIL) 事件；客户端断开降级为 debug 日志
+  └─ onError → 记日志 + 修复会话记忆（消息参数类错误时）→ error(UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL,
+     detail 携带上游原始错误 body)；客户端断开降级为 debug 日志
   │
   finally：unlockSession + CURRENT_SESSION_ID.remove()
 ```
@@ -115,6 +116,9 @@ HiMateService.chatStream
 **多窗口观看**：流事件经 `StreamHub` 广播——后开窗口走 `/chat/stream/join` 接入实时流（先重放已生成正文保证画面连续），`/chat/streams/active` 列出活跃流供自动接入；观看端复用发起端的消息 id，多窗口合并天然去重。
 
 **流式降级链**：未配置真实凭证时，公共 demo 端点的流式响应不支持中文（返回 `?`），系统自动降级为「同步调用 + 按句切分推送（40ms 间隔）」，保证 demo 场景可用；配置真实凭证后恢复逐 token 流式。
+
+**消息序列容错（llm/ 包）**：严格网关（智谱 GLM 等）会拒绝畸形 messages 序列（1214「messages 参数非法」），典型诱因是工具链中途失败残留的不配对 tool_calls 与流式上游缺失 tool_call id。四层防线：
+① `MessageSanitizer` 出站净化——null id 补齐、孤儿 tool 结果丢弃、未回应 tool_calls 补"被中断"合成结果、空白文本占位（幂等）；② `SelfHealingChatModel`/`SelfHealingStreamingChatModel` 装饰器（ModelFactory 为正式档案统一包上）——净化后仍被参数类错误拒绝时原样重试一次，再降级最小序列（SystemMessage + 最后一条 UserMessage）兜底；③ `AutoCompactingChatMemory` 在 add 时就地补齐缺 id、恢复历史与 LLM 失败后可 `sanitize()` 修复存量脏序列（防会话变砖）；④ 前端错误气泡对可重试错误码渲染「重试」按钮（重发上一条纯文本用户消息），detail 折叠展示原始错误。
 
 ## 4. 后端模块设计
 
@@ -126,7 +130,7 @@ HiMateService.chatStream
 
 - **有界线程池**：SSE 处理走独立 `ThreadPoolExecutor`（core 4 / max 32 / queue 64 / CallerRunsPolicy），防止长连接耗尽容器线程或 OOM。
 - **SSE 编码**：`produces = text/event-stream;charset=UTF-8` 显式声明；`SseEvent` 统一用 fastjson2 序列化载荷后交 String converter 以 UTF-8 写出（Spring SSE 通道默认只注册 String converter，直接塞 Map 会触发异常路径导致中文变 `?`）。
-- **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / UPSTREAM_FAIL / INTERNAL），前端按 code 区分展示。
+- **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / IMAGE_INVALID / UPSTREAM_PARAM_ERROR / UPSTREAM_FAIL / INTERNAL）与可缺省的 detail（上游原始错误 body），前端按 code 区分提示与重试按钮。
 - **端点清单**：`/chat`、`/chat/stream`、`/chat/stream/join`、`/chat/streams/active`、`/sessions`（GET/PUT）、`/sessions/{id}`（DELETE/PUT）、`/sessions/{id}/messages`（GET/PUT）、`/config/{key}`（GET/PUT）、`/upload`、`/health`、`/health/deep`、`/metrics`；模型档案：`/model-profiles`（GET/POST）、`/model-profiles/{id}`（DELETE）、`/model-profiles/test`（连通性测试）、`/model-catalog/discover`（端点发现）；记忆管理（`MemoryController`）：`/memory/user-profile`、`/memory/longterm`（GET/PUT，8KB/16KB 钳制，保存后下一轮对话即时生效）、`/memories`（GET 检索代理 / DELETE 失败降级只读）。
 
 ### 4.2 service — 编排核心
@@ -194,7 +198,7 @@ MediaTools ──▶ MediaProviderRegistry ──▶ MediaProvider 实现
 
 OpenViking 客户端错误策略：任何失败不抛异常——search 返回空列表、save 返回 false，由调用方降级，绝不污染工具链。
 
-**会话记忆生命周期**：记忆窗口与 assistant 由 `AssistantRegistry` 统一持有；30 分钟未访问的缓存条目由调度线程清理（`MEMORY_TTL_MINUTES=30`），落盘文件保留。压缩在记忆对象的 `add()` 内同步触发（估算超阈值即执行，会话级单飞），原文归档进 SQLite 检查点表，会话删除时级联清理。
+**会话记忆生命周期**：记忆窗口与 assistant 由 `AssistantRegistry` 统一持有；30 分钟未访问的缓存条目由调度线程清理（`MEMORY_TTL_MINUTES=30`），落盘文件保留。压缩在记忆对象的 `add()` 内同步触发（估算超阈值即执行，会话级单飞），原文归档进 SQLite 检查点表，会话删除时级联清理。缺 id 的工具调用/结果在 add 时就地补齐（否则按 id 的压缩配对会静默失效），恢复历史与 LLM 失败后经 `sanitize()`（`llm/MessageSanitizer`）修复畸形序列，见第 3 节「消息序列容错」。
 
 ### 4.7 db — SQLite 存储底座
 
