@@ -134,7 +134,7 @@ export interface QuickAction {
   icon: React.ReactNode
 }
 
-/** 侧边栏快捷动作 (供主区输入栏复用)。 */
+/** 快捷动作（渲染在输入框上方，供 InputArea 复用）。 */
 export const QUICK_ACTIONS: QuickAction[] = [
   { key: 'doc', label: '文档', prompt: '请分析这份文档', icon: <Icon.Doc /> },
   { key: 'research', label: '调研', prompt: '帮我调研一下 2026 年 AI Agent 的发展趋势', icon: <Icon.Search /> },
@@ -146,7 +146,6 @@ export const QUICK_ACTIONS: QuickAction[] = [
 interface SidebarProps {
   collapsed: boolean
   onToggle: () => void
-  onQuick: (prompt: string) => void
 }
 
 /**
@@ -213,6 +212,9 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
 /** 项目分区折叠状态的 localStorage 键 */
 const PROJECT_COLLAPSE_KEY = 'sidebar-project-collapsed'
 
+/** 未分组分区在折叠集合中的哨兵 id：与项目共用同一套持久化与折叠交互 */
+const UNGROUPED_ID = '__ungrouped__'
+
 function readCollapsedProjects(): Set<string> {
   try {
     const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY)
@@ -222,8 +224,8 @@ function readCollapsedProjects(): Set<string> {
   }
 }
 
-/** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 快捷入口 + 底部。 */
-export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
+/** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 场景中心 + 底部。 */
+export default function Sidebar({ collapsed }: SidebarProps) {
   const {
     newSession, switchSession, removeSession, sessionId, sessions, busySessions, streamingSessions, activeStreams,
     projects, loadProjects, removeProject, assignSession,
@@ -248,6 +250,14 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
   useEffect(() => {
     void loadProjects()
   }, [loadProjects])
+
+  // 选中项滚进可视区：分区折叠 / 长列表下切中的会话可能在滚动区外（block:nearest 对已可见的不动）
+  useEffect(() => {
+    const list = sessionListRef.current
+    if (!list) return
+    list.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionId)}"]`)
+      ?.scrollIntoView({ block: 'nearest' })
+  }, [sessionId, collapsedProjects])
 
   // 服务健康轮询（30s；失败也反映真实状态而非硬编码"在线"）
   useEffect(() => {
@@ -311,6 +321,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       ungrouped.push(s)
     }
   }
+  const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
 
   /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
   const renderSession = (s: SessionMeta) => (
@@ -416,6 +427,24 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
     </div>
   )
 
+  /** 未分组分区头（无项目时叫「历史会话」）：与项目头同构，可折叠，计数随列表变化 */
+  const renderUngroupedHead = (label: string) => (
+    <div className="sidebar__project-head sidebar__project-head--ungrouped">
+      <button
+        type="button"
+        className="sidebar__project-toggle"
+        onClick={() => toggleProjectCollapse(UNGROUPED_ID)}
+        title={ungroupedCollapsed ? '展开' : '折叠'}
+      >
+        <span className={`sidebar__project-chevron ${ungroupedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+          <Icon.Chevron />
+        </span>
+        <span className="sidebar__project-name">{label}</span>
+        <span className="sidebar__project-count">{ungrouped.length}</span>
+      </button>
+    </div>
+  )
+
   const openCreateDialog = () => {
     setEditingProject(null)
     setDialogOpen(true)
@@ -438,7 +467,11 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       <button
         type="button"
         className="sidebar__new"
-        onClick={() => newSession()}
+        onClick={() => {
+          newSession()
+          // 未分组收起时先展开：新会话要立刻可见（与项目 + 按钮只展开不折叠同理）
+          if (collapsedProjects.has(UNGROUPED_ID)) toggleProjectCollapse(UNGROUPED_ID)
+        }}
         title="新会话"
       >
         <Icon.Plus />
@@ -520,13 +553,13 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                   </div>
                 )
               })}
-              <p className="sidebar__nav-title sidebar__nav-title--gap">未分组</p>
+              {renderUngroupedHead('未分组')}
             </>
           )}
-          {projects.length === 0 && <p className="sidebar__nav-title">历史会话</p>}
+          {projects.length === 0 && renderUngroupedHead('历史会话')}
 
-          {ungrouped.map(renderSession)}
-          {projects.length > 0 && !ungrouped.length && (
+          {!ungroupedCollapsed && ungrouped.map(renderSession)}
+          {!ungroupedCollapsed && projects.length > 0 && !ungrouped.length && (
             <p className="sidebar__project-empty">全部会话都已归类到项目</p>
           )}
         </div>
@@ -538,21 +571,9 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
       )}
       <ProjectDialog open={dialogOpen} project={editingProject} onClose={() => setDialogOpen(false)} />
 
-      {/* 快捷入口 */}
+      {/* 场景中心（快捷动作已迁至输入框上方 chip 行） */}
       {!collapsed && (
         <nav className="sidebar__nav">
-          <p className="sidebar__nav-title">快捷操作</p>
-          {QUICK_ACTIONS.map((a) => (
-            <button
-              key={a.key}
-              type="button"
-              className="sidebar__nav-item"
-              onClick={() => onQuick(a.prompt)}
-            >
-              <span className="sidebar__nav-icon">{a.icon}</span>
-              <span>{a.label}</span>
-            </button>
-          ))}
           {/* 场景中心：personal agent 场景化功能的聚合入口（open-scenes 事件 → ChatWindow 开抽屉） */}
           <button
             type="button"

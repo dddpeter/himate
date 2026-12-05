@@ -98,18 +98,12 @@ export default function ChatWindow() {
 
   const sessionTitle = useChatStore((s) => s.sessions.find((x) => x.id === sessionId)?.title) ?? '新会话'
 
-  /** 快捷动作: 填入输入框 (由 InputArea 暴露的方式触发)。 */
-  const handleQuick = (prompt: string) => {
-    // 通过自定义事件通知 InputArea 填入 prompt
-    window.dispatchEvent(new CustomEvent('quick-prompt', { detail: prompt }))
-  }
-
   return (
     <div className="app-layout">
       {isNarrow && !collapsed && (
         <div className="sidebar-backdrop" onClick={() => setCollapsed(true)} />
       )}
-      <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} onQuick={handleQuick} />
+      <Sidebar collapsed={collapsed} onToggle={() => setCollapsed((v) => !v)} />
 
       <main className="chat-main">
         {/* 顶栏 */}

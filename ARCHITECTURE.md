@@ -270,7 +270,7 @@ src/
 │   ├── ModelSelector.tsx  → 模型选择器（读取 /model-profiles，支持端点导入向导）
 │   ├── SettingsMemoryTab  → 记忆 Tab（USER.md/MEMORY.md 编辑 + 共享记忆检索删除）
 │   ├── ToolTrace.tsx      → tool_call/tool_result 决策链可视化
-│   ├── InputArea.tsx      → 输入 + 文件上传
+│   ├── InputArea.tsx      → 输入 + 文件上传 + 快捷动作 chip 行
 │   └ Lightbox.tsx         → 图片预览
 ├── components/Scenes/
 │   └ SceneCenterDrawer.tsx → 场景中心抽屉（注册表驱动导航；open-scenes 事件打开）

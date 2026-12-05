@@ -69,10 +69,9 @@
   cursor: not-allowed;
 }
 
-/* 快捷导航 */
+/* 快捷导航（现仅场景中心）：自然高度，会话列表优先占据侧栏剩余空间 */
 .sidebar__nav {
   padding: var(--space-2) var(--space-3);
-  flex: 1;
   overflow-y: auto;
 }
 
@@ -385,7 +384,8 @@
   color: var(--color-text);
   background: var(--color-hover);
 }
-.sidebar__nav-title--gap {
+/* 未分组分区头：与项目头同构，顶部留出与项目区分隔的间距 */
+.sidebar__project-head--ungrouped {
   margin-top: var(--space-2);
 }
 

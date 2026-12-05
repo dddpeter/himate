@@ -4,6 +4,45 @@
   background: var(--color-bg);
 }
 
+/* 快捷动作行：输入框上方一排 chip（原侧边栏「快捷操作」迁来），点击填入输入框 */
+.input-area__quick {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+.input-area__quick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.input-area__quick-chip:hover {
+  border-color: var(--color-primary);
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+.input-area__quick-icon {
+  display: inline-flex;
+  color: var(--color-muted);
+}
+
+.input-area__quick-chip:hover .input-area__quick-icon {
+  color: var(--color-primary);
+}
+
 /* 附件预览 */
 .input-area__attachment {
   display: inline-flex;
@@ -120,7 +159,7 @@
   font-size: 14px;
   line-height: 1.5;
   max-height: 160px;
-  min-height: 38px;
+  min-height: 84px;
   color: var(--color-text);
 }
 

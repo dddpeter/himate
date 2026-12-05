@@ -5,10 +5,7 @@ import { uploadFile } from '../../api/client'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
 import './InputArea.css'
 
-/** 输入区域: 工具栏(快捷动作 + 上传) + 文本框 + 发送。
- *
- * <p>监听 window 的 `quick-prompt` 事件以接收来自侧边栏的快捷填充。
- */
+/** 输入区域: 快捷动作行 + 输入框(上传 + 文本框 + 发送)。 */
 export default function InputArea() {
   const [text, setText] = useState('')
   const [attached, setAttached] = useState<{ name: string; path: string; type: string } | null>(null)
@@ -73,7 +70,15 @@ export default function InputArea() {
     void watchSession(sessionId)
   }, [activeStreams, sessionId, isProcessing, busySessions, watchSession])
 
-  // 监听侧边栏快捷填充事件
+  // 输入框随内容自动长高（上限见 CSS max-height），清空后回落
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+  }, [text])
+
+  // 监听 quick-prompt 事件（场景中心卡片等外部入口）：填入输入框并聚焦
   useEffect(() => {
     const handler = (e: Event) => {
       const prompt = (e as CustomEvent<string>).detail
@@ -167,6 +172,22 @@ export default function InputArea() {
         </div>
       )}
 
+      {/* 快捷动作行（原侧边栏「快捷操作」迁来）：点击填入输入框。doc 与「上传文档」按钮重复，不渲染 */}
+      <div className="input-area__quick">
+        {QUICK_ACTIONS.filter((a) => a.key !== 'doc').map((a) => (
+          <button
+            key={a.key}
+            type="button"
+            className="input-area__quick-chip"
+            onClick={() => { setText(a.prompt); textareaRef.current?.focus() }}
+            title={a.prompt}
+          >
+            <span className="input-area__quick-icon">{a.icon}</span>
+            <span>{a.label}</span>
+          </button>
+        ))}
+      </div>
+
       <div className="input-area__box">
         <div className="input-area__tools">
           <button
@@ -179,18 +200,6 @@ export default function InputArea() {
           >
             {uploading ? <span className="input-area__spinner" /> : <Icon.Doc />}
           </button>
-          {QUICK_ACTIONS.filter((a) => a.key !== 'doc').map((a) => (
-            <button
-              key={a.key}
-              type="button"
-              className="input-area__tool-btn"
-              onClick={() => { setText(a.prompt); textareaRef.current?.focus() }}
-              title={a.label}
-              aria-label={a.label}
-            >
-              {a.icon}
-            </button>
-          ))}
         </div>
 
         <textarea
