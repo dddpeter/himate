@@ -1,0 +1,8 @@
+=== deploy start 16:53:05
+killed app+sidecar
+backed up desktop.env
+INSTALL_EXIT=0
+restored desktop.env
+exe_mtime=2026-12-05 16:52:42
+exe_version=0.2.0
+=== deploy end
