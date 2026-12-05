@@ -24,7 +24,10 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
-    "resources": ["resources/*"],
+    "resources": [
+      "resources/himate-app.jar",
+      "resources/runtime"
+    ],
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"

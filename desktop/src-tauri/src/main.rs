@@ -82,12 +82,7 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
     let port = pick_free_port()?;
 
     // sidecar 输出落到与后端同一日志目录，排查问题一个地方看全
-    let log_out = sidecar_log_file()?;
-    let log_err = log_out
-        .try_clone()
-        .map_err(|e| format!("复制日志句柄失败: {e}"))?;
-    let child = spawn_backend(&java, &jar, port, Stdio::from(log_out), Stdio::from(log_err))
-        .map_err(|e| format!("启动后端失败 java={}: {e}", java.display()))?;
+    let mut child = spawn_sidecar(&java, &jar, port)?;
 
     // spawn 成功就立刻交给统一回收：启动窗口期内壳被关掉也能杀掉 sidecar，
     // 不会留孤儿 JVM 占端口和内存（run 的 Exit 事件按 state 兜底）
@@ -108,7 +103,25 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
         }
     };
 
-    match wait_backend_ready(app, port, Duration::from_secs(120)) {
+    // 就绪等待：后端「启动即退」时自动重试一次——安装后首次运行常被杀软对刚解包
+    // 文件的全量扫描/占用打断（本机实测：首次报 CNFE JarLauncher，重跑即好），
+    // 别让用户第一次启动就吃错误页；重试仍死才走错误分支
+    let mut attempt = 1;
+    let outcome = loop {
+        let o = wait_backend_ready(app, port, Duration::from_secs(120));
+        match o {
+            BackendStart::Died(code) if attempt == 1 => {
+                attempt += 1;
+                reap_backend(app, "后端启动即退，自动重试（可能是杀软扫描/文件占用）");
+                std::thread::sleep(Duration::from_secs(2));
+                child = spawn_sidecar(&java, &jar, port)?;
+                *app.state::<Backend>().0.lock().unwrap() = Some(child);
+            }
+            _ => break o,
+        }
+    };
+
+    match outcome {
         BackendStart::Ready => {
             let url: tauri::Url = format!("http://127.0.0.1:{port}/")
                 .parse()
@@ -149,6 +162,21 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
     }
 }
 
+/// tauri 的 resource_dir 在 Windows 返回 verbatim 路径（\\?\C:\...）：
+/// CreateProcess 能用它启动 java，但 java 启动器的 -jar 对 verbatim 路径
+/// 读得出清单却加载不了类条目（CNFE JarLauncher，本机实测），统一剥掉前缀。
+/// UNC 形态（\\?\UNC\server\share）还原为 \\server\share。
+fn plain_path(p: PathBuf) -> PathBuf {
+    let s = p.as_os_str().to_string_lossy();
+    if let Some(rest) = s.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match s.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest.to_string()),
+        None => p,
+    }
+}
+
 /// 后端定位：env 显式覆盖（本机 dev）→ 打包资源（jlink 运行时 + jar）。
 fn locate_backend(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     if let (Ok(java), Ok(jar)) = (
@@ -157,16 +185,20 @@ fn locate_backend(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     ) {
         return Ok((PathBuf::from(java), PathBuf::from(jar)));
     }
-    let res = app
-        .path()
-        .resource_dir()
-        .map_err(|e| format!("解析资源目录失败: {e}"))?;
+    let res = plain_path(
+        app.path()
+            .resource_dir()
+            .map_err(|e| format!("解析资源目录失败: {e}"))?,
+    );
+    // 注意布局语义：bundle.resources 用显式路径（非 glob）时保留完整相对路径，
+    // 产物落在 <resource_dir>/resources/...（tauri-cli 2.13 实测；glob 形式会丢目录条目，
+    // 见 docs/reviews/2026-12-05-desktop-adversarial-review.md F9）
     let java = if cfg!(windows) {
-        res.join("runtime/bin/java.exe")
+        res.join("resources/runtime/bin/java.exe")
     } else {
-        res.join("runtime/bin/java")
+        res.join("resources/runtime/bin/java")
     };
-    let jar = res.join("himate-app.jar");
+    let jar = res.join("resources/himate-app.jar");
     if !java.is_file() {
         return Err(format!("缺少内置 JRE: {}", java.display()));
     }
@@ -176,20 +208,100 @@ fn locate_backend(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((java, jar))
 }
 
+/// 组装并拉起 sidecar：读 desktop.env 可选配置 → 开日志句柄 → spawn。
+/// 重试逻辑会再次调用本函数，日志句柄与配置每次重新取。
+fn spawn_sidecar(java: &PathBuf, jar: &PathBuf, port: u16) -> Result<Child, String> {
+    // 安装目录可选配置（对位 jar+bat 版的 config.bat）：desktop.env 放 jar 旁
+    let jar_dir = jar.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
+    let (env_overrides, extra_args) = load_desktop_env(&jar_dir);
+    if !env_overrides.is_empty() || !extra_args.is_empty() {
+        log_line(&format!(
+            "[desktop] 应用 desktop.env：{} 项环境配置 / {} 个 JVM 参数",
+            env_overrides.len(),
+            extra_args.len()
+        ));
+    }
+    let log_out = sidecar_log_file()?;
+    let log_err = log_out
+        .try_clone()
+        .map_err(|e| format!("复制日志句柄失败: {e}"))?;
+    spawn_backend(
+        java,
+        jar,
+        port,
+        &env_overrides,
+        &extra_args,
+        Stdio::from(log_out),
+        Stdio::from(log_err),
+    )
+    .map_err(|e| format!("启动后端失败 java={}: {e}", java.display()))
+}
+
+/// 安装目录可选配置文件 resources/desktop.env（与 jar 同目录）：
+/// - `KEY=VALUE` → 注入 sidecar 环境变量（Spring relaxed binding：HIMATE_DB_PATH→
+///   himate.db.path、STORAGE_LOCALPATH→storage.local-path、HIMATE_MEMORYDIR→
+///   himate.memory-dir、HIMATE_LOGDIR→himate.log.dir）
+/// - `JAVA_ARGS=...` → 追加 JVM 参数（置于 -jar 之前，如 -Xms256m -Xmx1024m）
+/// - `#` 开头为注释；不存在则完全走默认（~/.himate）
+fn load_desktop_env(dir: &std::path::Path) -> (Vec<(String, String)>, Vec<String>) {
+    let mut env = Vec::new();
+    let mut args = Vec::new();
+    let Ok(text) = std::fs::read_to_string(dir.join("desktop.env")) else {
+        return (env, args);
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(rest) = line.strip_prefix("JAVA_ARGS=") {
+            args.extend(rest.split_whitespace().map(|s| s.to_string()));
+        } else if let Some((k, v)) = line.split_once('=') {
+            let (k, v) = (k.trim(), v.trim());
+            if !k.is_empty() && !v.is_empty() {
+                env.push((k.to_string(), v.to_string()));
+            }
+        }
+    }
+    (env, args)
+}
+
 fn spawn_backend(
     java: &PathBuf,
     jar: &PathBuf,
     port: u16,
+    env_overrides: &[(String, String)],
+    extra_args: &[String],
     out: Stdio,
     err: Stdio,
 ) -> std::io::Result<Child> {
     let mut cmd = Command::new(java);
+    // JVM 参数必须在 -jar 之前，程序参数（--server.port）在 -jar 之后
+    for a in extra_args {
+        cmd.arg(a);
+    }
     cmd.arg("-jar")
         .arg(jar)
         .arg(format!("--server.port={port}"))
-        .env("SERVER_ADDRESS", "127.0.0.1")
-        .stdout(out)
-        .stderr(err);
+        .env("SERVER_ADDRESS", "127.0.0.1");
+    for (k, v) in env_overrides {
+        cmd.env(k, v);
+        log_line(&format!("[desktop] env {k}={v}"));
+    }
+    // GUI 父进程的 stdin 是无效句柄，别让子进程继承；CWD 对齐 jar+bat 版的 cd %~dp0
+    cmd.stdin(Stdio::null());
+    if let Some(dir) = jar.parent() {
+        cmd.current_dir(dir);
+    }
+    // 诊断：完整记录启动命令，sidecar 启动问题一个日志看全
+    log_line(&format!(
+        "[desktop] spawn: \"{}\" {} -jar \"{}\" --server.port={}",
+        java.display(),
+        extra_args.join(" "),
+        jar.display(),
+        port
+    ));
+    cmd.stdout(out).stderr(err);
     // GUI 进程拉起 console 子进程会闪黑框，CREATE_NO_WINDOW 压掉
     #[cfg(windows)]
     {
