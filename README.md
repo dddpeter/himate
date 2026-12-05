@@ -105,7 +105,7 @@ services:
 
 运行要点：
 
-- 后端只监听 `127.0.0.1` 随机端口（`LocalOnlyFilter` + 回环绑定双层锁），托盘常驻：显示 / 退出
+- 后端只监听 `127.0.0.1` 随机端口（`LocalOnlyFilter` + 回环绑定双层锁）；**点 X/Alt+F4 最小化到系统托盘**，后端在后台继续运行（首次隐藏弹一条系统通知提示），托盘左键单击回到窗口，右键菜单「显示 / 退出 HiMate」——退出才会真正停掉后端
 - 启动画面轮询 `/runtime/ready`（120s 超时）；后端秒退自动重试一次（安装后首次运行可能被杀软全量扫描打断），仍失败则带退出码报错
 - 日志：sidecar 启动命令与应用日志都在 `~/.himate/logs/` 与安装目录 `logs/` 下（`desktop-sidecar.log` / `himate.log`，后者 20MB×14 天轮转）
 - **与旧 jar+bat 安装共存、共用数据**：MSI 可装进既有安装目录（静默装：`msiexec /i HiMate_0.1.0_x64_en-US.msi INSTALLDIR=D:\apps\himate`，或安装向导改目录）；在安装目录 `resources\desktop.env` 写 `HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db` 等条目（对位旧 config.bat，见 ARCHITECTURE 2.1）即可指回原数据目录，会话/设置/记忆零迁移。**同一数据库不要两实例同时写**——若仍在用旧安装的 start.bat 实例，切桌面版前先停掉它

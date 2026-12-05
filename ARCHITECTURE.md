@@ -68,7 +68,7 @@ React 18 + Vite (5173)                Spring Boot 3.4 (8080)
 
 ### 2.1 桌面形态（desktop/，Tauri 2 壳 + Java sidecar）
 
-桌面版不改变上图架构：Rust 壳（`desktop/src-tauri`）只负责窗口/托盘/单实例/sidecar 生命周期，窗口直接加载 Spring 伺服的 `http://127.0.0.1:<port>/`——UI 与 API 同源，Tauri IPC 不用，前端与后端代码零改动；数据布局 `~/.himate` 与既有安装共用。决策记录见 `docs/plans/PLAN-DESKTOP.md`。**jar+bat 打包链路（scripts/package + build-package.sh）已于 2026-12-05 退役，桌面版为唯一分发形态**；下文 config.bat/start.bat 指既有旧安装的文件，用于共存迁移语境。
+桌面版不改变上图架构：Rust 壳（`desktop/src-tauri`）只负责窗口/托盘/单实例/sidecar 生命周期，窗口直接加载 Spring 伺服的 `http://127.0.0.1:<port>/`——UI 与 API 同源，Tauri IPC 不用，前端与后端代码零改动；数据布局 `~/.himate` 与既有安装共用。**点 X/Alt+F4 不退出**：窗口隐藏到系统托盘、后端继续在后台跑（首次隐藏弹一条系统通知提示），托盘左键单击恢复窗口、右键菜单可显示/退出（退出走 `RunEvent::Exit` 统一回收 sidecar）。决策记录见 `docs/plans/PLAN-DESKTOP.md`。**jar+bat 打包链路（scripts/package + build-package.sh）已于 2026-12-05 退役，桌面版为唯一分发形态**；下文 config.bat/start.bat 指既有旧安装的文件，用于共存迁移语境。
 
 - **启动链路**：壳 bind 空闲端口 → 用内置 jlink 运行时拉起 `java -jar himate-app.jar --server.port=<p>`（stdout/stderr → `~/.himate/logs/desktop-sidecar.log`）→ 隐藏窗口先显示本地兜底页（`desktop/dist/index.html`）→ 裸 TCP 探测 `/api/v1/himate/runtime/ready`（120s 超时；sidecar 提前退出则带退出码快速失败）→ 就绪后导航主窗口
 - **停机语义**：spawn 后 sidecar 即入壳内 state，失败路径与 `RunEvent::Exit` 统一回收（kill + wait），不留孤儿 JVM；Windows 强杀不走 Spring shutdown hook，SQLite 可崩溃恢复，与「关掉 jar 控制台」同级容忍，优雅停机留阶段 3

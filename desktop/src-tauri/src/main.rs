@@ -10,7 +10,9 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
+use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_notification::NotificationExt;
 
 /// 共享 sidecar 句柄：退出事件统一回收。
 struct Backend(Mutex<Option<Child>>);
@@ -19,12 +21,9 @@ fn main() {
     tauri::Builder::default()
         // 单实例必须最先注册：二次启动聚焦已有窗口后自动退出
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
-            if let Some(w) = app.get_webview_window("main") {
-                let _ = w.unminimize();
-                let _ = w.show();
-                let _ = w.set_focus();
-            }
+            show_main_window(app);
         }))
+        .plugin(tauri_plugin_notification::init())
         .manage(Backend(Mutex::new(None)))
         .setup(|app| {
             setup_tray(app.handle())?;
@@ -46,7 +45,41 @@ fn main() {
         });
 }
 
-/// 托盘：显示主窗口 / 退出。
+/// 显示并置前主窗口：托盘单击、托盘菜单、单实例二次启动共用。
+fn show_main_window(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
+        let _ = w.show();
+        let _ = w.set_focus();
+    }
+}
+
+/// 首次隐藏到托盘时弹一条系统通知（Windows 惯例，仅一次）；sentinel 落 ~/.himate。
+fn notify_tray_hint_once(app: &AppHandle) {
+    let Some(home) = std::env::var_os("USERPROFILE")
+        .filter(|v| !v.is_empty())
+        .or_else(|| std::env::var_os("HOME").filter(|v| !v.is_empty()))
+    else {
+        return;
+    };
+    let sentinel = PathBuf::from(home).join(".himate").join(".tray-hint-shown");
+    if sentinel.exists() {
+        return;
+    }
+    let shown = app
+        .notification()
+        .builder()
+        .title("HiMate")
+        .body("已最小化到系统托盘，后台继续运行；点托盘图标可回到窗口")
+        .show()
+        .is_ok();
+    // 无论通知是否成功都落 sentinel：去重优先，通知失败也不反复骚扰
+    if std::fs::write(&sentinel, b"1").is_ok() {
+        log_line(&format!("[desktop] 首次托盘提示已处理（发送成功={shown}）"));
+    }
+}
+
+/// 托盘：左键单击恢复窗口 / 右键菜单（显示主窗口 / 退出）。
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItem};
     let show = MenuItem::with_id(app, "show", "显示 HiMate", true, None::<&str>)?;
@@ -57,17 +90,22 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         // 注意：tauri 2.2 曾把此方法改名为 menu_on_left_click，后续版本又弃用新名
         // 回归本名；以实际依赖版本编译警告为准
-        .show_menu_on_left_click(true)
+        .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "show" => {
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.unminimize();
-                    let _ = w.show();
-                    let _ = w.set_focus();
-                }
-            }
+            "show" => show_main_window(app),
             "quit" => app.exit(0),
             _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            // 左键单击恢复窗口（点 X 隐藏后的回头路）；右键仍弹菜单
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                show_main_window(tray.app_handle());
+            }
         });
     if let Some(icon) = app.default_window_icon() {
         builder = builder.icon(icon.clone());
@@ -96,7 +134,21 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
         .visible(false)
         .build()
     {
-        Ok(w) => w,
+        Ok(w) => {
+            // 点 X/Alt+F4 不退出：拦截关闭请求转隐藏到托盘，后端继续在后台跑；
+            // 真正退出走托盘菜单（app.exit → RunEvent::Exit → reap_backend）
+            let app_for_close = app.clone();
+            w.on_window_event(move |event| {
+                if let WindowEvent::CloseRequested { api, .. } = event {
+                    api.prevent_close();
+                    if let Some(w) = app_for_close.get_webview_window("main") {
+                        let _ = w.hide();
+                    }
+                    notify_tray_hint_once(&app_for_close);
+                }
+            });
+            w
+        }
         Err(e) => {
             reap_backend(app, "创建主窗口失败");
             return Err(format!("创建主窗口失败: {e}"));
