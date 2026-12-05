@@ -229,8 +229,9 @@ public class SubprocessEnv {
     /**
      * 解析 {@code reg query} 输出。控制台程序重定向输出走 OEM 代码页（中文 Windows 为 GBK），
      * 值里可能出现中文路径，UTF-8 解码出现替换符时回退 GBK。
+     * （包私有：AutoStartService 的 reg 读写复用；纯函数供单测。）
      */
-    private static String decodeConsole(byte[] bytes) {
+    static String decodeConsole(byte[] bytes) {
         String utf8 = new String(bytes, StandardCharsets.UTF_8);
         if (!utf8.contains("�")) {
             return utf8;
