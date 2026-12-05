@@ -352,3 +352,26 @@
   font-size: 10.5px;
   margin-top: 6px;
 }
+
+/* ==================== 输入框增高修复 + 字号收缩 + 发送键放大 ==================== */
+
+/* 增高失效根因：flex:1 = flex-basis:0%，列向 flex 容器里主轴尺寸走 flex 算法，
+   内联 height（增高效果的 160px）被整个忽略，永远钉在 min-height。
+   改 flex:0 0 auto 让高度回归内容驱动，增高与封顶（max-height:160px + overflow 滚动）即恢复 */
+.input-area__textarea {
+  flex: 0 0 auto;
+  font-size: 13px;
+  line-height: 1.55;
+}
+
+/* 发送键从工具按钮里放大突出：36px + 纸飞机图标（图标已在 tsx 更换） */
+.input-area__send {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+}
+
+.input-area__send svg {
+  width: 18px;
+  height: 18px;
+}
