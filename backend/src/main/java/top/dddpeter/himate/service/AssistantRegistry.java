@@ -214,6 +214,17 @@ public class AssistantRegistry {
         log.info("会话服务端状态已清除: {}", sessionId);
     }
 
+    /**
+     * 修复某会话记忆中的畸形消息序列（LLM 调用失败后调用，防脏序列在后续每轮复发）。
+     * 会话无活动记忆或序列本就干净时为空操作。
+     *
+     * @return 是否发生了修复
+     */
+    public boolean sanitizeSessionMemory(String sessionId) {
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        return memory != null && memory.sanitize();
+    }
+
     @jakarta.annotation.PreDestroy
     public void shutdown() {
         cleanupScheduler.shutdownNow();

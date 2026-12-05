@@ -290,10 +290,13 @@ public class HiMateService {
         }
         // 文件问答也接入会话记忆，支持多轮追问
         ProfileRef ref = resolveProfile(request);
+        // 只传文件不打字时给默认问题，避免空 user 消息被严格网关拒绝（图片链路同款兜底）
+        String question = request.getMessage() == null || request.getMessage().isBlank()
+                ? "请总结这篇文档的核心内容。" : request.getMessage();
         String answer;
         try {
             answer = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.DOCQA)
-                    .answerAboutDocument(text, request.getMessage());
+                    .answerAboutDocument(text, question);
         } catch (RuntimeException e) {
             log.warn("文档问答失败: {}", e.getMessage());
             return ChatResponse.error("文档问答失败：" + e.getMessage(), sessionId);
@@ -447,7 +450,10 @@ public class HiMateService {
                 }
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
-                streamToken(assistant.chatAboutDocument(docText, request.getMessage(), sessionId), hub, sessionId, ref);
+                // 只传文件不打字时给默认问题，避免空 user 消息被严格网关拒绝
+                String question = request.getMessage() == null || request.getMessage().isBlank()
+                        ? "请总结这篇文档的核心内容。" : request.getMessage();
+                streamToken(assistant.chatAboutDocument(docText, question, sessionId), hub, sessionId, ref);
                 return true;
             } else {
                 // 简单聊天
@@ -661,10 +667,25 @@ public class HiMateService {
                 })
                 .onError(err -> {
                     try {
-                        String msg = err.getMessage() == null
-                                ? (err.getClass().getSimpleName() + "，请稍后重试")
-                                : err.getMessage();
-                        hub.send(SseEvent.error(msg));
+                        String raw = err.getMessage() == null ? "" : err.getMessage();
+                        boolean paramError = top.dddpeter.himate.llm.MessageSanitizer.isMessageParamError(err);
+                        if (paramError) {
+                            // 消息序列被拒：先修复记忆里残留的畸形序列（未回应 tool_calls 等），
+                            // 否则脏序列会在后续每一轮复发，会话就此卡死
+                            try {
+                                boolean repaired = registry.sanitizeSessionMemory(sessionId);
+                                log.warn("消息参数类失败，会话记忆修复: sessionId={} repaired={}", sessionId, repaired);
+                            } catch (Exception e) {
+                                log.warn("失败后记忆修复异常: sessionId={} error={}", sessionId, e.getMessage());
+                            }
+                        }
+                        log.error("流式调用失败: sessionId={} type={} msg={}",
+                                sessionId, err.getClass().getName(),
+                                raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
+                        String msg = paramError
+                                ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
+                                : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
+                        hub.send(SseEvent.error(msg, paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL", raw));
                     } catch (Exception ignored) {}
                     finishUp.run();
                 })

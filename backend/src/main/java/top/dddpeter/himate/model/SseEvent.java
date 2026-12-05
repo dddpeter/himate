@@ -25,8 +25,9 @@ import java.util.Map;
  *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
  *   <li>{@code usage}       — 本轮 token 用量（done 前推送）{@code {model,inputTokens,outputTokens,cachedTokens?,contextWindow?}}</li>
  *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
- *   <li>{@code error}       — 错误 {@code {message,code}}；code ∈ SESSION_BUSY/
- *       FILE_PARSE/UPSTREAM_FAIL/INTERNAL</li>
+ *   <li>{@code error}       — 错误 {@code {message,code,detail?}}；code ∈ SESSION_BUSY/
+ *       FILE_PARSE/IMAGE_INVALID/UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/INTERNAL，
+ *       detail 为上游原始错误 body（可缺省）</li>
  *   <li>{@code notice}      — 通知 {@code {type,...}}：type ∈ watching（观看接入，见 {@link #watching}）/
  *       compacting / compacted / compaction_failed（上下文自动压缩进度，载荷由 HiMateService 组装）</li>
  *   <li>{@code confirm_required} — 危险操作待确认 {@code {confirmId,description,kind}}，
@@ -86,7 +87,21 @@ public final class SseEvent {
     }
 
     public static SseEmitter.SseEventBuilder error(String message, String code) {
-        return of("error", Map.of("message", message == null ? "" : message, "code", code));
+        return error(message, code, null);
+    }
+
+    /**
+     * 错误事件（带原始错误详情）：message 是面向用户的可读文案，detail 携带上游原始错误
+     * body（可空），前端折叠展示用于排障。
+     */
+    public static SseEmitter.SseEventBuilder error(String message, String code, String detail) {
+        Map<String, String> data = new java.util.LinkedHashMap<>();
+        data.put("message", message == null ? "" : message);
+        data.put("code", code);
+        if (detail != null && !detail.isBlank()) {
+            data.put("detail", detail);
+        }
+        return of("error", data);
     }
 
     /** 通知事件：观看模式（携带发起端消息 id，观看端复用同一 id 保证合并去重）。 */

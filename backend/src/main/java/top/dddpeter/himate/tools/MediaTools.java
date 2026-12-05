@@ -112,12 +112,17 @@ public class MediaTools {
         return registry.generate(req);
     }
 
-    /** 将生成结果转为对外可访问的 URL；失败时返回明确的文字提示（不依赖外部占位图服务）。 */
+    /** 将生成结果转为对外可访问的 URL；失败/无产物路径时返回明确的文字提示（不依赖外部占位图服务）。 */
     private String resolve(MediaResult result, String failHint) {
         if (!result.success()) {
             String msg = result.errorMessage() == null ? failHint : (failHint + ": " + result.errorMessage());
             log.warn("{}: {}", failHint, result.errorMessage());
             return "【" + failHint + "】" + msg;
+        }
+        if (result.location() == null || result.location().isBlank()) {
+            // 生成成功但产物路径缺失：@Tool 返回 null 会变成空工具结果，严格网关会拒绝该序列
+            log.warn("{}: 生成成功但未返回文件位置", failHint);
+            return "（生成完成，但未返回文件位置，请稍后重试）";
         }
         return result.location();
     }
