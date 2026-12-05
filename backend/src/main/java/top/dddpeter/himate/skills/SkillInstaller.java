@@ -281,7 +281,12 @@ public class SkillInstaller {
             done = true;
         } catch (IOException e) {
             if (backup != null && !Files.exists(targetDir)) {
-                Files.move(backup, targetDir);   // 顶替失败：把旧技能放回去
+                try {
+                    Files.move(backup, targetDir);   // 顶替失败：把旧技能放回去
+                } catch (IOException restoreError) {
+                    // 不让“恢复失败”掩盖原始错误：带上原始异常一起抛出
+                    e.addSuppressed(restoreError);
+                }
             }
             throw e;
         } finally {

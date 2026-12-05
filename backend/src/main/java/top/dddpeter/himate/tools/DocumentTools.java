@@ -40,14 +40,15 @@ public class DocumentTools {
             @P("本地文件名") String filePath,
             @P("文件类型：pdf/word/ppt") String fileType) {
         try {
-            Path resolved = fileStorageService.resolve(filePath);
-            // 安全校验：解析后的绝对路径必须在存储根目录下
-            String root = fileStorageService.getRootPath();
-            if (!resolved.toAbsolutePath().startsWith(root)) {
-                log.warn("路径穿越拦截: filePath={}, resolved={}, root={}", filePath, resolved, root);
+            Path resolved = fileStorageService.resolve(filePath).toAbsolutePath().normalize();
+            // 安全校验：归一化后的绝对路径必须在存储根目录下（startsWith 按路径段比较，
+            // 先 normalize 才能消掉 ../，否则 root/../secret 仍以 root 开头）
+            Path rootPath = Path.of(fileStorageService.getRootPath()).toAbsolutePath().normalize();
+            if (!resolved.startsWith(rootPath)) {
+                log.warn("路径穿越拦截: filePath={}, resolved={}, root={}", filePath, resolved, rootPath);
                 return "文件路径不合法";
             }
-            String absPath = resolved.toAbsolutePath().toString();
+            String absPath = resolved.toString();
             String text = switch (fileType == null ? "" : fileType.toLowerCase()) {
                 case "pdf" -> parsePdf(absPath);
                 case "word", "docx", "doc" -> parseWord(absPath);

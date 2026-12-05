@@ -75,6 +75,8 @@ public class ShellGuard {
     }
 
     private final List<Rule> rules;
+    /** 预编译后的正则，避免每次 check 都 Pattern.compile 全部规则。 */
+    private final List<Pattern> compiled;
 
     public ShellGuard(ShellProperties properties) {
         List<Rule> all = new ArrayList<>(BUILTIN);
@@ -84,6 +86,7 @@ public class ShellGuard {
             }
         }
         this.rules = List.copyOf(all);
+        this.compiled = all.stream().map(r -> Pattern.compile(r.regex())).toList();
     }
 
     /** 判定命令是否放行。 */
@@ -91,9 +94,9 @@ public class ShellGuard {
         if (command == null || command.isBlank()) {
             return Verdict.blocked("命令为空");
         }
-        for (Rule rule : rules) {
-            if (Pattern.compile(rule.regex()).matcher(command).find()) {
-                return Verdict.blocked(rule.reason());
+        for (int i = 0; i < compiled.size(); i++) {
+            if (compiled.get(i).matcher(command).find()) {
+                return Verdict.blocked(rules.get(i).reason());
             }
         }
         return Verdict.ok();

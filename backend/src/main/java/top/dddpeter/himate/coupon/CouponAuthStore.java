@@ -122,11 +122,28 @@ public class CouponAuthStore {
                 if (o != null) {
                     return o;
                 }
+                // 文件存在但解析为空（空内容/字面 null）：同样不能当空对象继续写，先保留现场
+                throw new IllegalStateException("auth.json 内容为空或已损坏");
             }
         } catch (Exception e) {
-            log.warn("领券认证存储读取失败（按空数据处理，不输出内容）: {}", e.getMessage());
+            log.warn("领券认证存储读取失败，已备份损坏文件并按空处理: {}", e.getMessage());
+            quarantine();
         }
         return new JSONObject();
+    }
+
+    /**
+     * 解析失败时把原文件改名为 {@code auth.json.corrupt-<时间戳>} 保留现场，
+     * 避免下一次 save（登录/同意协议）用新对象把唯一 token 副本静默覆盖。
+     */
+    private void quarantine() {
+        Path backup = file.resolveSibling(file.getFileName() + ".corrupt-" + System.currentTimeMillis());
+        try {
+            Files.move(file, backup, StandardCopyOption.REPLACE_EXISTING);
+            log.warn("领券认证文件已备份: {} → {}", file, backup);
+        } catch (Exception e) {
+            log.error("领券认证文件备份失败（原文件保留）: {}", e.getMessage());
+        }
     }
 
     private void save(JSONObject data) {

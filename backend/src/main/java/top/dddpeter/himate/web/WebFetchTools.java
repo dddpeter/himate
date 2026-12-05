@@ -107,13 +107,14 @@ public class WebFetchTools {
     // ==================== 主流程 ====================
 
     private String cachedOrFetch(String url) throws Exception {
-        String key = url == null ? "" : url.trim();
+        String target = url == null ? "" : url.trim();
+        String key = normalizeKey(target);
         CachedPage hit = cache.get(key);
         if (hit != null && System.currentTimeMillis() - hit.at() < CACHE_TTL_MS) {
             log.info("web_fetch 缓存命中: {}", redactUrl(key));
             return hit.content();
         }
-        String content = fetchAndProcess(key);
+        String content = fetchAndProcess(target);
         // 容量治理：超上限先清过期条目，仍超则整体清空（防长期运行内存泄漏）
         if (cache.size() >= CACHE_MAX) {
             long now = System.currentTimeMillis();
@@ -124,6 +125,27 @@ public class WebFetchTools {
         }
         cache.put(key, new CachedPage(content, System.currentTimeMillis()));
         return content;
+    }
+
+    /** 缓存键归一化：trim + query 参数排序，使 {@code ?a=1&b=2} 与 {@code ?b=2&a=1} 命中同一条。 */
+    private static String normalizeKey(String url) {
+        if (url == null) {
+            return "";
+        }
+        String u = url.trim();
+        int q = u.indexOf('?');
+        if (q < 0) {
+            return u;
+        }
+        int hash = u.indexOf('#', q);
+        String base = u.substring(0, q);
+        String query = hash < 0 ? u.substring(q + 1) : u.substring(q + 1, hash);
+        if (query.isEmpty()) {
+            return base;
+        }
+        String[] parts = query.split("&");
+        java.util.Arrays.sort(parts);
+        return base + "?" + String.join("&", parts);
     }
 
     /**
