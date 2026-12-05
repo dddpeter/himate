@@ -1,5 +1,5 @@
 import type { ScenePayload } from '../../types'
-import { Icon } from '../../components/Chat/Sidebar'
+import { MeituanLogo } from './MeituanLogo'
 
 /**
  * 美团券消息内卡片（PLAN-MEITUAN-COUPON M5）。
@@ -15,7 +15,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 美团外卖券</span>
+            <span className="scene-card__title"><MeituanLogo /> 美团外卖券</span>
             <span className="scene-card__badge scene-card__badge--success">
               {data.status === 'again' ? '今日已确认' : '领取成功'}
             </span>
@@ -27,7 +27,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 美团外卖券</span>
+            <span className="scene-card__title"><MeituanLogo /> 美团外卖券</span>
             <span className="scene-card__badge scene-card__badge--info">今日已领取</span>
           </div>
           <TicketList items={data.items} />
@@ -38,7 +38,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 美团外卖券</span>
+            <span className="scene-card__title"><MeituanLogo /> 美团外卖券</span>
             <span className="scene-card__badge scene-card__badge--danger">领取失败</span>
           </div>
           <div className="scene-card__hint scene-card__hint--error">
@@ -50,7 +50,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 美团账号</span>
+            <span className="scene-card__title"><MeituanLogo /> 美团账号</span>
             <span className="scene-card__badge scene-card__badge--warn">
               {data.expired ? '登录已失效' : '未绑定'}
             </span>
@@ -73,7 +73,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 验证码已发送</span>
+            <span className="scene-card__title"><MeituanLogo /> 验证码已发送</span>
             <span className="scene-card__badge scene-card__badge--info">等待验证</span>
           </div>
           <div className="scene-card__hint">
@@ -85,7 +85,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 安全验证</span>
+            <span className="scene-card__title"><MeituanLogo /> 安全验证</span>
             <span className="scene-card__badge scene-card__badge--warn">需要确认</span>
           </div>
           <div className="scene-card__hint">美团要求先完成一次安全验证，请在浏览器打开：</div>
@@ -99,7 +99,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 美团账号</span>
+            <span className="scene-card__title"><MeituanLogo /> 美团账号</span>
             <span className="scene-card__badge scene-card__badge--success">绑定成功</span>
           </div>
           <div className="scene-card__hint">现在可以直接说「帮我领美团券」了。</div>
@@ -109,7 +109,7 @@ export default function CouponCard({ scene }: { scene: ScenePayload }) {
       return (
         <div className="scene-card scene-card--coupon">
           <div className="scene-card__head">
-            <span className="scene-card__title"><Icon.Logo /> 领券记录</span>
+            <span className="scene-card__title"><MeituanLogo /> 领券记录</span>
             <span className="scene-card__badge scene-card__badge--muted">历史</span>
           </div>
           <TicketList items={data.items} />

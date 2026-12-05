@@ -1,8 +1,8 @@
 import type { ComponentType } from 'react'
 import type { ScenePayload } from '../types'
-import { Icon } from '../components/Chat/Sidebar'
 import CouponCard from './coupon/CouponCard'
 import CouponPanel from './coupon/CouponPanel'
+import { MeituanLogo } from './coupon/MeituanLogo'
 import { fetchCouponStatus } from '../api/client'
 
 /**
@@ -49,7 +49,7 @@ export const SCENES: SceneDef[] = [
     name: '美团领券',
     description: '聊天触发领美团外卖券，每天一码',
     category: '生活服务',
-    icon: Icon.Ticket,
+    icon: MeituanLogo,
     Card: CouponCard,
     Panel: CouponPanel,
     status: async () => {

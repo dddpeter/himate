@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { CouponRecordItem, CouponStatus } from '../../types'
 import { fetchCouponRecords, fetchCouponStatus, setCouponEnabled } from '../../api/client'
-import { Icon } from '../../components/Chat/Sidebar'
+import { useChatStore } from '../../stores/chatStore'
+import { useUiStore } from '../../stores/uiStore'
+import { MeituanLogo } from './MeituanLogo'
 
 /**
  * 美团领券场景面板（场景中心详情页内，v1.5 美化）：
@@ -42,9 +44,16 @@ export default function CouponPanel() {
     await refresh()
   }
 
-  /** 去聊天领券：预填输入框（聊天是领券唯一执行入口）。 */
+  /**
+   * 去聊天领券：新建会话并切回聊天视图，再预填话术（聊天是领券唯一执行入口）。
+   * 场景中心是独立页面、InputArea 未挂载，quick-prompt 事件须等视图切换挂载后再发。
+   */
   const goChat = () => {
-    window.dispatchEvent(new CustomEvent('quick-prompt', { detail: '帮我领美团券' }))
+    useChatStore.getState().newSession()
+    useUiStore.getState().setView('chat')
+    setTimeout(() => {
+      window.dispatchEvent(new CustomEvent('quick-prompt', { detail: '帮我领美团券' }))
+    }, 0)
   }
 
   if (loading) {
@@ -59,7 +68,7 @@ export default function CouponPanel() {
       <div className="scene-hero">
         <div>
           <div className="scene-hero__title">
-            <Icon.Logo /> 美团领券
+            <MeituanLogo /> 美团领券
             <span className={`scene-card__badge scene-card__badge--${authTone(status)}`}>{authBadge}</span>
           </div>
           <div className="scene-hero__sub">
@@ -95,7 +104,7 @@ export default function CouponPanel() {
           </div>
 
           <button type="button" className="scene-card__cta" onClick={goChat}>
-            <Icon.Logo /> 去聊天领券
+            <MeituanLogo /> 去聊天领券
           </button>
           <div className="scene-panel__hint">
             每账号每天只发一个领券码，由聊天触发执行；也可以直接对 HiMate 说「帮我领美团券」。
