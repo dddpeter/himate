@@ -17,6 +17,14 @@ use tauri_plugin_notification::NotificationExt;
 /// 共享 sidecar 句柄：退出事件统一回收。
 struct Backend(Mutex<Option<Child>>);
 
+/// 桌面端固定监听端口：外部集成（A2A 协作 / metric 采集）需要可预期的端点，
+/// 随机端口对它们不可用。占用冲突时从本端口起向上顺延探测（18089+N），
+/// 仍落在可预期的小范围内。绑定范围（仅本机/局域网）由后端「设置 → 运行环境」管理。
+const FIXED_PORT: u16 = 18089;
+
+/// 端口顺延探测次数：18089–18098；段内全占则启动失败（弹系统通知）。
+const PORT_PROBE_ATTEMPTS: u16 = 10;
+
 fn main() {
     // 开机自启项带 --minimized：静默启动驻留托盘（后端就绪后不 show，见 launch_backend）
     let minimized = std::env::args().any(|a| a == "--minimized");
@@ -35,6 +43,13 @@ fn main() {
             std::thread::spawn(move || {
                 if let Err(e) = launch_backend(&handle, minimized) {
                     log_line(&format!("[desktop] 启动失败: {e}"));
+                    // 壳启动失败（如端口段耗尽）必须可感知：只写日志用户就是双击无响应
+                    let _ = handle
+                        .notification()
+                        .builder()
+                        .title("HiMate")
+                        .body(format!("启动失败：{e}"))
+                        .show();
                 }
             });
             Ok(())
@@ -127,7 +142,7 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
         log_line("[desktop] minimized start: 后端就绪前窗口保持隐藏，就绪后驻留托盘");
     }
     let (java, jar) = locate_backend(app)?;
-    let port = pick_free_port()?;
+    let port = pick_port()?;
 
     // sidecar 输出落到与后端同一日志目录，排查问题一个地方看全
     let mut child = spawn_sidecar(&java, &jar, port)?;
@@ -385,13 +400,29 @@ fn spawn_backend(
     cmd.spawn()
 }
 
-/// bind 127.0.0.1:0 拿空闲端口后立刻释放；有极小竞态窗口，
-/// Spring 起不来时轮询会失败并给出明确错误，v1 接受（见 PLAN-DESKTOP）。
-fn pick_free_port() -> Result<u16, String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    drop(listener);
-    Ok(port)
+/// 端口选择：从固定 18089 起依次向上探测（18089+N），首个可用即用。
+/// 探测用 0.0.0.0 绑定（wildcard 绑定成功 = 该端口完全空闲，后端无论绑
+/// 127.0.0.1 还是 0.0.0.0 都起得来）。段内全占时失败：随机端口对外部集成
+/// 不可预期，宁可明确报错（setup 线程会弹系统通知）；每次顺延都留日志，
+/// 排查「为什么端口不是 18089」全靠它。
+fn pick_port() -> Result<u16, String> {
+    for offset in 0..PORT_PROBE_ATTEMPTS {
+        let port = FIXED_PORT + offset;
+        match TcpListener::bind((std::net::Ipv4Addr::UNSPECIFIED, port)) {
+            Ok(listener) => {
+                drop(listener);
+                return Ok(port);
+            }
+            Err(e) => {
+                log_line(&format!("[desktop] 端口 {port} 被占用（{e}），顺延下一个"));
+            }
+        }
+    }
+    Err(format!(
+        "端口 {}–{} 均被其他程序占用，无法启动后端；请释放端口后重试",
+        FIXED_PORT,
+        FIXED_PORT + PORT_PROBE_ATTEMPTS - 1
+    ))
 }
 
 /// sidecar 启动结果：就绪 / 进程已死（带退出码）/ 超时。
