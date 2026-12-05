@@ -225,12 +225,12 @@
 }
 
 .message-text th {
-  /* 半透明毛玻璃琥珀金表头 */
+  /* 半透明毛玻璃琥珀金表头（文字色随主题：暗底亮琥珀/亮底深琥珀） */
   background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   border-bottom: 1px solid color-mix(in srgb, var(--color-warning) 38%, transparent);
-  color: oklch(0.87 0.11 85);
+  color: var(--color-warning);
   font-weight: 600;
 }
 
