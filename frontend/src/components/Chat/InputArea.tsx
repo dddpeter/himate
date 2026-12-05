@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
 import { useSSE } from '../../hooks/useSSE'
 import { uploadFile } from '../../api/client'
@@ -6,7 +6,18 @@ import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
 import { TemplatePickerButton } from './PromptTemplates'
+import { useTemplates } from '../../stores/promptTemplateStore'
 import './InputArea.css'
+
+/** 整理输入：去空行、行内连续空白折叠为单空格、去行首尾空白（全角空格一并折叠）。 */
+function tidyInput(text: string): string {
+  return text
+    .split('\n')
+    .map((line) => line.replace(/[ \t\u3000]+/g, ' ').trim())
+    .filter((line) => line !== '')
+    .join('\n')
+    .trim()
+}
 
 /** 输入区域: 快捷动作行 + 输入框(上传 + 文本框 + 发送)。 */
 export default function InputArea() {
@@ -103,6 +114,53 @@ export default function InputArea() {
     return () => window.removeEventListener('quick-prompt', handler)
   }, [])
 
+  // ==================== 行内补全（幽灵文字 + Tab 接受） ====================
+
+  const [ghost, setGhost] = useState('') // 建议补全的尾部文字；空串=无建议
+  const [caretAtEnd, setCaretAtEnd] = useState(true)
+  const ghostRef = useRef<HTMLDivElement>(null)
+  const dismissedRef = useRef(false) // Esc 后不再提示同一条建议，文字变化即重置
+  const templates = useTemplates()
+
+  // 补全池：本会话历史用户消息（越新越靠前）→ 快捷动作 → 提示词模板
+  const suggestPool = useMemo(() => {
+    const history = messages
+      .filter((m) => m.role === 'user' && m.content?.trim())
+      .map((m) => m.content as string)
+      .reverse()
+    return [...history, ...QUICK_ACTIONS.map((a) => a.prompt), ...templates.map((t) => t.prompt)]
+  }, [messages, templates])
+
+  useEffect(() => {
+    dismissedRef.current = false
+  }, [text])
+
+  useEffect(() => {
+    const el = textareaRef.current
+    if (!caretAtEnd || dismissedRef.current || !text.trim() || !el || el.scrollHeight > 170) {
+      // 超过增高封顶后不提示：滚动条出现会让幽灵文字与正文换行错位
+      setGhost('')
+      return
+    }
+    const found = suggestPool.find(
+      (p) => p !== text && p.length > text.length && p.startsWith(text) && p.length - text.length <= 160,
+    )
+    setGhost(found ? found.slice(text.length) : '')
+  }, [text, caretAtEnd, suggestPool])
+
+  const syncCaretAtEnd = () => {
+    const el = textareaRef.current
+    if (!el) return
+    setCaretAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.selectionStart)
+  }
+
+  const acceptGhost = () => {
+    if (!ghost) return
+    setText(text + ghost)
+    setGhost('')
+    textareaRef.current?.focus()
+  }
+
   const send = async (override?: string) => {
     const message = (override ?? text).trim()
     if (!message && !attached) return
@@ -164,6 +222,19 @@ export default function InputArea() {
   }, [])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // IME 组合期不抢键：Tab/Esc 让输入法自己处理
+    if (e.nativeEvent.isComposing) return
+    if (e.key === 'Tab' && ghost) {
+      e.preventDefault()
+      acceptGhost()
+      return
+    }
+    if (e.key === 'Escape' && ghost) {
+      e.preventDefault()
+      dismissedRef.current = true
+      setGhost('')
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
       send()
@@ -222,15 +293,28 @@ export default function InputArea() {
 
       {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下——左上传，右模型选择 + 发送/停止 */}
       <div className="input-area__box">
-        <textarea
-          ref={textareaRef}
-          className="input-area__textarea"
-          placeholder="给 HiMate 发送消息…"
-          value={text}
-          rows={1}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={handleKeyDown}
-        />
+        {/* 行内补全层：幽灵文字垫在透明正文下面，Tab 接受（对齐依赖同字体/内边距/换行规则） */}
+        <div className="input-area__autofill">
+          <div
+            ref={ghostRef}
+            className="input-area__ghost"
+            aria-hidden
+          >
+            <span className="input-area__ghost-typed">{text}</span>
+            {ghost && <span className="input-area__ghost-rest">{ghost}</span>}
+          </div>
+          <textarea
+            ref={textareaRef}
+            className="input-area__textarea"
+            placeholder="给 HiMate 发送消息…"
+            value={text}
+            onSelect={syncCaretAtEnd}
+            onScroll={(e) => { if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop }}
+            rows={1}
+            onChange={(e) => setText(e.target.value)}
+            onKeyDown={handleKeyDown}
+          />
+        </div>
 
         <div className="input-area__toolbar">
           <div className="input-area__toolbar-left">
@@ -247,6 +331,33 @@ export default function InputArea() {
             </button>
             {/* 提示词模板选择器（弹窗挂在 ChatWindow，本按钮只负责开） */}
             <TemplatePickerButton />
+            {/* 一键清空 / 一键整理（去除空行与多余空白）：有文字才出现，整理仅在会改变文本时出现 */}
+            {text && (
+              <button
+                type="button"
+                className="input-area__tool-btn"
+                onClick={() => { setText(''); textareaRef.current?.focus() }}
+                title="清空输入"
+                aria-label="清空输入"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                  <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
+                </svg>
+              </button>
+            )}
+            {text && tidyInput(text) !== text && (
+              <button
+                type="button"
+                className="input-area__tool-btn"
+                onClick={() => { setText(tidyInput(text)); textareaRef.current?.focus() }}
+                title="整理：去除空行与多余空白"
+                aria-label="整理输入"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <line x1="4" y1="20" x2="13" y2="11" /><path d="M15.5 3.5l1 2.5 2.5 1-2.5 1-1 2.5-1-2.5-2.5-1 2.5-1z" />
+                </svg>
+              </button>
+            )}
           </div>
 
           <div className="input-area__toolbar-right">
@@ -272,7 +383,7 @@ export default function InputArea() {
         </div>
       </div>
 
-      <p className="input-area__hint">Enter 发送 · Shift+Enter 换行 · HiMate 可能出错，请核实重要信息</p>
+      <p className="input-area__hint">{ghost ? 'Tab 接受补全 · ' : ''}Enter 发送 · Shift+Enter 换行 · HiMate 可能出错，请核实重要信息</p>
 
       {/* 后端白名单：.pdf/.docx/.pptx/.txt（老格式解析器不支持）+ 图片（多模态理解），accept 与之对齐 */}
       <input

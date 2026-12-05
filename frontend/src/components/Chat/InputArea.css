@@ -399,3 +399,41 @@
 .input-area__box {
   padding-bottom: 7px;
 }
+
+/* ==================== 行内补全（幽灵文字） ==================== */
+
+/* 包裹层承住 textarea 与垫底的幽灵层；textarea 高度驱动包裹层高度 */
+.input-area__autofill {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+/* 幽灵层与正文同字体/内边距/换行规则，文字先透明复述已输入部分，再以弱色显示建议尾部；
+   垫在正文下面（正文带 z-index 压住重叠区），指针穿透 */
+.input-area__ghost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  padding: var(--space-2);
+  font-size: 13px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
+  color: var(--color-text);
+}
+
+.input-area__ghost-typed {
+  color: transparent;
+}
+
+.input-area__ghost-rest {
+  color: var(--color-faint);
+}
+
+/* 正文压住幽灵层（绝对定位的兄弟默认盖住普通流兄弟） */
+.input-area__autofill .input-area__textarea {
+  position: relative;
+  z-index: 1;
+}
