@@ -16,12 +16,13 @@ function relTime(ts: number): string {
   return new Date(ts).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
 }
 
-/** 会话"正在聊天"动效：渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）。 */
-function LiveIndicator() {
+/** 会话"正在聊天"动效：渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）。
+ *  常驻占位，靠 opacity 显隐——条件渲染会让标题在聊天开始/结束时左右跳动。 */
+function LiveIndicator({ on }: { on: boolean }) {
   const gradId = useId()
   return (
     <svg
-      className="sidebar__session-live"
+      className={`sidebar__session-live ${on ? 'sidebar__session-live--on' : ''}`}
       width="14"
       height="14"
       viewBox="0 0 24 24"
@@ -265,7 +266,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                 title={s.title}
               >
                 <span className="sidebar__session-title-wrap">
-                  {liveSessionIds.has(s.id) && <LiveIndicator />}
+                  <LiveIndicator on={liveSessionIds.has(s.id)} />
                   <span className="sidebar__session-title">{s.title}</span>
                 </span>
                 {confirmDelete !== s.id && (

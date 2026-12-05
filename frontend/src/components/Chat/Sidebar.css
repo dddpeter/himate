@@ -179,7 +179,7 @@
   background: var(--color-hover);
 }
 
-/* 滑动式选中指示器：浮块 + 左侧光条，随选中项平滑移动（位移见 tsx 的 transform） */
+/* 滑动式选中指示器：浮块随选中项平滑移动（位移见 tsx 的 transform） */
 .sidebar__session-indicator {
   position: absolute;
   left: 10px;
@@ -220,19 +220,7 @@
     inset 0 1px 0 rgba(255, 255, 255, 0.07),
     var(--shadow);
 }
-/* 左侧克莱因蓝光条（随指示器移动） */
-.sidebar__session-indicator::before {
-  content: '';
-  position: absolute;
-  left: -1px;
-  top: 9px;
-  bottom: 9px;
-  width: 3px;
-  border-radius: 2px;
-  background: linear-gradient(180deg, var(--color-cyan), var(--color-primary));
-  box-shadow: 0 0 10px rgba(77, 124, 255, 0.55);
-}
-/* 选中项本身不再各自上色：底色与光条统一由指示器承载，切换时才有连续的位移 */
+/* 选中项本身不再各自上色：底色统一由指示器承载，切换时才有连续的位移 */
 .sidebar__session--active,
 .sidebar__session--active:hover {
   background: transparent;
@@ -298,17 +286,26 @@
   opacity: 0;
 }
 
-/* 正在聊天动效：orbit 渐变弧线旋转 + 中心呼吸核（agent loading 风格） */
+/* 正在聊天动效：orbit 渐变弧线旋转 + 中心呼吸核（agent loading 风格）。
+   位置始终占着：图标显隐只动透明度，标题不会被前后推 */
 .sidebar__session-live {
   flex-shrink: 0;
   color: inherit;
+  opacity: 0;
+  transition: opacity 0.2s ease;
+}
+.sidebar__session-live--on {
+  opacity: 1;
+}
+/* 动画只在"正在聊天"时运行：图标常驻后，空闲会话不该白跑旋转/呼吸 */
+.sidebar__session-live--on .sidebar__session-live-arc {
+  animation: sessionLiveSpin 1s linear infinite;
+}
+.sidebar__session-live--on .sidebar__session-live-core {
+  animation: sessionLiveCore 1.2s ease-in-out infinite;
 }
 .sidebar__session-live-arc {
   transform-origin: 12px 12px;
-  animation: sessionLiveSpin 1s linear infinite;
-}
-.sidebar__session-live-core {
-  animation: sessionLiveCore 1.2s ease-in-out infinite;
 }
 @keyframes sessionLiveSpin {
   to { transform: rotate(360deg); }
