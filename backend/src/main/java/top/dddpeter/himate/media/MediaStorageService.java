@@ -50,6 +50,7 @@ public class MediaStorageService {
             .connectTimeout(Duration.ofSeconds(15))
             .build();
 
+    @org.springframework.beans.factory.annotation.Autowired
     public MediaStorageService(FileStorageService fileStorageService) {
         this(fileStorageService, new UrlGuard());
     }
