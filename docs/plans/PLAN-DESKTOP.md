@@ -7,6 +7,7 @@
 - 后端不重写：LangChain4j / MCP / Shell / 领券 / 记忆全在 JVM 侧，保持 Spring Boot 单体；壳只负责窗口、托盘、单实例、sidecar 生命周期。
 - 数据布局 `~/.himate` 一字不动，桌面版与 jar+bat 版共用数据，老用户无感迁移；`LocalOnlyFilter` 锁回环的既有安全模型天然契合桌面形态。
 - 现有 `scripts/package`（jar+bat）过渡期保留并行，桌面化是增量。
+  **【2026-12-05 更新】桌面 MSI 实测可用并完成 D:\apps\himate 生产迁移后，jar+bat 打包链路已退役删除（scripts/package/ + build-package.sh），桌面版为唯一分发形态；已装实例（如 D:\apps\himate 的 start.bat）不受影响，`desktop.env` 对位 config.bat 支持共存共数据。落地过程坑清单见 docs/reviews/2026-12-05-desktop-adversarial-review.md（F1-F10）。**
 - 本机无 Rust 工具链：桌面构建验证走 GitHub Actions；本机要 `cargo tauri dev` 需先装 rustup。
 
 ## 阶段 0 —— 后端解耦（本次落地）

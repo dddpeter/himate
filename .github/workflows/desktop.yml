@@ -2,7 +2,7 @@ name: Desktop Build
 
 # PLAN-DESKTOP 阶段 2：三平台桌面构建（Tauri 2 壳 + Java sidecar）
 # v1 用 workflow_dispatch 手动触发；tag→release 自动化与签名/公证留阶段 3。
-# 流水线口径镜像 scripts/build-package.sh：前端构建产物拷进 jar 静态资源。
+# 流水线：前端构建产物拷进 jar 静态资源（jar+bat 打包链路已退役，此为唯一分发形态）。
 on:
   workflow_dispatch:
 

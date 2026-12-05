@@ -91,9 +91,9 @@ services:
 
 `settings.yml` 需启用 JSON 格式：`search.formats: [html, json]`。
 
-### 4. 桌面版安装包（可选，Windows / macOS / Linux）
+### 4. 桌面版安装包（推荐分发形态，Windows / macOS / Linux）
 
-桌面版 = Tauri 壳 + 内置 JRE 的单体应用，装完双击图标即用，目标机器**无需 JDK/Node**；数据布局与 jar+bat 脚本版完全相同（`~/.himate`），可与脚本版并存、共用会话与配置。
+桌面版 = Tauri 壳 + 内置 JRE 的单体应用，装完双击图标即用，目标机器**无需 JDK/Node**；数据布局沿用 `~/.himate`（可用 desktop.env 指向既有数据目录），会话/设置/记忆随库保留。**桌面版是唯一分发形态**（jar+bat 打包链路已退役；已有旧安装可按下方「共存」条目迁移）。
 
 **获取安装包**：v1 不走 Release 自动化，在仓库 Actions 页手动触发——「Desktop Build」→ Run workflow → 三平台矩阵构建完成后，在该次运行页底部 Artifacts 下载：
 
@@ -108,7 +108,7 @@ services:
 - 后端只监听 `127.0.0.1` 随机端口（`LocalOnlyFilter` + 回环绑定双层锁），托盘常驻：显示 / 退出
 - 启动画面轮询 `/runtime/ready`（120s 超时）；后端秒退自动重试一次（安装后首次运行可能被杀软全量扫描打断），仍失败则带退出码报错
 - 日志：sidecar 启动命令与应用日志都在 `~/.himate/logs/` 与安装目录 `logs/` 下（`desktop-sidecar.log` / `himate.log`，后者 20MB×14 天轮转）
-- **与 jar+bat 版共存、共用数据**：MSI 可装进既有安装目录（静默装：`msiexec /i HiMate_0.1.0_x64_en-US.msi INSTALLDIR=D:\apps\himate`，或安装向导改目录）；在安装目录 `resources\desktop.env` 写 `HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db` 等条目（对位 config.bat，见 ARCHITECTURE 2.1）即可指回原数据目录，会话/设置/记忆零迁移。**同一数据库不要两实例同时写**——切用桌面版前停掉 start.bat 实例
+- **与旧 jar+bat 安装共存、共用数据**：MSI 可装进既有安装目录（静默装：`msiexec /i HiMate_0.1.0_x64_en-US.msi INSTALLDIR=D:\apps\himate`，或安装向导改目录）；在安装目录 `resources\desktop.env` 写 `HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db` 等条目（对位旧 config.bat，见 ARCHITECTURE 2.1）即可指回原数据目录，会话/设置/记忆零迁移。**同一数据库不要两实例同时写**——若仍在用旧安装的 start.bat 实例，切桌面版前先停掉它
 - 卸载走系统正常流程，`~/.himate` 数据目录保留不动
 
 本机开发与打包前置（rustup + MSVC、国内镜像、`cargo run`）见 ARCHITECTURE 2.1；桌面化决策与边界见 `docs/plans/PLAN-DESKTOP.md`。

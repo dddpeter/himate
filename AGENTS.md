@@ -4,8 +4,8 @@
 
 ## 项目速览
 
-- 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite
-- 目录：backend/（后端）、frontend/（前端，npm）、scripts/（打包与部署）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
+- 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite，桌面端 Tauri 2 壳 + Java sidecar（唯一分发形态；jar+bat 打包链路已退役）
+- 目录：backend/（后端）、frontend/（前端，npm）、desktop/（桌面壳：Rust src-tauri + 兜底页 dist）、scripts/（dev-backend.sh 开发辅助）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
 
 ## 构建与测试（Windows 本机）
 
@@ -15,6 +15,7 @@
     mvn test -DargLine=-Djava.io.tmpdir=D:/code/himate/backend/target
 
 - 前端构建：cd frontend && npm run build（tsc -b && vite build）
+- 桌面壳（本机 Rust 1.100 + MSVC 已装，Rust 工具链走 rsproxy 国内镜像）：开发起壳 `cd desktop/src-tauri && cargo run`（打 `HIMATE_DESKTOP_JAVA`/`HIMATE_DESKTOP_JAR` 指向本机 JDK 与 jar；resources/ 目录必须存在）；打包 `cd desktop && npx tauri build --bundles msi`（**勿用 tauri dev 验证**——编译失败会进 watch 模式静默等待，像卡死）；桌面版改动必须本机真实安装实测（CI 只验构建成功，产物内容/安装行为只有装出来才知道），坑清单见 docs/reviews/2026-12-05-desktop-adversarial-review.md
 - push 前必须编译 + 全量单测通过；单测跑不过不许推
 
 ## 提交约定
@@ -29,6 +30,8 @@
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
 - 本机 shellCommand 走 cmd /c，无 heredoc；写多行文件用 bash -c 配合 printf 逐行拼接
 - 不提交：logs/、dist/、*.log、.zcode/（.gitignore 已覆盖，别手动 git add）
+- 桌面化三坑（详情见坑清单）：① `bundle.resources` 必须显式条目——glob 形式丢目录条目（MSI 缺 JRE 且构建绿灯）；② tauri `resource_dir()` 返回 verbatim `\\?\` 路径，传给 java 前必须剥前缀（否则 CNFE JarLauncher）；③ 同版本 `msiexec REINSTALL` 会静默空转——升级装完必查 exe mtime，别信成功输出
+- GitHub 下载慢/失败走本机代理 127.0.0.1:7890（如 tauri CLI 下 WiX/NSIS）；Rust 工具链与 crates 用 rsproxy 国内镜像
 
 ## 文档约定
 
