@@ -91,6 +91,27 @@ services:
 
 `settings.yml` 需启用 JSON 格式：`search.formats: [html, json]`。
 
+### 4. 桌面版安装包（可选，Windows / macOS / Linux）
+
+桌面版 = Tauri 壳 + 内置 JRE 的单体应用，装完双击图标即用，目标机器**无需 JDK/Node**；数据布局与 jar+bat 脚本版完全相同（`~/.himate`），可与脚本版并存、共用会话与配置。
+
+**获取安装包**：v1 不走 Release 自动化，在仓库 Actions 页手动触发——「Desktop Build」→ Run workflow → 三平台矩阵构建完成后，在该次运行页底部 Artifacts 下载：
+
+| Artifact | 内含产物 | 安装方式 |
+|---|---|---|
+| `himate-desktop-windows-latest` | `HiMate_0.1.0_x64_en-US.msi` | 双击安装。**未签名**：SmartScreen 弹窗时点「更多信息 → 仍要运行」 |
+| `himate-desktop-macos-latest` | `HiMate_0.1.0_aarch64.dmg` | 挂载后拖入 Applications（Apple Silicon，Intel Mac v1 未覆盖）。**未签名**：首启右键 →「打开」，或终端 `xattr -cr /Applications/HiMate.app` |
+| `himate-desktop-ubuntu-22.04` | `himate_0.1.0_amd64.deb` 与 `himate_0.1.0_amd64.AppImage` | deb：`sudo apt install ./himate_*.deb`（apt 解析依赖；裸 `dpkg -i` 缺 webkit 依赖会报错）；AppImage：`chmod +x` 后直接运行，报 FUSE 错误时 `sudo apt install libfuse2` |
+
+运行要点：
+
+- 后端只监听 `127.0.0.1` 随机端口（`LocalOnlyFilter` + 回环绑定双层锁），托盘常驻：显示 / 退出
+- 启动画面轮询 `/runtime/ready`（120s 超时）；后端秒退会带退出码直接报错，不再傻等
+- 日志：sidecar 输出与应用日志都在 `~/.himate/logs/`（`desktop-sidecar.log` / `himate.log`，后者 20MB×14 天轮转）
+- 卸载走系统正常流程，`~/.himate` 数据目录保留不动
+
+本机开发与打包前置（rustup + MSVC、国内镜像、`cargo run`）见 ARCHITECTURE 2.1；桌面化决策与边界见 `docs/plans/PLAN-DESKTOP.md`。
+
 ## API 一览
 
 | 方法 | 路径 | 说明 |
