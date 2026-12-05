@@ -94,9 +94,6 @@ public class AssistantRegistry {
     /** 搜索预算守卫单例（同步/流式研究链路共用）。 */
     private volatile GuardedSearchTool searchBudgetGuard;
 
-    /** 当前挂在文件写入确认上的会话（无人在听时为 null）。 */
-    private volatile String fileConfirmSession;
-
     public AssistantRegistry(ModelFactory modelFactory,
                              AiConfig aiConfig,
                              ModelProfileCatalog profileCatalog,
@@ -210,10 +207,6 @@ public class AssistantRegistry {
         fileChatMemoryStore.deleteMessages(sessionId);
         memoryCheckpointStore.deleteSession(sessionId);
         fileTools.clearSession(sessionId);
-        if (fileConfirmSession != null && fileConfirmSession.equals(sessionId)) {
-            fileTools.setConfirmNotifier(null);
-            fileConfirmSession = null;
-        }
         if (searchBudgetGuard != null) {
             searchBudgetGuard.clearSession(sessionId);
         }
@@ -426,12 +419,11 @@ public class AssistantRegistry {
     // ==================== 文件写入确认 ====================
 
     /**
-     * 挂/摘文件写入的确认通知（流式链路进 hub 前挂上，流结束摘除）。
+     * 挂/摘某会话文件写入的确认通知（流式链路进 hub 前挂上，流结束摘除；按会话持有，互不覆盖）。
      * 危险写入登记确认后，经此把 id 交给流式链路推成聊天窗口里的确认卡。
      */
     public void setFileConfirmNotifier(String sessionId, FileTools.ConfirmNotifier notifier) {
-        fileConfirmSession = notifier == null ? null : sessionId;
-        fileTools.setConfirmNotifier(notifier);
+        fileTools.setConfirmNotifier(sessionId, notifier);
     }
 
     /**
@@ -492,11 +484,12 @@ public class AssistantRegistry {
 
     /** 把技能清单与用户记忆段落追加进 system message 的组合 transformer。 */
     private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> skillAppendingTransformer() {
-        String section = skillRegistry.promptSection();
-        if (section.isEmpty()) {
-            return UnaryOperator.identity();
-        }
-        return request -> appendSystemSection(request, section);
+        // 每次请求实时取清单：assistant 实例是缓存的，构建时快照会让「启用/禁用/新装技能下一轮生效」落空。
+        // promptSection 只遍历内存中的技能列表，不扫盘。
+        return request -> {
+            String section = skillRegistry.promptSection();
+            return section.isEmpty() ? request : appendSystemSection(request, section);
+        };
     }
 
     /**

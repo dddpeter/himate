@@ -10,12 +10,14 @@ import org.springframework.stereotype.Component;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
+import java.nio.file.FileVisitOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -54,10 +56,16 @@ public class FileTools {
     static final int MAX_OUTPUT_CHARS = 20_000;
     /** grep 每个文件最多读取的字节数：超出直接跳过（多半是数据文件或产物）。 */
     static final long GREP_MAX_FILE_BYTES = 2L * 1024 * 1024;
+    /** read_file / edit_file 的文件大小上限：整文件进内存前的保护。 */
+    static final long MAX_EDIT_FILE_BYTES = 8L * 1024 * 1024;
     /** grep / list_dir 的结果条数上限。 */
     static final int MAX_MATCHES = 200;
     /** 检索深度上限，防止在巨大的目录树里走太久。 */
     static final int MAX_DEPTH = 12;
+    /** 单次 grep 的匹配总时限：灾难性回溯的正则跑到这里就收手。 */
+    static final long GREP_MATCH_BUDGET_MS = 10_000L;
+    /** 当前生效的匹配时限（默认 {@link #GREP_MATCH_BUDGET_MS}，单测可调）。 */
+    long grepMatchBudgetMs = GREP_MATCH_BUDGET_MS;
     /** 检索时跳过的目录。 */
     static final Set<String> SKIP_DIRS = Set.of(
             ".git", ".hg", ".svn", "node_modules", "target", "build", "dist", ".idea", ".cache", "__pycache__");
@@ -92,8 +100,8 @@ public class FileTools {
     private final ShellSettings settings;
     private final ShellConfirmService confirmService;
     private final ShellProperties properties;
-    /** 确认请求的监听：登记后立刻通知（流式链路据此往聊天窗口推确认卡）。可为 null。 */
-    private volatile ConfirmNotifier notifier;
+    /** 确认请求的监听（流式链路据此往聊天窗口推确认卡），按会话持有：各会话的流可并发，不能全局覆盖。 */
+    private final ConcurrentHashMap<String, ConfirmNotifier> notifiers = new ConcurrentHashMap<>();
 
     /** 确认请求登记通知：id 已入表，界面可以立即回执。 */
     @FunctionalInterface
@@ -109,15 +117,23 @@ public class FileTools {
         this.properties = properties;
     }
 
-    /** 挂/摘确认通知（流式链路进 hub 前挂上，流结束摘除）。单飞流：同一时刻只有一个会话在等确认。 */
-    public void setConfirmNotifier(ConfirmNotifier notifier) {
-        this.notifier = notifier;
+    /** 挂/摘某会话的确认通知（流式链路进 hub 前挂上，流结束摘除）；传 null 即摘除。 */
+    public void setConfirmNotifier(String sessionId, ConfirmNotifier notifier) {
+        if (sessionId == null) {
+            return;
+        }
+        if (notifier == null) {
+            notifiers.remove(sessionId);
+        } else {
+            notifiers.put(sessionId, notifier);
+        }
     }
 
     /** 删会话时清理该会话的已读记录。 */
     public void clearSession(String sessionId) {
         if (sessionId != null) {
             readBefore.remove(sessionId);
+            notifiers.remove(sessionId);
         }
     }
 
@@ -147,6 +163,11 @@ public class FileTools {
             }
             if (isBinary(file)) {
                 return "这是二进制文件，无法按文本读取：" + file;
+            }
+            long size = Files.size(file);
+            if (size > MAX_EDIT_FILE_BYTES) {
+                return "文件过大（" + humanSize(size) + "），不能整文件读取。请用 grep 定位到具体内容，"
+                        + "或用 shell 命令分段查看：" + file;
             }
             List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
             int from = Math.max(1, startLine == null ? 1 : startLine);
@@ -263,8 +284,9 @@ public class FileTools {
         String nameGlob = glob == null || glob.isBlank() ? null : glob;
         List<String> hits = new ArrayList<>();
         int[] scanned = {0};
+        long deadline = System.nanoTime() + grepMatchBudgetMs * 1_000_000L;
         try {
-            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+            Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption.class), MAX_DEPTH, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                     if (!dir.equals(root) && SKIP_DIRS.contains(dir.getFileName().toString().toLowerCase(Locale.ROOT))) {
@@ -301,17 +323,23 @@ public class FileTools {
                         List<String> lines = List.of(new String(bytes, StandardCharsets.UTF_8).split("\\r?\\n", -1));
                         for (int i = 0; i < lines.size() && hits.size() < MAX_MATCHES; i++) {
                             String line = lines.get(i);
-                            if (rx.matcher(line).find()) {
+                            if (rx.matcher(new DeadlineCharSequence(line, deadline)).find()) {
                                 String text = line.length() > 300 ? line.substring(0, 300) + "…" : line;
                                 hits.add(root.relativize(file) + ":" + (i + 1) + ": " + text.strip());
                             }
                         }
+                    } catch (SearchTimeout t) {
+                        // 正则超时要传到调用方，不能当"这个文件读不了"吞掉
+                        throw t;
                     } catch (IOException | RuntimeException ignored) {
                         // 单个文件读不了（被占用/编码异常）不影响其余结果
                     }
                     return FileVisitResult.CONTINUE;
                 }
             });
+        } catch (SearchTimeout t) {
+            return "检索超时（超过 " + grepMatchBudgetMs / 1000 + " 秒），正则可能过于复杂或目录太大。"
+                    + "请换更简单的正则（避免嵌套量词），或缩小搜索目录、加 glob 限定文件名。";
         } catch (IOException e) {
             return "检索失败：" + e.getMessage();
         }
@@ -361,7 +389,7 @@ public class FileTools {
                         + file;
             }
             // 敏感文件不管新建还是覆盖都要确认：新建一个 .env 同样可能埋下隐患
-            String denied = confirmIfDangerous(file, isSensitive(file),
+            String denied = confirmIfDangerous(memoryId, isSensitive(file),
                     (exists ? "覆盖敏感文件：" : "新建敏感文件：") + file, "write_file");
             if (denied != null) {
                 return denied;
@@ -408,10 +436,14 @@ public class FileTools {
             if (isBinary(file)) {
                 return "这是二进制文件，无法按文本编辑：" + file;
             }
+            long size = Files.size(file);
+            if (size > MAX_EDIT_FILE_BYTES) {
+                return "文件过大（" + humanSize(size) + "），不能用 edit_file 修改，请改用 shell 命令：" + file;
+            }
             if (!hasRead(memoryId, file)) {
                 return "修改前必须先用 read_file 读过这个文件：" + file;
             }
-            String denied = confirmIfDangerous(file, isSensitive(file), "修改敏感文件：" + file, "edit_file");
+            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file");
             if (denied != null) {
                 return denied;
             }
@@ -454,22 +486,33 @@ public class FileTools {
     }
 
     /**
-     * 解析并校验一个写入目标：文件存在则按真实路径校验；不存在（新建）则解析父目录的真实路径，
+     * 解析并校验一个写入目标：文件存在则按真实路径校验；不存在（新建）则解析最近的已存在祖先的真实路径，
      * 符号链接指向允许目录之外时在这里被挡下。
+     *
+     * <p>已存在的目标/祖先必须能解析出真实路径，否则拒绝：悬空符号链接（目标不存在）写的时候会跟随链接，
+     * 把文件创建到允许目录之外，不能像读类那样退回未解析的路径。
      */
     private Path resolveForWrite(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("path 不能为空");
         }
         Path target = expand(raw);
-        Path existing = target;
-        while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
-            existing = existing.getParent();
+        Path real;
+        if (Files.isSymbolicLink(target)) {
+            // 链接本身：必须解析得出目标。悬空链接写的时候会跟随，把文件建到链接指向的地方
+            real = realStrict(target, "拒绝写入悬空符号链接：" + target);
+        } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            real = realStrict(target, "拒绝写入：路径解析不了：" + target);
+        } else {
+            // 新建：目标不存在，校验最近的已存在祖先的真实路径（链接指向别处时在这里被挡下）
+            Path existing = target;
+            while (existing != null && !Files.exists(existing, LinkOption.NOFOLLOW_LINKS)) {
+                existing = existing.getParent();
+            }
+            Path anchor = existing == null ? target.getRoot()
+                    : realStrict(existing, "拒绝写入悬空符号链接：" + existing);
+            real = anchor.resolve(existing == null ? target : existing.relativize(target)).normalize();
         }
-        Path anchor = realOf(existing == null ? target.getRoot() : existing);
-        Path real = Files.exists(target, LinkOption.NOFOLLOW_LINKS)
-                ? anchor
-                : anchor.resolve(existing == null ? target : existing.relativize(target)).normalize();
         if (!isAllowedAny(real)) {
             throw new IllegalArgumentException("路径不在允许范围内：" + real
                     + "（可在 设置 → 本地工具 中添加允许目录）");
@@ -493,6 +536,15 @@ public class FileTools {
             return path.toRealPath();
         } catch (IOException | RuntimeException e) {
             return path.toAbsolutePath().normalize();
+        }
+    }
+
+    /** 写入用的真实路径：必须解析得了，解析不了（悬空链接等）按 {@code danglingMessage} 拒绝。 */
+    private static Path realStrict(Path path, String danglingMessage) {
+        try {
+            return path.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            throw new IllegalArgumentException(danglingMessage);
         }
     }
 
@@ -524,12 +576,13 @@ public class FileTools {
      * 危险写入 → 登记确认并阻塞等待回执。返回 null 表示放行，否则是给模型看的拒绝说明。
      * 登记先于通知：界面拿到 id 时请求一定已入表。
      */
-    private String confirmIfDangerous(Path file, boolean dangerous, String description, String kind) {
+    private String confirmIfDangerous(Object memoryId, boolean dangerous, String description, String kind) {
         if (!dangerous) {
             return null;
         }
         String id = confirmService.request(description, description, kind);
-        ConfirmNotifier n = notifier;
+        String sid = sessionIdOf(memoryId);
+        ConfirmNotifier n = sid == null ? null : notifiers.get(sid);
         if (n != null) {
             try {
                 n.onRequested(id, description, kind);
@@ -630,6 +683,51 @@ public class FileTools {
             }
         }
         return false;
+    }
+
+    /** 正则匹配超时。 */
+    static final class SearchTimeout extends RuntimeException {
+        SearchTimeout(String message) {
+            super(message, null, false, false);
+        }
+    }
+
+    /**
+     * 带时限的字符序列：正则引擎每读一个字符都会经过 {@link #charAt}，在这里检查截止时间。
+     * 灾难性回溯的正则没法从中途打断，这是唯一可靠的退出点。
+     */
+    private static final class DeadlineCharSequence implements CharSequence {
+        private final CharSequence inner;
+        private final long deadline;
+        private int ticks;
+
+        DeadlineCharSequence(CharSequence inner, long deadline) {
+            this.inner = inner;
+            this.deadline = deadline;
+        }
+
+        @Override
+        public int length() {
+            return inner.length();
+        }
+
+        @Override
+        public char charAt(int index) {
+            if (++ticks % 256 == 0 && System.nanoTime() > deadline) {
+                throw new SearchTimeout("正则匹配超时");
+            }
+            return inner.charAt(index);
+        }
+
+        @Override
+        public CharSequence subSequence(int start, int end) {
+            return new DeadlineCharSequence(inner.subSequence(start, end), deadline);
+        }
+
+        @Override
+        public String toString() {
+            return inner.toString();
+        }
     }
 
     /** 简化的 glob：仅支持 {@code *} 与 {@code ?}，按整个文件名匹配，不区分大小写。 */

@@ -389,7 +389,7 @@ class FileToolsTest {
     void 普通文件写入不需要确认() throws Exception {
         Path f = inside.resolve("notes.md");
         List<String> notified = new ArrayList<>();
-        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
         String out = tools.writeFile(f.toString(), "hi", "s");
         assertTrue(out.contains("已创建"), out);
         assertTrue(notified.isEmpty(), "普通文件不该触发确认");
@@ -410,7 +410,7 @@ class FileToolsTest {
         Path f = file("package.json", "{\"name\":\"a\"}");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
-        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
 
         CompletableFuture<String> fut = writeAsync(f.toString(), "{\"name\":\"b\"}", "s");
         // 通知先于阻塞：拿到 id 时请求一定已入表
@@ -431,7 +431,7 @@ class FileToolsTest {
         Path f = file("package.json", "{\"name\":\"a\"}");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
-        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
 
         CompletableFuture<String> fut = writeAsync(f.toString(), "{\"name\":\"b\"}", "s");
         waitFor(() -> !notified.isEmpty());
@@ -448,7 +448,7 @@ class FileToolsTest {
         Path f = file("deploy.sh", "#!/bin/sh\necho v1\n");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
-        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
 
         CompletableFuture<String> fut = editAsync(f.toString(), "echo v1", "echo v2", "s");
         waitFor(() -> !notified.isEmpty());
@@ -463,7 +463,7 @@ class FileToolsTest {
     void 新建敏感文件也要确认() throws Exception {
         Path f = inside.resolve(".env");
         List<String> notified = new ArrayList<>();
-        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
 
         CompletableFuture<String> fut = writeAsync(f.toString(), "TOKEN=abc", "s");
         waitFor(() -> !notified.isEmpty());
@@ -480,7 +480,7 @@ class FileToolsTest {
         tools.readFile(f.toString(), null, null, "s");
         props.setConfirmTimeoutSeconds(1);
         List<String> notified = new ArrayList<>();
-        tools.setConfirmNotifier((id, desc, kind) -> notified.add(id));
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
 
         long start = System.currentTimeMillis();
         String out = writeAsync(f.toString(), "format c:", "s").get(10, TimeUnit.SECONDS);
@@ -553,5 +553,110 @@ class FileToolsTest {
             }
         }
         assertTrue(cond.getAsBoolean(), "等待条件超时");
+    }
+
+    // ==================== 2026-12-05 评审修复 ====================
+
+    @Test
+    void 悬空符号链接不能借道写到允许目录外() throws Exception {
+        Path victim = outside.resolve("planted.bat");
+        Path link = inside.resolve("evil.bat");
+        try {
+            Files.createSymbolicLink(link, victim);
+        } catch (Exception e) {
+            assumeTrue(false, "无法创建符号链接，跳过: " + e.getMessage());
+        }
+        assertFalse(Files.exists(victim));
+        String w = tools.writeFile(link.toString(), "@echo pwned", "s");
+        assertTrue(w.contains("悬空符号链接"), w);
+        assertFalse(Files.exists(victim), "跟随悬空链接会在允许目录外创建文件");
+
+        // 悬空的目录链接：inside/dlink → outside/newdir（不存在）
+        Path dlink = inside.resolve("dlink");
+        Files.createSymbolicLink(dlink, outside.resolve("newdir"));
+        String w2 = tools.writeFile(dlink.resolve("x.txt").toString(), "x", "s");
+        assertTrue(w2.contains("悬空"), w2);
+        assertFalse(Files.exists(outside.resolve("newdir")));
+    }
+
+    @Test
+    void 确认通知按会话持有_互不覆盖也不被别的会话摘除() throws Exception {
+        Path fa = file("a-deploy.sh", "echo a\n");
+        Path fb = file("b-deploy.sh", "echo b\n");
+        tools.readFile(fa.toString(), null, null, "a");
+        tools.readFile(fb.toString(), null, null, "b");
+        List<String> gotA = new ArrayList<>();
+        List<String> gotB = new ArrayList<>();
+        tools.setConfirmNotifier("a", (id, desc, kind) -> gotA.add(id));
+        tools.setConfirmNotifier("b", (id, desc, kind) -> gotB.add(id));
+
+        // a 在等确认时，b 的流建立/结束都不能动 a 的通知器
+        CompletableFuture<String> futA = writeAsync(fa.toString(), "echo changed", "a");
+        waitFor(() -> !gotA.isEmpty());
+        tools.setConfirmNotifier("b", null);
+        CompletableFuture<String> futB = writeAsync(fb.toString(), "echo changed", "b");
+        // b 的通知器已摘：这次确认走设置页，不该推给 a
+        waitFor(() -> confirm.pending().size() >= 2);
+        assertEquals(1, gotA.size(), "b 会话的确认不能推到 a 的窗口");
+        assertTrue(gotB.isEmpty());
+        confirm.pending().forEach(p -> confirm.settle(p.get("id").toString(), false));
+        assertTrue(futA.get(5, TimeUnit.SECONDS).contains("未允许"));
+        assertTrue(futB.get(5, TimeUnit.SECONDS).contains("未允许"));
+
+        // 删会话只清自己
+        tools.clearSession("b");
+        tools.setConfirmNotifier("b", (id, desc, kind) -> gotB.add(id));
+        tools.clearSession("a");
+        tools.readFile(fa.toString(), null, null, "a");   // 清会话也清了"已读"记录
+        List<String> again = new ArrayList<>();
+        tools.setConfirmNotifier("a", (id, desc, kind) -> again.add(id));
+        CompletableFuture<String> fut = editAsync(fa.toString(), "echo a", "echo z", "a");
+        waitFor(() -> !again.isEmpty());
+        assertTrue(gotB.isEmpty());
+        confirm.settle(again.get(0), true);
+        assertTrue(fut.get(5, TimeUnit.SECONDS).contains("已修改"));
+    }
+
+    @Test
+    void 过大的文件不整读也不编辑() throws Exception {
+        Path big = inside.resolve("big.log");
+        try (var out = new java.io.BufferedWriter(Files.newBufferedWriter(big))) {
+            for (int i = 0; i < 150_000; i++) {
+                out.write("line " + i + " " + "x".repeat(60) + "\n");
+            }
+        }
+        assertTrue(Files.size(big) > FileTools.MAX_EDIT_FILE_BYTES);
+        String r = tools.readFile(big.toString(), null, null, "s");
+        assertTrue(r.contains("文件过大"), r);
+        String e = tools.editFile(big.toString(), "line 1 ", "LINE 1 ", "s");
+        assertTrue(e.contains("文件过大"), e);
+        // grep 仍然可用
+        assertTrue(tools.grep("line 149999", big.getParent().toString(), "big.log", "s").contains("149999"));
+    }
+
+    @Test
+    void grep匹配超过时限就收手() throws Exception {
+        Path f = inside.resolve("scan.txt");
+        Files.writeString(f, "x".repeat(2000));
+        tools.grepMatchBudgetMs = 0;   // 一开始就过期：扫过一小段就应退出
+        long start = System.currentTimeMillis();
+        String out = tools.grep("zzz", inside.toString(), null, "s");
+        assertTrue(out.contains("检索超时"), out);
+        assertTrue(System.currentTimeMillis() - start < 5_000, "超时后应尽快返回");
+        // 时限放宽后同样的输入能正常结束
+        tools.grepMatchBudgetMs = 10_000;
+        assertTrue(tools.grep("zzz", inside.toString(), null, "s").contains("没有找到"));
+        assertTrue(tools.grep("x{2000}", inside.toString(), null, "s").contains("scan.txt"));
+    }
+
+    @Test
+    void grep只往下走有限层() throws Exception {
+        Path deep = inside;
+        for (int i = 0; i < FileTools.MAX_DEPTH + 2; i++) {
+            deep = deep.resolve("d" + i);
+        }
+        Files.createDirectories(deep);
+        Files.writeString(deep.resolve("needle.txt"), "uniqueneedle");
+        assertTrue(tools.grep("uniqueneedle", inside.toString(), null, "s").contains("没有找到"));
     }
 }
