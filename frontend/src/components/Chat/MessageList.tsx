@@ -6,7 +6,7 @@ import './MessageList.css'
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。 */
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId } = useChatStore()
+  const { messages, streamingSessions, sessionId, requestRetry } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
@@ -40,8 +40,27 @@ export default function MessageList() {
 
   return (
     <div className="message-list">
-      {messages.map((m) => (
-        <MessageItem key={m.id} message={m} />
+      {messages.map((m, i) => (
+        <MessageItem
+          key={m.id}
+          message={m}
+          onRetry={
+            m.role === 'assistant' && m.error
+              // 只回溯到紧邻的纯文本用户消息：附件类（文件/图片）上传后 filePath 不在本地留存，无法原样重发
+              ? (() => {
+                  for (let j = i - 1; j >= 0; j--) {
+                    const prev = messages[j]
+                    if (prev.role === 'user') {
+                      return !prev.fileName && !!prev.content?.trim()
+                        ? () => requestRetry(sessionId, m.id)
+                        : undefined
+                    }
+                  }
+                  return undefined
+                })()
+              : undefined
+          }
+        />
       ))}
       <div ref={bottomRef} />
     </div>

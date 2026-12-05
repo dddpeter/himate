@@ -91,8 +91,10 @@ export interface Message {
   usage?: UsageInfo
   /** 流式过程中的错误信息 */
   error?: string
-  /** 错误码（SESSION_BUSY/FILE_PARSE/UPSTREAM_FAIL/INTERNAL） */
+  /** 错误码（SESSION_BUSY/FILE_PARSE/IMAGE_INVALID/UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/INTERNAL） */
   errorCode?: string
+  /** 上游原始错误 body（错误事件的 detail，折叠展示用于排障） */
+  errorDetail?: string
   /** 场景卡（scene SSE 事件写入；随消息持久化，多窗口同步） */
   scene?: ScenePayload
 }
@@ -207,6 +209,8 @@ export interface SsePayload {
   message?: string
   /** 错误事件携带的类型化错误码 */
   code?: string
+  /** 错误事件携带的上游原始错误 body（可缺省，前端折叠展示） */
+  detail?: string
   /** notice(watching)：发起端用户消息 id 与内容（观看端复用） */
   userMessageId?: string
   userMessage?: string

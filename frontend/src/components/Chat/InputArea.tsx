@@ -17,10 +17,45 @@ export default function InputArea() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const { isProcessing, addMessage, sessionId, touchSession, activeStreams, busySessions, activeModelId } = useChatStore()
+  const {
+    isProcessing,
+    addMessage,
+    sessionId,
+    touchSession,
+    activeStreams,
+    busySessions,
+    activeModelId,
+    pendingRetry,
+    clearPendingRetry,
+    dropMessage,
+    messages,
+  } = useChatStore()
   const { streamChat, watchSession, abort } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
+
+  // 错误气泡「重试」：丢弃失败气泡，按其上一条纯文本用户消息原样重发
+  // （InputArea 是 streamChat 的唯一持有方，重试经 store 信号中转到这里执行）
+  useEffect(() => {
+    if (!pendingRetry || pendingRetry.sessionId !== sessionId) return
+    const { messageId } = pendingRetry
+    clearPendingRetry()
+    const idx = messages.findIndex((m) => m.id === messageId)
+    let userText: string | undefined
+    for (let i = idx - 1; idx >= 0 && i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        userText = messages[i].content?.trim() || undefined
+        break
+      }
+    }
+    if (!userText) return
+    dropMessage(messageId, sessionId)
+    void streamChat({
+      message: userText,
+      sessionId,
+      modelId: activeModelId || undefined,
+    })
+  }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, activeModelId])
 
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
   // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）

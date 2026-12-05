@@ -196,6 +196,7 @@ export function useSSE() {
             isStreaming: false,
             error: payload.message ?? '未知错误',
             errorCode: payload.code ?? 'INTERNAL',
+            errorDetail: payload.detail,
           }, sid)
           break
         default:

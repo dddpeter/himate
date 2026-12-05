@@ -152,6 +152,10 @@ interface ChatState {
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
   setCompaction: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
+  /** 待执行的重试：错误气泡按钮置入，InputArea（唯一 streamChat 持有方）消费后清除 */
+  pendingRetry: { sessionId: string; messageId: string } | null
+  requestRetry: (sessionId: string, messageId: string) => void
+  clearPendingRetry: () => void
   /**
    * 把待确认的危险操作挂到某会话「正在运行的最新工具调用」上。
    * 同一会话同一时刻只有一个工具在执行；找不到运行中的调用时不做任何事。
@@ -387,6 +391,11 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       set({ compactions: next })
     },
+
+    /** 待执行的重试请求（错误气泡「重试」按钮 → InputArea 消费执行，避免多处持有 SSE 连接） */
+    pendingRetry: null,
+    requestRetry: (sessionId, messageId) => set({ pendingRetry: { sessionId, messageId } }),
+    clearPendingRetry: () => set({ pendingRetry: null }),
 
     attachConfirm: (sessionId, request) => {
       const inCurrent = sessionId === get().sessionId

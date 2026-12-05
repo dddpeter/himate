@@ -119,22 +119,50 @@ function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string })
   )
 }
 
-/** 错误码 → 用户可读的分级提示（SESSION_BUSY 可重试，UPSTREAM_FAIL 建议稍后再试）。 */
+/** 错误码 → 用户可读的分级提示（SESSION_BUSY/UPSTREAM_* 可重试，其余建议稍后再试）。 */
 const ERROR_HINTS: Record<string, string> = {
   SESSION_BUSY: '上一条还在处理中，稍候重新发送即可',
   FILE_PARSE: '文件解析失败，请确认文件格式后重新上传',
+  IMAGE_INVALID: '图片读取失败，请重新选择图片发送',
+  UPSTREAM_PARAM_ERROR: '模型拒绝了本条请求的消息序列（服务端已自动修复重试）',
   UPSTREAM_FAIL: '上游模型服务异常，请稍后重试',
   INTERNAL: '服务内部错误，请稍后重试',
 }
 
-/** 错误信息（按 errorCode 分级展示，含可操作提示）。 */
-function ErrorBlock({ message, code }: { message: string; code?: string }) {
+/** 可点击「重试」按钮的错误码（附件类消息由列表层不传 onRetry 来禁用）。 */
+const RETRYABLE_CODES = new Set(['SESSION_BUSY', 'UPSTREAM_FAIL', 'UPSTREAM_PARAM_ERROR'])
+
+/** 错误信息（按 errorCode 分级展示，含可操作提示与重试按钮；detail 折叠展示原始错误）。 */
+function ErrorBlock({
+  message,
+  code,
+  detail,
+  onRetry,
+}: {
+  message: string
+  code?: string
+  detail?: string
+  onRetry?: () => void
+}) {
   const hint = (code && ERROR_HINTS[code]) || ERROR_HINTS.INTERNAL
-  const retryable = code === 'SESSION_BUSY' || code === 'UPSTREAM_FAIL'
+  const retryable = !!code && RETRYABLE_CODES.has(code) && !!onRetry
   return (
     <div className={`message-item__error message-item__error--${code?.toLowerCase() ?? 'internal'}`}>
       <div className="message-item__error-title">⚠ {message}</div>
-      <div className="message-item__error-hint">{hint}{retryable ? ' · 可重试' : ''}</div>
+      <div className="message-item__error-hint">
+        {hint}
+        {retryable && (
+          <button type="button" className="message-item__error-retry" onClick={onRetry}>
+            重试
+          </button>
+        )}
+      </div>
+      {detail && (
+        <details className="message-item__error-detail">
+          <summary>原始错误</summary>
+          <pre>{detail}</pre>
+        </details>
+      )}
     </div>
   )
 }
@@ -159,7 +187,7 @@ function MessageMedia({ message, onPreview }: { message: Message; onPreview: (ur
 }
 
 /** 单条消息渲染，支持文本/图片/音频/PPT/文件，含 Markdown 渲染、代码高亮、时间戳、流式光标。 */
-export default function MessageItem({ message }: { message: Message }) {
+export default function MessageItem({ message, onRetry }: { message: Message; onRetry?: () => void }) {
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
 
@@ -261,9 +289,14 @@ export default function MessageItem({ message }: { message: Message }) {
           </span>
         )}
 
-        {/* 错误信息（分级提示） */}
+        {/* 错误信息（分级提示；可重试错误码且上一条为纯文本时提供重试按钮） */}
         {message.error && (
-          <ErrorBlock message={message.error} code={message.errorCode} />
+          <ErrorBlock
+            message={message.error}
+            code={message.errorCode}
+            detail={message.errorDetail}
+            onRetry={onRetry}
+          />
         )}
       </div>
     </div>
