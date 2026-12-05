@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { ProjectDto } from '../../api/client'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
@@ -34,6 +34,17 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  // 同 DirectoryPickerDialog：onClose/pickerOpen 身份不稳定（内联箭头 + 状态），
+  // 进依赖会让父组件每次重渲染都重跑本 effect，把用户正在编辑的表单打回初始值。
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
+  const pickerOpenRef = useRef(pickerOpen)
+  useEffect(() => {
+    pickerOpenRef.current = pickerOpen
+  })
+
   useEffect(() => {
     if (!open) return
     setName(project?.name ?? '')
@@ -43,11 +54,11 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
     setAdvanced(!!project && Object.keys(project.env ?? {}).length > 0)
     setError(null)
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !pickerOpen) onClose()
+      if (e.key === 'Escape' && !pickerOpenRef.current) onCloseRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, project, pickerOpen, onClose])
+  }, [open, project])
 
   if (!open) return null
 

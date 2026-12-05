@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { fsBrowseDirs, type FsDirEntry } from '../../api/client'
 
 interface Props {
@@ -36,16 +36,24 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
     setDirs(result.dirs)
   }, [])
 
+  // onClose 来自父组件的内联箭头，每次父渲染都是新引用——若进 effect 依赖，
+  // 父组件任何重渲染（store 轮询/流式更新）都会重跑本 effect，把视图打回盘符列表。
+  // 用 ref 固定身份，effect 只真正依赖 open。
+  const onCloseRef = useRef(onClose)
+  useEffect(() => {
+    onCloseRef.current = onClose
+  })
+
   useEffect(() => {
     if (!open) return
     setError(null)
     void load('')
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
+      if (e.key === 'Escape') onCloseRef.current()
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, load, onClose])
+  }, [open, load])
 
   if (!open) return null
 
