@@ -18,6 +18,8 @@ use tauri_plugin_notification::NotificationExt;
 struct Backend(Mutex<Option<Child>>);
 
 fn main() {
+    // 开机自启项带 --minimized：静默启动驻留托盘（后端就绪后不 show，见 launch_backend）
+    let minimized = std::env::args().any(|a| a == "--minimized");
     tauri::Builder::default()
         // 单实例必须最先注册：二次启动聚焦已有窗口后自动退出
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
@@ -26,12 +28,12 @@ fn main() {
         }))
         .plugin(tauri_plugin_notification::init())
         .manage(Backend(Mutex::new(None)))
-        .setup(|app| {
+        .setup(move |app| {
             setup_tray(app.handle())?;
             let handle = app.handle().clone();
             // 后端启动放独立线程，不阻塞 Tauri 主线程；就绪后再导航主窗口
             std::thread::spawn(move || {
-                if let Err(e) = launch_backend(&handle) {
+                if let Err(e) = launch_backend(&handle, minimized) {
                     log_line(&format!("[desktop] 启动失败: {e}"));
                 }
             });
@@ -119,7 +121,11 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 }
 
 /// 选空闲端口 → 拉起后端 → 轮询就绪 → 导航主窗口。
-fn launch_backend(app: &AppHandle) -> Result<(), String> {
+/// minimized（--minimized，开机自启）：就绪后不亮窗，驻留托盘；失败分支仍亮窗。
+fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
+    if minimized {
+        log_line("[desktop] minimized start: 后端就绪前窗口保持隐藏，就绪后驻留托盘");
+    }
     let (java, jar) = locate_backend(app)?;
     let port = pick_free_port()?;
 
@@ -198,8 +204,13 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
                 let _ = window.show();
                 return Err(format!("导航失败: {e}"));
             }
-            let _ = window.show();
-            let _ = window.set_focus();
+            if minimized {
+                // 静默启动：窗口保持隐藏驻留托盘；托盘左键单击 / 二次启动 exe 唤窗
+                log_line("[desktop] minimized start: ready，窗口驻留托盘");
+            } else {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
             Ok(())
         }
         BackendStart::Died(code) => {
