@@ -179,6 +179,8 @@ export interface ChatRequest {
   clientAssistantId?: string
   /** 模型档案 id（空/未知走服务端默认模型） */
   modelId?: string
+  /** 推理强度（minimal/low/medium/high；空=模型默认，会话级选择） */
+  reasoningEffort?: string
 }
 
 /** 同步聊天响应 */

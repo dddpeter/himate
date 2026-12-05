@@ -28,4 +28,7 @@ public class ChatRequest {
 
     /** 模型档案 id（可选；null 或未知 id 时走服务端默认模型） */
     private String modelId;
+
+    /** 推理强度（可选；minimal/low/medium/high，空=模型默认；仅 OpenAI 兼容协议生效） */
+    private String reasoningEffort;
 }

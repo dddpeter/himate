@@ -47,8 +47,10 @@ const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
 /** 正在生成的会话表：sessionId → 开始时间戳（跨标签页共享，驱动侧边栏"聊天中"动效） */
 const STREAMING_KEY = 'chat-demo-streaming'
-/** 当前选用的模型档案 id（纯 UI 状态；空串=服务端默认模型） */
-const ACTIVE_MODEL_KEY = 'himate-active-model'
+/** 每会话选用的模型档案 id（sessionId → 档案 id；空串=服务端默认模型） */
+const ACTIVE_MODELS_KEY = 'himate-active-models'
+/** 每会话选用的推理强度（sessionId → 档位；空串=模型默认） */
+const ACTIVE_EFFORTS_KEY = 'himate-active-efforts'
 /** streaming 标记的过期时间：标签页崩溃残留的标记最多保留 10 分钟 */
 const STREAMING_TTL_MS = 10 * 60 * 1000
 /** 压缩提示的兜底过期时间：流被掐断导致收不到 compacted/compaction_failed 时自动清除 */
@@ -150,9 +152,12 @@ interface ChatState {
   removeProject: (id: string) => Promise<void>
   /** 把会话移入/移出项目（null = 回落未分组）；本地即时生效并推送服务端 */
   assignSession: (id: string, projectId: string | null) => void
-  /** 当前选用的模型档案 id；空串=服务端默认模型 */
-  activeModelId: string
-  setActiveModelId: (id: string) => void
+  /** 各会话选用的模型档案 id（会话隔离；空串=服务端默认模型） */
+  sessionModels: Record<string, string>
+  setSessionModel: (sessionId: string, id: string) => void
+  /** 各会话选用的推理强度（会话隔离；空串=模型默认） */
+  sessionEfforts: Record<string, string>
+  setSessionEffort: (sessionId: string, effort: string) => void
   /** 各会话最近一次上下文压缩进度（sessionId → notice），顶栏提示用 */
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
@@ -356,7 +361,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     streamingSessions: streamingInit,
     activeStreams: [],
     projects: [],
-    activeModelId: lsGet<string>(ACTIVE_MODEL_KEY, ''),
+    sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
+    sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
     compactions: {},
 
     loadProjects: async () => {
@@ -395,9 +401,16 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
     },
 
-    setActiveModelId: (id) => {
-      lsSet(ACTIVE_MODEL_KEY, id)
-      set({ activeModelId: id })
+    setSessionModel: (sessionId, id) => {
+      const next = { ...get().sessionModels, [sessionId]: id }
+      lsSet(ACTIVE_MODELS_KEY, next)
+      set({ sessionModels: next })
+    },
+
+    setSessionEffort: (sessionId, effort) => {
+      const next = { ...get().sessionEfforts, [sessionId]: effort }
+      lsSet(ACTIVE_EFFORTS_KEY, next)
+      set({ sessionEfforts: next })
     },
 
     setCompaction: (sessionId, notice) => {
@@ -694,25 +707,30 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     removeSession: (id) => {
-      const { sessions, sessionId, messagesBySession } = get()
+      const { sessions, sessionId, messagesBySession, sessionModels, sessionEfforts } = get()
       const list = sessions.filter((s) => s.id !== id)
       lsDel(MSGS_KEY_PREFIX + id)
       const { [id]: _removed, ...restCache } = messagesBySession
       const { [id]: _removedNotice, ...restCompactions } = get().compactions
+      // 会话级模型/强度选择一并清掉，防 localStorage 按会话的 map 无限增长
+      const { [id]: _m, ...restModels } = sessionModels
+      const { [id]: _e, ...restEfforts } = sessionEfforts
+      lsSet(ACTIVE_MODELS_KEY, restModels)
+      lsSet(ACTIVE_EFFORTS_KEY, restEfforts)
       if (list.length === 0) {
         // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
-        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions })
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts })
         lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },

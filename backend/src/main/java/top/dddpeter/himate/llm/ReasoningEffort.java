@@ -1,0 +1,25 @@
+package top.dddpeter.himate.llm;
+
+import java.util.Set;
+
+/**
+ * 推理强度（reasoning effort）参数：前端会话级选择，经 ChatRequest 传入。
+ * 仅 OpenAI 兼容协议生效（OpenAiChatRequestParameters.reasoningEffort）；Anthropic 档案忽略。
+ */
+public final class ReasoningEffort {
+
+    private ReasoningEffort() {
+    }
+
+    /** OpenAI 官方支持档位；其余值一律按未设置处理，避免未知值被上游拒绝。 */
+    private static final Set<String> ALLOWED = Set.of("minimal", "low", "medium", "high");
+
+    /** 合法档位归一化为小写返回，非法/空返回 null（=不设置，走模型默认）。 */
+    public static String sanitize(String value) {
+        if (value == null) {
+            return null;
+        }
+        String v = value.trim().toLowerCase();
+        return ALLOWED.contains(v) ? v : null;
+    }
+}

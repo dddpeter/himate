@@ -15,7 +15,7 @@ const PROTOCOL_LABEL: Record<string, string> = {
  *  挂载与每次展开时重新拉取档案（设置抽屉改动后回到输入框即最新）。
  */
 export default function ModelPicker() {
-  const { activeModelId, setActiveModelId } = useChatStore()
+  const { sessionId, sessionModels, setSessionModel } = useChatStore()
   const [open, setOpen] = useState(false)
   const [profiles, setProfiles] = useState<ModelProfileView[]>([])
   const [defaultId, setDefaultId] = useState('')
@@ -48,15 +48,15 @@ export default function ModelPicker() {
     return () => document.removeEventListener('mousedown', onDoc)
   }, [open])
 
-  // 当前选中（默认档案 id 或空=默认）
-  const currentId = activeModelId || defaultId
+  // 当前选中（会话级选择，缺省=默认档案 id 或空）
+  const currentId = sessionModels[sessionId] || defaultId
   // 关闭的档案不进选择器（设置里可重新启用）
   const selectable = profiles.filter((p) => p.enabled !== false)
   const current = selectable.find((p) => p.id === currentId)
   const currentLabel = current ? current.name : '默认模型'
 
   const choose = (id: string) => {
-    setActiveModelId(id === defaultId ? '' : id)
+    setSessionModel(sessionId, id === defaultId ? '' : id)
     setOpen(false)
   }
 

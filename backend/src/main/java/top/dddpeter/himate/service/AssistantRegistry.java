@@ -55,6 +55,9 @@ public class AssistantRegistry {
     /** 当前请求会话 ID 的线程绑定（供工具层读取，如搜索预算守卫）。 */
     public static final ThreadLocal<String> CURRENT_SESSION_ID = new ThreadLocal<>();
 
+    /** 当前请求的推理强度线程绑定（transformer 在请求构建线程上读取，chat/chatStream 已绑定）。 */
+    public static final ThreadLocal<String> CURRENT_REASONING_EFFORT = new ThreadLocal<>();
+
     private final ModelFactory modelFactory;
     private final AiConfig aiConfig;
     private final ModelProfileCatalog profileCatalog;
@@ -353,12 +356,35 @@ public class AssistantRegistry {
         return builder.build();
     }
 
-    /** chat 链路基础 transformer：技能清单 + 用户记忆 + 项目上下文追加。 */
+    /** chat 链路基础 transformer：技能清单 + 用户记忆 + 项目上下文 + 推理强度追加。 */
     private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
         return composeTransformers(
                 skillAppendingTransformer(),
                 userMemoryAppendingTransformer(),
-                projectDocsAppendingTransformer());
+                projectDocsAppendingTransformer(),
+                reasoningEffortTransformer());
+    }
+
+    /**
+     * 会话级推理强度：请求构建时从 {@link #CURRENT_REASONING_EFFORT} 读当前请求的档位，
+     * 覆盖进 OpenAI 参数（reasoning_effort 随请求发出）；未设置时原样放行（走模型默认）。
+     * Anthropic 协议忽略该 OpenAI 专有参数，行为与未设置一致。
+     */
+    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> reasoningEffortTransformer() {
+        return request -> {
+            String effort = CURRENT_REASONING_EFFORT.get();
+            if (effort == null) {
+                return request;
+            }
+            var params = dev.langchain4j.model.openai.OpenAiChatRequestParameters.builder()
+                    .overrideWith(request.parameters())
+                    .reasoningEffort(effort)
+                    .build();
+            return dev.langchain4j.model.chat.request.ChatRequest.builder()
+                    .messages(request.messages())
+                    .parameters(params)
+                    .build();
+        };
     }
 
     /**

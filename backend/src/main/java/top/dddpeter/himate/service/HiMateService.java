@@ -63,7 +63,7 @@ public class HiMateService {
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
-    /** 会话流的收尾器：sessionId → finishUp（SSE 超时/取消时由此显式释放锁并收尾）。 */
+    /** 会话流的收尾器：sessionId → 收尾器（SSE 超时时由 abortStream 显式执行并释放锁）。 */
     private final ConcurrentHashMap<String, Runnable> streamFinishers = new ConcurrentHashMap<>();
     /** 研究链路每会话搜索调用硬预算（application.yml 可覆盖）。 */
     private final int researchMaxSearches;
@@ -141,6 +141,7 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
+        AssistantRegistry.CURRENT_REASONING_EFFORT.set(top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         try {
             if (isImageRequest(request)) {
                 return handleImageChat(request, sessionId);
@@ -157,6 +158,7 @@ public class HiMateService {
         } finally {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
+            AssistantRegistry.CURRENT_REASONING_EFFORT.remove();
         }
     }
 
@@ -373,6 +375,7 @@ public class HiMateService {
             return;
         }
         boolean lockDelegatedToStream = false;
+        AssistantRegistry.CURRENT_REASONING_EFFORT.set(top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         try {
             lockDelegatedToStream = doChatStream(request, emitter, sessionId);
         } finally {
@@ -381,6 +384,7 @@ public class HiMateService {
             if (!lockDelegatedToStream) {
                 unlockSession(sessionId);
                 AssistantRegistry.CURRENT_SESSION_ID.remove();
+                AssistantRegistry.CURRENT_REASONING_EFFORT.remove();
             }
         }
     }
@@ -587,19 +591,38 @@ public class HiMateService {
     }
 
     /**
-     * 显式取消某会话的流：执行已登记的收尾器（关闭所有订阅者、移除 hub、释放会话锁）。
-     * <p>用于 SSE 超时：上游迟迟不回调时，会话锁不能一直挂着，否则同会话后续请求只能空转。
-     * 幂等：收尾器执行前已从 streamFinishers 摘除，正常完成路径重复调用无副作用。
+     * 前端「停止」：脱离本会话流的订阅（关闭 hub 订阅者），**不终止底层生成、不提前放锁**。
+     *
+     * <p>会话锁与 hub 保留到模型自然结束（{@link #streamToken} 的收尾器释放）：
+     * 若提前放锁，新流会与仍在生成的旧流并发写同一会话记忆（token 交错、上下文污染）。
+     * 取消期间的新请求照常走既有路径——锁被占则接入 hub 观看，流结束后由前端排队重发。
+     * 幂等；无进行中的流时为空操作。
      */
     public void cancelStream(String sessionId) {
         if (sessionId == null) {
             return;
         }
-        Runnable finisher = streamFinishers.remove(sessionId);
+        StreamHub hub = streamHubs.get(sessionId);
+        if (hub == null) {
+            return;
+        }
+        log.info("会话流取消（脱离订阅，底层生成继续至自然结束）: sessionId={}", sessionId);
+        hub.completeAll();
+    }
+
+    /**
+     * SSE 超时兜底：显式执行已登记的收尾器（关订阅、摘 hub、放锁），防止上游挂死时会话锁永久占用。
+     * 收尾器内置所有权校验：迟到回调不会清掉顶替它的新流状态。幂等；无登记时为空操作。
+     */
+    public void abortStream(String sessionId) {
+        if (sessionId == null) {
+            return;
+        }
+        Runnable finisher = streamFinishers.get(sessionId);
         if (finisher == null) {
             return;
         }
-        log.warn("SSE 超时/取消，显式收尾会话流: sessionId={}", sessionId);
+        log.warn("SSE 超时，显式收尾会话流: sessionId={}", sessionId);
         try {
             finisher.run();
         } catch (Exception e) {
@@ -611,10 +634,14 @@ public class HiMateService {
 
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId, ProfileRef ref) {
         // 流结束（完成或出错）时释放会话锁——锁在 chatStream 获取、经 doChatStream 移交到这里。
-        // 收尾器登记到 streamFinishers：SSE 超时（上游迟迟不回调）时由 cancelStream 显式执行一次，
-        // 否则会话锁会一直挂到模型流自己结束；finishUp 幂等，正常回调与取消路径重复执行无副作用。
-        Runnable finishUp = () -> {
-            streamFinishers.remove(sessionId);
+        // 收尾器登记到 streamFinishers：SSE 超时（上游迟迟不回调）时由 abortStream 显式执行一次；
+        // 执行前先做所有权校验——被超时收尾或被顶替后，本流的迟到回调不得清掉新流状态（幂等）。
+        final Runnable[] self = new Runnable[1];
+        self[0] = () -> {
+            if (streamFinishers.get(sessionId) != self[0]) {
+                return;
+            }
+            streamFinishers.remove(sessionId, self[0]);
             hub.completeAll();
             streamHubs.remove(sessionId);
             registry.setCompactionListener(sessionId, null);
@@ -622,7 +649,7 @@ public class HiMateService {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
         };
-        streamFinishers.put(sessionId, finishUp);
+        streamFinishers.put(sessionId, self[0]);
         stream.onPartialResponse(token -> {
                     try {
                         hub.broadcastText(token);
@@ -663,7 +690,7 @@ public class HiMateService {
                         hub.send(SseEvent.usage(usagePayload(ref, resp, registry.contextTokens(sessionId))));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
-                    finishUp.run();
+                    self[0].run();
                 })
                 .onError(err -> {
                     try {
@@ -687,7 +714,7 @@ public class HiMateService {
                                 : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
                         hub.send(SseEvent.error(msg, paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL", raw));
                     } catch (Exception ignored) {}
-                    finishUp.run();
+                    self[0].run();
                 })
                 .start();
     }

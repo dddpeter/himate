@@ -129,6 +129,7 @@ services:
 | GET/PUT | `/api/v1/himate/sessions` | 会话列表读取/覆盖（前端双轨同步） |
 | GET/PUT | `/api/v1/himate/sessions/{id}/messages` | 会话消息读取/覆盖 |
 | POST | `/api/v1/himate/chat/stream/join` | 观看窗口接入活跃会话流（SSE） |
+| POST | `/api/v1/himate/chat/stream/cancel` | 取消会话正在运行的流（停止按钮：脱离订阅；底层生成继续至自然结束，锁由收尾器释放，幂等） |
 | GET | `/api/v1/himate/chat/streams/active` | 活跃流列表（多窗口自动接入） |
 | GET/PUT | `/api/v1/himate/config/{key}` | app_config KV 读写 |
 | GET/POST | `/api/v1/himate/model-profiles` | 模型档案列表/新增 |

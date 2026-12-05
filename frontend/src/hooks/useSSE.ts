@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
-import { fetchActiveStreams } from '../api/client'
+import { cancelSessionStream, fetchActiveStreams } from '../api/client'
 import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, SsePayload } from '../types'
 
@@ -50,16 +50,20 @@ export function useSSE() {
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
   const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
 
-  /** 取消正在进行的 SSE 请求：会话在跑时取消当前会话的流，否则取消所有（兜底）。 */
+  /** 取消正在进行的 SSE 请求：会话在跑时取消当前会话的流，否则取消所有（兜底）。
+   *  只 abort 不摘 map——所有权清理由 streamChat/watchSession 的 finally 负责，
+   *  提前摘除会让 finally 的所有权校验失败、busy 计数永远减不回去（会话永久「生成中」）。 */
   const abort = useCallback(() => {
     const current = useChatStore.getState().sessionId
-    if (abortRefs.current.has(current)) {
-      abortRefs.current.get(current)!.abort()
-      abortRefs.current.delete(current)
+    const c = abortRefs.current.get(current)
+    if (c) {
+      c.abort()
     } else {
       for (const c of abortRefs.current.values()) c.abort()
-      abortRefs.current.clear()
     }
+    // 服务端同步取消：脱离 hub 订阅（幂等，无流时空操作）。底层生成继续至自然结束、
+    // 锁保留到收尾器释放——取消期间的新请求撞锁会接入观看、流结束后由前端排队重发
+    void cancelSessionStream(current)
   }, [])
 
   /**
@@ -305,11 +309,12 @@ export function useSSE() {
     async (req: ChatRequest, targetSid?: string) => {
       // 发起时刻的会话固化：排队重发时仍归属原会话，不受用户切走影响
       const sid = targetSid ?? useChatStore.getState().sessionId
-      // steer 模式：该会话已有流在进行时打断它，新消息立即接管（而非忽略本次提交）
+      // steer 模式：该会话已有流在进行时打断它，新消息立即接管（而非忽略本次提交）；
+      // 服务端同步脱离订阅。新请求若撞上未释放的会话锁会回落观看模式，等旧流结束后自动重发
       const existing = abortRefs.current.get(sid)
       if (existing) {
         existing.abort()
-        abortRefs.current.delete(sid)
+        void cancelSessionStream(sid)
       }
       // assistant 消息 id 生成后随请求上报（供观看端复用）
       const assistantId = uid()
@@ -384,11 +389,13 @@ export function useSSE() {
           }, sid)
         }
       } finally {
-        // 所有权校验：仅当本流仍是该会话的当前流时才清复位标记，
+        // busy 计数收尾总是执行（计数制，重复减安全）：停止/steer 打断后旧流也要减计数，
+        // 否则 busySessions 永久残留、会话卡在「生成中」
+        setProcessing(false, sid)
+        // 所有权校验：仅当本流仍是该会话的当前流时才清复位会话级标记，
         // 防止被 steer 打断的旧流在异步 catch 后把新流的处理状态误关
         if (abortRefs.current.get(sid) === controller) {
           abortRefs.current.delete(sid)
-          setProcessing(false, sid)
           setSessionStreaming(sid, false)
           clearStaleCompacting(sid)
           // 首轮对话结束，尝试把自动兜底标题升级为 LLM 语义化标题（内部有去重与守卫）

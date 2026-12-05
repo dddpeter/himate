@@ -122,7 +122,7 @@ public class HiMateController {
         emitter.onTimeout(() -> {
             log.warn("SSE 超时: sessionId={}", request.getSessionId());
             // 上游迟迟不回调时，会话锁不能一直挂着：显式收尾（关闭订阅、移除 hub、解锁）。幂等。
-            service.cancelStream(request.getSessionId());
+            service.abortStream(request.getSessionId());
             emitter.complete();
         });
         emitter.onCompletion(() -> log.debug("SSE 完成: sessionId={}", request.getSessionId()));
@@ -182,6 +182,18 @@ public class HiMateController {
     @GetMapping("/chat/streams/active")
     public List<Map<String, Object>> activeStreams() {
         return service.activeStreams();
+    }
+
+    /**
+     * 取消某会话正在运行的流（前端「停止」按钮）：脱离 hub 订阅者。
+     * 底层生成继续至自然结束、锁保留到收尾器释放——保证取消期间新旧流不并发写会话记忆。
+     * 幂等；无进行中的流时为空操作。
+     */
+    @PostMapping("/chat/stream/cancel")
+    public Map<String, String> cancelStream(@RequestBody ChatRequest request) {
+        log.info("cancelStream: sessionId={}", request.getSessionId());
+        service.cancelStream(request.getSessionId());
+        return Map.of("status", "ok");
     }
 
     /** 拉取会话消息的服务端副本（跨浏览器历史同步）。 */

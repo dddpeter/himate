@@ -80,6 +80,13 @@ export async function fetchActiveStreams(): Promise<ActiveStream[]> {
   }
 }
 
+/** 取消某会话正在运行的流（停止按钮）：释放服务端会话锁并关闭订阅；失败静默（幂等） */
+export async function cancelSessionStream(sessionId: string): Promise<void> {
+  try {
+    await http.post('/chat/stream/cancel', { sessionId })
+  } catch { /* ignore */ }
+}
+
 /** 拉取会话消息的服务端副本；失败返回 null（保持本地数据） */
 export async function fetchSessionMessages(sessionId: string): Promise<unknown[] | null> {
   try {

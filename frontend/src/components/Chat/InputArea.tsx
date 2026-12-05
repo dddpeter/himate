@@ -35,7 +35,9 @@ export default function InputArea() {
     touchSession,
     activeStreams,
     busySessions,
-    activeModelId,
+    sessionModels,
+    sessionEfforts,
+    setSessionEffort,
     pendingRetry,
     clearPendingRetry,
     dropMessage,
@@ -44,6 +46,9 @@ export default function InputArea() {
   const { streamChat, watchSession, abort } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
+  // 会话级模型/强度选择：切换只影响当前会话
+  const currentModelId = sessionModels[sessionId] || ''
+  const currentEffort = sessionEfforts[sessionId] || ''
 
   // 错误气泡「重试」：丢弃失败气泡，按其上一条纯文本用户消息原样重发
   // （InputArea 是 streamChat 的唯一持有方，重试经 store 信号中转到这里执行）
@@ -64,9 +69,10 @@ export default function InputArea() {
     void streamChat({
       message: userText,
       sessionId,
-      modelId: activeModelId || undefined,
+      modelId: currentModelId || undefined,
+      reasoningEffort: currentEffort || undefined,
     })
-  }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, activeModelId])
+  }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, currentModelId, currentEffort])
 
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
   // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）
@@ -190,7 +196,8 @@ export default function InputArea() {
       filePath: reqAttached?.path,
       fileType: reqAttached?.type,
       clientUserMessageId: userMsgId,
-      modelId: activeModelId || undefined,
+      modelId: currentModelId || undefined,
+      reasoningEffort: currentEffort || undefined,
     })
   }
 
@@ -363,6 +370,19 @@ export default function InputArea() {
           <div className="input-area__toolbar-right">
             {/* 上下文占用环（原顶栏迁来）：悬停显示 token 明细 */}
             <ContextRing />
+            {/* 会话级推理强度（与模型选择同款隔离：切换只影响当前会话） */}
+            <select
+              className="input-area__effort"
+              value={currentEffort}
+              onChange={(e) => setSessionEffort(sessionId, e.target.value)}
+              title="推理强度（仅当前会话生效）"
+              aria-label="推理强度"
+            >
+              <option value="">默认强度</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
             <ModelPicker />
             <button
               type="button"
