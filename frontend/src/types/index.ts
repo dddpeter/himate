@@ -524,6 +524,17 @@ export interface RuntimeInfo {
     userDir: string
     userName: string
   }
+  /** 子进程环境变量（本地命令与 MCP stdio 实际生效的合并结果） */
+  env: {
+    /** 合并后的 PATH 完整值（父进程 + Windows 注册表机器级/用户级 / macOS paths 追加） */
+    path: string
+    /** 合并后 PATH 条目数 */
+    pathEntries: number
+    /** 父进程 PATH 条目数（对比基准） */
+    parentPathEntries: number
+    /** 相对父进程新增的 PATH 段（登录后新装工具不用重启即生效的部分） */
+    pathAdded: string[]
+  }
   paths: {
     db: PathEntry
     memoryDir: PathEntry

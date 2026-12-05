@@ -21,7 +21,8 @@ import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
 /**
- * RuntimeInfoService 单测：四段结构齐全、路径真实解析（存在性/大小）、日志与技能/MCP 信息透出。
+ * RuntimeInfoService 单测：五段结构齐全、路径真实解析（存在性/大小）、子进程 PATH 透出、
+ * 日志与技能/MCP 信息透出。
  *
  * <p>用真实 {@link UserMemoryStore} 与 {@link FileStorageService}（指向 @TempDir），
  * Shell/日志/技能/MCP 用 mock 注入固定值，避免依赖全局状态。
@@ -74,18 +75,32 @@ class RuntimeInfoServiceTest {
                 mock(org.springframework.jdbc.datasource.SimpleDriverDataSource.class);
         when(dataSource.getUrl()).thenReturn("jdbc:sqlite:" + tempDir.resolve("himate.db").toAbsolutePath());
 
-        return new RuntimeInfoService(env, memoryStore, fileStorage, shell, logSettings, skills, mcp, dataSource);
+        return new RuntimeInfoService(env, memoryStore, fileStorage, shell, logSettings, skills, mcp,
+                dataSource, new SubprocessEnv());
     }
 
     @Test
     @SuppressWarnings("unchecked")
-    void 快照包含四段结构() throws Exception {
+    void 快照包含五段结构() throws Exception {
         Map<String, Object> snapshot = service().snapshot();
-        assertTrue(snapshot.keySet().containsAll(List.of("app", "java", "os", "paths")));
+        assertTrue(snapshot.keySet().containsAll(List.of("app", "java", "os", "env", "paths")));
         assertNotNull(snapshot.get("app"));
         assertNotNull(snapshot.get("java"));
         assertNotNull(snapshot.get("os"));
+        assertNotNull(snapshot.get("env"));
         assertNotNull(snapshot.get("paths"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void 子进程环境透出PATH与新增段() throws Exception {
+        Map<String, Object> envSection = (Map<String, Object>) service().snapshot().get("env");
+        String path = String.valueOf(envSection.get("path"));
+        assertFalse(path.isBlank(), "任何系统都有 PATH");
+        assertTrue((Integer) envSection.get("pathEntries") >= 1);
+        // 合并结果包含父进程 PATH 的全部段（merged ⊇ parent）
+        assertTrue((Integer) envSection.get("pathEntries") >= (Integer) envSection.get("parentPathEntries"));
+        assertNotNull(envSection.get("pathAdded"));
     }
 
     @Test

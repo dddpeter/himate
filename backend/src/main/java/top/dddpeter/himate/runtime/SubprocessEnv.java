@@ -121,6 +121,15 @@ public class SubprocessEnv {
         return env;
     }
 
+    /**
+     * 合并后的子进程 PATH 完整值（父进程 + 机器级 + 用户级追加去重；展示/诊断用）。
+     * 理论上任何系统都有 PATH，解析不到时返回空串。
+     */
+    public String mergedPath() {
+        String path = getVarIgnoreCase(mergedUserEnv(), "PATH");
+        return path == null ? "" : path;
+    }
+
     // ==================== 合并 ====================
 
     private Map<String, String> computeMerged() {

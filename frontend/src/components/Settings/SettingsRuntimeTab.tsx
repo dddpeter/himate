@@ -105,7 +105,7 @@ export default function SettingsRuntimeTab() {
     return <p className="settings-hint">加载中…</p>
   }
 
-  const { app, java, os, paths } = info
+  const { app, java, os, env, paths } = info
   const logDirDirty = logDraft.trim() !== paths.logs.dir
 
   return (
@@ -142,6 +142,30 @@ export default function SettingsRuntimeTab() {
         <p className="settings-runtime__line">{os.name} {os.version} · 用户 {os.userName}</p>
         <PathRow label="用户目录" entry={{ path: os.userHome, exists: true }} />
         <PathRow label="工作目录" entry={{ path: os.userDir, exists: true }} />
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">子进程环境</span>
+          <span className="settings-memory__meta">
+            PATH {env.pathEntries} 条（父进程 {env.parentPathEntries} 条）
+          </span>
+        </div>
+        <p className="settings-runtime__line">
+          本地命令与 MCP stdio 子进程使用合并后的用户环境
+          （Windows 注册表机器级 + 用户级 / macOS paths 追加），登录后新装的工具无需重启应用即可用。
+        </p>
+        {env.pathAdded.length > 0 && (
+          <p className="settings-runtime__line settings-runtime__line--wrap">
+            相对父进程新增 {env.pathAdded.length} 条：{env.pathAdded.join(' ; ')}
+          </p>
+        )}
+        <details className="settings-runtime__files">
+          <summary>完整 PATH（{env.pathEntries} 条）</summary>
+          <p className="settings-runtime__line settings-runtime__line--wrap">
+            <code>{env.path}</code>
+          </p>
+        </details>
       </div>
 
       <div className="settings-memory__card">

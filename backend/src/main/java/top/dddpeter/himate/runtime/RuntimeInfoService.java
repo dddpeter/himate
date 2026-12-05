@@ -42,6 +42,7 @@ public class RuntimeInfoService {
     private final SkillRegistry skillRegistry;
     private final top.dddpeter.himate.config.McpManager mcpManager;
     private final org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource;
+    private final SubprocessEnv subprocessEnv;
 
     /** 进程启动时间（Bean 创建时刻，与 Spring 启动基本同期）。 */
     private final long startedAt = System.currentTimeMillis();
@@ -53,7 +54,8 @@ public class RuntimeInfoService {
                               LogDirSettings logDirSettings,
                               SkillRegistry skillRegistry,
                               top.dddpeter.himate.config.McpManager mcpManager,
-                              org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
+                              org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource,
+                              SubprocessEnv subprocessEnv) {
         this.env = env;
         this.userMemoryStore = userMemoryStore;
         this.fileStorageService = fileStorageService;
@@ -62,16 +64,30 @@ public class RuntimeInfoService {
         this.skillRegistry = skillRegistry;
         this.mcpManager = mcpManager;
         this.appDataSource = appDataSource;
+        this.subprocessEnv = subprocessEnv;
     }
 
-    /** 完整快照（app / java / os / paths 四段）。 */
+    /** 完整快照（app / java / os / env / paths 五段）。 */
     public Map<String, Object> snapshot() {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("app", appInfo());
         root.put("java", javaInfo());
         root.put("os", osInfo());
+        root.put("env", envInfo());
         root.put("paths", pathsInfo());
         return root;
+    }
+
+    /**
+     * 实际监听端口：优先 {@code local.server.port}（Web 容器启动后由 Spring Boot 写入环境，
+     * server.port=0 随机端口时是唯一真实来源），未就绪时退回 {@code server.port} 配置值。
+     */
+    private String actualPort() {
+        String local = env.getProperty("local.server.port");
+        if (local != null && !local.isBlank()) {
+            return local;
+        }
+        return env.getProperty("server.port", "8080");
     }
 
     /**
@@ -85,7 +101,7 @@ public class RuntimeInfoService {
         m.put("ready", true);
         m.put("name", env.getProperty("spring.application.name", "himate"));
         m.put("version", appVersion());
-        m.put("port", env.getProperty("server.port", "8080"));
+        m.put("port", actualPort());
         m.put("pid", ProcessHandle.current().pid());
         m.put("uptimeSeconds", Math.max(0, (System.currentTimeMillis() - startedAt) / 1000));
         return m;
@@ -96,7 +112,7 @@ public class RuntimeInfoService {
         m.put("name", env.getProperty("spring.application.name", "himate"));
         m.put("version", appVersion());
         m.put("profile", String.join(",", env.getActiveProfiles()));
-        m.put("port", env.getProperty("server.port", "8080"));
+        m.put("port", actualPort());
         m.put("startedAt", startedAt);
         m.put("uptimeSeconds", Math.max(0, (System.currentTimeMillis() - startedAt) / 1000));
         m.put("pid", ProcessHandle.current().pid());
@@ -132,6 +148,59 @@ public class RuntimeInfoService {
         m.put("userDir", System.getProperty("user.dir", ""));
         m.put("userName", System.getProperty("user.name", ""));
         return m;
+    }
+
+    /**
+     * 子进程环境变量信息（{@link SubprocessEnv} 合并结果，本地命令与 MCP stdio 实际生效的那份）：
+     * PATH 全量值、条目数，以及相对父进程新增的段（Windows 注册表机器级/用户级、macOS paths
+     * 合并进来的部分）——「登录后新装的工具为什么不用重启就能用」的答案就在这里。
+     */
+    private Map<String, Object> envInfo() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        String mergedPath = subprocessEnv.mergedPath();
+        m.put("path", mergedPath);
+        List<String> mergedSegments = splitSegments(mergedPath);
+        m.put("pathEntries", mergedSegments.size());
+        List<String> parentSegments = splitSegments(getenvIgnoreCase("PATH"));
+        m.put("parentPathEntries", parentSegments.size());
+        java.util.Set<String> parentLower = new java.util.HashSet<>();
+        for (String seg : parentSegments) {
+            parentLower.add(seg.toLowerCase(java.util.Locale.ROOT));
+        }
+        List<String> added = new ArrayList<>();
+        for (String seg : mergedSegments) {
+            if (!parentLower.contains(seg.toLowerCase(java.util.Locale.ROOT))) {
+                added.add(seg);
+            }
+        }
+        m.put("pathAdded", added);
+        return m;
+    }
+
+    /** 父进程环境变量按大小写不敏感取值（Windows 原生键名为 Path）。 */
+    private static String getenvIgnoreCase(String name) {
+        for (Map.Entry<String, String> e : System.getenv().entrySet()) {
+            if (e.getKey().equalsIgnoreCase(name)) {
+                return e.getValue();
+            }
+        }
+        return "";
+    }
+
+    /** 按 Windows/macOS/Linux 各自的分隔符切 PATH 段（当前进程跑在哪个平台就用哪个）。 */
+    private static List<String> splitSegments(String path) {
+        List<String> out = new ArrayList<>();
+        if (path == null || path.isBlank()) {
+            return out;
+        }
+        String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+        String sep = os.contains("win") ? ";" : ":";
+        for (String seg : path.split(java.util.regex.Pattern.quote(sep))) {
+            if (!seg.isBlank()) {
+                out.add(seg.strip());
+            }
+        }
+        return out;
     }
 
     private Map<String, Object> pathsInfo() {
