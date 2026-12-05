@@ -17,9 +17,11 @@
   flex-direction: column;
   align-items: center;
   gap: var(--space-3);
-  /* 跟随窗口宽自适应铺开，超宽屏封顶防止一行卡片过多过碎 */
+  /* 跟随窗口宽自适应铺开，超宽屏封顶防止一行卡片过多过碎；
+     水平居中靠左右 auto——块级定宽元素在更宽的块级父级里默认贴左
+     （.empty-hint 的 text-align:center 只对行内内容生效，管不到块级子元素） */
   width: min(100%, 1360px);
-  margin-top: var(--space-5);
+  margin: var(--space-5) auto 0;
 }
 
 .tpl-empty__hint {
