@@ -117,6 +117,7 @@ services:
 | POST | `/api/v1/himate/memory/shared/config/test` | 只验证连通性不保存（界面「测试连接」） |
 | GET | `/api/v1/himate/skills` | 已安装技能列表（含启用状态） |
 | GET | `/api/v1/himate/runtime` | 运行环境快照（Java/OS/库/记忆/上传/日志/技能/MCP 路径） |
+| GET | `/api/v1/himate/runtime/ready` | 就绪探测（桌面壳启动轮询：ready/版本/端口/进程号，轻量不遍历文件系统） |
 | GET | `/api/v1/himate/runtime/logs` | 日志目录状态（当前目录/来源/默认目录） |
 | PUT | `/api/v1/himate/runtime/logs/dir` | 切换日志输出目录（空字符串=恢复默认，即时生效） |
 | PUT | `/api/v1/himate/skills/{name}` | 启用/禁用技能（落 SQLite） |

@@ -74,6 +74,23 @@ public class RuntimeInfoService {
         return root;
     }
 
+    /**
+     * 就绪摘要（PLAN-DESKTOP：桌面壳 sidecar 启动画面轮询用）。
+     *
+     * <p>刻意轻量：不遍历任何文件系统路径（snapshot() 会列日志目录、扫技能清单），
+     * 壳在启动阶段高频轮询，这个端点只回答「服务起没起来」。能返回即代表 Web 容器已监听。
+     */
+    public Map<String, Object> readyInfo() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ready", true);
+        m.put("name", env.getProperty("spring.application.name", "himate"));
+        m.put("version", appVersion());
+        m.put("port", env.getProperty("server.port", "8080"));
+        m.put("pid", ProcessHandle.current().pid());
+        m.put("uptimeSeconds", Math.max(0, (System.currentTimeMillis() - startedAt) / 1000));
+        return m;
+    }
+
     private Map<String, Object> appInfo() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("name", env.getProperty("spring.application.name", "himate"));

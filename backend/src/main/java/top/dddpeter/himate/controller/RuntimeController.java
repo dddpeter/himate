@@ -46,6 +46,17 @@ public class RuntimeController {
         return runtimeInfo.snapshot();
     }
 
+    /**
+     * 就绪探测（PLAN-DESKTOP：桌面壳 sidecar 启动画面轮询）。
+     *
+     * <p>轻量端点：能返回 200 即代表 Web 容器已监听、应用可用，壳据此把启动画面
+     * 导航到真实 UI。不返回完整快照，避免轮询期反复遍历文件系统。
+     */
+    @GetMapping("/runtime/ready")
+    public Map<String, Object> ready() {
+        return runtimeInfo.readyInfo();
+    }
+
     /** 日志目录状态（含默认目录与当前来源）。 */
     @GetMapping("/runtime/logs")
     public Map<String, Object> logStatus() {

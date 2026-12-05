@@ -148,6 +148,21 @@ class RuntimeInfoServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void 就绪摘要轻量且含端口与进程号() throws Exception {
+        Map<String, Object> ready = service().readyInfo();
+        assertEquals(Boolean.TRUE, ready.get("ready"));
+        assertEquals("himate", ready.get("name"));
+        assertEquals("8080", ready.get("port"));
+        assertTrue((Long) ready.get("pid") > 0);
+        assertTrue((Long) ready.get("uptimeSeconds") >= 0);
+        assertNotNull(ready.get("version"));
+        // 轻量端点不该带文件系统遍历产物
+        assertFalse(ready.containsKey("paths"));
+        assertFalse(ready.containsKey("java"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void 缺失目录按不存在处理不抛异常() throws Exception {
         RuntimeInfoService svc = service();
         Map<String, Object> paths = (Map<String, Object>) svc.snapshot().get("paths");
