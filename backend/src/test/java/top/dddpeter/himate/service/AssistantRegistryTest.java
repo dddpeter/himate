@@ -62,6 +62,7 @@ class AssistantRegistryTest {
                 skillRegistry, mock(SkillTools.class),
                 mock(top.dddpeter.himate.tools.ShellTools.class),
                 mock(top.dddpeter.himate.tools.FileTools.class),
+                mock(top.dddpeter.himate.web.WebFetchTools.class),
                 mock(top.dddpeter.himate.coupon.CouponTools.class),
                 mock(FileChatMemoryStore.class),
                 mock(top.dddpeter.himate.memory.MemoryCheckpointStore.class),

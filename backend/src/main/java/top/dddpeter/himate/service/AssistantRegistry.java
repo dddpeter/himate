@@ -23,6 +23,7 @@ import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
 import top.dddpeter.himate.tools.FileTools;
 import top.dddpeter.himate.tools.ShellTools;
+import top.dddpeter.himate.web.WebFetchTools;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -64,6 +65,7 @@ public class AssistantRegistry {
     private final SkillTools skillTools;
     private final ShellTools shellTools;
     private final FileTools fileTools;
+    private final WebFetchTools webFetchTools;
     private final CouponTools couponTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
@@ -107,6 +109,7 @@ public class AssistantRegistry {
                              SkillTools skillTools,
                              ShellTools shellTools,
                              FileTools fileTools,
+                             WebFetchTools webFetchTools,
                              CouponTools couponTools,
                              FileChatMemoryStore fileChatMemoryStore,
                              top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
@@ -124,6 +127,7 @@ public class AssistantRegistry {
         this.skillTools = skillTools;
         this.shellTools = shellTools;
         this.fileTools = fileTools;
+        this.webFetchTools = webFetchTools;
         this.couponTools = couponTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.memoryCheckpointStore = memoryCheckpointStore;
@@ -213,6 +217,7 @@ public class AssistantRegistry {
         if (searchBudgetGuard != null) {
             searchBudgetGuard.clearSession(sessionId);
         }
+        webFetchTools.clearSession(sessionId);
         log.info("会话服务端状态已清除: {}", sessionId);
     }
 
@@ -290,6 +295,7 @@ public class AssistantRegistry {
                 registerUserMemoryTools(builder);
                 registerHistoryRecallTools(builder);
                 registerShellTools(builder);
+                registerWebFetchTools(builder);
                 registerCouponTools(builder);
             }
             case RESEARCH -> {
@@ -303,6 +309,7 @@ public class AssistantRegistry {
                 registerUserMemoryTools(builder);
                 registerHistoryRecallTools(builder);
                 registerShellTools(builder);
+                registerWebFetchTools(builder);
             }
             case DOCQA -> builder.chatRequestTransformer(temperatureTransformer("docqa"));
         }
@@ -325,6 +332,7 @@ public class AssistantRegistry {
             registerUserMemoryTools(builder);
             registerHistoryRecallTools(builder);
             registerShellTools(builder);
+            registerWebFetchTools(builder);
         } else {
             builder.chatRequestTransformer(baseTransformers());
             registerMemoryTools(builder);
@@ -332,6 +340,7 @@ public class AssistantRegistry {
             registerUserMemoryTools(builder);
             registerHistoryRecallTools(builder);
             registerShellTools(builder);
+            registerWebFetchTools(builder);
             registerCouponTools(builder);
         }
         return builder.build();
@@ -410,6 +419,8 @@ public class AssistantRegistry {
     }
 
     /** 网页抓取：始终注册（CHAT/RESEARCH），总闸在工具内部按当前值判断，管理界面开关即时生效。 */
+    private void registerWebFetchTools(AiServices<?> builder) {
+        builder.tools(webFetchTools);
     }
 
     // ==================== 文件写入确认 ====================
