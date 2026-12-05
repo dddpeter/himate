@@ -302,3 +302,53 @@
   padding: 0 2px;
 }
 .input-area__notice button:hover { color: var(--color-text); }
+
+/* ==================== 工具栏行紧凑化（输入框内分隔线下方元素整体缩小） ==================== */
+/* 以 EOF 覆盖块追加（同特异性后到胜出 / 提升特异性降模型选择器与上下文环），
+   不改动上方在途规则；svg 的 CSS 尺寸优先于行内 width/height 属性 */
+
+.input-area__toolbar {
+  padding-top: 2px;
+}
+
+.input-area__tool-btn,
+.input-area__send {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+}
+
+.input-area__tool-btn svg,
+.input-area__send svg {
+  width: 15px;
+  height: 15px;
+}
+
+.input-area__send {
+  box-shadow: 0 1px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
+}
+
+/* 模型选择器触发器：降字号与内边距（0,2,0 特异性压过 ModelPicker.css 的 0,1,0） */
+.input-area__toolbar .model-picker__trigger {
+  font-size: 11.5px;
+  padding: 3px 6px;
+  gap: 4px;
+  max-width: 180px;
+}
+
+/* 上下文环：svg 收到 15px，标签字号随行高 */
+.input-area__toolbar .ctx-ring svg {
+  width: 15px;
+  height: 15px;
+}
+
+.input-area__toolbar .ctx-ring {
+  gap: 3px;
+  font-size: 10.5px;
+}
+
+/* 底部提示行同步收一档 */
+.input-area__hint {
+  font-size: 10.5px;
+  margin-top: 6px;
+}
