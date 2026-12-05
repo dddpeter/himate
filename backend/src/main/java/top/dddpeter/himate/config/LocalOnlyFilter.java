@@ -2,7 +2,6 @@ package top.dddpeter.himate.config;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
@@ -15,13 +14,16 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.util.function.BooleanSupplier;
 
 /**
  * 管理端点本机访问过滤：默认仅放行回环地址，杜绝局域网其他设备直接调用管理 API。
  *
- * <p>仅在 {@code himate.api.local-only=true}（默认）时生效。若确需局域网访问，
- * 显式设置该属性为 false，并配合 {@code server.address} 绑定到预期网卡；
- * 这两处都放开之后请自行补服务端鉴权。
+ * <p>开关动态读 {@link NetworkSettings#localOnly()}（设置 → 运行环境「服务监听」）：
+ * {@code himate.api.local-only} env/yml 只作首次默认值。切到局域网模式后本过滤放行
+ * 外部来源，配合 {@code server.address=0.0.0.0}（重启生效）对局域网开放——当前无
+ * 服务端鉴权，局域网内任何设备可调用全部接口（含本地命令/文件/模型配置），
+ * 只应在可信网络开启。
  */
 @Component
 @Order(1)
@@ -29,16 +31,21 @@ public class LocalOnlyFilter implements Filter {
 
     private static final Logger log = LoggerFactory.getLogger(LocalOnlyFilter.class);
 
-    private final boolean localOnly;
+    /** 动态开关（NetworkSettings 方法引用；包内构造便于单测注入）。 */
+    private final BooleanSupplier localOnly;
 
-    public LocalOnlyFilter(@Value("${himate.api.local-only:true}") boolean localOnly) {
+    public LocalOnlyFilter(NetworkSettings networkSettings) {
+        this(networkSettings::localOnly);
+    }
+
+    LocalOnlyFilter(BooleanSupplier localOnly) {
         this.localOnly = localOnly;
     }
 
     @Override
     public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
             throws IOException, ServletException {
-        if (localOnly && request instanceof HttpServletRequest req
+        if (localOnly.getAsBoolean() && request instanceof HttpServletRequest req
                 && response instanceof HttpServletResponse res) {
             String remote = req.getRemoteAddr();
             if (!isLoopback(remote)) {

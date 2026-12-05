@@ -1,6 +1,6 @@
 server:
-  port: 8080
-  address: ${SERVER_ADDRESS:127.0.0.1}   # 默认仅监听本机，局域网部署需显式设置 SERVER_ADDRESS=0.0.0.0
+  port: 8080   # dev 默认；桌面端由壳固定传 18089（A2A/metric 等外部集成依赖稳定端口，被占时壳回退随机端口）
+  address: ${SERVER_ADDRESS:127.0.0.1}   # 默认仅监听本机；「设置 → 运行环境 · 服务监听」保存后以 SQLite 为准（重启生效）
 
 spring:
   application:
@@ -153,7 +153,7 @@ openviking:
 #（界面保存在 SQLite，保存后即时生效；env 一旦被界面覆盖就不再生效）
 himate:
   api:
-    local-only: ${HIMATE_API_LOCAL_ONLY:true}   # 管理端点默认仅允许本机/回环访问
+    local-only: ${HIMATE_API_LOCAL_ONLY:true}   # 管理端点仅本机限制的首次默认值；「服务监听」保存后跟随 SQLite（localOnly 动态生效）
   log:
     dir: ${HIMATE_LOG_DIR:}
 
