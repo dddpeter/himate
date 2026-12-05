@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, ChatResponse, DiscoverResult, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -691,6 +691,28 @@ export async function fetchAutoStartStatus(): Promise<AutoStartStatus | null> {
 export async function setAutoStartEnabled(enabled: boolean): Promise<AutoStartResult> {
   try {
     const { data } = await http.put<AutoStartResult>('/app/autostart/enabled', { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+// ==================== 服务监听 ====================
+
+/** 服务监听状态（绑定范围 + 端口；失败返回 null） */
+export async function fetchNetworkStatus(): Promise<NetworkStatus | null> {
+  try {
+    const { data } = await http.get<NetworkStatus>('/app/network')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 切换服务监听范围（local=仅本机 / lan=局域网）；绑定地址重启后生效；不抛错 */
+export async function setNetworkMode(mode: 'local' | 'lan'): Promise<NetworkModeResult> {
+  try {
+    const { data } = await http.put<NetworkModeResult>('/app/network/mode', { mode })
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '切换失败' }

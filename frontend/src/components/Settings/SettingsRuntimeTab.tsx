@@ -1,6 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
-import { fetchAutoStartStatus, fetchRuntimeInfo, setAutoStartEnabled, setLogDir } from '../../api/client'
-import type { AutoStartStatus, PathEntry, RuntimeInfo } from '../../types'
+import {
+  fetchAutoStartStatus,
+  fetchNetworkStatus,
+  fetchRuntimeInfo,
+  setAutoStartEnabled,
+  setLogDir,
+  setNetworkMode,
+} from '../../api/client'
+import type { AutoStartStatus, NetworkStatus, PathEntry, RuntimeInfo } from '../../types'
 
 function formatBytes(n?: number): string {
   if (!n || n <= 0) return '0B'
@@ -63,6 +70,10 @@ export default function SettingsRuntimeTab() {
   const [asBusy, setAsBusy] = useState(false)
   const [asMsg, setAsMsg] = useState<string | null>(null)
   const [asError, setAsError] = useState<string | null>(null)
+  const [network, setNetwork] = useState<NetworkStatus | null>(null)
+  const [netBusy, setNetBusy] = useState(false)
+  const [netMsg, setNetMsg] = useState<string | null>(null)
+  const [netError, setNetError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const data = await fetchRuntimeInfo()
@@ -75,6 +86,8 @@ export default function SettingsRuntimeTab() {
     setLogDraft(data.paths.logs.dir)
     const as = await fetchAutoStartStatus()
     setAutoStart(as)
+    const ns = await fetchNetworkStatus()
+    setNetwork(ns)
   }, [])
 
   useEffect(() => {
@@ -112,6 +125,23 @@ export default function SettingsRuntimeTab() {
     await load()
   }
 
+  /** 切换服务监听范围：绑定地址重启后生效；仅本机方向的回环过滤保存即生效 */
+  const toggleNetworkMode = async () => {
+    if (netBusy || !network) return
+    setNetBusy(true)
+    setNetMsg(null)
+    setNetError(null)
+    const next = network.mode === 'lan' ? 'local' : 'lan'
+    const r = await setNetworkMode(next)
+    setNetBusy(false)
+    if (!r.ok) {
+      setNetError(r.error || '切换失败')
+      return
+    }
+    setNetMsg(r.restartRequired ? '已保存；重启 HiMate 后生效' : r.message || '已保存')
+    await load()
+  }
+
   if (loadError) {
     return (
       <div className="settings-tab settings-runtime">
@@ -141,6 +171,54 @@ export default function SettingsRuntimeTab() {
           端口 {app.port} · 已运行 {formatUptime(app.uptimeSeconds)} · PID {app.pid}
           {app.profile ? ` · profile ${app.profile}` : ''}
         </p>
+      </div>
+
+      <div className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">服务监听</span>
+          <span className="settings-memory__meta">
+            {network
+              ? `端口 ${network.port} · ${network.mode === 'lan' ? '局域网' : '仅本机'}${network.source === 'db' ? ' · 界面已设置' : ''}`
+              : '不可用'}
+          </span>
+        </div>
+        {network ? (
+          <>
+            <div className="settings-shell__switch-row">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={network.mode === 'lan'}
+                aria-label="允许局域网访问"
+                className={`settings-switch ${network.mode === 'lan' ? 'settings-switch--on' : ''}`}
+                disabled={netBusy}
+                onClick={() => void toggleNetworkMode()}
+              >
+                <span className="settings-switch__track">
+                  <span className="settings-switch__thumb" />
+                </span>
+              </button>
+              <span className="settings-memory__meta">
+                允许局域网访问（绑定 0.0.0.0）：A2A 协作、指标采集等外部集成的入口；关闭时仅本机可访问（127.0.0.1）
+              </span>
+            </div>
+            {network.mode === 'lan' && (
+              <p className="settings-hint">
+                注意：局域网内任何设备都能调用全部接口（含本地命令、文件与模型配置），当前版本无鉴权，请仅在可信网络开启。
+              </p>
+            )}
+            {network.restartRequired && (
+              <p className="settings-hint">
+                配置为{network.mode === 'lan' ? '局域网' : '仅本机'}（{network.address}），
+                重启 HiMate 后生效；当前仍监听 {network.activeAddress}
+              </p>
+            )}
+            {netMsg && <p className="settings-ok">{netMsg}</p>}
+            {netError && <p className="settings-error">{netError}</p>}
+          </>
+        ) : (
+          <p className="settings-hint">当前后端版本不支持服务监听配置</p>
+        )}
       </div>
 
       <div className="settings-memory__card">

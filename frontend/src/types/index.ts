@@ -502,6 +502,30 @@ export interface AutoStartResult {
   error?: string
 }
 
+/** 服务监听状态（设置 → 运行环境；mode=期望值，activeMode=本进程启动时生效值） */
+export interface NetworkStatus {
+  /** 期望监听范围：local=仅本机 127.0.0.1 / lan=局域网 0.0.0.0 */
+  mode: 'local' | 'lan'
+  address: string
+  /** 配置来源：db=界面已设置 / default=env/yml 默认 */
+  source: string
+  activeMode: 'local' | 'lan'
+  activeAddress: string
+  /** 绑定地址与生效模式不一致（重启 HiMate 后才会切换） */
+  restartRequired: boolean
+  port: string
+}
+
+/** 服务监听切换响应 */
+export interface NetworkModeResult {
+  ok: boolean
+  mode?: string
+  address?: string
+  restartRequired?: boolean
+  message?: string
+  error?: string
+}
+
 /** 路径条目：文件/目录的绝对路径与存在性 */
 export interface PathEntry {
   path: string
