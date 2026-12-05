@@ -148,7 +148,10 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
                     if let Some(w) = app_for_close.get_webview_window("main") {
                         let _ = w.hide();
                     }
-                    notify_tray_hint_once(&app_for_close);
+                    // 首次提示的 WinRT toast 初始化会阻塞主线程数秒（仅系统第一次），
+                    // 挪到独立线程保证点 X 后窗口立即消失
+                    let app = app_for_close.clone();
+                    std::thread::spawn(move || notify_tray_hint_once(&app));
                 }
             });
             w
