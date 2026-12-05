@@ -41,7 +41,7 @@ fn main() {
         .expect("Tauri 应用构建失败")
         .run(|app, event| {
             if let RunEvent::Exit = event {
-                kill_backend(app);
+                reap_backend(app, "应用退出");
             }
         });
 }
@@ -84,36 +84,61 @@ fn launch_backend(app: &AppHandle) -> Result<(), String> {
     let log_err = log_out
         .try_clone()
         .map_err(|e| format!("复制日志句柄失败: {e}"))?;
-    let mut child = spawn_backend(&java, &jar, port, Stdio::from(log_out), Stdio::from(log_err))
+    let child = spawn_backend(&java, &jar, port, Stdio::from(log_out), Stdio::from(log_err))
         .map_err(|e| format!("启动后端失败 java={}: {e}", java.display()))?;
 
+    // spawn 成功就立刻交给统一回收：启动窗口期内壳被关掉也能杀掉 sidecar，
+    // 不会留孤儿 JVM 占端口和内存（run 的 Exit 事件按 state 兜底）
+    *app.state::<Backend>().0.lock().unwrap() = Some(child);
+
     // 先建隐藏窗口加载本地兜底页，就绪后再导航，避免白屏/连接拒绝闪现
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let window = match WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("HiMate")
         .inner_size(1280.0, 840.0)
         .min_inner_size(960.0, 640.0)
         .visible(false)
         .build()
-        .map_err(|e| format!("创建主窗口失败: {e}"))?;
+    {
+        Ok(w) => w,
+        Err(e) => {
+            reap_backend(app, "创建主窗口失败");
+            return Err(format!("创建主窗口失败: {e}"));
+        }
+    };
 
-    if wait_ready(port, Duration::from_secs(120)) {
-        // 交给统一回收：退出时杀进程
-        *app.state::<Backend>().0.lock().unwrap() = Some(child);
-        let url: tauri::Url = format!("http://127.0.0.1:{port}/")
-            .parse()
-            .map_err(|e| format!("URL 解析失败: {e}"))?;
-        window.navigate(url).map_err(|e| format!("导航失败: {e}"))?;
-        let _ = window.show();
-        let _ = window.set_focus();
-        Ok(())
-    } else {
-        let _ = child.kill();
-        let _ = child.wait();
-        let _ = window.eval(
-            "document.querySelector('.status').textContent = '后端 120 秒内未就绪，请查看 ~/.himate/logs/ 下的日志';",
-        );
-        let _ = window.show();
-        Err(format!("后端未就绪（端口 {port}）"))
+    match wait_backend_ready(app, port, Duration::from_secs(120)) {
+        BackendStart::Ready => {
+            let url: tauri::Url = format!("http://127.0.0.1:{port}/")
+                .parse()
+                .map_err(|e| format!("URL 解析失败: {e}"))?;
+            if let Err(e) = window.navigate(url) {
+                reap_backend(app, "导航失败");
+                return Err(format!("导航失败: {e}"));
+            }
+            let _ = window.show();
+            let _ = window.set_focus();
+            Ok(())
+        }
+        BackendStart::Died(code) => {
+            let detail = code
+                .map(|c| format!("（退出码 {c}）"))
+                .unwrap_or_else(|| "（进程被终止）".to_string());
+            let msg = format!("后端启动失败{detail}，请查看 ~/.himate/logs/ 下的日志");
+            let _ = window.eval(&format!(
+                "document.querySelector('.status').textContent = '{msg}';"
+            ));
+            let _ = window.show();
+            reap_backend(app, "后端进程提前退出");
+            Err(format!("后端提前退出（端口 {port}）{detail}"))
+        }
+        BackendStart::TimedOut => {
+            reap_backend(app, "后端 120 秒未就绪");
+            let _ = window.eval(
+                "document.querySelector('.status').textContent = '后端 120 秒内未就绪，请查看 ~/.himate/logs/ 下的日志';",
+            );
+            let _ = window.show();
+            Err(format!("后端未就绪（端口 {port}）"))
+        }
     }
 }
 
@@ -176,15 +201,32 @@ fn pick_free_port() -> Result<u16, String> {
     Ok(port)
 }
 
-fn wait_ready(port: u16, timeout: Duration) -> bool {
+/// sidecar 启动结果：就绪 / 进程已死（带退出码）/ 超时。
+enum BackendStart {
+    Ready,
+    /// 进程已退出；None = 被信号终止（Windows 下一般不出现）
+    Died(Option<i32>),
+    TimedOut,
+}
+
+/// 轮询 /runtime/ready，同时盯 sidecar 进程本身：JVM 起不来（坏 jar/端口冲突等）
+/// 时快速失败并带回退出码，不让用户对着启动画面傻等满超时。
+fn wait_backend_ready(app: &AppHandle, port: u16, timeout: Duration) -> BackendStart {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
         if ready_once(port) {
-            return true;
+            return BackendStart::Ready;
+        }
+        if let Ok(mut guard) = app.state::<Backend>().0.lock() {
+            if let Some(child) = guard.as_mut() {
+                if let Ok(Some(status)) = child.try_wait() {
+                    return BackendStart::Died(status.code());
+                }
+            }
         }
         std::thread::sleep(Duration::from_millis(400));
     }
-    false
+    BackendStart::TimedOut
 }
 
 /// 裸 HTTP 探测 /runtime/ready：避免为 localhost 引入 TLS/HTTP 客户端依赖。
@@ -210,10 +252,13 @@ fn ready_once(port: u16) -> bool {
     String::from_utf8_lossy(&buf).starts_with("HTTP/1.1 200")
 }
 
-fn kill_backend(app: &AppHandle) {
+/// 统一回收 sidecar：从 state 取出（幂等）→ kill → wait 兜尸。
+/// 所有失败路径与 RunEvent::Exit 都走这里，保证子进程不留孤儿。
+fn reap_backend(app: &AppHandle, why: &str) {
     let state = app.state::<Backend>();
     if let Ok(mut guard) = state.0.lock() {
         if let Some(mut child) = guard.take() {
+            log_line(&format!("[desktop] 回收 sidecar（{why}）"));
             let _ = child.kill();
             let _ = child.wait();
         }
