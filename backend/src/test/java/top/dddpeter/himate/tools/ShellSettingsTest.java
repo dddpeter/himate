@@ -70,7 +70,8 @@ class ShellSettingsTest {
             @Override
             public ProjectStore.Project projectOfSession(String sessionId) {
                 return boundSessionId.equals(sessionId)
-                        ? new ProjectStore.Project("p1", "demo", dir.toString(), Map.of("PROJ_VAR", "v"), 0, 0)
+                        ? new ProjectStore.Project("p1", "demo", List.of(dir.toString()),
+                                Map.of("PROJ_VAR", "v"), 0, 0)
                         : null;
             }
         };

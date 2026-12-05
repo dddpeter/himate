@@ -140,8 +140,8 @@ interface ChatState {
   /** 项目清单（会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
   loadProjects: () => Promise<void>
-  createProject: (name: string, dir?: string, env?: Record<string, string>) => Promise<ProjectDto>
-  editProject: (id: string, patch: { name?: string; dir?: string | null; env?: Record<string, string> | null }) => Promise<void>
+  createProject: (name: string, dirs?: string[], env?: Record<string, string>) => Promise<ProjectDto>
+  editProject: (id: string, patch: { name?: string; dirs?: string[] | null; env?: Record<string, string> | null }) => Promise<void>
   removeProject: (id: string) => Promise<void>
   /** 把会话移入/移出项目（null = 回落未分组）；本地即时生效并推送服务端 */
   assignSession: (id: string, projectId: string | null) => void
@@ -345,8 +345,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       set({ projects: await fetchProjects() })
     },
 
-    createProject: async (name, dir, env) => {
-      const project = await createProject(name, dir, env)
+    createProject: async (name, dirs, env) => {
+      const project = await createProject(name, dirs, env)
       set({ projects: [...get().projects, project] })
       return project
     },

@@ -164,6 +164,8 @@ public class DbConfig {
         // 旧库补列：会话归属项目（NULL=未分组）；索引依赖该列，必须在补列之后建
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN project_id TEXT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id)");
+        // 旧库补列：项目多目录（JSON 数组；旧 dir 列保留为主目录兼容读）
+        addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN dirs_json TEXT");
         // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
         // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
         // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留

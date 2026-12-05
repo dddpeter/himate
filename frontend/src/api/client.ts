@@ -145,11 +145,11 @@ export async function putSessionMeta(
 
 // ==================== 项目（会话分组 + 工作目录） ====================
 
-/** 项目定义；dir=null 为纯分组，env 为该项目下 shell 执行的环境变量覆盖 */
+/** 项目定义；dirs 为工作目录清单（第一个是主目录=项目下会话的默认工作目录），空数组为纯分组 */
 export interface ProjectDto {
   id: string
   name: string
-  dir: string | null
+  dirs: string[]
   env: Record<string, string>
   createdAt: number
   updatedAt: number
@@ -167,10 +167,14 @@ export async function fetchProjects(): Promise<ProjectDto[]> {
 }
 
 /** 创建项目；失败抛错（错误信息已由拦截器提取） */
-export async function createProject(name: string, dir?: string, env?: Record<string, string>): Promise<ProjectDto> {
+export async function createProject(
+  name: string,
+  dirs?: string[],
+  env?: Record<string, string>,
+): Promise<ProjectDto> {
   const { data } = await http.post<{ project: ProjectDto }>('/projects', {
     name,
-    ...(dir ? { dir } : {}),
+    ...(dirs && dirs.length ? { dirs } : {}),
     ...(env && Object.keys(env).length ? { env } : {}),
   })
   return data.project
@@ -179,7 +183,7 @@ export async function createProject(name: string, dir?: string, env?: Record<str
 /** 更新项目（部分更新：显式传 null 清除字段）；失败抛错 */
 export async function updateProject(
   id: string,
-  patch: { name?: string; dir?: string | null; env?: Record<string, string> | null },
+  patch: { name?: string; dirs?: string[] | null; env?: Record<string, string> | null },
 ): Promise<ProjectDto> {
   const { data } = await http.put<{ project: ProjectDto }>(`/projects/${id}`, patch)
   return data.project
@@ -188,6 +192,31 @@ export async function updateProject(
 /** 删除项目（其下会话回落未分组）；失败抛错 */
 export async function deleteProject(id: string): Promise<void> {
   await http.delete(`/projects/${id}`)
+}
+
+// ==================== 目录浏览（项目目录选择器） ====================
+
+export interface FsDirEntry {
+  name: string
+  path: string
+}
+
+export interface FsBrowseResult {
+  path: string
+  parent: string | null
+  dirs: FsDirEntry[]
+}
+
+/** 浏览目录（path 为空=文件系统根/盘符列表）；失败返回 null（拦截器已提取错误） */
+export async function fsBrowseDirs(path?: string): Promise<FsBrowseResult | null> {
+  try {
+    const { data } = await http.get<FsBrowseResult>('/fs/dirs', {
+      params: path ? { path } : {},
+    })
+    return data
+  } catch {
+    return null
+  }
 }
 
 /** 会话标题 LLM 生成（服务端落库并返回；失败返回 null，前端保持现标题） */

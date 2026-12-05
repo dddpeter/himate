@@ -469,7 +469,7 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
                           <Icon.Chevron />
                         </span>
                         <Icon.Folder />
-                        <span className="sidebar__project-name" title={p.dir ?? p.name}>{p.name}</span>
+                        <span className="sidebar__project-name" title={p.dirs.length ? p.dirs.join(" ; ") : p.name}>{p.name}</span>
                         <span className="sidebar__project-count">{list.length}</span>
                       </button>
                       <span className="sidebar__project-actions">

@@ -204,18 +204,23 @@ public class ShellSettings {
         return false;
     }
 
-    /** 会话所属项目的目录（未分组/纯分组/目录已消失返回 null）。 */
+    /** 会话所属项目的目录（主目录=第一个；未分组/纯分组/目录已消失返回 null）。 */
     private Path projectDirOf(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return null;
         }
         try {
             ProjectStore.Project project = projectStore.projectOfSession(sessionId);
-            if (project == null || project.dir() == null) {
+            if (project == null) {
                 return null;
             }
-            Path dir = Path.of(project.dir());
-            return Files.isDirectory(dir) ? dir : null;
+            for (String dir : project.dirs()) {
+                Path path = Path.of(dir);
+                if (Files.isDirectory(path)) {
+                    return path;
+                }
+            }
+            return null;
         } catch (Exception e) {
             log.debug("解析会话项目目录失败（按全局默认处理）: {}", e.getMessage());
             return null;

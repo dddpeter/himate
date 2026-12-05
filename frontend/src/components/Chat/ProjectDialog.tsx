@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { ProjectDto } from '../../api/client'
+import DirectoryPickerDialog from './DirectoryPickerDialog'
 
 interface Props {
   open: boolean
@@ -15,9 +16,9 @@ interface EnvRow {
 }
 
 /**
- * 项目创建/编辑对话框：名称 + 工作目录（文本输入，后端校验存在性）+ 环境变量覆盖（高级项）。
+ * 项目创建/编辑对话框：名称 + 工作目录清单（可多个，选择器浏览或手填）+ 环境变量覆盖（高级项）。
  *
- * <p>目录填写后该项目下会话默认以它为工作目录，且目录自动进入本地命令/文件工具的允许目录；
+ * <p>所有目录自动进入本地命令/文件工具的允许目录；第一个目录为主目录（项目下会话的默认工作目录）；
  * env 为该项目下 shell 执行的环境变量覆盖（显式配置，优先于自动合并的用户环境）。
  */
 export default function ProjectDialog({ open, project, onClose }: Props) {
@@ -25,7 +26,9 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
   const editProject = useChatStore((s) => s.editProject)
 
   const [name, setName] = useState('')
-  const [dir, setDir] = useState('')
+  const [dirs, setDirs] = useState<string[]>([])
+  const [dirInput, setDirInput] = useState('')
+  const [pickerOpen, setPickerOpen] = useState(false)
   const [envRows, setEnvRows] = useState<EnvRow[]>([])
   const [advanced, setAdvanced] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -34,13 +37,21 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
   useEffect(() => {
     if (!open) return
     setName(project?.name ?? '')
-    setDir(project?.dir ?? '')
+    setDirs(project?.dirs ?? [])
+    setDirInput('')
     setEnvRows(Object.entries(project?.env ?? {}).map(([key, value]) => ({ key, value })))
     setAdvanced(!!project && Object.keys(project.env ?? {}).length > 0)
     setError(null)
   }, [open, project])
 
   if (!open) return null
+
+  const addDir = (path: string) => {
+    const trimmed = path.trim()
+    if (!trimmed) return
+    setDirs((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]))
+    setDirInput('')
+  }
 
   const save = async () => {
     if (busy) return
@@ -60,12 +71,11 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
       if (project) {
         await editProject(project.id, {
           name: trimmed,
-          // 空串 = 清除目录（回纯分组）；非空 = 更新（后端校验存在性）
-          dir: dir.trim() === '' ? null : dir.trim(),
+          dirs: dirs.length ? dirs : null,
           env,
         })
       } else {
-        await createProject(trimmed, dir.trim() === '' ? undefined : dir.trim(),
+        await createProject(trimmed, dirs.length ? dirs : undefined,
           Object.keys(env).length ? env : undefined)
       }
       onClose()
@@ -95,15 +105,50 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
           />
         </label>
 
-        <label className="project-dialog__field">
-          <span>工作目录（可选）</span>
-          <input
-            value={dir}
-            placeholder="绝对路径，例如 D:\work\demo（必须已存在）"
-            onChange={(e) => setDir(e.target.value)}
-          />
-          <em>项目下会话默认以该目录工作，目录自动进入本地工具的允许目录。</em>
-        </label>
+        <div className="project-dialog__field">
+          <span>工作目录（可多个，可选）</span>
+          {dirs.map((dir) => (
+            <div key={dir} className="project-dialog__dir-row">
+              <code className="project-dialog__dir-path" title={dir}>{dir}</code>
+              {dirs[0] === dir && <em className="project-dialog__dir-primary">主目录</em>}
+              <button
+                type="button"
+                className="project-dialog__dir-del"
+                onClick={() => setDirs(dirs.filter((d) => d !== dir))}
+                aria-label={`移除 ${dir}`}
+              >✕</button>
+            </div>
+          ))}
+          <div className="project-dialog__dir-add">
+            <input
+              value={dirInput}
+              placeholder="粘贴绝对路径，或点右侧按钮浏览选择"
+              onChange={(e) => setDirInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault()
+                  addDir(dirInput)
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="project-dialog__btn project-dialog__btn--browse"
+              onClick={() => setPickerOpen(true)}
+            >
+              浏览…
+            </button>
+            <button
+              type="button"
+              className="project-dialog__btn"
+              disabled={!dirInput.trim()}
+              onClick={() => addDir(dirInput)}
+            >
+              添加
+            </button>
+          </div>
+          <em>目录必须已存在；所有目录自动进入本地工具的允许目录，第一个为主目录（默认工作目录）。</em>
+        </div>
 
         <button type="button" className="project-dialog__advanced-toggle" onClick={() => setAdvanced((v) => !v)}>
           {advanced ? '▾' : '▸'} 环境变量覆盖（高级）
@@ -155,6 +200,15 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
           </button>
         </div>
       </div>
+
+      <DirectoryPickerDialog
+        open={pickerOpen}
+        onPick={(path) => {
+          addDir(path)
+          setPickerOpen(false)
+        }}
+        onClose={() => setPickerOpen(false)}
+      />
     </div>
   )
 }
