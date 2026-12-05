@@ -151,7 +151,7 @@ public class FileTools {
             return gate;
         }
         try {
-            Path file = resolve(path);
+            Path file = resolve(memoryId, path);
             if (!Files.exists(file)) {
                 return "文件不存在：" + file;
             }
@@ -216,7 +216,8 @@ public class FileTools {
             return gate;
         }
         try {
-            Path dir = (path == null || path.isBlank()) ? settings.defaultCwd() : resolve(path);
+            Path dir = (path == null || path.isBlank())
+                    ? settings.defaultCwd(sessionIdOf(memoryId)) : resolve(memoryId, path);
             if (!Files.isDirectory(dir)) {
                 return "目录不存在：" + dir;
             }
@@ -274,7 +275,8 @@ public class FileTools {
         }
         Path root;
         try {
-            root = (path == null || path.isBlank()) ? settings.defaultCwd() : resolve(path);
+            root = (path == null || path.isBlank())
+                    ? settings.defaultCwd(sessionIdOf(memoryId)) : resolve(memoryId, path);
         } catch (IllegalArgumentException e) {
             return e.getMessage();
         }
@@ -379,7 +381,7 @@ public class FileTools {
             return "content 不能为空（要清空文件请传空字符串）。";
         }
         try {
-            Path file = resolveForWrite(path);
+            Path file = resolveForWrite(memoryId, path);
             boolean exists = Files.exists(file);
             if (exists && Files.isDirectory(file)) {
                 return "这是一个目录，不能当文件写入：" + file;
@@ -426,7 +428,7 @@ public class FileTools {
             return "old_text 与 new_text 相同，没有需要修改的地方。";
         }
         try {
-            Path file = resolveForWrite(path);
+            Path file = resolveForWrite(memoryId, path);
             if (!Files.exists(file)) {
                 return "文件不存在：" + file + "（新建文件请用 write_file）";
             }
@@ -474,9 +476,9 @@ public class FileTools {
         return null;
     }
 
-    /** 解析并校验一个已存在文件的路径（读类用）。 */
-    private Path resolve(String raw) {
-        Path target = expand(raw);
+    /** 解析并校验一个已存在文件的路径（读类用）。相对路径按会话所属项目目录（或全局默认）解析。 */
+    private Path resolve(Object memoryId, String raw) {
+        Path target = expand(memoryId, raw);
         Path real = realOf(target);
         if (!isAllowedAny(real)) {
             throw new IllegalArgumentException("路径不在允许范围内：" + real
@@ -492,11 +494,11 @@ public class FileTools {
      * <p>已存在的目标/祖先必须能解析出真实路径，否则拒绝：悬空符号链接（目标不存在）写的时候会跟随链接，
      * 把文件创建到允许目录之外，不能像读类那样退回未解析的路径。
      */
-    private Path resolveForWrite(String raw) {
+    private Path resolveForWrite(Object memoryId, String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("path 不能为空");
         }
-        Path target = expand(raw);
+        Path target = expand(memoryId, raw);
         Path real;
         if (Files.isSymbolicLink(target)) {
             // 链接本身：必须解析得出目标。悬空链接写的时候会跟随，把文件建到链接指向的地方
@@ -520,9 +522,9 @@ public class FileTools {
         return real;
     }
 
-    /** 是否落在任一允许目录内。允许目录本身按真实路径比较，防「允许目录是链接」的误判。 */
+    /** 是否落在任一有效允许目录内（用户配置 ∪ 项目目录）。允许目录本身按真实路径比较，防「允许目录是链接」的误判。 */
     private boolean isAllowedAny(Path real) {
-        for (Path dir : settings.dirs()) {
+        for (Path dir : settings.effectiveDirs()) {
             if (real.startsWith(realOf(dir))) {
                 return true;
             }
@@ -548,8 +550,8 @@ public class FileTools {
         }
     }
 
-    /** {@code ~} 展开 + 绝对化（默认工作目录下解析相对路径）。 */
-    private Path expand(String raw) {
+    /** {@code ~} 展开 + 绝对化（相对路径按会话所属项目目录解析，未归属项目用全局默认）。 */
+    private Path expand(Object memoryId, String raw) {
         String home = System.getProperty("user.home");
         String s = raw.trim();
         if (s.equals("~")) {
@@ -558,7 +560,8 @@ public class FileTools {
             s = home + s.substring(1);
         }
         Path p = Path.of(s);
-        return p.isAbsolute() ? p.normalize() : settings.defaultCwd().resolve(p).normalize();
+        return p.isAbsolute() ? p.normalize()
+                : settings.defaultCwd(sessionIdOf(memoryId)).resolve(p).normalize();
     }
 
     /** 敏感文件判定：文件名命中名单。 */

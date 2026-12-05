@@ -53,7 +53,7 @@ public class ShellController {
         this.shellTools = shellTools;
     }
 
-    /** 本地命令总览：总闸、允许目录、模式、默认工作目录、待确认列表。 */
+    /** 本地命令总览：总闸、允许目录（用户配置 + 项目目录分区）、模式、默认工作目录、待确认列表。 */
     @GetMapping("/tools/shell")
     public Map<String, Object> status() {
         Map<String, Object> m = new LinkedHashMap<>();
@@ -62,6 +62,10 @@ public class ShellController {
         m.put("modes", List.of("off", "confirm", "auto"));
         m.put("cwd", settings.defaultCwd().toString());
         m.put("dirs", settings.dirs().stream().map(Path::toString).toList());
+        // 项目目录：读时推导并入允许目录，这里单独列出供界面只读展示
+        m.put("projectDirs", settings.effectiveDirs().stream()
+                .filter(d -> !settings.dirs().contains(d))
+                .map(Path::toString).toList());
         m.put("defaultDirs", defaultDirHints());
         m.put("maxTimeoutSeconds", properties.getMaxTimeoutSeconds());
         m.put("confirmTimeoutSeconds", properties.getConfirmTimeoutSeconds());

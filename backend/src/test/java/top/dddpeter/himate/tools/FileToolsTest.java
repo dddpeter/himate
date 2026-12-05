@@ -4,6 +4,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.env.MockEnvironment;
+import top.dddpeter.himate.db.ProjectStore;
 import top.dddpeter.himate.db.SessionMetaStore;
 
 import java.nio.charset.StandardCharsets;
@@ -53,7 +54,11 @@ class FileToolsTest {
             @Override public String getConfig(String key) { return kv.get(key); }
             @Override public void putConfig(String key, String value) { kv.put(key, value); }
         };
-        settings = new ShellSettings(store, props, new MockEnvironment());
+        ProjectStore emptyProjects = new ProjectStore(null, new com.fasterxml.jackson.databind.ObjectMapper(), store) {
+            @Override public java.util.List<Path> existingDirs() { return java.util.List.of(); }
+            @Override public ProjectStore.Project projectOfSession(String sessionId) { return null; }
+        };
+        settings = new ShellSettings(store, emptyProjects, props, new MockEnvironment());
         settings.setDirs(List.of(inside.toString()));
         confirm = new ShellConfirmService();
         tools = new FileTools(settings, confirm, props);

@@ -3,11 +3,13 @@ package top.dddpeter.himate.tools;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.env.MockEnvironment;
+import top.dddpeter.himate.db.ProjectStore;
 import top.dddpeter.himate.db.SessionMetaStore;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -15,10 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ShellSettings 单测：总闸/模式持久化、默认允许目录、目录增删与校验、cwd 范围判定。
+ * ShellSettings 单测：总闸/模式持久化、默认允许目录、目录增删与校验、cwd 范围判定、
+ * 项目目录并入有效允许目录与会话感知默认 cwd。
  *
  * <p>用内存 KV 代替 SQLite，不碰真实 ~/.himate；目录集中在 @TempDir 下，
- * 同时验证 ~ 展开与 .. 穿越归一化。
+ * 同时验证 ~ 展开与 .. 穿越归一化。ProjectStore 用桩（不碰库）。
  */
 class ShellSettingsTest {
 
@@ -41,6 +44,38 @@ class ShellSettingsTest {
         };
     }
 
+    /** 无项目的 ProjectStore 桩。 */
+    private ProjectStore emptyProjects() {
+        return new ProjectStore(null, new com.fasterxml.jackson.databind.ObjectMapper(), store()) {
+            @Override
+            public List<Path> existingDirs() {
+                return List.of();
+            }
+
+            @Override
+            public ProjectStore.Project projectOfSession(String sessionId) {
+                return null;
+            }
+        };
+    }
+
+    /** 返回固定项目（dir + env，仅对 sessionProject 绑定的会话生效）的 ProjectStore 桩。 */
+    private ProjectStore projectStore(Path dir, String boundSessionId) {
+        return new ProjectStore(null, new com.fasterxml.jackson.databind.ObjectMapper(), store()) {
+            @Override
+            public List<Path> existingDirs() {
+                return List.of(dir);
+            }
+
+            @Override
+            public ProjectStore.Project projectOfSession(String sessionId) {
+                return boundSessionId.equals(sessionId)
+                        ? new ProjectStore.Project("p1", "demo", dir.toString(), Map.of("PROJ_VAR", "v"), 0, 0)
+                        : null;
+            }
+        };
+    }
+
     private ShellProperties props(boolean allowed, String mode, Path cwd) {
         ShellProperties p = new ShellProperties();
         p.setAllowed(allowed);
@@ -50,7 +85,7 @@ class ShellSettingsTest {
     }
 
     private ShellSettings settings(Path cwd) {
-        return new ShellSettings(store(), props(false, "confirm", cwd), new MockEnvironment());
+        return new ShellSettings(store(), emptyProjects(), props(false, "confirm", cwd), new MockEnvironment());
     }
 
     @Test
@@ -78,7 +113,8 @@ class ShellSettingsTest {
         s.setEnabled(true);
         assertEquals("true", kv.get(ShellSettings.KEY_ENABLED));
 
-        ShellSettings reloaded = new ShellSettings(store(), props(false, "confirm", tempDir), new MockEnvironment());
+        ShellSettings reloaded = new ShellSettings(store(), emptyProjects(),
+                props(false, "confirm", tempDir), new MockEnvironment());
         assertTrue(reloaded.enabled(), "重建后应从库里读回 true");
     }
 
@@ -87,7 +123,8 @@ class ShellSettingsTest {
         ShellSettings s = settings(tempDir);
         assertEquals("confirm", s.mode());
         s.setMode("auto");
-        assertEquals("auto", new ShellSettings(store(), props(false, "confirm", tempDir), new MockEnvironment()).mode());
+        assertEquals("auto", new ShellSettings(store(), emptyProjects(),
+                props(false, "confirm", tempDir), new MockEnvironment()).mode());
         assertThrows(IllegalArgumentException.class, () -> s.setMode("yolo"));
     }
 
@@ -172,5 +209,49 @@ class ShellSettingsTest {
         s.setDirs(List.of(allowed.toString()));
         // "." 解析到进程工作目录（项目根），通常不在允许列表内 → 拒绝
         assertThrows(IllegalArgumentException.class, () -> s.resolveCwd("."));
+    }
+
+    // ==================== 项目目录并入 ====================
+
+    @Test
+    void 项目目录自动并入有效允许目录() throws Exception {
+        Path projectDir = Files.createDirectories(tempDir.resolve("my-project"));
+        Path userDir = Files.createDirectories(tempDir.resolve("user-dir"));
+        ShellSettings s = new ShellSettings(store(), projectStore(projectDir, "s1"),
+                props(false, "confirm", tempDir), new MockEnvironment());
+        s.setDirs(List.of(userDir.toString()));
+
+        // 用户目录列表不含项目目录，但有效目录含
+        assertFalse(s.dirs().stream().anyMatch(projectDir.toRealPath()::equals),
+                "用户配置目录不应包含项目目录");
+        assertTrue(s.effectiveDirs().stream().anyMatch(projectDir.toRealPath()::equals),
+                "有效允许目录应并入项目目录");
+        assertTrue(s.isAllowed(projectDir), "项目目录内路径应放行");
+        assertEquals(projectDir.toRealPath(), s.resolveCwd(projectDir.toString()),
+                "项目目录可直接作为 cwd");
+    }
+
+    @Test
+    void 项目会话默认cwd取项目目录() throws Exception {
+        Path projectDir = Files.createDirectories(tempDir.resolve("proj-cwd"));
+        ShellSettings s = new ShellSettings(store(), projectStore(projectDir, "s-proj"),
+                props(false, "confirm", tempDir), new MockEnvironment());
+        s.setDirs(List.of(tempDir.toRealPath().toString()));
+
+        assertEquals(projectDir.toRealPath(), s.resolveCwd(null, "s-proj"),
+                "归属项目的会话默认 cwd 应为项目目录");
+        assertEquals(tempDir.toRealPath(), s.resolveCwd(null, "s-other"),
+                "未归属项目的会话默认 cwd 仍为全局默认");
+        assertEquals(tempDir.toRealPath(), s.resolveCwd(null, null), "无会话时用全局默认");
+        assertEquals(projectDir.toRealPath(), s.defaultCwd("s-proj"));
+    }
+
+    @Test
+    void 项目env覆盖经settings可见() {
+        ShellSettings s = new ShellSettings(store(), projectStore(tempDir, "s-env"),
+                props(false, "confirm", tempDir), new MockEnvironment());
+        assertEquals(Map.of("PROJ_VAR", "v"), s.projectEnvOf("s-env"));
+        assertTrue(s.projectEnvOf("s-none").isEmpty(), "未归属项目无 env 覆盖");
+        assertTrue(s.projectEnvOf(null).isEmpty());
     }
 }

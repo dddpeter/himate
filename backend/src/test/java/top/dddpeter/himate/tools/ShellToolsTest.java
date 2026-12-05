@@ -6,6 +6,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import org.springframework.mock.env.MockEnvironment;
 import top.dddpeter.himate.db.DbConfig;
+import top.dddpeter.himate.db.ProjectStore;
 import top.dddpeter.himate.db.SessionMetaStore;
 import top.dddpeter.himate.runtime.SubprocessEnv;
 
@@ -59,8 +60,23 @@ class ShellToolsTest {
         };
     }
 
+    /** 无项目的 ProjectStore 桩（不碰库）。 */
+    private ProjectStore emptyProjects() {
+        return new ProjectStore(null, new com.fasterxml.jackson.databind.ObjectMapper(), memoryStore()) {
+            @Override
+            public java.util.List<Path> existingDirs() {
+                return java.util.List.of();
+            }
+
+            @Override
+            public ProjectStore.Project projectOfSession(String sessionId) {
+                return null;
+            }
+        };
+    }
+
     private ShellSettings settings(ShellProperties p) {
-        return new ShellSettings(memoryStore(), p, new MockEnvironment());
+        return new ShellSettings(memoryStore(), emptyProjects(), p, new MockEnvironment());
     }
 
     private ShellTools tools(ShellProperties p) throws Exception {

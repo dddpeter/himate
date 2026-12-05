@@ -35,10 +35,11 @@ public class SessionMetaStore {
 
     // ==================== 历史会话 ====================
 
-    /** 全部会话元数据（按更新时间倒序）。 */
+    /** 全部会话元数据（按更新时间倒序，含项目归属）。 */
     public List<Map<String, Object>> listSessions() {
         return jdbc.queryForList(
-                "SELECT id, title, created_at, updated_at, title_source FROM sessions ORDER BY updated_at DESC");
+                "SELECT id, title, created_at, updated_at, title_source, project_id "
+                        + "FROM sessions ORDER BY updated_at DESC");
     }
 
     /** 新增/更新会话元数据（来源默认 auto）。 */
@@ -77,6 +78,50 @@ public class SessionMetaStore {
                         ELSE sessions.title_source END,
                     updated_at = MAX(sessions.updated_at, excluded.updated_at)""",
                 sessionId, normalizedTitle(title), createdAt, updatedAt, source);
+    }
+
+    /**
+     * 新增/更新会话元数据并显式设置项目归属（PUT 带 project_id 时走此路径）。
+     *
+     * @param projectId 项目 id；null = 置空（移出项目）。与标题同走 upsert，多窗口并发安全。
+     */
+    public void upsertSessionWithProject(String sessionId, String title, long createdAt, long updatedAt,
+                                         String titleSource, String projectId) {
+        checkId(sessionId);
+        String source = normalizeSource(titleSource);
+        jdbc.update("""
+                INSERT INTO sessions (id, title, created_at, updated_at, title_source, project_id)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO UPDATE SET
+                    title = CASE
+                        WHEN excluded.title_source = 'user' THEN excluded.title
+                        WHEN sessions.title_source = 'user' THEN sessions.title
+                        WHEN excluded.title_source = 'semantic' THEN excluded.title
+                        WHEN sessions.title_source = 'auto' THEN excluded.title
+                        ELSE sessions.title END,
+                    title_source = CASE
+                        WHEN excluded.title_source = 'user' THEN 'user'
+                        WHEN sessions.title_source = 'user' THEN 'user'
+                        WHEN excluded.title_source = 'semantic' THEN 'semantic'
+                        ELSE sessions.title_source END,
+                    updated_at = MAX(sessions.updated_at, excluded.updated_at),
+                    project_id = excluded.project_id""",
+                sessionId, normalizedTitle(title), createdAt, updatedAt, source, projectId);
+    }
+
+    /** 查询会话归属的项目 id；未分组返回 null。 */
+    public String projectOfSession(String sessionId) {
+        checkId(sessionId);
+        var rows = jdbc.queryForList("SELECT project_id FROM sessions WHERE id = ?", sessionId);
+        if (rows.isEmpty() || rows.get(0).get("project_id") == null) {
+            return null;
+        }
+        return String.valueOf(rows.get(0).get("project_id"));
+    }
+
+    /** 删除项目时解除其下会话的归属（会话保留，回落未分组）。 */
+    public void clearProject(String projectId) {
+        jdbc.update("UPDATE sessions SET project_id = NULL WHERE project_id = ?", projectId);
     }
 
     /** 删除会话元数据。 */

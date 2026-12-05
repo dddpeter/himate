@@ -2,6 +2,7 @@ package top.dddpeter.himate.tools;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolMemoryId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -67,12 +68,14 @@ public class ShellTools {
 
     @Tool("在本机执行一条 shell 命令并返回 exitCode/stdout/stderr。"
             + "仅在用户明确要求执行本地命令，或完成当前任务确实需要本机环境时调用；"
-            + "工作目录默认是应用数据目录，可用 cwd 参数指定（但必须落在管理界面允许的目录内，"
-            + "默认允许 ~/.himate 与用户目录）；危险命令（删除/格式化/关机等）会被拒绝。"
+            + "工作目录默认是应用数据目录（会话归属项目时为项目的工作目录），可用 cwd 参数指定"
+            + "（但必须落在管理界面允许的目录内，默认允许 ~/.himate、用户目录与各项目目录）；"
+            + "危险命令（删除/格式化/关机等）会被拒绝。"
             + "confirm 模式下会请求用户确认，被拒绝时不要重试同一命令，改换其他方案。")
     public String executeCommand(@P("要执行的完整 shell 命令") String command,
                                  @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
-                                 @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd) {
+                                 @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
+                                 @ToolMemoryId Object memoryId) {
         if (!settings.enabled()) {
             return "本地命令能力未开启（可在 设置 → 本地工具 打开开关）。";
         }
@@ -80,9 +83,10 @@ public class ShellTools {
         if ("off".equals(mode)) {
             return "本地命令当前为关闭状态（设置 → 本地工具 可切换为「需确认」或「自动」）。";
         }
+        String sessionId = memoryId == null ? null : memoryId.toString();
         Path workDir;
         try {
-            workDir = settings.resolveCwd(cwd);
+            workDir = settings.resolveCwd(cwd, sessionId);
         } catch (IllegalArgumentException e) {
             history.append(command, mode, -1, 0, false, "目录校验失败：" + e.getMessage());
             return e.getMessage();
@@ -101,15 +105,21 @@ public class ShellTools {
                 return "用户未确认执行该命令（拒绝或超时），不要重试同一命令，请改用其他方式或询问用户。";
             }
         }
-        return run(command, timeoutSeconds, mode, workDir);
+        return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId));
     }
 
-    /** 两参重载：不指定工作目录（用默认目录）。 */
+    /** 三参重载（非工具面）：不指定工作目录与会话（用全局默认目录）。 */
+    public String executeCommand(String command, Integer timeoutSeconds, String cwd) {
+        return executeCommand(command, timeoutSeconds, cwd, null);
+    }
+
+    /** 两参重载（非工具面）：不指定工作目录与会话（用全局默认目录）。 */
     public String executeCommand(String command, Integer timeoutSeconds) {
-        return executeCommand(command, timeoutSeconds, null);
+        return executeCommand(command, timeoutSeconds, null, null);
     }
 
-    private String run(String command, Integer timeoutSeconds, String mode, Path workDir) {
+    private String run(String command, Integer timeoutSeconds, String mode, Path workDir,
+                       Map<String, String> extraEnv) {
         int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
                 timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
         long started = System.currentTimeMillis();
@@ -118,7 +128,7 @@ public class ShellTools {
             ProcessBuilder pb = new ProcessBuilder(shellCommand(command))
                     .directory(workDir.toFile());
             pb.environment().clear();
-            pb.environment().putAll(subprocessEnv.forShell(Map.of()));
+            pb.environment().putAll(subprocessEnv.forShell(extraEnv));
             process = pb.start();
             process.getOutputStream().close();
 

@@ -52,6 +52,8 @@ public class HiMateController {
     private final FileStorageService fileStorageService;
     /** 会话标题生成（LLM）。 */
     private final top.dddpeter.himate.service.SessionTitleService titleService;
+    /** 项目目录（会话归属校验）。 */
+    private final top.dddpeter.himate.db.ProjectStore projectStore;
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
@@ -59,7 +61,8 @@ public class HiMateController {
                                      top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
                                      top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                                      top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
-                                     top.dddpeter.himate.service.SessionTitleService titleService) {
+                                     top.dddpeter.himate.service.SessionTitleService titleService,
+                                     top.dddpeter.himate.db.ProjectStore projectStore) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
@@ -67,6 +70,7 @@ public class HiMateController {
         this.memoryCheckpointStore = memoryCheckpointStore;
         this.sessionMetaStore = sessionMetaStore;
         this.titleService = titleService;
+        this.projectStore = projectStore;
     }
 
     /** 健康检查。 */
@@ -211,7 +215,7 @@ public class HiMateController {
         return Map.of("sessions", sessionMetaStore.listSessions());
     }
 
-    /** 新增/更新会话元数据（前端会话创建/重命名/排序时推送）。 */
+    /** 新增/更新会话元数据（前端会话创建/重命名/排序/移动项目时推送）。 */
     @PutMapping("/sessions/{sessionId}")
     public Map<String, String> putSession(@PathVariable String sessionId,
                                           @RequestBody Map<String, Object> body) {
@@ -221,7 +225,16 @@ public class HiMateController {
         // 标题来源（可选）：auto=兜底/首条消息、semantic=LLM 语义、user=用户重命名；缺省按 auto
         String titleSource = body.get("titleSource") == null
                 ? top.dddpeter.himate.db.SessionMetaStore.TITLE_SOURCE_AUTO : String.valueOf(body.get("titleSource"));
-        sessionMetaStore.upsertSession(sessionId, title, createdAt, updatedAt, titleSource);
+        if (body.containsKey("projectId")) {
+            // 项目归属（可选）：null=移出项目（回落未分组）；带值必须是已存在的项目
+            String projectId = body.get("projectId") == null ? null : String.valueOf(body.get("projectId"));
+            if (projectId != null && projectStore.get(projectId) == null) {
+                throw new IllegalArgumentException("项目不存在：" + projectId);
+            }
+            sessionMetaStore.upsertSessionWithProject(sessionId, title, createdAt, updatedAt, titleSource, projectId);
+        } else {
+            sessionMetaStore.upsertSession(sessionId, title, createdAt, updatedAt, titleSource);
+        }
         return Map.of("status", "ok");
     }
 

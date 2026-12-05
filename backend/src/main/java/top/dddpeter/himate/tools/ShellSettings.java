@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.ProjectStore;
 import top.dddpeter.himate.db.SessionMetaStore;
 
 import java.nio.file.Files;
@@ -13,6 +14,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -25,6 +27,10 @@ import java.util.Set;
  * 未指定时用默认工作目录（{@code agent.shell.cwd} → {@code storage.local-path} → 用户目录），
  * 默认目录在初始化时自动并入允许列表。注意这是**工作目录**约束，不是文件系统沙箱——
  * 命令自身仍可访问其他路径，写操作请配合运行模式（需确认）。
+ *
+ * <p>允许目录 = 用户配置（{@code tools.shell.dirs}）∪ 项目工作目录（{@link ProjectStore}
+ * 读时推导，**不落盘**到工具配置——项目改删自动生效）。会话归属项目时，默认工作目录
+ * 优先取项目目录（{@code resolveCwd(raw, sessionId)} / {@code defaultCwd(sessionId)}）。
  */
 @Component
 public class ShellSettings {
@@ -39,6 +45,7 @@ public class ShellSettings {
     public static final String DEFAULT_MODE = "confirm";
 
     private final SessionMetaStore store;
+    private final ProjectStore projectStore;
     private final ObjectMapper json = new ObjectMapper();
     private final Path defaultCwd;
 
@@ -46,8 +53,10 @@ public class ShellSettings {
     private volatile String mode;
     private volatile List<Path> dirs;
 
-    public ShellSettings(SessionMetaStore store, ShellProperties properties, Environment env) {
+    public ShellSettings(SessionMetaStore store, ProjectStore projectStore,
+                         ShellProperties properties, Environment env) {
         this.store = store;
+        this.projectStore = projectStore;
         this.enabled = Boolean.parseBoolean(readStored(KEY_ENABLED, String.valueOf(properties.isAllowed())));
         this.mode = normalizeMode(readStored(KEY_MODE, properties.getMode()));
         this.defaultCwd = resolveDefaultCwd(properties, env);
@@ -91,14 +100,36 @@ public class ShellSettings {
 
     // ==================== 允许目录 ====================
 
-    /** 当前允许目录（已归一化的绝对路径，按用户顺序）。 */
+    /** 用户配置的允许目录（已归一化的绝对路径，按用户顺序；不含项目目录）。 */
     public List<Path> dirs() {
         return dirs;
     }
 
-    /** 默认工作目录（未指定 cwd 时使用）。 */
+    /**
+     * 有效允许目录 = 用户配置 ∪ 项目工作目录（读时推导，项目目录不存在时跳过）。
+     * {@link ShellTools}/{@link FileTools} 的路径校验统一走这里。
+     */
+    public List<Path> effectiveDirs() {
+        LinkedHashSet<Path> merged = new LinkedHashSet<>(dirs);
+        try {
+            merged.addAll(projectStore.existingDirs());
+        } catch (Exception e) {
+            log.warn("项目目录并入允许目录失败（按用户配置放行）: {}", e.getMessage());
+        }
+        return List.copyOf(merged);
+    }
+
+    /** 默认工作目录（未指定 cwd 时使用，不区分会话）。 */
     public Path defaultCwd() {
         return defaultCwd;
+    }
+
+    /**
+     * 会话感知默认工作目录：会话归属项目且项目目录仍存在时用项目目录，否则全局默认。
+     */
+    public Path defaultCwd(String sessionId) {
+        Path projectDir = projectDirOf(sessionId);
+        return projectDir != null ? projectDir : defaultCwd;
     }
 
     /**
@@ -130,14 +161,22 @@ public class ShellSettings {
     }
 
     /**
-     * 校验模型指定的工作目录。
+     * 校验模型指定的工作目录（不区分会话，默认目录用全局默认）。
      *
      * @param raw 相对/绝对路径或 null（null → 默认工作目录）
      * @return 可直接交给 ProcessBuilder 的目录
      * @throws IllegalArgumentException 目录不存在、不是目录、或不在允许列表内
      */
     public Path resolveCwd(String raw) {
-        Path target = (raw == null || raw.isBlank()) ? defaultCwd : expand(raw);
+        return resolveCwd(raw, null);
+    }
+
+    /**
+     * 校验模型指定的工作目录（会话感知）：raw 为空时默认取会话所属项目的目录（存在时），
+     * 否则全局默认目录。
+     */
+    public Path resolveCwd(String raw, String sessionId) {
+        Path target = (raw == null || raw.isBlank()) ? defaultCwd(sessionId) : expand(raw);
         if (!Files.exists(target)) {
             throw new IllegalArgumentException("工作目录不存在：" + target);
         }
@@ -145,7 +184,7 @@ public class ShellSettings {
             throw new IllegalArgumentException("不是目录：" + target);
         }
         Path real = realPath(target);
-        for (Path dir : dirs) {
+        for (Path dir : effectiveDirs()) {
             if (isUnder(real, dir)) {
                 return real;
             }
@@ -154,15 +193,47 @@ public class ShellSettings {
                 + "（可在 设置 → 本地工具 中添加允许目录）");
     }
 
-    /** 判断某路径是否落在允许目录内（供界面提示/测试使用）。 */
+    /** 判断某路径是否落在有效允许目录内（用户配置 ∪ 项目目录）。 */
     public boolean isAllowed(Path target) {
         Path real = realPath(target);
-        for (Path dir : dirs) {
+        for (Path dir : effectiveDirs()) {
             if (isUnder(real, dir)) {
                 return true;
             }
         }
         return false;
+    }
+
+    /** 会话所属项目的目录（未分组/纯分组/目录已消失返回 null）。 */
+    private Path projectDirOf(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return null;
+        }
+        try {
+            ProjectStore.Project project = projectStore.projectOfSession(sessionId);
+            if (project == null || project.dir() == null) {
+                return null;
+            }
+            Path dir = Path.of(project.dir());
+            return Files.isDirectory(dir) ? dir : null;
+        } catch (Exception e) {
+            log.debug("解析会话项目目录失败（按全局默认处理）: {}", e.getMessage());
+            return null;
+        }
+    }
+
+    /** 会话所属项目的环境变量覆盖（未归属项目/无配置返回空 map；显式配置不过滤）。 */
+    public Map<String, String> projectEnvOf(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return Map.of();
+        }
+        try {
+            ProjectStore.Project project = projectStore.projectOfSession(sessionId);
+            return project == null || project.env() == null ? Map.of() : project.env();
+        } catch (Exception e) {
+            log.debug("解析会话项目 env 失败（按无覆盖处理）: {}", e.getMessage());
+            return Map.of();
+        }
     }
 
     /** 路径段级归一化比较，避免前缀相同但非子目录（如 C:\\Users-evil）被误放行。 */

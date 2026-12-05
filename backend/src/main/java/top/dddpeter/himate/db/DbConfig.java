@@ -46,7 +46,7 @@ public class DbConfig {
     public JdbcTemplate appJdbcTemplate(org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(appDataSource);
         initSchema(jdbc);
-        log.info("SQLite 就绪: {}（sessions/messages/app_config/model_providers/shell_history）", appDataSource.getUrl());
+        log.info("SQLite 就绪: {}（sessions/messages/projects/app_config/model_providers/shell_history）", appDataSource.getUrl());
         return jdbc;
     }
 
@@ -70,6 +70,15 @@ public class DbConfig {
                     created_at   INTEGER NOT NULL DEFAULT 0,
                     updated_at   INTEGER NOT NULL DEFAULT 0,
                     title_source TEXT NOT NULL DEFAULT 'auto'  -- auto=兜底/首条摘要 / semantic=LLM 语义标题 / user=用户重命名
+                )""");
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS projects (
+                    id         TEXT PRIMARY KEY,
+                    name       TEXT NOT NULL,
+                    dir        TEXT,                     -- 工作目录（归一化绝对路径；NULL=纯分组项目）
+                    env_json   TEXT,                     -- 环境变量覆盖 JSON（shell 子进程，≤4KB）
+                    created_at INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS messages (
@@ -152,6 +161,9 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
         // 旧库补列：标题来源（单向升级：auto → semantic，用户重命名 user 最高）
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'");
+        // 旧库补列：会话归属项目（NULL=未分组）；索引依赖该列，必须在补列之后建
+        addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN project_id TEXT");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id)");
         // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
         // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
         // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留
