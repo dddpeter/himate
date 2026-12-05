@@ -73,12 +73,23 @@ export default function InputArea() {
     void watchSession(sessionId)
   }, [activeStreams, sessionId, isProcessing, busySessions, watchSession])
 
-  // 输入框随内容自动长高（上限见 CSS max-height），清空后回落
+  // 输入框随内容自动长高（上限 160px，超出滚动），清空后回落。
+  // 动画时序：height:auto 量取 scrollHeight 的那次同步重算会让「auto」成为过渡起点
+  // （auto 不可插值，动画被吞），所以量完先恢复旧像素值并强制重算，再落新值——
+  // 旧 px → 新 px 之间才有合法的高度过渡；等高时不做无意义的过渡
   useEffect(() => {
     const el = textareaRef.current
     if (!el) return
+    const old = `${el.getBoundingClientRect().height}px`
     el.style.height = 'auto'
-    el.style.height = `${Math.min(el.scrollHeight, 160)}px`
+    const next = `${Math.min(el.scrollHeight, 160)}px`
+    if (next === old) {
+      el.style.height = next
+      return
+    }
+    el.style.height = old
+    void el.offsetHeight
+    el.style.height = next
   }, [text])
 
   // 监听 quick-prompt 事件（场景中心卡片等外部入口）：填入输入框并聚焦

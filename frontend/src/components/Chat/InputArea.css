@@ -375,3 +375,27 @@
   width: 18px;
   height: 18px;
 }
+
+/* ==================== 增高动画 + 工具栏行垂直居中 ==================== */
+
+/* 高度过渡：增高/回落/清空都走缓出曲线；reduced-motion 用户直接跳变。
+   增长脚本同帧内 height:auto→px 不产生中间绘制，过渡始终从上一渲染高度出发 */
+.input-area__textarea {
+  transition: height 0.16s cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .input-area__textarea {
+    transition: none;
+  }
+}
+
+/* 垂直居中校正：此前内容距分隔线 2px、距盒底 10px（内容 36px 时条带 50px，
+   几何中心偏上 4px，看起来贴着线）。上下各留 7px——内容条带 51px，中心重合 */
+.input-area__toolbar {
+  padding-top: 7px;
+}
+
+.input-area__box {
+  padding-bottom: 7px;
+}
