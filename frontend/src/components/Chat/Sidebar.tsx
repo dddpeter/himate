@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { deleteSession, health } from '../../api/client'
 import './Sidebar.css'
@@ -126,11 +126,73 @@ interface SidebarProps {
   onQuick: (prompt: string) => void
 }
 
+/**
+ * 滑动式选中指示器：一块绝对定位的浮层，用 transform 在选中项之间平滑移动。
+ * 位置由 JS 量取（useLayoutEffect，绘制前同步，避免闪烁）；过渡只动 transform，
+ * 走合成层不触发布局。列表滚动 / 窗口缩放 / 会话增删时重新定位。
+ */
+function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTMLDivElement>; activeId: string }) {
+  const [rect, setRect] = useState<{ top: number; height: number } | null>(null)
+  // 是否已落位：首次定位（页面打开 / 侧栏展开）直接出现，之后的位移才启用滑动过渡。
+  // 用 state 而非 ref——置位后要触发重渲染把过渡类挂上去
+  const [placed, setPlaced] = useState(false)
+
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const item = list.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(activeId)}"]`)
+    if (item) {
+      setRect({ top: item.offsetTop, height: item.offsetHeight })
+    } else if (placed) {
+      // 选中项已不在列表里（被删/列表尚未同步）：先隐藏，等下一次内容变化再找
+      setRect(null)
+    }
+  }, [listRef, activeId, placed])
+
+  // 列表内容变化（会话增删、标题换行、删除确认条出现）后重量一次；
+  // 观察的是会话项而非整表，滚动容器自身高度变化不触发
+  useLayoutEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const measure = () => {
+      const item = list.querySelector<HTMLElement>('[data-session-id].sidebar__session--active')
+      if (item) setRect({ top: item.offsetTop, height: item.offsetHeight })
+    }
+    const observer = new ResizeObserver(measure)
+    Array.from(list.querySelectorAll('[data-session-id]')).forEach((el) => observer.observe(el))
+    return () => observer.disconnect()
+  }, [listRef, activeId])
+
+  // 开启过渡的时机：挂载后连等两个动画帧。
+  // 首屏会话列表是异步合并进来的（服务端历史 + 排序），选中项的位置在挂载后头几帧里还会变；
+  // 若量到位置就立刻开启过渡，这些首屏重排会变成"选中块从上方滑下来"的动画。
+  // 两帧足以覆盖"提交 → 浏览器已绘制首屏"的间隔，此后的位移才是用户操作触发的。
+  useEffect(() => {
+    let second = 0
+    const first = requestAnimationFrame(() => {
+      second = requestAnimationFrame(() => setPlaced(true))
+    })
+    return () => {
+      cancelAnimationFrame(first)
+      cancelAnimationFrame(second)
+    }
+  }, [])
+
+  return (
+    <span
+      className={`sidebar__session-indicator ${placed ? 'sidebar__session-indicator--placed' : ''}`}
+      aria-hidden="true"
+      style={rect ? { transform: `translateY(${rect.top}px)`, height: rect.height, opacity: 1 } : { opacity: 0 }}
+    />
+  )
+}
+
 /** 左侧边栏: 品牌区 + 新会话 + 会话列表 + 快捷入口 + 底部。 */
 export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
   const { newSession, switchSession, removeSession, sessionId, sessions, busySessions, streamingSessions, activeStreams } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
+  const sessionListRef = useRef<HTMLDivElement>(null)
 
   // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）
   const liveSessionIds = new Set<string>([
@@ -187,11 +249,13 @@ export default function Sidebar({ collapsed, onQuick }: SidebarProps) {
 
       {/* 会话列表 */}
       {!collapsed && (
-        <div className="sidebar__sessions">
+        <div className="sidebar__sessions" ref={sessionListRef}>
           <p className="sidebar__nav-title">历史会话</p>
+          <SessionIndicator listRef={sessionListRef} activeId={sessionId} />
           {sessions.map((s) => (
             <div
               key={s.id}
+              data-session-id={s.id}
               className={`sidebar__session ${s.id === sessionId ? 'sidebar__session--active' : ''}`}
             >
               <button

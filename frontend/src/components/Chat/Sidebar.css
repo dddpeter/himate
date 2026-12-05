@@ -158,6 +158,8 @@
 
 /* ===== 会话列表 ===== */
 .sidebar__sessions {
+  /* 滑动指示器的定位基准：会话项的 offsetTop 即相对本容器 */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -176,21 +178,64 @@
 .sidebar__session:hover {
   background: var(--color-hover);
 }
-.sidebar__session--active,
-.sidebar__session--active:hover {
-  background: linear-gradient(90deg, rgba(77, 124, 255, 0.13), rgba(77, 124, 255, 0.04));
+
+/* 滑动式选中指示器：浮块 + 左侧光条，随选中项平滑移动（位移见 tsx 的 transform） */
+.sidebar__session-indicator {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  top: 0;
+  height: 0;
+  border-radius: 8px;
+  pointer-events: none;
+  /* 只过渡 transform / height / opacity：前两者走合成层，不触发布局 */
+  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), height 0.32s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.2s ease;
 }
-/* 激活态：克莱因蓝光条 */
-.sidebar__session--active::before {
+/* 首次落位前完全不过渡：页面打开时直接出现在选中项上，既不滑动也不淡入 */
+.sidebar__session-indicator:not(.sidebar__session-indicator--placed) {
+  transition: none;
+}
+.sidebar__session-indicator--placed {
+  will-change: transform;
+}
+/* 系统开启"减少动态效果"：指示器直接跳到目标位置，不做滑动 */
+@media (prefers-reduced-motion: reduce) {
+  .sidebar__session-indicator {
+    transition: none;
+  }
+}
+/* 浮块本体：表面提亮 + 细描边 + 顶部高光 + 柔和投影，做出"浮起"的层次 */
+.sidebar__session-indicator::after {
   content: '';
   position: absolute;
-  left: 0;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 55%),
+    linear-gradient(90deg, var(--color-primary-light), var(--color-primary-lighter) 70%);
+  border: 1px solid rgba(77, 124, 255, 0.28);
+  /* 上沿一道细高光 + 底部深影：暗色界面里"浮起来"主要靠这一明一暗 */
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.07),
+    var(--shadow);
+}
+/* 左侧克莱因蓝光条（随指示器移动） */
+.sidebar__session-indicator::before {
+  content: '';
+  position: absolute;
+  left: -1px;
   top: 9px;
   bottom: 9px;
   width: 3px;
   border-radius: 2px;
-  background: var(--color-primary);
-  box-shadow: 0 0 10px rgba(77, 124, 255, 0.45);
+  background: linear-gradient(180deg, var(--color-cyan), var(--color-primary));
+  box-shadow: 0 0 10px rgba(77, 124, 255, 0.55);
+}
+/* 选中项本身不再各自上色：底色与光条统一由指示器承载，切换时才有连续的位移 */
+.sidebar__session--active,
+.sidebar__session--active:hover {
+  background: transparent;
 }
 .sidebar__session-btn {
   flex: 1;
@@ -230,8 +275,15 @@
 .sidebar__session--active .sidebar__session-title {
   color: var(--color-text);
 }
+/* 选中项标题：提亮 + 加粗 + 轻微字距，配合浮块底色形成层次 */
 .sidebar__session--active .sidebar__session-title {
   font-weight: 500;
+  letter-spacing: 0.01em;
+  text-shadow: 0 0 12px rgba(77, 124, 255, 0.18);
+}
+/* 选中项的时间戳也提亮一档，与浮块底色相称 */
+.sidebar__session--active .sidebar__session-time {
+  color: var(--color-muted);
 }
 .sidebar__session-time {
   flex-shrink: 0;
