@@ -1,7 +1,7 @@
 package top.dddpeter.himate.media.provider;
 
 import com.sun.net.httpserver.HttpServer;
-import top.dddpeter.himate.config.MediaProperties;
+import top.dddpeter.himate.media.MediaProviderEntity;
 import top.dddpeter.himate.media.MediaRequest;
 import top.dddpeter.himate.media.MediaResult;
 import top.dddpeter.himate.tools.FileStorageService;
@@ -55,15 +55,13 @@ class SenseNovaImageProviderTest {
         System.clearProperty("sensenova.test.port");
     }
 
-    /** 构造指向本地 stub 服务的 provider。 */
+    /** 构造指向本地 stub 服务的 provider（工厂产物形态：直接收实体）。 */
     private SenseNovaImageProvider provider() {
         int port = server.getAddress().getPort();
-        MediaProperties props = new MediaProperties();
-        MediaProperties.Provider cfg = new MediaProperties.Provider();
-        cfg.setApiKey("test-key");
-        cfg.setEndpoint("http://localhost:" + port + "/v1/images");
-        props.getProviders().put("sensenova", cfg);
-        return new SenseNovaImageProvider(props, new FileStorageService(tempDir.toString()));
+        MediaProviderEntity entity = new MediaProviderEntity("sensenova", "sensenova", "SenseNova",
+                true, 10, "http://localhost:" + port + "/v1/images", "test-key", "sensenova-u1-fast",
+                Map.of(), 0L, 0L);
+        return new SenseNovaImageProvider(entity, new FileStorageService(tempDir.toString()));
     }
 
     @Test

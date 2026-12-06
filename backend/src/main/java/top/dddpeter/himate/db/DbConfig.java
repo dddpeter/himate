@@ -46,7 +46,7 @@ public class DbConfig {
     public JdbcTemplate appJdbcTemplate(org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(appDataSource);
         initSchema(jdbc);
-        log.info("SQLite 就绪: {}（sessions/messages/projects/app_config/model_providers/shell_history）", appDataSource.getUrl());
+        log.info("SQLite 就绪: {}（sessions/messages/projects/app_config/model_providers/media_providers/shell_history）", appDataSource.getUrl());
         return jdbc;
     }
 
@@ -168,6 +168,22 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_coupon_records_date ON coupon_records(claim_date)");
+        // 媒体 provider 多实例（PLAN-MEDIA-UI R1）：一行一实例，type 决定实现类（工厂产物）。
+        // 事实源在 DB；yml/env 仅首启迁移默认值（media_env_migrated 标记，置位后 env 不再生效）
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS media_providers (
+                    id          TEXT PRIMARY KEY,             -- 用户可读实例 id（如 sensenova-2）
+                    type        TEXT NOT NULL,                -- 厂商类型：sensenova（预留 dall-e/wanx）
+                    name        TEXT NOT NULL,                -- 展示名
+                    enabled     INTEGER NOT NULL DEFAULT 1,
+                    priority    INTEGER NOT NULL DEFAULT 100, -- 数字越小越优先（default 为空时生效）
+                    endpoint    TEXT,
+                    api_key     TEXT,
+                    model       TEXT,
+                    params_json TEXT,                         -- 厂商私有参数（size 等）JSON
+                    created_at  INTEGER NOT NULL DEFAULT 0,
+                    updated_at  INTEGER NOT NULL DEFAULT 0
+                )""");
         // 领券码列（v1.4 Java 原生执行引擎：当日码复用与查询接口都靠它；旧库补列幂等）
         addColumnIfMissing(jdbc, "ALTER TABLE coupon_records ADD COLUMN redeem_code TEXT NOT NULL DEFAULT ''");
         // 旧表补列（已有库升级）：只有「列已存在」可忽略，其余（磁盘满/库锁）必须留痕

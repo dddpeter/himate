@@ -1,9 +1,9 @@
 package top.dddpeter.himate.media;
 
-import top.dddpeter.himate.config.MediaProperties;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.MediaProviderStore;
 
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -13,59 +13,114 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Provider 注册表与路由核心。
+ * Provider 注册表与路由核心（PLAN-MEDIA-UI R1 多实例改造）。
  *
- * <p>启动时收集所有 {@link MediaProvider} Bean，按能力分类索引。
- * {@link #generate(MediaRequest)} 按请求的能力选择 provider 并执行，
- * 选择策略：配置的 default-provider → 优先级（priority 升序）→ 注册顺序。
+ * <p>索引来源两路：{@code media_providers} 表（工厂按 type 构建，可界面增删改查）
+ * + 本地静态 Bean（如 local-ppt，无外部依赖）。{@link #reload()} 整表替换 volatile 索引
+ * （照 WebFetchSettings 运行时生效模式），请求线程无锁读——保存/启停/删除后调用。
  *
- * <p>若启用了 {@code media.<capability>.download-to-local}，生成成功后由
- * {@link MediaStorageService} 把远端 URL 下载到本地，回填 {@link MediaResult#localPath()}。
+ * <p>{@link #generate(MediaRequest)} 按能力选择 provider：配置的 default-provider
+ * （{@link MediaSettings}，即时生效）→ priority 升序 → 注册顺序。
  */
 @Component
 public class MediaProviderRegistry {
 
     private static final Logger log = LoggerFactory.getLogger(MediaProviderRegistry.class);
 
-    private final MediaProperties properties;
+    private final MediaProviderStore store;
+    private final List<MediaProviderFactory> factories;
+    /** 本地静态实现（如 local-ppt）：无实例行，始终在册。 */
+    private final List<MediaProvider> staticProviders;
+    private final MediaSettings settings;
     private final MediaStorageService storageService;
-    /** 按能力索引的 provider 列表（已按 priority 排序）。 */
-    private final Map<MediaCapability, List<MediaProvider>> capabilityIndex = new EnumMap<>(MediaCapability.class);
 
-    public MediaProviderRegistry(List<MediaProvider> providers,
-                                 MediaProperties properties,
-                                 MediaStorageService storageService) {
-        this.properties = properties;
+    /** 按能力索引的 provider 列表（已按 priority 排序）。volatile 整表替换：reload 线程写、请求线程读。 */
+    private volatile Map<MediaCapability, List<MediaProvider>> capabilityIndex = Map.of();
+    /** 全部在册 provider（测试/展示用），volatile 同上。 */
+    private volatile List<MediaProvider> allProviders = List.of();
+
+    public MediaProviderRegistry(MediaProviderStore store,
+                                 List<MediaProviderFactory> factories,
+                                 List<MediaProvider> staticProviders,
+                                 MediaSettings settings,
+                                 MediaStorageService storageService,
+                                 MediaEnvMigrator envMigrator) {
+        this.store = store;
+        this.factories = List.copyOf(factories);
+        this.staticProviders = List.copyOf(staticProviders);
+        this.settings = settings;
         this.storageService = storageService;
+        // 构造参数依赖 envMigrator：迁移先于首建索引（老用户首启把 yml/env 配置导入表后才建索引）
+        reload();
+    }
 
-        // 按能力分组（跳过零能力 provider，如未配置 api-key 的实例）
-        for (MediaProvider p : providers) {
-            if (p.capabilities().isEmpty()) {
-                log.info("provider [{}] 无可用能力（凭证未配置或禁用），跳过注册", p.name());
+    /** 重建索引：表加载 + 工厂构建 + 静态 Bean 合并。保存/启停/删除后调用，对所有会话即时生效。 */
+    public synchronized void reload() {
+        Map<MediaCapability, List<MediaProvider>> index = new EnumMap<>(MediaCapability.class);
+        List<MediaProvider> all = new ArrayList<>();
+
+        // 1. DB 实例（工厂按 type 构建）
+        List<MediaProviderEntity> entities = store.list();
+        for (MediaProviderEntity entity : entities) {
+            MediaProviderFactory factory = factories.stream()
+                    .filter(f -> f.type().equalsIgnoreCase(entity.type()))
+                    .findFirst()
+                    .orElse(null);
+            if (factory == null) {
+                log.warn("媒体实例 [{}] type={} 无对应工厂，跳过（检查实现类是否注册）", entity.id(), entity.type());
                 continue;
             }
+            MediaProvider p = factory.create(entity);
+            if (p.capabilities().isEmpty()) {
+                log.info("媒体实例 [{}] 无可用能力（禁用或凭证未配置），跳过注册", entity.id());
+                continue;
+            }
+            all.add(p);
             for (MediaCapability c : p.capabilities()) {
-                capabilityIndex.computeIfAbsent(c, k -> new ArrayList<>()).add(p);
+                index.computeIfAbsent(c, k -> new ArrayList<>()).add(p);
             }
         }
-        // 每个能力内按 priority 升序（稳定排序，同 priority 保持注册顺序）
-        Comparator<MediaProvider> byPriority = Comparator.comparingInt(this::priorityOf);
-        for (List<MediaProvider> list : capabilityIndex.values()) {
+
+        // 2. 本地静态实现（无实例行，如 local-ppt）
+        for (MediaProvider p : staticProviders) {
+            if (all.stream().anyMatch(x -> x.name().equalsIgnoreCase(p.name()))) {
+                continue; // 同名去重（防御：理论上不会发生）
+            }
+            all.add(p);
+            for (MediaCapability c : p.capabilities()) {
+                index.computeIfAbsent(c, k -> new ArrayList<>()).add(p);
+            }
+        }
+
+        // 每个能力内按 priority 升序（稳定排序，同优先级保持加载顺序）
+        Comparator<MediaProvider> byPriority = Comparator.comparingInt(MediaProvider::priority);
+        for (List<MediaProvider> list : index.values()) {
             list.sort(byPriority);
         }
 
-        if (providers.isEmpty()) {
-            log.warn("MediaProviderRegistry: 无已注册的媒体 provider，媒体生成功能不可用");
+        // 整表替换（volatile 写），请求线程下次读取即新索引
+        this.capabilityIndex = Map.copyOf(index);
+        this.allProviders = List.copyOf(all);
+
+        if (all.isEmpty()) {
+            log.warn("MediaProviderRegistry: 无已注册的媒体 provider，媒体生成功能不可用（设置 → 媒体可配置）");
         } else {
-            log.info("MediaProviderRegistry: 已注册 {} 个 provider:", providers.size());
-            for (MediaProvider p : providers) {
-                log.info("  - {} 能力={} priority={}", p.name(), p.capabilities(), priorityOf(p));
+            log.info("MediaProviderRegistry: 已注册 {} 个 provider:", all.size());
+            for (MediaProvider p : all) {
+                log.info("  - {} (type={}) 能力={} priority={}", p.name(), p.type(), p.capabilities(), p.priority());
             }
-            log.info("  画图默认 provider: [{}] 语音默认: [{}] PPT默认: [{}]",
-                    properties.getImage().getDefaultProvider(),
-                    properties.getAudio().getDefaultProvider(),
-                    properties.getPpt().getDefaultProvider());
+            log.info("  画图默认 provider: [{}]", settings.imageDefaultProvider());
         }
+    }
+
+    /** 全部在册 provider（界面展示/在线测试按 id 查找用）。 */
+    public List<MediaProvider> providers() {
+        return allProviders;
+    }
+
+    /** 按实例 id 查找在册 provider；不在册（禁用/无能力/不存在）返回 empty。 */
+    public Optional<MediaProvider> byId(String id) {
+        return allProviders.stream().filter(p -> p.name().equalsIgnoreCase(id)).findFirst();
     }
 
     /**
@@ -78,7 +133,7 @@ public class MediaProviderRegistry {
         Optional<MediaProvider> selected = selectProvider(cap);
         if (selected.isEmpty()) {
             return MediaResult.error("none",
-                    "没有可用的 " + cap + " provider，请在 application.yml 配置 media.providers.*");
+                    "没有可用的 " + cap + " provider，请在「设置 → 媒体」配置实例");
         }
         MediaProvider provider = selected.get();
         log.debug("路由 {} → provider {}", cap, provider.name());
@@ -89,7 +144,7 @@ public class MediaProviderRegistry {
         }
 
         // 图片能力默认开启本地化；其它能力暂不本地化（可按需扩展）
-        if (cap == MediaCapability.IMAGE && properties.getImage().isDownloadToLocal()
+        if (cap == MediaCapability.IMAGE && settings.downloadToLocal()
                 && result.remoteUrl() != null && result.localPath() == null) {
             String local = storageService.downloadToLocal(
                     result.remoteUrl(), MediaStorageService.guessExtension(result.remoteUrl()));
@@ -101,7 +156,7 @@ public class MediaProviderRegistry {
         return result;
     }
 
-    /** 按能力查找 provider：default-provider → priority → 注册顺序。 */
+    /** 按能力查找 provider：default-provider（MediaSettings，即时生效）→ priority → 注册顺序。 */
     private Optional<MediaProvider> selectProvider(MediaCapability cap) {
         List<MediaProvider> list = capabilityIndex.get(cap);
         if (list == null || list.isEmpty()) {
@@ -116,24 +171,18 @@ public class MediaProviderRegistry {
             if (matched.isPresent()) {
                 return matched;
             }
-            log.warn("配置的 {} default-provider={} 未注册或无该能力，改用优先级选择",
-                    cap, def);
+            log.warn("配置的 {} default-provider={} 未注册或无该能力，改用优先级选择", cap, def);
         }
-        // 2. priority 升序的首个（已在构造时排序）
+        // 2. priority 升序的首个（reload 时已排序）
         return Optional.of(list.get(0));
     }
 
-    /** 读取某能力的 default-provider 配置。 */
+    /** 读取某能力的 default-provider（当前仅 IMAGE 走界面配置；TTS/PPT 暂无实例化配置，空 = 按 priority）。 */
     private String defaultProviderOf(MediaCapability cap) {
         return switch (cap) {
-            case IMAGE -> properties.getImage().getDefaultProvider();
-            case TTS -> properties.getAudio().getDefaultProvider();
-            case PPT -> properties.getPpt().getDefaultProvider();
+            case IMAGE -> settings.imageDefaultProvider();
+            case TTS -> "";
+            case PPT -> "";
         };
-    }
-
-    /** 读取 provider 的 priority 配置，缺失返回大数（排序靠后）。 */
-    private int priorityOf(MediaProvider p) {
-        return properties.provider(p.name()).getPriority();
     }
 }
