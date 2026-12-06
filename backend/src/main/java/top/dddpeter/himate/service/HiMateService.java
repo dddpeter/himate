@@ -1045,6 +1045,17 @@ public class HiMateService {
             if (turnId != null) {
                 turnStore.updateRounds(turnId, round);
             }
+            // 轮数过半/八成提醒（PLAN-CONTEXT-ANCHOR L5）：预算此前对模型完全不可见，
+            // 是「把资料读全」式失控烧预算的成因之一（时间线图事故 81 轮全在 readFile）。
+            // 经顶栏提示让用户看得见水位；模型侧的收敛指令走系统提示词与任务锚点。
+            int maxRounds = tuningSettings.roundTripsFor(family);
+            if (round == Math.max(1, maxRounds / 2) || round == Math.max(1, maxRounds * 4 / 5)) {
+                try {
+                    hub.send(SseEvent.of("notice", java.util.Map.of(
+                            "type", round == maxRounds * 4 / 5 ? "budget_low" : "budget_half",
+                            "round", round, "roundsMax", maxRounds)));
+                } catch (Exception ignored) {}
+            }
         });
         // 链式注册整体包 try：start() 抛异常时 onError 不会再回调，必须显式收尾（见下方 catch）
         try {

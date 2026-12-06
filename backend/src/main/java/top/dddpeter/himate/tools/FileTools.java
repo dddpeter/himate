@@ -100,10 +100,20 @@ public class FileTools {
                     Pattern.CASE_INSENSITIVE),
             Pattern.compile("^(gradlew|mvnw|mvnw\\.cmd)$", Pattern.CASE_INSENSITIVE)); // 无后缀的包装脚本
 
-    /** 本会话已读过的文件（按会话隔离，防止模型没看过内容就覆盖）。值是写入时刻，供过期清理。 */
-    private final ConcurrentHashMap<String, ConcurrentHashMap<Path, Long>> readBefore = new ConcurrentHashMap<>();
+    /** 本会话已读过的文件（按会话隔离，防止模型没看过内容就覆盖）。 */
+    private final ConcurrentHashMap<String, ConcurrentHashMap<Path, ReadMark>> readBefore = new ConcurrentHashMap<>();
     /** 已读记录的保留时长：过期的在下次写入记录时顺手清掉，避免长期运行无限增长。 */
     static final long READ_MARK_TTL_MS = 6 * 60 * 60 * 1000L;
+
+    /** 单文件记录的已读区间数上限：超出后提示降级为「N 段内容」，防无限增长。 */
+    private static final int MAX_READ_RANGES = 16;
+
+    /**
+     * 会话内已读记录：最近读取时刻 + 读取时的文件 mtime + 已读行区间。
+     * fileMtime 用于重读时判定「文件是否变过」（对比当前 mtime，精确不受时间戳粒度影响）；
+     * 区间空 = 经写路径标记（防盲写用），重复读取提示对它不生效。
+     */
+    record ReadMark(long at, long fileMtime, List<long[]> ranges) {}
 
     private final ShellSettings settings;
     private final ShellConfirmService confirmService;
@@ -190,6 +200,11 @@ public class FileTools {
                 sb.append("｜显示第 ").append(from).append("–").append(Math.max(from, to)).append(" 行");
             }
             sb.append("】\n");
+            // 重复读取提醒放头部（放尾部容易被长输出淹没）：本会话已读过且文件未变时才提示
+            String repeat = repeatHint(memoryId, file);
+            if (repeat != null) {
+                sb.append(repeat).append('\n');
+            }
             int width = String.valueOf(lines.size()).length();
             int shown = 0;
             boolean clippedLongLine = false;
@@ -224,8 +239,8 @@ public class FileTools {
                 sb.append("…【还有 ").append(lines.size() - to).append(" 行未显示，请用 start_line=")
                         .append(to + 1).append(" 继续读取】\n");
             }
-            // 记录"读过"：之后才允许覆盖这个文件
-            markRead(memoryId, file);
+            // 记录"读过"（含区间，供重复读取提示）：之后才允许覆盖这个文件
+            markRead(memoryId, file, from, Math.max(from, to));
             log.debug("readFile: {} lines={}", file, shown);
             return sb.toString();
         } catch (IOException e) {
@@ -748,22 +763,89 @@ public class FileTools {
     }
 
     private void markRead(Object memoryId, Path file) {
+        markRead(memoryId, file, List.of(), -1);
+    }
+
+    /** 记录一次带区间的读取（重复读取提示用）；区间按文件合并，封顶 {@link #MAX_READ_RANGES}。 */
+    private void markRead(Object memoryId, Path file, int from, int to) {
+        long mtime;
+        try {
+            mtime = Files.getLastModifiedTime(file).toMillis();
+        } catch (Exception e) {
+            mtime = System.currentTimeMillis();
+        }
+        markRead(memoryId, file, List.of(new long[]{from, to}), mtime);
+    }
+
+    private void markRead(Object memoryId, Path file, List<long[]> ranges, long fileMtime) {
         String sid = sessionIdOf(memoryId);
         if (sid != null) {
             long now = System.currentTimeMillis();
-            ConcurrentHashMap<Path, Long> set =
+            ConcurrentHashMap<Path, ReadMark> set =
                     readBefore.computeIfAbsent(sid, k -> new ConcurrentHashMap<>());
             // 顺手清理过期记录（6 小时前的"已读"不再算数：文件可能早就变了）
-            set.entrySet().removeIf(e -> now - e.getValue() > READ_MARK_TTL_MS);
-            set.put(file, now);
+            set.entrySet().removeIf(e -> now - e.getValue().at() > READ_MARK_TTL_MS);
+            set.compute(file, (k, old) -> {
+                if (old == null || now - old.at() > READ_MARK_TTL_MS
+                        || old.ranges().isEmpty() || old.ranges().size() >= MAX_READ_RANGES) {
+                    return new ReadMark(now, fileMtime, new ArrayList<>(ranges));
+                }
+                List<long[]> merged = new ArrayList<>(old.ranges());
+                merged.addAll(ranges);
+                return new ReadMark(now, fileMtime, merged);
+            });
         }
     }
 
     private boolean hasRead(Object memoryId, Path file) {
         String sid = sessionIdOf(memoryId);
-        ConcurrentHashMap<Path, Long> set = sid == null ? null : readBefore.get(sid);
-        Long at = set == null ? null : set.get(file);
-        return at != null && System.currentTimeMillis() - at <= READ_MARK_TTL_MS;
+        ConcurrentHashMap<Path, ReadMark> set = sid == null ? null : readBefore.get(sid);
+        ReadMark mark = set == null ? null : set.get(file);
+        return mark != null && System.currentTimeMillis() - mark.at() <= READ_MARK_TTL_MS;
+    }
+
+    /**
+     * 重复读取提示（PLAN-CONTEXT-ANCHOR L5）：本会话此前读过该文件、且文件此后未变化时，
+     * 提醒模型上下文里已有内容。事故实证：一个回合内同批文件反复重读烧掉 120+ 轮预算，
+     * 把 128K 上下文灌爆。提示级不阻断——模型确需重看时忽略即可。
+     */
+    private String repeatHint(Object memoryId, Path file) {
+        String sid = sessionIdOf(memoryId);
+        ConcurrentHashMap<Path, ReadMark> set = sid == null ? null : readBefore.get(sid);
+        ReadMark mark = set == null ? null : set.get(file);
+        if (mark == null || mark.ranges().isEmpty()
+                || System.currentTimeMillis() - mark.at() > READ_MARK_TTL_MS) {
+            return null;
+        }
+        try {
+            // 与「读取时刻的 mtime」精确对比：不变=完全相等；粒度再粗也不误伤「读后立即重读」
+            if (Files.getLastModifiedTime(file).toMillis() != mark.fileMtime()) {
+                return null;   // 读取后文件被改过：上下文里的旧内容不可信，不提示
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        List<long[]> rs = mark.ranges();
+        String rangesText;
+        if (rs.size() > 3) {
+            rangesText = rs.size() + " 段内容";
+        } else {
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < rs.size(); i++) {
+                if (i > 0) {
+                    sb.append('、');
+                }
+                long[] r = rs.get(i);
+                if (r[1] >= Integer.MAX_VALUE / 2) {
+                    sb.append("全文");
+                } else {
+                    sb.append("第 ").append(r[0]).append('–').append(r[1]).append(" 行");
+                }
+            }
+            rangesText = sb.toString();
+        }
+        return "⚠ 重复读取提醒：本会话此前已读取过该文件" + rangesText
+                + "，原文仍在上下文中且文件未变化。如无新变化请勿重复读取；确需重看请忽略本提示。";
     }
 
     private static String sessionIdOf(Object memoryId) {

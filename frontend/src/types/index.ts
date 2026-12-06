@@ -89,7 +89,8 @@ export interface UsageInfo {
 
 /** 上下文自动压缩进度（notice 事件 type=compacting/compacted/compaction_failed） */
 export interface CompactionNotice {
-  type: 'compacting' | 'compacted' | 'compaction_failed'
+  /** compacting/compacted/compaction_failed=摘要压缩；degraded=工具输出占位降级；budget_*=轮数预算水位提醒 */
+  type: 'compacting' | 'compacted' | 'compaction_failed' | 'degraded' | 'budget_half' | 'budget_low'
   /** 压缩前的消息条数 / 估算 token */
   messageCount?: number
   estTokens?: number
@@ -98,6 +99,9 @@ export interface CompactionNotice {
   estTokensAfter?: number
   /** 本次归档的检查点序号（失败时为 0） */
   checkpointSeq?: number
+  /** budget_* 事件：当前轮数与预算上限 */
+  round?: number
+  roundsMax?: number
   /** 本地接收时刻（兜底过期用） */
   receivedAt: number
 }

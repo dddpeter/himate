@@ -270,8 +270,9 @@ export function useSSE() {
             watching = true
             onWatching?.(payload)
           } else if (payload.type === 'compacting' || payload.type === 'compacted'
-              || payload.type === 'compaction_failed') {
-            // 上下文自动压缩进度：顶栏提示（不落消息体）
+              || payload.type === 'compaction_failed' || payload.type === 'degraded'
+              || payload.type === 'budget_half' || payload.type === 'budget_low') {
+            // 上下文整理进度（压缩/占位降级）与轮数预算水位：顶栏提示（不落消息体）
             setCompaction(sid, {
               type: payload.type,
               messageCount: payload.messageCount,
@@ -279,6 +280,8 @@ export function useSSE() {
               keptCount: payload.keptCount,
               estTokensAfter: payload.estTokensAfter,
               checkpointSeq: payload.checkpointSeq,
+              round: payload.round,
+              roundsMax: payload.roundsMax,
             })
           }
           break

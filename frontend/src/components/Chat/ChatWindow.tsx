@@ -128,6 +128,15 @@ export default function ChatWindow() {
     } else if (compaction.type === 'compaction_failed' && !busy) {
       statusText = '上下文压缩失败'
       statusTitle = '摘要生成失败，已保留完整对话，稍后会重试'
+    } else if (compaction.type === 'degraded' && !busy) {
+      statusText = '上下文已整理'
+      statusTitle = '较早的工具输出已归档为检查点（可用回查工具检索原文），窗口保持轻量'
+    } else if (compaction.type === 'budget_half') {
+      statusText = '工具轮数已过半'
+      statusTitle = `已用 ${compaction.round ?? '?'} / ${compaction.roundsMax ?? '?'} 轮——agent 正在收敛产出`
+    } else if (compaction.type === 'budget_low') {
+      statusText = '工具轮数接近上限'
+      statusTitle = `已用 ${compaction.round ?? '?'} / ${compaction.roundsMax ?? '?'} 轮——即将进入预算耗尽的分段续跑`
     }
   }
   // 终态提示（已压缩/失败）几秒后淡出，别一直盖住「在线」；组件需重渲染才来得及清

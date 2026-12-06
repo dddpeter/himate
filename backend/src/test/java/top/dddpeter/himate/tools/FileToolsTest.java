@@ -206,6 +206,38 @@ class FileToolsTest {
     }
 
     @Test
+    void 重复读取同文件时头部提示已读区间() throws Exception {
+        // PLAN-CONTEXT-ANCHOR L5：事故实证一个回合内同批文件反复重读烧掉 120+ 轮预算——
+        // 已读区间提示（头部可见）让模型知道自己读过，提示级不阻断
+        Path f = file("repeat.txt", "a\nb\nc\n");
+        String first = tools.readFile(f.toString(), null, null, "s-reread");
+        assertFalse(first.contains("重复读取提醒"), "首次读取不应提示: " + first);
+
+        String second = tools.readFile(f.toString(), null, null, "s-reread");
+        assertTrue(second.contains("重复读取提醒"), "同会话重读应提示: " + second);
+        assertTrue(second.contains("第 1–3 行"), "提示应带此前区间: " + second);
+
+        // 分段读另一个区间：提示累加已读区间
+        String third = tools.readFile(f.toString(), 2, 2, "s-reread");
+        assertTrue(third.contains("重复读取提醒"), third);
+        assertTrue(third.contains("第 2–3 行"), "提示应带最新区间: " + third);
+    }
+
+    @Test
+    void 文件被修改或换会话后重读不提示() throws Exception {
+        Path f = file("mtime.txt", "one\n");
+        tools.readFile(f.toString(), null, null, "s-mtime");
+        // 文件被改（mtime 晚于已读记录）：上下文里的旧内容不可信，不提示
+        Files.writeString(f, "two\nthree\n", StandardCharsets.UTF_8);
+        String reread = tools.readFile(f.toString(), null, null, "s-mtime");
+        assertFalse(reread.contains("重复读取提醒"), "文件已变化不应提示: " + reread);
+
+        // 其他会话首读同一文件：无本会话已读记录，不提示
+        String other = tools.readFile(f.toString(), null, null, "s-other");
+        assertFalse(other.contains("重复读取提醒"), "跨会话不应提示: " + other);
+    }
+
+    @Test
     void 大文件读取有输出上限并提示续读位置() throws Exception {
         StringBuilder sb = new StringBuilder();
         for (int i = 1; i <= 5000; i++) {
