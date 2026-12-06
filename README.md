@@ -113,7 +113,7 @@ services:
 - **与旧 jar+bat 安装共存、共用数据**：MSI 可装进既有安装目录（静默装：`msiexec /i HiMate_0.1.0_x64_en-US.msi INSTALLDIR=D:\apps\himate`，或安装向导改目录）；在安装目录 `resources\desktop.env` 写 `HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db` 等条目（对位旧 config.bat，见 ARCHITECTURE 2.1）即可指回原数据目录，会话/设置/记忆零迁移。**同一数据库不要两实例同时写**——若仍在用旧安装的 start.bat 实例，切桌面版前先停掉它
 - 卸载走系统正常流程，`~/.himate` 数据目录保留不动
 
-本机开发与打包前置（rustup + MSVC、国内镜像、`cargo run`）见 ARCHITECTURE 2.1；桌面化决策与边界见 `docs/plans/PLAN-DESKTOP.md`。
+本机开发与打包前置（rustup + MSVC、国内镜像、`cargo run`）见 ARCHITECTURE 2.1；桌面化决策与边界见 `docs/plans/2026-12-05-PLAN-DESKTOP.md`。
 
 ## API 一览
 
@@ -169,7 +169,7 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 
 ## 生产级设计要点
 
-改造依据《Hello-Agents》教程（Datawhale）全 16 章的生产级工程原则，详见 [PLAN-PRODUCTION.md](./docs/plans/PLAN-PRODUCTION.md)：
+改造依据《Hello-Agents》教程（Datawhale）全 16 章的生产级工程原则，详见 [2026-12-04-PLAN-PRODUCTION.md](./docs/plans/2026-12-04-PLAN-PRODUCTION.md)：
 
 - **循环硬终止**：研究链路搜索调用按会话计数（默认 8 次，`agent.research.max-searches` 可配），超预算返回降级提示强制 LLM 收敛
 - **防御式解析**：所有 LLM JSON 输出（意图分类、PPT 大纲）走统一解析器——围栏剥离/平衡块抽取/尾逗号与中文引号规范化多级回退，字段长度钳制
@@ -234,7 +234,7 @@ React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
                                  └─ FileStorageService（/files 静态映射）
 ```
 
-详细规划见 [PLAN-V3.md](./docs/plans/PLAN-V3.md)（平台化 · 当前）/ [PLAN-PRODUCTION.md](./docs/plans/PLAN-PRODUCTION.md) / [PLAN-V2.md](./docs/plans/PLAN-V2.md)。
+详细规划见 [2026-12-04-PLAN-V3.md](./docs/plans/2026-12-04-PLAN-V3.md)（平台化 · 当前）/ [2026-12-04-PLAN-PRODUCTION.md](./docs/plans/2026-12-04-PLAN-PRODUCTION.md) / [2026-12-04-PLAN-V2.md](./docs/plans/2026-12-04-PLAN-V2.md)。
 
 ## 已知限制与后续计划
 
@@ -243,7 +243,7 @@ React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
 - 本地命令黑名单只是辅助拦截，不是沙箱：变量拼接/引号拆分等写法可以绕过，真正的隔离交给容器或受限账户；需要安全兜底时用「需确认」模式
 - 文件工具的允许目录是按真实路径校验的（符号链接解析后，悬空链接直接拒绝），但目录内的普通文件一律可读写：敏感名单只管文件名，名单外的私密内容（如笔记里的密码）不会被拦；确认只针对敏感文件的写入，读取不设确认；read_file/edit_file 有 8MB 单文件上限，超大文件请走 shell 分段查看
 - 遥测为进程内存量：重启归零，接 Micrometer/Prometheus 后可持久化
-- PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 docs/plans/PLAN-V3.md）
+- PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 docs/plans/2026-12-04-PLAN-V3.md）
 - 记忆遗忘/升格定时任务、MQE 多查询检索扩展：待 OpenViking 侧 API 支持后接入
 - Reflection 评审员循环：成本较高，仅在质量敏感的离线场景考虑
 - 多 agent 拆分：当前单 agent 四链路规模可控，暂不拆分
