@@ -45,7 +45,7 @@ public class MediaTools {
             @P("图片描述") String description,
             @P("风格：realistic/anime/sketch") String style,
             @P("尺寸比例：1:1/16:9/9:16/2:3/3:2/4k，可留空") String size) {
-        log.info("画图请求: {} [{}] size={}", description, style, size);
+        log.debug("画图请求: {} [{}] size={}", description, style, size);
         return resolve(generateImageFile(description, style, resolveSize(size)), "图片生成失败");
     }
 
@@ -87,7 +87,7 @@ public class MediaTools {
     public String textToSpeech(
             @P("要朗读的文本") String text,
             @P("音色：male/female") String voiceType) {
-        log.info("TTS 请求: {} [{}]", text, voiceType);
+        log.debug("TTS 请求: {} [{}]", text, voiceType);
         return resolve(generateSpeechFile(text, voiceType), "语音生成失败");
     }
 
@@ -102,7 +102,7 @@ public class MediaTools {
     public String generatePpt(
             @P("PPT 主题") String topic,
             @P("大纲 JSON，可为空") String outlineJson) {
-        log.info("PPT 请求: {} outline={}", topic, outlineJson);
+        log.debug("PPT 请求: {} outline={}", topic, outlineJson);
         return resolve(generatePptFile(topic), "PPT 生成失败");
     }
 

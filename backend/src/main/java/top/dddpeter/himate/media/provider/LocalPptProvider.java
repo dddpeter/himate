@@ -69,7 +69,7 @@ public class LocalPptProvider implements MediaProvider {
     @Override
     public MediaResult generate(MediaRequest request) {
         String topic = request.prompt();
-        log.info("PPT 生成开始: {}", topic);
+        log.debug("PPT 生成开始: {}", topic);
         try {
             // 大纲生成走当前默认档案（DB 指针），缺失时 demo 兜底
             ChatModel chatModel = resolveChatModel();
@@ -77,7 +77,7 @@ public class LocalPptProvider implements MediaProvider {
             JSONObject outline = parseOutline(outlineJson);
             byte[] pptx = render(outline);
             String filename = storage.store(pptx, ".pptx");
-            log.info("PPT 生成完成: {} → {}", topic, filename);
+            log.debug("PPT 生成完成: {} → {}", topic, filename);
             return new MediaResult(true, null, filename, "ppt", NAME, null);
         } catch (Exception e) {
             log.warn("PPT 生成失败: {}", e.getMessage());
@@ -110,7 +110,7 @@ public class LocalPptProvider implements MediaProvider {
                 kept.add(slides.getJSONObject(i));
             }
             obj.put("slides", kept);
-            log.info("slides 数量钳制: {} → {}", slides.size(), clampedCount);
+            log.debug("slides 数量钳制: {} → {}", slides.size(), clampedCount);
         }
         return obj;
     }

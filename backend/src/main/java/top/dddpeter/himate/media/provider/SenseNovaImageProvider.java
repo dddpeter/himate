@@ -114,7 +114,7 @@ public class SenseNovaImageProvider implements MediaProvider {
         body.put("prompt_extend", Boolean.parseBoolean(
                 request.option("prompt-extend", entity.param("prompt-extend", "true"))));
 
-        log.info("SenseNova 画图 [id={} model={} size={}]: {}", entity.id(), model, size, prompt);
+        log.debug("SenseNova 画图 [id={} model={} size={}]: {}", entity.id(), model, size, prompt);
         try {
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(endpoint))
@@ -139,7 +139,7 @@ public class SenseNovaImageProvider implements MediaProvider {
             JSONObject first = data.getJSONObject(0);
             String url = first.getString("url");
             if (url != null && !url.isBlank()) {
-                log.info("SenseNova 画图成功(url): {}", url);
+                log.debug("SenseNova 画图成功(url): {}", url);
                 return MediaResult.ok(url, "image", entity.id());
             }
             // 部分模型返回 b64_json 而非 url：解码落盘
@@ -159,7 +159,7 @@ public class SenseNovaImageProvider implements MediaProvider {
         try {
             byte[] png = Base64.getDecoder().decode(b64);
             String filename = storage.store(png, ".png");
-            log.info("SenseNova 画图成功(b64_json): {} ({} bytes)", filename, png.length);
+            log.debug("SenseNova 画图成功(b64_json): {} ({} bytes)", filename, png.length);
             return new MediaResult(true, null, filename, "image", entity.id(), null);
         } catch (Exception e) {
             log.warn("b64_json 解码落盘失败: {}", e.getMessage());

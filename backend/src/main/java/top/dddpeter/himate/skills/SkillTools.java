@@ -38,7 +38,7 @@ public class SkillTools {
     @Tool("加载指定技能的完整指令内容。仅当系统提示的【可用技能】清单中存在该技能、"
             + "且当前任务与技能描述相关时调用；加载后严格遵循技能中的指令执行。")
     public String loadSkill(@P("技能名称，必须与【可用技能】清单中的名称一致") String name) {
-        log.info("loadSkill: {}", name);
+        log.debug("loadSkill: {}", name);
         if (name == null || name.isBlank()) {
             return "请提供要加载的技能名称。当前可用技能：" + suggestions();
         }
@@ -54,7 +54,7 @@ public class SkillTools {
         if (body == null || body.isBlank()) {
             return "技能「" + skill.name() + "」的 SKILL.md 读取失败或为空，请检查技能目录是否完整。";
         }
-        log.info("技能正文已加载: {} ({} chars)", skill.name(), body.length());
+        log.debug("技能正文已加载: {} ({} chars)", skill.name(), body.length());
         return body + footer(skill.name());
     }
 
@@ -63,7 +63,7 @@ public class SkillTools {
     public String readSkillResource(
             @P("技能名称，与【可用技能】清单一致") String name,
             @P("相对技能目录的文件路径，如 references/api.md") String path) {
-        log.info("readSkillResource: {} / {}", name, path);
+        log.debug("readSkillResource: {} / {}", name, path);
         if (name == null || name.isBlank() || path == null || path.isBlank()) {
             return "请同时提供技能名称与相对路径。";
         }

@@ -221,7 +221,7 @@ public class FileTools {
             }
             // 记录"读过"：之后才允许覆盖这个文件
             markRead(memoryId, file);
-            log.info("readFile: {} lines={}", file, shown);
+            log.debug("readFile: {} lines={}", file, shown);
             return sb.toString();
         } catch (IOException e) {
             return "读取失败：" + e.getMessage();
@@ -426,7 +426,7 @@ public class FileTools {
             }
             Files.createDirectories(file.getParent());
             Files.writeString(file, content, StandardCharsets.UTF_8);
-            log.info("writeFile: {} bytes={} existed={}", file, content.getBytes(StandardCharsets.UTF_8).length, exists);
+            log.debug("writeFile: {} bytes={} existed={}", file, content.getBytes(StandardCharsets.UTF_8).length, exists);
             // 刚写的内容视为已读：连续写入不必重读
             markRead(memoryId, file);
             return "已" + (exists ? "覆盖" : "创建") + "文件 " + file + "（"
@@ -483,7 +483,7 @@ public class FileTools {
                 return result.error();
             }
             Files.writeString(file, result.after(), StandardCharsets.UTF_8);
-            log.info("editFile: {} deltaChars={}", file, result.after().length() - result.before().length());
+            log.debug("editFile: {} deltaChars={}", file, result.after().length() - result.before().length());
             markRead(memoryId, file);
             return "已修改 " + file + "（" + result.changedLines() + " 行变化）。\n"
                     + "【替换前】\n" + clip(result.oldBlock()) + "\n【替换后】\n" + clip(result.newBlock());

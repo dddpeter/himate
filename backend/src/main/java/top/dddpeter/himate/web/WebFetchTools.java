@@ -111,7 +111,7 @@ public class WebFetchTools {
         String key = normalizeKey(target);
         CachedPage hit = cache.get(key);
         if (hit != null && System.currentTimeMillis() - hit.at() < CACHE_TTL_MS) {
-            log.info("web_fetch 缓存命中: {}", redactUrl(key));
+            log.debug("web_fetch 缓存命中: {}", redactUrl(key));
             return hit.content();
         }
         String content = fetchAndProcess(target);

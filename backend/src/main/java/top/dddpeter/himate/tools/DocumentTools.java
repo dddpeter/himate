@@ -66,7 +66,7 @@ public class DocumentTools {
         try (org.apache.pdfbox.pdmodel.PDDocument doc = Loader.loadPDF(new java.io.File(absolutePath))) {
             PDFTextStripper stripper = new PDFTextStripper();
             String text = stripper.getText(doc);
-            log.info("PDF 解析完成: {} 字符", text.length());
+            log.debug("PDF 解析完成: {} 字符", text.length());
             return text;
         }
     }
@@ -79,7 +79,7 @@ public class DocumentTools {
                 sb.append(p.getText()).append('\n');
             }
         }
-        log.info("Word 解析完成: {} 字符", sb.length());
+        log.debug("Word 解析完成: {} 字符", sb.length());
         return sb.toString();
     }
 
@@ -97,7 +97,7 @@ public class DocumentTools {
                 });
             }
         }
-        log.info("PPT 解析完成: {} 字符", sb.length());
+        log.debug("PPT 解析完成: {} 字符", sb.length());
         return sb.toString();
     }
 

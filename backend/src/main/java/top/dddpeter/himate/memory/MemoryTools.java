@@ -38,7 +38,7 @@ public class MemoryTools {
         if (!client.isEnabled()) {
             return NOT_ENABLED;
         }
-        log.info("recallSharedMemory: {}", query);
+        log.debug("recallSharedMemory: {}", query);
         List<OpenVikingClient.MemoryHit> hits = client.search(query);
         if (hits.isEmpty()) {
             return "共享记忆中没有找到相关内容。";
@@ -58,7 +58,7 @@ public class MemoryTools {
         if (!client.isEnabled()) {
             return NOT_ENABLED;
         }
-        log.info("saveSharedMemory: {}", content);
+        log.debug("saveSharedMemory: {}", content);
         boolean ok = client.save("assistant", content);
         return ok ? "已保存到共享记忆。" : "记忆服务暂不可用，保存失败，请稍后再试。";
     }

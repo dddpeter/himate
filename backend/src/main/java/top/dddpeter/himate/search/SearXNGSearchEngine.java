@@ -101,7 +101,7 @@ public class SearXNGSearchEngine implements WebSearchEngine {
         if (startPage == null || startPage == 1) {
             WebSearchResults cached = cachedResults(cacheKey);
             if (cached != null) {
-                log.info("SearXNG 缓存命中: query=[{}]", query);
+                log.debug("SearXNG 缓存命中: query=[{}]", query);
                 return cached;
             }
         }
@@ -121,7 +121,7 @@ public class SearXNGSearchEngine implements WebSearchEngine {
         urlBuilder.append("&results_count=").append(Math.min(maxResults * 2, 20));
 
         String url = urlBuilder.toString();
-        log.info("SearXNG search: query=[{}] language={} maxResults={}", query, language, maxResults);
+        log.debug("SearXNG search: query=[{}] language={} maxResults={}", query, language, maxResults);
 
         try {
             HttpRequest httpRequest = HttpRequest.newBuilder()
@@ -140,7 +140,7 @@ public class SearXNGSearchEngine implements WebSearchEngine {
             JSONObject body = JSON.parseObject(response.body());
             JSONArray resultsArray = body.getJSONArray("results");
             if (resultsArray == null || resultsArray.isEmpty()) {
-                log.info("SearXNG 无结果: query=[{}]", query);
+                log.debug("SearXNG 无结果: query=[{}]", query);
                 return emptyResults(query);
             }
 
@@ -177,13 +177,13 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                 }
             }
             if (deduped > 0) {
-                log.info("SearXNG 去除 {} 条重复结果", deduped);
+                log.debug("SearXNG 去除 {} 条重复结果", deduped);
             }
 
             WebSearchInformationResult info = WebSearchInformationResult.from(
                     (long) resultsArray.size(), startPage, Map.of("query", query));
 
-            log.info("SearXNG 返回 {} 条结果（取 {} 条）", resultsArray.size(), organic.size());
+            log.debug("SearXNG 返回 {} 条结果（取 {} 条）", resultsArray.size(), organic.size());
             WebSearchResults results = new WebSearchResults(info, organic);
             if (startPage == null || startPage == 1) {
                 // 容量治理：超上限先清过期条目，仍超则整体清空（防长期运行内存泄漏）
