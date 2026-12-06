@@ -39,8 +39,9 @@ class AutoCompactingChatMemoryTest {
         @Override public String chat(String prompt) { prompts.add(prompt); return reply; }
     }
 
-    /** 被测对象三件套：记忆 + fake 模型 + 收到的进度事件。 */
+    /** 被测对象四件套：记忆 + fake 同步模型 + fake 流式模型 + 收到的进度事件。 */
     private record Fixture(AutoCompactingChatMemory memory, FakeSummaryModel model,
+                           FakeStreamingModel streaming,
                            List<AutoCompactingChatMemory.CompactionEvent> events) {}
 
     private record Db(SimpleDriverDataSource ds, JdbcTemplate jdbc) {}
@@ -62,14 +63,37 @@ class AutoCompactingChatMemoryTest {
 
     private static Fixture fixture(String summary, List<ChatMessage> seed, MemoryCheckpointStore store,
                                    double threshold) {
+        top.dddpeter.himate.model.ModelProfile profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false); // 存量用例断言同步路径 prompt；流式优先行为见专用用例
+        return fixture(profile, summary, seed, store, threshold);
+    }
+
+    /** 带自定义档案的装配：同步/流式 fake 摘要模型各一份，分别记录收到的 prompt。 */
+    private static Fixture fixture(top.dddpeter.himate.model.ModelProfile profile, String summary,
+                                   List<ChatMessage> seed, MemoryCheckpointStore store, double threshold) {
         FakeSummaryModel model = new FakeSummaryModel(summary);
+        FakeStreamingModel streaming = new FakeStreamingModel(summary);
         UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
-                ref -> new AutoCompactingChatMemory.ModelProfileRef(
-                        new top.dddpeter.himate.model.ModelProfile(), p -> model);
+                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> streaming);
         List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
         AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, threshold, store, events::add);
         m.bindStore(new InMemoryStore(seed));
-        return new Fixture(m, model, events);
+        return new Fixture(m, model, streaming, events);
+    }
+
+    /** 流式摘要 fake：记录 chat(String, handler) 最终路由到的请求文本；reply 为 null/"" 模拟空摘要。 */
+    static class FakeStreamingModel implements dev.langchain4j.model.chat.StreamingChatModel {
+        final List<String> prompts = new ArrayList<>();
+        private final String reply;
+        FakeStreamingModel(String reply) { this.reply = reply; }
+
+        @Override public void chat(dev.langchain4j.model.chat.request.ChatRequest request,
+                                   dev.langchain4j.model.chat.response.StreamingChatResponseHandler handler) {
+            prompts.add(((dev.langchain4j.data.message.UserMessage) request.messages().get(0)).singleText());
+            handler.onCompleteResponse(dev.langchain4j.model.chat.response.ChatResponse.builder()
+                    .aiMessage(dev.langchain4j.data.message.AiMessage.from(reply == null ? "" : reply))
+                    .build());
+        }
     }
 
     /** 简易内存 store。 */
@@ -485,7 +509,7 @@ class AutoCompactingChatMemoryTest {
 
         assertTrue(System.currentTimeMillis() - start < 2_000, "超时后应很快返回，不能等模型睡醒");
         assertEquals(seed.size() + 1, m.messages().size(), "压缩失败窗口不动");
-        assertEquals(List.of("compacting", "compaction_failed"), phases(new Fixture(m, null, events)));
+        assertEquals(List.of("compacting", "compaction_failed"), phases(new Fixture(m, null, null, events)));
     }
 
     @Test
@@ -500,5 +524,122 @@ class AutoCompactingChatMemoryTest {
         for (ChatMessage m : samples) {
             assertEquals(ChatMessageText.fullText(m).length(), ChatMessageText.textLength(m), m.toString());
         }
+    }
+
+    // ==================== 阈值挂钩模型窗口 / 摘要流式 / 空转收口 ====================
+
+    @Test
+    void 窗口远小于模型窗口时不压缩_阈值挂钩contextWindow() {
+        List<ChatMessage> seed = bigHistory(6); // ≈1.2 万 token
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setContextWindow(100_000L); // 有效阈值 = 6 万，兜底阈值 1 不应被用到
+        Fixture f = fixture(profile, "摘要", seed, newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertEquals(0, f.streaming().prompts.size(), "窗口 < contextWindow×0.6 不应触发压缩");
+        assertEquals(seed.size() + 1, f.memory().messages().size(), "窗口不动");
+        assertTrue(phases(f).isEmpty());
+    }
+
+    @Test
+    void 小窗口按contextWindow比例触发压缩_兜底阈值不遮蔽() {
+        List<ChatMessage> seed = bigHistory(6); // ≈1.2 万 token
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setContextWindow(10_000L); // 有效阈值 = 6000，兜底 24000 若生效则压不着
+        Fixture f = fixture(profile, "摘要", seed, newStore(newDb(true)), 24_000);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertEquals(1, f.streaming().prompts.size(), "contextWindow×0.6 应生效");
+        assertEquals(List.of("compacting", "compacted"), phases(f));
+    }
+
+    @Test
+    void 摘要优先走流式模型_同步不被调用() {
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture(new top.dddpeter.himate.model.ModelProfile(), "流式摘要", seed,
+                newStore(newDb(true)), 1); // streaming 未设置 → 默认启用
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertEquals(1, f.streaming().prompts.size(), "摘要应优先走流式（GLM 同步大输入必超时）");
+        assertEquals(0, f.model().prompts.size(), "同步模型不应被调用");
+        assertEquals(List.of("compacting", "compacted"), phases(f));
+        assertTrue(((AiMessage) f.memory().messages().get(1)).text().contains("流式摘要"));
+    }
+
+    @Test
+    void 档案关闭流式时摘要回退同步() {
+        List<ChatMessage> seed = bigHistory(6);
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        Fixture f = fixture(profile, "同步摘要", seed, newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertEquals(1, f.model().prompts.size(), "关流式档案应回退同步摘要");
+        assertEquals(0, f.streaming().prompts.size());
+        assertEquals(List.of("compacting", "compacted"), phases(f));
+    }
+
+    @Test
+    void 摘要区只剩历史摘要时跳过不再调模型() {
+        String longSummary = "摘".repeat(2500); // ≈633 tok ≥ 500 防抖线，确保走到「仅旧摘要」判定
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture(new top.dddpeter.himate.model.ModelProfile(), longSummary, seed,
+                newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题")); // 第一次：真实压缩
+        f.memory().add(UserMessage.from("再问"));   // 第二次：摘要区只剩摘要 → 跳过
+
+        assertEquals(1, f.streaming().prompts.size(), "不应再次调用摘要模型（反复摘要摘要=空烧）");
+        assertEquals(List.of("compacting", "compacted"), phases(f), "第二次不发生压缩");
+        assertTrue(f.memory().noCompactBeforeAt > System.currentTimeMillis(), "跳过应置防抖冷却");
+    }
+
+    @Test
+    void 摘要失败指数退避间隔递增() {
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 流式返回空 → 摘要失败
+
+        long t1 = System.currentTimeMillis();
+        f.memory().add(UserMessage.from("第一条"));
+        long backoff1 = f.memory().noCompactBeforeAt - t1;
+        assertTrue(backoff1 >= 59_000 && backoff1 <= 61_500, "首次失败冷却≈60s: " + backoff1);
+
+        f.memory().noCompactBeforeAt = 0; // 模拟冷却过期
+        long t2 = System.currentTimeMillis();
+        f.memory().add(UserMessage.from("第二条"));
+        long backoff2 = f.memory().noCompactBeforeAt - t2;
+        assertTrue(backoff2 >= 119_000 && backoff2 <= 121_500, "第二次失败冷却≈120s: " + backoff2);
+
+        f.memory().noCompactBeforeAt = 0;
+        long t3 = System.currentTimeMillis();
+        f.memory().add(UserMessage.from("第三条"));
+        long backoff3 = f.memory().noCompactBeforeAt - t3;
+        assertTrue(backoff3 >= 239_000 && backoff3 <= 241_500, "第三次失败冷却≈240s: " + backoff3);
+        assertEquals(3, f.model().prompts.size(), "每次冷却过期后才再试一次（关流式档案走同步 fake）");
+    }
+
+    @Test
+    void 摘要区增量不足时不重打摘要() {
+        // 10 对 1000 字符消息（每条 ≈258 tok）：首次压缩后，摘要区只滑入 ~258 tok（<500 增量线）
+        // → 即使成功冷却已过期，也不为几条小消息重打摘要
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        String body = "字".repeat(1000);
+        for (int i = 0; i < 10; i++) {
+            seed.add(UserMessage.from("U" + i + body));
+            seed.add(AiMessage.from("A" + i + body));
+        }
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题")); // 首次压缩
+        f.memory().noCompactBeforeAt = 0;            // 模拟成功冷却过期
+        f.memory().add(UserMessage.from("再问"));    // 摘要区仅滑入一条 ~258 tok
+
+        assertEquals(1, f.model().prompts.size(), "增量 <500 tok 不应重打摘要");
+        assertEquals(List.of("compacting", "compacted"), phases(f), "第二次不发生压缩");
     }
 }

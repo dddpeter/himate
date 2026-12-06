@@ -703,7 +703,8 @@ public class AssistantRegistry {
         return memoryStore.computeIfAbsent(id, k -> {
             AutoCompactingChatMemory memory = new AutoCompactingChatMemory(
                     k,
-                    ref -> new AutoCompactingChatMemory.ModelProfileRef(defaultProfile(), modelFactory::chatModelOf),
+                    ref -> new AutoCompactingChatMemory.ModelProfileRef(
+                            defaultProfile(), modelFactory::chatModelOf, modelFactory::streamingChatModelOf),
                     compactThresholdTokens,
                     memoryCheckpointStore,
                     // 事件发出时才按会话查监听：记忆对象可能早于流式链路创建
