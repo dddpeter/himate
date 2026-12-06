@@ -667,8 +667,18 @@ export function useSSE() {
         watchRetries.current.delete(sid)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          // 用户主动取消：关闭流式标记但保留已生成的部分内容，不显示错误
-          updateMessage(assistantId, { isStreaming: false }, sid)
+          // 用户主动取消：保留已生成的部分内容；产出为空（无文本/工具轨迹）时撤除气泡。
+          // 评审 A3：abort 立即 reject，主路径走的是这里——62de866 的兜底块基本不可达，
+          // 产出前点停止若只关流式标记，MessageItem 会把空气泡渲染成「(回复为空)」
+          const st = useChatStore.getState()
+          const src = sid === st.sessionId ? st.messages : (st.messagesBySession[sid] ?? [])
+          const bubble = src.find((m) => m.id === assistantId)
+          const hasOutput = !!bubble && (!!bubble.content?.trim() || (bubble.toolCalls?.length ?? 0) > 0)
+          if (hasOutput) {
+            updateMessage(assistantId, { isStreaming: false }, sid)
+          } else {
+            dropMessage(assistantId, sid)
+          }
         } else {
           updateMessage(assistantId, {
             isStreaming: false,

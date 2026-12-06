@@ -56,7 +56,14 @@ function isolateHtmlPreview(content: string): string {
 }
 
 export async function fetchPreview(path: string, filename: string): Promise<PreviewFetch> {
-  const res = await fetch(`/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`)
+  const token = localStorage.getItem('himate.auth.token')
+  const res = await fetch(`/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  if (res.status === 401) {
+    localStorage.removeItem('himate.auth.token')
+    window.dispatchEvent(new CustomEvent('himate:unauthorized'))
+  }
   if (!res.ok) {
     let detail = `HTTP ${res.status}`
     try {

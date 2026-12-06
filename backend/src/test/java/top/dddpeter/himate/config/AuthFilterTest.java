@@ -1,0 +1,40 @@
+package top.dddpeter.himate.config;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** AuthFilter 白名单与 Bearer 解析单测（纯静态逻辑）。 */
+class AuthFilterTest {
+
+    @Test
+    @DisplayName("白名单: 非/api路径、auth自身、ready端点放行; 其余/api全要token")
+    void exemption() {
+        assertTrue(AuthFilter.isExempt("/"), "SPA 首页");
+        assertTrue(AuthFilter.isExempt("/index.html"), "SPA 页面");
+        assertTrue(AuthFilter.isExempt("/assets/app.js"), "前端静态资源");
+        assertTrue(AuthFilter.isExempt("/api/v1/himate/auth/login"), "登录自身");
+        assertTrue(AuthFilter.isExempt("/api/v1/himate/auth/status"), "登录状态");
+        assertTrue(AuthFilter.isExempt("/api/v1/himate/runtime/ready"), "壳轮询");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/chat/stream"), "聊天流式要 token");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/fs/list"), "文件接口要 token");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/shell/exec"), "命令接口要 token");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/authx/other"), "auth 前缀混淆路径不豁免");
+        assertTrue(AuthFilter.isExempt(null), "空 URI 放行由后续处理");
+    }
+
+    @Test
+    @DisplayName("Bearer 解析: 标准/大小写/空值/无Bearer前缀")
+    void bearerParsing() {
+        assertEquals("tok1", AuthFilter.bearerOf("Bearer tok1"));
+        assertEquals("tok1", AuthFilter.bearerOf("bearer tok1"), "大小写不敏感");
+        assertEquals("tok1", AuthFilter.bearerOf("BEARER  tok1 "), "多空格容错");
+        assertEquals(null, AuthFilter.bearerOf(null));
+        assertEquals(null, AuthFilter.bearerOf(""));
+        assertEquals(null, AuthFilter.bearerOf("Basic dXNlcjpwYXNz"), "非 Bearer 不解析");
+        assertEquals(null, AuthFilter.bearerOf("Bearer   "), "空 token 视为无");
+    }
+}
