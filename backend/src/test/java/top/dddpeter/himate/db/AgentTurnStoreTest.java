@@ -1,0 +1,174 @@
+package top.dddpeter.himate.db;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SimpleDriverDataSource;
+
+import java.nio.file.Path;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Agent 回合持久化单测：生命周期流转、pending 工具、审批记录、启动对账、中断窗口查询。
+ */
+class AgentTurnStoreTest {
+
+    @TempDir
+    Path tempDir;
+
+    private AgentTurnStore newStore() {
+        var ds = new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
+        var jdbc = new JdbcTemplate(ds);
+        DbConfig.initSchema(jdbc);
+        return new AgentTurnStore(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
+    }
+
+    @Test
+    void 建表幂等且回合生命周期落盘() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-life", "帮我看看这个文件");
+        assertNotNull(turnId);
+
+        AgentTurnStore.AgentTurn active = store.findActiveBySession("s-life");
+        assertNotNull(active);
+        assertEquals(AgentTurnStore.RUNNING, active.status());
+        assertEquals("帮我看看这个文件", active.userMessage());
+
+        store.updateRounds(turnId, 3);
+        assertTrue(store.finishTurn(turnId, AgentTurnStore.COMPLETED, null), "活跃回合可流转到终态");
+        assertTrue(store.findActiveBySession("s-life") == null, "终态后不再算活跃");
+        Optional<AgentTurnStore.AgentTurn> interrupted = store.latestInterrupted("s-life", 60_000);
+        assertTrue(interrupted.isEmpty(), "COMPLETED 不算 INTERRUPTED");
+    }
+
+    @Test
+    void 终态单向不可被迟到兜底覆盖() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-oneway", "x");
+        assertTrue(store.finishTurn(turnId, AgentTurnStore.FAILED, "上游失败"));
+        assertFalse(store.finishTurn(turnId, AgentTurnStore.COMPLETED, null), "FAILED 不能被 COMPLETED 覆盖");
+        assertTrue(store.findActiveBySession("s-oneway") == null, "FAILED 是终态，不再活跃");
+    }
+
+    @Test
+    void pending工具按名称首个匹配移除() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-tools", "x");
+        store.addPendingTool(turnId, new AgentTurnStore.PendingTool("c1", "executeCommand", "{\"command\":\"dir\"}"));
+        store.addPendingTool(turnId, new AgentTurnStore.PendingTool("c2", "executeCommand", "{\"command\":\"echo hi\"}"));
+
+        store.removePendingTool(turnId, "executeCommand");
+        AgentTurnStore.AgentTurn turn = store.findActiveBySession("s-tools");
+        assertEquals(1, turn.pendingTools().size());
+        assertEquals("c2", turn.pendingTools().get(0).id(), "应移除首个匹配，保留第二个");
+
+        store.removePendingTool(turnId, "不存在");
+        assertEquals(1, store.findActiveBySession("s-tools").pendingTools().size());
+    }
+
+    @Test
+    void 审批记录追加回执与状态流转() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-approval", "删掉临时目录");
+        store.appendApproval(turnId, "sh-1", "shell", "rm /tmp/x");
+
+        store.markAwaitingApproval(turnId);
+        assertEquals(AgentTurnStore.AWAITING_APPROVAL, store.findActiveBySession("s-approval").status());
+
+        store.settleApproval("s-approval", "sh-1", AgentTurnStore.APPROVAL_APPROVED);
+        AgentTurnStore.AgentTurn turn = store.findActiveBySession("s-approval");
+        assertEquals(1, turn.approvals().size());
+        assertEquals(AgentTurnStore.APPROVAL_APPROVED, turn.approvals().get(0).state());
+
+        store.markRunning(turnId);
+        assertEquals(AgentTurnStore.RUNNING, store.findActiveBySession("s-approval").status());
+    }
+
+    @Test
+    void 无活跃回合时回执空转() {
+        AgentTurnStore store = newStore();
+        // 没有任何回合：不抛错即可
+        store.settleApproval("s-none", "sh-9", AgentTurnStore.APPROVAL_REJECTED);
+        // 已终态的回合：同样空转（settle 只找活跃回合）
+        String turnId = store.startTurn("s-done", "x");
+        store.appendApproval(turnId, "sh-2", "shell", "x");
+        store.finishTurn(turnId, AgentTurnStore.COMPLETED, null);
+        store.settleApproval("s-done", "sh-2", AgentTurnStore.APPROVAL_APPROVED);
+        var jdbc = new JdbcTemplate(new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath()));
+        var rows = jdbc.queryForList("SELECT approvals_json FROM agent_turns WHERE id = ?", turnId);
+        assertTrue(String.valueOf(rows.get(0).get("approvals_json")).contains(AgentTurnStore.APPROVAL_PENDING),
+                "终态回合的审批不被回执，仍为 PENDING");
+    }
+
+    @Test
+    void 启动对账把活跃回合置INTERRUPTED且PENDING审批置EXPIRED() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-r1", "任务一");
+        String t2 = store.startTurn("s-r2", "任务二");
+        store.appendApproval(t2, "sh-3", "write_file", "写敏感文件");
+        store.markAwaitingApproval(t2);
+        // 已终态回合不受影响
+        String t3 = store.startTurn("s-r3", "任务三");
+        store.finishTurn(t3, AgentTurnStore.COMPLETED, null);
+
+        int count = store.interruptAllActive();
+        assertEquals(2, count);
+
+        Optional<AgentTurnStore.AgentTurn> i1 = store.latestInterrupted("s-r1", 60_000);
+        assertTrue(i1.isPresent());
+        assertEquals(AgentTurnStore.INTERRUPTED, i1.get().status());
+
+        Optional<AgentTurnStore.AgentTurn> i2 = store.latestInterrupted("s-r2", 60_000);
+        assertTrue(i2.isPresent());
+        assertEquals(AgentTurnStore.APPROVAL_EXPIRED, i2.get().approvals().get(0).state());
+        // 再跑一次对账：终态后幂等
+        assertEquals(0, store.interruptAllActive());
+    }
+
+    @Test
+    void 中断查询按时间窗过滤() throws Exception {
+        AgentTurnStore store = newStore();
+        store.startTurn("s-window", "旧中断");
+        store.interruptAllActive();
+        // 时间窗内可见
+        assertTrue(store.latestInterrupted("s-window", 60_000).isPresent());
+        // 手动把 updated_at 拨回 2 小时前，窗口 1 小时应查不到
+        var jdbc = new JdbcTemplate(new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath()));
+        jdbc.update("UPDATE agent_turns SET updated_at = ? WHERE session_id = 's-window'",
+                System.currentTimeMillis() - 2 * 3600_000L);
+        assertTrue(store.latestInterrupted("s-window", 3600_000L).isEmpty());
+    }
+
+    @Test
+    void 非法sessionId抛出且未知turnId写入空转() {
+        AgentTurnStore store = newStore();
+        assertThrows(IllegalArgumentException.class, () -> store.startTurn("../evil", "x"));
+        assertThrows(IllegalArgumentException.class, () -> store.findActiveBySession("bad id!"));
+        assertThrows(IllegalArgumentException.class, () -> store.latestInterrupted("", 1000));
+        // 不存在的 turnId：更新/收尾都不抛
+        store.updateRounds("t-nonexistent", 1);
+        assertFalse(store.finishTurn("t-nonexistent", AgentTurnStore.COMPLETED, null));
+    }
+
+    @Test
+    void 超长字段与空消息钳制() {
+        AgentTurnStore store = newStore();
+        String longMessage = "长".repeat(20000);
+        String turnId = store.startTurn("s-clamp", longMessage);
+        assertEquals(AgentTurnStore.MAX_USER_MESSAGE, store.findActiveBySession("s-clamp").userMessage().length());
+        store.addPendingTool(turnId, new AgentTurnStore.PendingTool("c", "tool", "arg".repeat(5000)));
+        assertTrue(store.findActiveBySession("s-clamp").pendingTools().get(0).arguments().length()
+                <= AgentTurnStore.MAX_TOOL_JSON);
+        store.finishTurn(turnId, AgentTurnStore.FAILED, "错".repeat(2000));
+        // 收尾只校验不抛即可（error 长度钳制在 SQL 参数里，此处验证链路完整）
+    }
+}

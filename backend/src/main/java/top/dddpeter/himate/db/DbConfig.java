@@ -139,6 +139,22 @@ public class DbConfig {
                     PRIMARY KEY (session_id, seq)
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_session ON memory_checkpoints(session_id, seq)");
+        // Agent 回合持久化：一次流式回复的生命周期（含未完成工具调用与审批记录，JSON 列）。
+        // 日志性质——写失败不影响对话；status 见 AgentTurnStore 常量（RUNNING/AWAITING_APPROVAL/COMPLETED/FAILED/INTERRUPTED）
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS agent_turns (
+                    id                 TEXT PRIMARY KEY,
+                    session_id         TEXT NOT NULL,
+                    status             TEXT NOT NULL,
+                    rounds             INTEGER NOT NULL DEFAULT 0,
+                    user_message       TEXT,               -- 原始用户消息（中断横幅重发用）
+                    pending_tools_json TEXT,               -- [{"id","name","arguments"}] 未收到结果的工具调用
+                    approvals_json     TEXT,               -- [{"confirmId","kind","description","state","requestedAt","settledAt"}]
+                    error              TEXT,
+                    created_at         INTEGER NOT NULL DEFAULT 0,
+                    updated_at         INTEGER NOT NULL DEFAULT 0
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_agent_turns_session ON agent_turns(session_id, created_at)");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
