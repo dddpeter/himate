@@ -64,6 +64,8 @@ public class HiMateService {
      * 锁与回合终态留给幽灵流自己的自然收尾（完整摘除+放锁），杜绝"放锁的幽灵流"并发写记忆。
      */
     private final ConcurrentHashMap<String, StreamFinale> streamFinishers = new ConcurrentHashMap<>();
+    /** 用户停止后余热幽灵流的锁归还宽限窗：窗内自然收尾照常，超时看门狗强制放锁。 */
+    static final long STOP_GRACE_MS = 15_000L;
     /** 幽灵流看门狗：abort 后仍未自然收尾的流，到点强制放锁（单守护线程足够）。 */
     private final ScheduledExecutorService ghostWatchdog = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "ghost-stream-watchdog");
@@ -539,6 +541,8 @@ public class HiMateService {
         } catch (Exception ignored) {}
         return;
         }
+        // 拿锁即清停止标记：上一轮余热的废弃窗口已结束（或被本流顶替），后续撞锁不再误判 blockedByStopped
+        stoppedTurns.remove(sessionId);
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
         // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
@@ -938,16 +942,19 @@ public class HiMateService {
     }
 
     /**
-     * 前端「停止」：脱离本会话流的订阅（关闭 hub 订阅者），**不终止底层生成、不提前放锁**。
+     * 前端「停止」：脱离本会话流的订阅，并<b>尽快交还会话锁</b>。
      *
      * <p>停止状态<b>以后端为权威事实源</b>（2026-12-06 事故：只记前端 localStorage 时，
-     * 没有该记录的客户端 3s 自动接入把余热流重新接回聊天窗）：{@code markUserStopped}
-     * 后 activeStreams 不再列出本会话（自动接入与「聊天中」动效失去数据源）、join 一律拒绝。
+     * 没有该记录的客户端 3s 自动接入把余热流重新接回聊天窗）：{@code markUserStopped} 后
+     * 前端「聊天中」动效失去数据源、join 一律拒绝。
      *
-     * <p>会话锁与 hub 保留到模型自然结束（{@link #streamToken} 的收尾器释放）：
-     * 若提前放锁，新流会与仍在生成的旧流并发写同一会话记忆（token 交错、上下文污染）。
-     * langchain4j 1.18 流式无取消句柄，底层生成无法硬中断——停止语义=所有客户端立即静默，
-     * 生成在后台静默跑到自然结束并正常落记忆。幂等；无进行中的流时为空操作。
+     * <p>langchain4j 1.18 流式无取消句柄，底层生成无法硬中断——停止语义=所有客户端立即静默，
+     * 余热幽灵流在后台静默跑完。锁的归还被两条路兜住（同日二次事故：幽灵流挂死导致会话锁
+     * 永久占用、该会话后续消息全部静默卡死）：① 幽灵流自然收尾照常放锁（所有权校验防顶替）；
+     * ② 登记 {@code STOP_GRACE_MS} 废弃看门狗——宽限窗内未收尾（挂死/超长生成）即强制放锁+
+     * 写终态。宽限窗内新消息经 {@code stoppedTurns} 正确走 blockedByStopped 排队（新流拿锁时
+     * 清除），前端排队轮询见条目消失即重发，锁释放后秒级续上。幽灵流若在放锁后仍写入
+     * ChatMemory，由保留区「畸形消息序列修复」自愈兜底。幂等；无进行中的流时为空操作。
      */
     public void cancelStream(String sessionId) {
         if (sessionId == null) {
@@ -978,9 +985,20 @@ public class HiMateService {
         } catch (Exception e) {
             log.warn("叫停时下发未送达插话失败: sessionId={} error={}", sessionId, e.getMessage());
         }
-        log.info("会话流取消（后端标记停止：activeStreams 摘除+join 拒绝，底层生成继续至自然结束）: sessionId={}", sessionId);
+        log.info("会话流取消（后端标记停止：立即摘 hub，锁由自然收尾或 "
+                + STOP_GRACE_MS / 1000 + "s 废弃看门狗归还）: sessionId={}", sessionId);
         hub.markUserStopped();
         hub.completeAll();
+        // 2026-12-06 二次事故：余热幽灵流挂死时锁永不释放，该会话后续消息全部静默卡死。
+        // 立即 detach（摘 hub——前端排队轮询条目消失即重发）+ 登记短宽限废弃看门狗：
+        // 宽限窗内自然收尾照常（看门狗空转），否则强制放锁+写终态。stoppedTurns 让窗口内
+        // 的撞锁重发走 blockedByStopped 排队而非手动重试错误卡；新流拿锁时清除。
+        stoppedTurns.put(sessionId, Boolean.TRUE);
+        StreamFinale finale = streamFinishers.get(sessionId);
+        if (finale != null) {
+            finale.detach();
+            finale.abandonAfter(STOP_GRACE_MS);
+        }
     }
 
     /**

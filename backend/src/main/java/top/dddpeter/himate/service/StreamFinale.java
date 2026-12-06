@@ -73,7 +73,26 @@ public final class StreamFinale {
         } catch (Exception e) {
             log.warn("幽灵流轻量收尾任务失败（忽略）: turnId={} error={}", turnId, e.getMessage());
         }
-        scheduleWatchdog();
+        scheduleWatchdog(WATCHDOG_DELAY_MS, "超时摘除后长时间未自然收尾，看门狗强制终结");
+        return true;
+    }
+
+    /**
+     * 用户停止后的废弃登记：给底层幽灵流一个短宽限窗（到点仍未自然收尾则强制 detach+
+     * release(INTERRUPTED)），锁与 hub 最多再占用 delayMs。与 {@link #abort()} 共用同一
+     * CAS 守卫与看门狗，二者只生效先到者；宽限期内自然收尾（finish 经所有权校验生效）
+     * 则看门狗到点空转（detach/release 已幂等生效过）。
+     */
+    public boolean abandonAfter(long delayMs) {
+        if (!aborted.compareAndSet(false, true)) {
+            return false;
+        }
+        try {
+            abortTask.run();
+        } catch (Exception e) {
+            log.warn("幽灵流轻量收尾任务失败（忽略）: turnId={} error={}", turnId, e.getMessage());
+        }
+        scheduleWatchdog(delayMs, "用户停止后宽限期结束，看门狗强制终结余热流");
         return true;
     }
 
@@ -103,16 +122,15 @@ public final class StreamFinale {
         return detached.get();
     }
 
-    private void scheduleWatchdog() {
+    private void scheduleWatchdog(long delayMs, String reason) {
         try {
             watchdogExecutor.schedule(() -> {
                 // abort 不再摘挂件，看门狗强制终结时必须补上完整摘除，否则 hub/追踪器泄漏
                 detach();
-                if (release(top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED,
-                        "超时摘除后长时间未自然收尾，看门狗强制终结")) {
-                    log.warn("看门狗强制释放幽灵流: turnId={}", turnId);
+                if (release(top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED, reason)) {
+                    log.warn("看门狗强制释放幽灵流: turnId={} reason={}", turnId, reason);
                 }
-            }, WATCHDOG_DELAY_MS, TimeUnit.MILLISECONDS);
+            }, delayMs, TimeUnit.MILLISECONDS);
         } catch (Exception e) {
             log.warn("看门狗登记失败（跳过）: turnId={} error={}", turnId, e.getMessage());
         }

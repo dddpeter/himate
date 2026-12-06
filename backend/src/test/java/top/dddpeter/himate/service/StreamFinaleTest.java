@@ -133,4 +133,43 @@ class StreamFinaleTest {
         assertEquals(List.of("detach", "release:COMPLETED"), log);
     }
 
+    @Test
+    void abandonAfter按指定延迟登记宽限看门狗() {
+        FakeScheduler sched = new FakeScheduler();
+        List<String> log = new ArrayList<>();
+        StreamFinale f = newFinale(sched, log, (status, error) -> log.add("release:" + status));
+
+        assertTrue(f.abandonAfter(100L));
+        assertEquals(100L, sched.delayMs, "宽限看门狗用调用方指定的延迟");
+        assertFalse(f.abandonAfter(1), "与 abort 共用同一 CAS：二次登记空转");
+        assertFalse(f.isDetached() || f.isReleased(), "abandonAfter 只登记，不立即摘除/放锁");
+    }
+
+    @Test
+    void 宽限看门狗到点强制终结且自然收尾被幂等拦下() {
+        FakeScheduler sched = new FakeScheduler();
+        List<String> log = new ArrayList<>();
+        StreamFinale f = newFinale(sched, log, (status, error) -> log.add("release:" + status));
+
+        f.abandonAfter(100);
+        sched.runScheduled(); // 宽限期到点，幽灵流仍未收尾
+        assertEquals(List.of("abort", "detach", "release:INTERRUPTED"), log,
+                "宽限看门狗强制终结时必须补上完整摘除，否则 hub/追踪器泄漏");
+
+        f.finish(); // 幽灵流此刻才自然收尾
+        assertEquals(List.of("abort", "detach", "release:INTERRUPTED"), log, "终态单向保护不被覆盖");
+    }
+
+    @Test
+    void 宽限期内自然收尾时看门狗空转() {
+        FakeScheduler sched = new FakeScheduler();
+        List<String> log = new ArrayList<>();
+        StreamFinale f = newFinale(sched, log, (status, error) -> log.add("release:" + status));
+
+        f.abandonAfter(100);
+        f.finish(); // 宽限窗内自然结束
+        sched.runScheduled(); // 看门狗到点
+        assertEquals(List.of("abort", "detach", "release:COMPLETED"), log, "自然收尾的真实终态保留，看门狗空转");
+    }
+
 }
