@@ -189,6 +189,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
     public void add(ChatMessage message) {
         List<ChatMessage> next;
         List<ChatMessage> cur;
+        List<ChatMessage> trimmedAway = null;
         // CAS 重试：与压缩写回共用 AtomicReference，避免谁后 set 谁覆盖另一端的结果
         do {
             cur = messages.get();
@@ -207,10 +208,23 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 next = new ArrayList<>(cur);
                 next.add(normalized);
             }
+            trimmedAway = null;
             if (next.size() > HARD_MAX_MESSAGES) {
-                next = hardTrim(next);
+                HardTrimResult ht = hardTrim(next);
+                next = ht.remaining();
+                trimmedAway = ht.dropped();
             }
         } while (!messages.compareAndSet(cur, next));
+        // 归档在 CAS 成功后执行：并发 add 各自重算裁剪时，只有写入成功的这份归档（重复归档
+        // 会让检查点出现同批原文的两份，recallHistory 检索出重复段落）
+        if (trimmedAway != null && !trimmedAway.isEmpty()) {
+            try {
+                archive(trimmedAway, MemoryCheckpointStore.KIND_HARD_TRIM, null);
+            } catch (Exception e) {
+                log.error("硬裁剪归档失败，以下消息将丢失: id={} count={} error={}",
+                        memoryId, trimmedAway.size(), e.getMessage());
+            }
+        }
         persist();
         compactIfNeeded();
     }
@@ -307,24 +321,20 @@ public class AutoCompactingChatMemory implements ChatMemory {
         persist();
     }
 
-    /** 硬裁窗：保 system + 最新 N 条；边界同样避开孤儿 tool result。被裁掉的消息同样归档。 */
-    private List<ChatMessage> hardTrim(List<ChatMessage> list) {
+    /** 硬裁窗结果：裁后保留列表 + 被裁掉待归档的消息。 */
+    private record HardTrimResult(List<ChatMessage> remaining, List<ChatMessage> dropped) {}
+
+    /** 硬裁窗：保 system + 最新 N 条；边界同样避开孤儿 tool result。被裁掉的消息由调用方在 CAS 成功后归档。 */
+    private HardTrimResult hardTrim(List<ChatMessage> list) {
         boolean hasSystem = list.get(0) instanceof SystemMessage;
         int from = hasSystem ? 1 : 0;
         int start = recentStart(list, HARD_MAX_MESSAGES - (hasSystem ? 1 : 0), from);
-        // 硬上限是最后防线：归档失败也必须裁，只留痕
-        try {
-            archive(new ArrayList<>(list.subList(from, start)), MemoryCheckpointStore.KIND_HARD_TRIM, null);
-        } catch (Exception e) {
-            log.error("硬裁剪归档失败，以下消息将丢失: id={} count={} error={}",
-                    memoryId, start - from, e.getMessage());
-        }
         List<ChatMessage> trimmed = new ArrayList<>();
         if (hasSystem) {
             trimmed.add(list.get(0));
         }
         trimmed.addAll(list.subList(start, list.size()));
-        return trimmed;
+        return new HardTrimResult(trimmed, new ArrayList<>(list.subList(from, start)));
     }
 
     private void persist() {
