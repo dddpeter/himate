@@ -1,6 +1,8 @@
 # PLAN-LONG-TASK：长任务分段续跑 + 工具轮数预算 + steer 前端优化
 
-> 2026-12-06 立项。状态：**实施中**——经用户拍板与 [2026-12-06-PLAN-SESSION-REVIEW.md](2026-12-06-PLAN-SESSION-REVIEW.md) 合并执行（6 处交叠点统一设计）。执行顺序：C1 安全加固+readFile 分页 → C2 finisher 拆两段 → C3 流生命周期+插话守卫统一版 → 预算配置化 → BUDGET_EXHAUSTED+插话条件保留 → 压缩安全 → progress 轮数 → 前端合并批（C4+C5+steer+续跑 UX）。
+> 2026-12-06 立项。状态：**已实施**（与 SESSION-REVIEW 合并执行完毕，后端全量 567 绿 + 前端 build 绿）。
+> 提交链：8c5a371(docs 改名) → 39c2a9a(安全加固) → 3ed3a52(readFile 分页) → 17874db(StreamFinale) → 1caa751(流生命周期) → 5a9ff5a(预算配置化) → 563f0cc(BUDGET_EXHAUSTED) → 4c1ae7a(压缩安全) → aa30079(前端合并批) → 1e7d0bd(docs 同步)。
+> 待办：真模型 E2E 冒烟（超预算任务→继续→不从头重来；steer 全链路；自动续跑开关）；发版随下次 /himate-desktop-deploy。
 
 ## 一、背景与诊断（DB 实锤）
 
