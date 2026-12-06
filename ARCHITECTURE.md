@@ -140,7 +140,7 @@ HiMateService.chatStream
 
 - **有界线程池**：SSE 处理走独立 `ThreadPoolExecutor`（core 4 / max 32 / queue 64 / CallerRunsPolicy），防止长连接耗尽容器线程或 OOM。
 - **SSE 编码**：`produces = text/event-stream;charset=UTF-8` 显式声明；`SseEvent` 统一用 fastjson2 序列化载荷后交 String converter 以 UTF-8 写出（Spring SSE 通道默认只注册 String converter，直接塞 Map 会触发异常路径导致中文变 `?`）。
-- **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / IMAGE_INVALID / UPSTREAM_PARAM_ERROR / UPSTREAM_FAIL / BUDGET_EXHAUSTED / INTERNAL；BUDGET_EXHAUSTED=工具轮数预算耗尽，载荷带 rounds/roundsMax/autoResume，进度已保留，前端按 code 区分提示与重试按钮）与可缺省的 detail（上游原始错误 body），前端按 code 区分提示与重试按钮。
+- **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / IMAGE_INVALID / UPSTREAM_PARAM_ERROR / UPSTREAM_FAIL / BUDGET_EXHAUSTED / INTERNAL；BUDGET_EXHAUSTED=工具轮数预算耗尽，载荷带 rounds/roundsMax/autoResume/resumeGoal（任务链目标，前端自动续跑发「继续当前任务：<goal>」），进度已保留，前端按 code 区分提示与重试按钮）与可缺省的 detail（上游原始错误 body），前端按 code 区分提示与重试按钮。
 - **端点清单**：`/chat`、`/chat/stream`、`/chat/stream/join`、`/chat/stream/cancel`、`/chat/streams/active`、`/sessions`（GET/PUT）、`/sessions/{id}`（DELETE/PUT）、`/sessions/{id}/messages`（GET/PUT）、`/config/{key}`（GET/PUT）、`/upload`、`/health`、`/health/deep`、`/metrics`；模型档案：`/model-profiles`（GET/POST）、`/model-profiles/{id}`（DELETE）、`/model-profiles/test`（连通性测试）、`/model-catalog/discover`（端点发现）；记忆管理（`MemoryController`）：`/memory/user-profile`、`/memory/longterm`（GET/PUT，8KB/16KB 钳制，保存后下一轮对话即时生效）、`/memories`（GET 检索代理 / DELETE 失败降级只读）；提示词模板（`PromptTemplateController`）：`/prompt-templates`（GET/PUT，只存用户增量，内置模板在前端，落 `~/.himate/prompt-templates.json`）。
 
 ### 4.2 service — 编排核心
@@ -259,11 +259,15 @@ Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非
 
 ### 5.6 会话记忆：自动压缩替代硬丢窗口
 
-`AutoCompactingChatMemory` 按顺序保留全部消息，按全文估算 token（≈4 字符/token，工具结果与工具调用参数全额计入——agent 会话里工具输出占大头，漏算会让阈值永远够不着；200 条硬上限兜底）超 `agent.memory.compact-threshold-tokens`（默认 24000）时，在下一次模型调用前**同步**压缩：把旧轮次摘要成一条 AiMessage 塞回头部，尾部保留最近 8 条原文（边界避开孤儿 tool result）。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩。
+`AutoCompactingChatMemory` 按顺序保留全部消息，按 **CJK 感知估算 token**（汉字 ~1/字、其余 4 字符 1——纯 ASCII 与旧算法逐位一致；工具结果与工具调用参数全额计入。旧「全文 ≈4 字符/token」对中文偏乐观 ~2.5 倍，0.6×contextWindow 阈值换算成真实 token 在窗口爆掉前永远够不着）超有效阈值（`contextWindow×0.6`，未配窗口回退 `agent.memory.compact-threshold-tokens` 默认 24000）时，在下一次模型调用前**同步**压缩：把旧轮次摘要成一条 AiMessage 塞回头部，尾部保留最近 8 条原文（边界避开孤儿 tool result）。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩。
 
-**检查点归档**：每次压缩（含硬裁剪）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`）；摘要消息注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限；从最新检查点往前扫，单次扫描上限 200 万字符，够了就停——模型可反复调用，不能每次都全量扫库）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次压缩（宁可不压缩也不丢原文）；摘要调用有 **120 秒总时限**（压缩在 `add()` 内同步执行、挡着下一次模型请求，模型迟迟不回时超时按失败处理，不能让整轮聊天无限等），失败退避 60 秒再试，窗口保持完整。超长历史分块摘要（每块 ≤6 万字符，最多首块+最近 3 块，中间块只归档），不再静默丢弃最旧部分。
+**占位降级（驱逐的第二道闸）**：估算越过 `contextWindow×0.85` 时，把当前回合之前的工具结果按体量降序整批替换为占位提示（消息槽保留、AiMessage↔结果配对不破，原文归档 DEGRADE 检查点）。纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住 token 水位，打破「窗口膨胀→摘要输入更大→更必超时」的死亡螺旋；占位文本本身即 tombstone（模型知道内容被归档、知道用 recallHistory 找回）。兜底硬裁（条数 200）保护全部 UserMessage——任务意图永不静默整删。
 
-并发语义：压缩在 `add()` 内同步执行、每会话单飞（AtomicBoolean 去重）；压缩期间新增消息写回时重算边界不丢失；工具调用序列（AiMessage + toolRequests）不跨压缩边界切开。压缩进度经 SSE `notice`（compacting / compacted / compaction_failed）推给前端顶栏提示；usage 事件携带 `contextTokens`（记忆窗口当前估算体量），前端上下文环按它计算占用——`inputTokens` 是一轮内多次模型调用的累计值，不能当占用率用。长期事实另由 UserMemoryTools / OpenViking 链路承接，三层互补。
+**任务目标锚定**：`agent_turns.task_goal` 列存任务链目标——续跑类回合（autoResumeSegment>0 或「继续/继续当前任务」前缀）继承 30 分钟内最近终态回合的目标（链式回溯到原始任务），新任务回合以本次消息为目标。活跃回合的目标每轮随出站请求注入 system（记忆窗口里的一切驱逐都动不到它），压缩摘要输入同源注入；BUDGET_EXHAUSTED 载荷带 resumeGoal，前端自动续跑发「继续当前任务：<目标>」。
+
+**检查点归档**：每次压缩（含硬裁剪/占位降级）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`；kind=COMPACT 摘要压缩 / HARD_TRIM 条数裁剪 / DEGRADE 占位降级 / COMPACT_FAIL 失败诊断）；摘要消息注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限；从最新检查点往前扫，单次扫描上限 200 万字符，够了就停——模型可反复调用，不能每次都全量扫库）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次压缩（宁可不压缩也不丢原文）；摘要调用有 **120 秒总时限**（压缩在 `add()` 内同步执行、挡着下一次模型请求，模型迟迟不回时超时按失败处理，不能让整轮聊天无限等），流式摘要超时但已回流 ≥200 字时采用部分摘要，失败退避 60 秒起指数翻倍（封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点，窗口保持完整。超长历史分块摘要（每块 ≤3 万字符，最多首块+最近 5 块，中间块只归档），不再静默丢弃最旧部分。
+
+并发语义：压缩在 `add()` 内同步执行、每会话单飞（AtomicBoolean 去重）；压缩期间新增消息写回时重算边界不丢失；工具调用序列（AiMessage + toolRequests）不跨压缩边界切开。上下文整理进度经 SSE `notice`（compacting / compacted / compaction_failed / degraded 占位降级 / budget_half·budget_low 轮数水位）推给前端顶栏提示；usage 事件携带 `contextTokens`（记忆窗口当前估算体量），前端上下文环按它计算占用——`inputTokens` 是一轮内多次模型调用的累计值，不能当占用率用。长期事实另由 UserMemoryTools / OpenViking 链路承接，三层互补。
 
 ### 5.7 SSE 的工程细节
 
