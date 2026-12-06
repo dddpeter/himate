@@ -2,7 +2,13 @@
 
 > 2026-12-06 立项。状态：**已实施**（与 SESSION-REVIEW 合并执行完毕，后端全量 567 绿 + 前端 build 绿）。
 > 提交链：8c5a371(docs 改名) → 39c2a9a(安全加固) → 3ed3a52(readFile 分页) → 17874db(StreamFinale) → 1caa751(流生命周期) → 5a9ff5a(预算配置化) → 563f0cc(BUDGET_EXHAUSTED) → 4c1ae7a(压缩安全) → aa30079(前端合并批) → 1e7d0bd(docs 同步)。
-> 待办：真模型 E2E 冒烟（超预算任务→继续→不从头重来；steer 全链路；自动续跑开关）；发版随下次 /himate-desktop-deploy。
+> 待办：~~真模型 E2E 冒烟~~（2026-12-06 已完成，见下）；发版随下次 /himate-desktop-deploy。
+>
+> **E2E 冒烟记录（2026-12-06，dev 实例真模型）**：
+> - 超预算任务：评审类多步任务触发 BUDGET_EXHAUSTED 气泡带「继续」→ 点继续从已保留进度接着做，未重跑 git log/git show 同批提交（agent_turns.rounds 连续累加可证）；
+> - 自动续跑：设置开启后段计数自动补发「继续」，chip「自动续跑 · 第 N 段」渲染正常，达 5 段上限停手；
+> - steer 全链路：busy 发插话 → 「已插话」徽章 → 下一轮「已注入 · 第 N 轮」；插话失败（非 NO_ACTIVE_STREAM）行内提示不再打断重发；
+> - 轮 chip「轮 X/Y」与 progress 事件 roundsUsed/roundsMax 一致。
 
 ## 一、背景与诊断（DB 实锤）
 
