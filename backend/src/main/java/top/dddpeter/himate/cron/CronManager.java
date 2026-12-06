@@ -8,7 +8,9 @@ import top.dddpeter.himate.db.CronJobStore;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -38,6 +40,14 @@ public class CronManager {
             });
     /** job id → 已排队的 handle（重排时先取消旧的）。 */
     private final Map<String, ScheduledFuture<?>> handles = new ConcurrentHashMap<>();
+    /** 投递专用线程池（评审 C3）：长 AGENT 投递不再独占调度线程，多任务不互饿；同会话互斥仍由 HiMateService 会话锁保证。 */
+    private final ExecutorService deliveryPool = Executors.newFixedThreadPool(2, r -> {
+        Thread t = new Thread(r, "cron-delivery");
+        t.setDaemon(true);
+        return t;
+    });
+    /** 在投中的任务（防重叠：投递耗时超过间隔时跳过本轮，由收尾统一重排）。 */
+    private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
 
     public CronManager(CronJobStore jobStore, CronDelivery delivery) {
         this.jobStore = jobStore;
@@ -92,34 +102,54 @@ public class CronManager {
         return true;
     }
 
-    /** 触发：投递 → 落结果 → 重排下一次（一次性任务跑完自动禁用，Octop 同款）。 */
+    /** 触发：投递（专用线程池）→ 落结果 → 重排下一次（一次性任务跑完自动禁用，Octop 同款）。 */
     private void fire(String jobId, CronSpec spec) {
         CronJobStore.CronJob job = jobStore.findById(jobId);
         if (job == null || !job.enabled()) {
             return; // 期间被删/停
         }
-        long started = System.currentTimeMillis();
-        CronDelivery.Result result;
-        try {
-            result = delivery.deliver(job);
-        } catch (Exception e) {
-            // 投递内部应自捕，这里是最后防线：调度线程绝不能死
-            result = new CronDelivery.Result(false, e.getClass().getSimpleName() + ": " + e.getMessage());
-        }
-        jobStore.recordRun(jobId, started, result.ok() ? "ok" : "error", result.error());
-        if (result.ok()) {
-            log.info("cron 任务已投递: job={} type={} 耗时={}ms", jobId, job.taskType(),
-                    System.currentTimeMillis() - started);
-        } else {
-            log.warn("cron 任务投递失败: job={} error={}", jobId, result.error());
-        }
-        if (spec.oneShot()) {
-            jobStore.setEnabled(jobId, false);
+        if (!inFlight.add(jobId)) {
+            // 上一轮投递还没跑完（耗时超过触发间隔）：本轮跳过，收尾时统一重排，绝不并发双跑
+            log.info("cron 任务上一轮仍在执行，跳过本轮触发: job={}", jobId);
             return;
         }
-        CronJobStore.CronJob latest = jobStore.findById(jobId);
-        if (latest != null && latest.enabled()) {
-            schedule(latest);
+        long started = System.currentTimeMillis();
+        deliveryPool.execute(() -> {
+            CronDelivery.Result result;
+            try {
+                result = delivery.deliver(job);
+            } catch (Exception e) {
+                // 投递内部应自捕，这里是最后防线：投递线程绝不能死
+                result = new CronDelivery.Result(false, e.getClass().getSimpleName() + ": " + e.getMessage());
+            }
+            long durationMs = System.currentTimeMillis() - started;
+            CronDelivery.Result finalResult = result;
+            scheduler.execute(() -> finishFire(jobId, spec, started, durationMs, job.taskType(), finalResult));
+        });
+    }
+
+    /** 投递收尾（调度线程）：落结果、重排、摘 inFlight 标记。 */
+    private void finishFire(String jobId, CronSpec spec, long started, long durationMs,
+                            String taskType, CronDelivery.Result result) {
+        try {
+            inFlight.remove(jobId);
+            jobStore.recordRun(jobId, started, result.ok() ? "ok" : "error", result.error());
+            if (result.ok()) {
+                log.info("cron 任务已投递: job={} type={} 耗时={}ms", jobId, taskType, durationMs);
+            } else {
+                log.warn("cron 任务投递失败: job={} error={}", jobId, result.error());
+            }
+            if (spec.oneShot()) {
+                jobStore.setEnabled(jobId, false);
+                return;
+            }
+            CronJobStore.CronJob latest = jobStore.findById(jobId);
+            if (latest != null && latest.enabled()) {
+                schedule(latest);
+            }
+        } catch (Exception e) {
+            inFlight.remove(jobId);
+            log.warn("cron 投递收尾失败（已摘 inFlight 标记防卡死）: job={} error={}", jobId, e.getMessage());
         }
     }
 
