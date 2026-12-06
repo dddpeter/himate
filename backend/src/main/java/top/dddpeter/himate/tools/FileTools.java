@@ -444,7 +444,8 @@ public class FileTools {
     }
 
     @Tool("精确修改文件：把 old_text 替换成 new_text。old_text 必须在文件中恰好出现一次（包含足够上下文以保证唯一），"
-            + "行尾差异会被宽容处理。修改前必须先用 read_file 读过该文件。返回修改前后的差异。")
+            + "行尾差异会被宽容处理。需要一次改多处时改用 edit_file_batch（更快且各处互不干扰）。"
+            + "修改前必须先用 read_file 读过该文件。返回修改前后的差异。")
     public String editFile(
             @P(value = "文件路径", name = "path", required = true) String path,
             @P(value = "要被替换的原文（必须唯一匹配）", name = "old_text", required = true) String oldText,
@@ -483,15 +484,91 @@ public class FileTools {
                 return denied;
             }
             String source = Files.readString(file, StandardCharsets.UTF_8);
-            ReplaceResult result = replaceOnce(source, oldText, newText == null ? "" : newText);
+            BomSource bom = stripBom(source);
+            ReplaceResult result = replaceOnce(bom.text(), oldText, newText == null ? "" : newText);
             if (result.error() != null) {
                 return result.error();
             }
-            Files.writeString(file, result.after(), StandardCharsets.UTF_8);
+            Files.writeString(file, bom.withBom(result.after()), StandardCharsets.UTF_8);
             log.debug("editFile: {} deltaChars={}", file, result.after().length() - result.before().length());
             markRead(memoryId, file);
             return "已修改 " + file + "（" + result.changedLines() + " 行变化）。\n"
                     + "【替换前】\n" + clip(result.oldBlock()) + "\n【替换后】\n" + clip(result.newBlock());
+        } catch (IOException e) {
+            return "修改失败：" + e.getMessage();
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+    }
+
+    /** 一次调用在同一个文件里完成多处精确替换（借鉴 pi 的 edits 数组语义：各 old_text 都对原始文件唯一匹配）。 */
+    @Tool("在一个文件里一次完成多处精确替换（比连续多次 edit_file 更快且各处互不干扰）。"
+            + "edits_json 是 JSON 数组，每个元素形如 {\"old_text\": \"原文\", \"new_text\": \"新文\"}；"
+            + "每个 old_text 都对「原始文件」唯一匹配（不是增量匹配），且各处匹配区间不得重叠。"
+            + "示例：[{\"old_text\": \"int a = 1;\", \"new_text\": \"int a = 2;\"}]。"
+            + "只改一处时请仍用 edit_file。修改前必须先用 read_file 读过该文件。")
+    public String editFileBatch(
+            @P(value = "文件路径", name = "path", required = true) String path,
+            @P(value = "替换清单 JSON 数组：[{\"old_text\":\"原文\",\"new_text\":\"新文\"}, ...]", name = "edits_json", required = true) String editsJson,
+            @ToolMemoryId Object memoryId) {
+        String gate = gate();
+        if (gate != null) {
+            return gate;
+        }
+        List<String[]> edits;
+        try {
+            edits = parseEdits(editsJson);
+        } catch (IllegalArgumentException e) {
+            return e.getMessage();
+        }
+        if (edits.isEmpty()) {
+            return "edits_json 是空数组，没有需要修改的地方。";
+        }
+        try {
+            Path file = resolveForWrite(memoryId, path);
+            if (!Files.exists(file)) {
+                return "文件不存在：" + file;
+            }
+            if (Files.isDirectory(file)) {
+                return "这是一个目录：" + file;
+            }
+            if (isBinary(file)) {
+                return "这是二进制文件，无法按文本编辑：" + file;
+            }
+            long size = Files.size(file);
+            if (size > MAX_EDIT_FILE_BYTES) {
+                return "文件过大（" + humanSize(size) + "），不能用 edit_file_batch 修改，请改用 shell 命令：" + file;
+            }
+            if (!hasRead(memoryId, file)) {
+                return "修改前必须先用 read_file 读过这个文件：" + file;
+            }
+            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file");
+            if (denied != null) {
+                return denied;
+            }
+            String source = Files.readString(file, StandardCharsets.UTF_8);
+            BomSource bom = stripBom(source);
+            BatchReplaceResult result = replaceMany(bom.text(), edits);
+            if (result.error() != null) {
+                return result.error();
+            }
+            Files.writeString(file, bom.withBom(result.after()), StandardCharsets.UTF_8);
+            log.debug("editFileBatch: {} applied={} deltaChars={}", file, result.applied(),
+                    result.after().length() - result.before().length());
+            markRead(memoryId, file);
+            StringBuilder out = new StringBuilder();
+            out.append("已修改 ").append(file).append("（").append(result.applied())
+                    .append(" 处替换，").append(result.changedLines()).append(" 行变化）。");
+            int blocks = 0;
+            for (ReplaceResult r : result.appliedList()) {
+                if (out.length() > MAX_OUTPUT_CHARS) {
+                    out.append("…【其余替换结果省略，文件已全部写入】");
+                    break;
+                }
+                out.append("\n【第 ").append(++blocks).append(" 处】\n【替换前】\n").append(clip(r.oldBlock()))
+                        .append("\n【替换后】\n").append(clip(r.newBlock()));
+            }
+            return out.toString();
         } catch (IOException e) {
             return "修改失败：" + e.getMessage();
         } catch (IllegalArgumentException e) {
@@ -730,6 +807,114 @@ public class FileTools {
 
     private static int countLines(String s) {
         return (int) normalize(s).split("\n", -1).length;
+    }
+
+    // ==================== BOM 与批量替换（借鉴 pi 的 edits 数组语义） ====================
+
+    /** 源文件 BOM 状态：UTF-8 BOM 剥离后参与匹配（模型写 old_text 不会带 BOM），写回时原样归还。 */
+    private record BomSource(String text, boolean hadBom) {
+        String withBom(String text) {
+            return hadBom ? "\uFEFF" + text : text;
+        }
+    }
+
+    private static BomSource stripBom(String source) {
+        if (source.startsWith("\uFEFF")) {
+            return new BomSource(source.substring(1), true);
+        }
+        return new BomSource(source, false);
+    }
+
+    /** 批量替换结果：appliedList 按原始顺序给出每处的替换前后块（供模型回执）。 */
+    record BatchReplaceResult(String before, String after, int changedLines, int applied,
+                              List<ReplaceResult> appliedList, String error) {
+    }
+
+    private static BatchReplaceResult batchError(String message) {
+        return new BatchReplaceResult(null, null, 0, 0, List.of(), message);
+    }
+
+    /**
+     * 多处替换：每个 old_text 都对「原始文件」唯一匹配（不是增量匹配——前面替换不影响后面的定位），
+     * 区间不得重叠；行尾处理与 {@link #replaceOnce} 同口径（归一匹配、写回沿用原风格）。
+     */
+    static BatchReplaceResult replaceMany(String source, List<String[]> edits) {
+        String eol = source.contains("\r\n") ? "\r\n" : "\n";
+        String norm = normalize(source);
+        int[][] ranges = new int[edits.size()][];
+        String[] replacements = new String[edits.size()];
+        for (int i = 0; i < edits.size(); i++) {
+            String[] edit = edits.get(i);
+            String needle = normalize(edit[0]);
+            if (needle.isEmpty()) {
+                return batchError("第 " + (i + 1) + " 处替换的 old_text 为空。");
+            }
+            int at = norm.indexOf(needle);
+            if (at < 0) {
+                return batchError("第 " + (i + 1) + " 处替换没有找到匹配内容。请用 read_file 核对原文（注意缩进与空白字符）后重试。");
+            }
+            if (norm.indexOf(needle, at + 1) >= 0) {
+                return batchError("第 " + (i + 1) + " 处替换的 old_text 在文件里出现多处。请多带上下文保证唯一匹配。");
+            }
+            ranges[i] = new int[]{at, at + needle.length()};
+            replacements[i] = normalize(edit[1] == null ? "" : edit[1]);
+        }
+        Integer[] order = new Integer[edits.size()];
+        for (int i = 0; i < order.length; i++) {
+            order[i] = i;
+        }
+        java.util.Arrays.sort(order, (a, b) -> Integer.compare(ranges[a][0], ranges[b][0]));
+        for (int i = 1; i < order.length; i++) {
+            if (ranges[order[i]][0] < ranges[order[i - 1]][1]) {
+                return batchError("第 " + (order[i - 1] + 1) + " 与第 " + (order[i] + 1)
+                        + " 处替换的匹配区间重叠，请把两处合并成一个 old_text。");
+            }
+        }
+        StringBuilder afterNorm = new StringBuilder(norm);
+        for (int i = edits.size() - 1; i >= 0; i--) {
+            afterNorm.replace(ranges[i][0], ranges[i][1], replacements[i]);
+        }
+        String after = "\r\n".equals(eol) ? afterNorm.toString().replace("\n", "\r\n") : afterNorm.toString();
+        int changed = 0;
+        List<ReplaceResult> appliedList = new ArrayList<>(edits.size());
+        for (int i = 0; i < edits.size(); i++) {
+            changed += countLines(edits.get(i)[0]) + countLines(replacements[i]);
+            appliedList.add(new ReplaceResult(source, after, edits.get(i)[0], replacements[i], 0, null));
+        }
+        return new BatchReplaceResult(source, after, changed, edits.size(), appliedList, null);
+    }
+
+    private static final com.fasterxml.jackson.databind.ObjectMapper EDITS_MAPPER =
+            new com.fasterxml.jackson.databind.ObjectMapper();
+
+    /**
+     * edits_json 解析：JSON 数组，元素 {"old_text": ..., "new_text": ...}。
+     * 结构错误抛 IllegalArgumentException（带精确指引），由调用方的 catch 返回给模型。
+     */
+    private static List<String[]> parseEdits(String editsJson) {
+        if (editsJson == null || editsJson.isBlank()) {
+            throw new IllegalArgumentException("edits_json 不能为空。");
+        }
+        com.fasterxml.jackson.databind.JsonNode root;
+        try {
+            root = EDITS_MAPPER.readTree(editsJson);
+        } catch (Exception e) {
+            throw new IllegalArgumentException("edits_json 不是合法 JSON：" + e.getMessage()
+                    + "。示例：[{\"old_text\": \"int a = 1;\", \"new_text\": \"int a = 2;\"}]");
+        }
+        if (!root.isArray()) {
+            throw new IllegalArgumentException("edits_json 必须是 JSON 数组。示例："
+                    + "[{\"old_text\": \"int a = 1;\", \"new_text\": \"int a = 2;\"}]");
+        }
+        List<String[]> edits = new ArrayList<>();
+        for (var node : root) {
+            if (!node.has("old_text") || !node.has("new_text")) {
+                throw new IllegalArgumentException("edits_json 第 " + (edits.size() + 1)
+                        + " 个元素缺少 old_text 或 new_text 字段。");
+            }
+            edits.add(new String[]{node.get("old_text").asText(), node.get("new_text").asText()});
+        }
+        return edits;
     }
 
     /** 探测二进制：开头一段里有 NUL 字节即视为二进制。只看实际读到的字节，未读满的缓冲尾部不算。 */

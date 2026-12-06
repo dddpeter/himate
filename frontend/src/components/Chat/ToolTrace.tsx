@@ -31,6 +31,53 @@ function previewablePathOf(name: string, input?: string): string | null {
   }
 }
 
+// ==================== edit 类工具的红绿 diff 视图（借鉴 pi：diff 只进 UI 不回模型） ====================
+
+interface EditPair {
+  oldText: string
+  newText: string
+}
+
+/** 从 editFile（扁平 old_text/new_text）与 editFileBatch（edits_json 数组）的 input 里解析替换对 */
+function editDiffPairsOf(name: string, input?: string): EditPair[] {
+  if (!input) return []
+  try {
+    const parsed = JSON.parse(input) as { old_text?: unknown; new_text?: unknown; edits_json?: unknown }
+    if (name === 'editFile' && typeof parsed.old_text === 'string') {
+      return [{ oldText: parsed.old_text, newText: typeof parsed.new_text === 'string' ? parsed.new_text : '' }]
+    }
+    if (name === 'editFileBatch' && typeof parsed.edits_json === 'string') {
+      const arr = JSON.parse(parsed.edits_json) as Array<{ old_text?: unknown; new_text?: unknown }>
+      return arr
+        .filter((e) => typeof e?.old_text === 'string')
+        .map((e) => ({ oldText: e.old_text as string, newText: typeof e.new_text === 'string' ? e.new_text : '' }))
+    }
+    return []
+  } catch {
+    return []
+  }
+}
+
+/** 逐行着色的 diff 块：旧内容红删、新内容绿加 */
+function EditDiff({ input }: { input?: string }) {
+  const pairs = editDiffPairsOf('', input)
+  return (
+    <div className="tool-trace__diff" aria-label="修改内容 diff">
+      {pairs.map((pair, i) => (
+        <div key={i} className="tool-trace__diff-pair">
+          {pairs.length > 1 && <span className="tool-trace__diff-no">第 {i + 1} 处</span>}
+          {pair.oldText.split('\n').map((line, j) => (
+            <div key={`d${j}`} className="tool-trace__diff-line tool-trace__diff-line--del">{line || ' '}</div>
+          ))}
+          {pair.newText.split('\n').map((line, j) => (
+            <div key={`a${j}`} className="tool-trace__diff-line tool-trace__diff-line--add">{line || ' '}</div>
+          ))}
+        </div>
+      ))}
+    </div>
+  )
+}
+
 /** 单条待确认操作：说明 + 允许/拒绝。回执后按钮变灰，等服务端继续。 */
 function ConfirmBox({ messageId, toolId, confirm }: {
   messageId: string
@@ -251,11 +298,24 @@ export default function ToolTrace({ messageId, toolCalls, progress, roundStats }
                         </span>
                       </div>
                       <div className="tool-trace__summary">{summarizeToolCall(tc.name, tc.input)}</div>
-                      {tc.input && <CollapsibleIO kind="in" text={tc.input} />}
-                      {tc.confirm && tc.status === 'running' && (
-                        <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
+                      {editDiffPairsOf(tc.name, tc.input).length > 0 ? (
+                        /* editFile/editFileBatch：替换对以红绿 diff 展示（diff 只进 UI，回喂模型的是精简回执） */
+                        <>
+                          <EditDiff input={tc.input} />
+                          {tc.confirm && tc.status === 'running' && (
+                            <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
+                          )}
+                          {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
+                        </>
+                      ) : (
+                        <>
+                          {tc.input && <CollapsibleIO kind="in" text={tc.input} />}
+                          {tc.confirm && tc.status === 'running' && (
+                            <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
+                          )}
+                          {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
+                        </>
                       )}
-                      {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
                     </li>
                   )
                 })}

@@ -717,4 +717,69 @@ class FileToolsTest {
         Files.writeString(deep.resolve("needle.txt"), "uniqueneedle");
         assertTrue(tools.grep("uniqueneedle", inside.toString(), null, "s").contains("没有找到"));
     }
+
+    // ==================== edit_file_batch：BOM 与多处替换 ====================
+
+    private static final String BOM = "﻿";
+
+    @Test
+    void 批量替换两处互不影响() throws Exception {
+        Path f = file("batch.java", "int a = 1;\nint b = 1;\nint c = 3;\n");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFileBatch(f.toString(),
+                "[{\"old_text\": \"int a = 1;\", \"new_text\": \"int a = 2;\"},"
+                        + "{\"old_text\": \"int b = 1;\", \"new_text\": \"int b = 2;\"}]",
+                "s");
+        assertTrue(out.contains("2 处替换"), out);
+        String content = Files.readString(f);
+        assertEquals("int a = 2;\nint b = 2;\nint c = 3;\n", content);
+    }
+
+    @Test
+    void 各old_text对原始文件唯一匹配且区间重叠被拒() throws Exception {
+        // 两处 old_text 在原文各自唯一，但匹配区间重叠 → 拒绝
+        Path f = file("overlap.txt", "abcdefgh");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFileBatch(f.toString(),
+                "[{\"old_text\": \"abcd\", \"new_text\": \"X\"},"
+                        + "{\"old_text\": \"cdefg\", \"new_text\": \"Y\"}]",
+                "s");
+        assertTrue(out.contains("区间重叠"), out);
+        assertEquals("abcdefgh", Files.readString(f), "拒绝时文件不得被改");
+    }
+
+    @Test
+    void BOM文件编辑后BOM保留且匹配成功() throws Exception {
+        Path f = file("bom.md", BOM + "# 标题\n正文。\n");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFileBatch(f.toString(),
+                "[{\"old_text\": \"# 标题\", \"new_text\": \"# 新标题\"}]", "s");
+        assertTrue(out.contains("1 处替换"), out);
+        String content = Files.readString(f);
+        assertTrue(content.startsWith(BOM), "BOM 必须原样保留");
+        assertTrue(content.contains("# 新标题"));
+    }
+
+    @Test
+    void edits_json结构错误给精确指引() throws Exception {
+        Path f = file("x.txt", "hello\n");
+        String notJson = tools.editFileBatch(f.toString(), "not-json", "s");
+        assertTrue(notJson.contains("edits_json 不是合法 JSON"), notJson);
+        String notArray = tools.editFileBatch(f.toString(), "{\"old_text\": \"a\"}", "s");
+        assertTrue(notArray.contains("必须是 JSON 数组"), notArray);
+        String missingKey = tools.editFileBatch(f.toString(), "[{\"old_text\": \"a\"}]", "s");
+        assertTrue(missingKey.contains("缺少 old_text 或 new_text"), missingKey);
+    }
+
+    @Test
+    void CRLF文件批量替换后行尾风格保留() throws Exception {
+        Path f = file("crlf.txt", "one\r\ntwo\r\nthree\r\n");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFileBatch(f.toString(),
+                "[{\"old_text\": \"one\", \"new_text\": \"1\"},"
+                        + "{\"old_text\": \"three\", \"new_text\": \"3\"}]",
+                "s");
+        assertTrue(out.contains("2 处替换"), out);
+        assertEquals("1\r\ntwo\r\n3\r\n", Files.readString(f));
+    }
 }

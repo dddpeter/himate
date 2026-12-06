@@ -315,3 +315,40 @@
   background: var(--color-hover);
   color: var(--color-icon-hover);
 }
+
+/* edit 类工具的红绿 diff（old 红 / new 绿，diff 只进 UI 不回模型） */
+.tool-trace__diff {
+  margin: 6px 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  overflow: hidden;
+  font-size: 12px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+
+.tool-trace__diff-no {
+  display: block;
+  padding: 3px 10px;
+  font-size: 11px;
+  color: var(--color-text-secondary);
+  background: var(--color-surface-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.tool-trace__diff-line {
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.tool-trace__diff-line--del {
+  color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 10%, transparent);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--color-error) 45%, transparent);
+}
+
+.tool-trace__diff-line--add {
+  color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 10%, transparent);
+}
