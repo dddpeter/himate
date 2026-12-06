@@ -107,3 +107,11 @@ v1 壳零改动：ready 轮询在豁免名单内；WebView 首次见登录页（
 1. **本机不豁免**——所有来源（含 loopback）强制 token，桌面版首次使用设置密码、30 天免登（已改 §3/§6/§9）
 2. **token 有效期 30 天**——确认
 3. **不执行独立评审会**——本设计即评审稿，直接进实施
+
+## 11. 实施记录（2026-12-07）
+
+- 分支 `feat-auth-password-token-lijinde-20261207`：`874d5c2`（主实现，18 文件）+ `7611a6c`（评审修复，5 文件），已推 origin，未合 main
+- 测试：新增 AuthServiceTest(5)/AuthFilterTest(2) 全绿；全量 704 项 5 失败经干净 worktree 实证为 origin/main 基线（Windows 语义 + 环境性），与本改动无关
+- 独立评审结论：可合入，无 BLOCKING；P2-2/P3-2/P3-3/P3-6 已修复
+- **follow-up 清单**：① `/files/**` 豁免面收窄（需配套 `<img>` 鉴权：blob fetch 或短时签名 URL，评审 P2-1）；② 改密码 UI（后端 `PUT /auth/password` 已就绪，前端设置页缺位）；③ 登录失败计数条目上限/过期（IPv6 轮换防慢速内存增长，P3-4）；④ env 强制 `local-only=false` 首启窗口的启动日志告警（P3-5）；⑤ 局域网明文 HTTP 的 HTTPS v2（自签证书）
+- 待回归：桌面 deb 重建 + 双端实测（本机登录/局域网手机登录/改密码全下线）
