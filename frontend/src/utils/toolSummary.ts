@@ -1,0 +1,82 @@
+/**
+ * 工具调用的一行人话摘要：按工具名映射动词 + 提取关键参数（query/url/path/command 等），
+ * 给 ToolTrace 摘要行与气泡活动行用。解析失败/未知工具回退为截断的原始参数。
+ */
+
+/** 工具名 → 展示动词（未列出的用工具名原文） */
+const VERBS: Record<string, string> = {
+  webSearch: '联网搜索',
+  web_fetch: '抓取网页',
+  readFile: '读取文件',
+  writeFile: '写入文件',
+  editFile: '修改文件',
+  listDir: '查看目录',
+  grep: '检索文件',
+  parseDocument: '解析文档',
+  generateImage: '生成图片',
+  generatePpt: '生成 PPT',
+  textToSpeech: '文本转语音',
+  loadSkill: '加载技能',
+  runCommand: '执行命令',
+  shell: '执行命令',
+  saveMemory: '保存记忆',
+  recallMemory: '检索记忆',
+}
+
+/** 各工具的关键参数键（按优先级取第一个非空值） */
+const KEY_KEYS: Record<string, string[]> = {
+  webSearch: ['query', 'searchTerms', 'keyword'],
+  web_fetch: ['url'],
+  readFile: ['path', 'filePath', 'file'],
+  writeFile: ['path', 'filePath', 'file'],
+  editFile: ['path', 'filePath', 'file'],
+  listDir: ['path', 'dir', 'directory'],
+  grep: ['pattern', 'regex', 'query'],
+  parseDocument: ['path', 'filePath'],
+  loadSkill: ['name', 'skill'],
+  runCommand: ['command', 'cmd'],
+  shell: ['command', 'cmd'],
+  generateImage: ['prompt', 'description'],
+  generatePpt: ['topic', 'title', 'prompt'],
+  textToSpeech: ['text'],
+}
+
+/** 从工具入参 JSON 里提取一行摘要（如「联网搜索：小米 SU7 续航」）；解析失败回退截断原文。 */
+export function summarizeToolCall(name: string, input: string | undefined, maxLen = 64): string {
+  const verb = VERBS[name] ?? name
+  let detail = ''
+  if (input) {
+    try {
+      const args = JSON.parse(input) as Record<string, unknown>
+      for (const key of KEY_KEYS[name] ?? []) {
+        const value = args[key]
+        if (typeof value === 'string' && value.trim()) {
+          detail = value.trim()
+          break
+        }
+      }
+      if (!detail) {
+        // 无映射键：取第一个字符串值兜底
+        for (const value of Object.values(args)) {
+          if (typeof value === 'string' && value.trim()) {
+            detail = value.trim()
+            break
+          }
+        }
+      }
+    } catch {
+      detail = input.trim()
+    }
+  }
+  if (!detail) return verb
+  if (detail.length > maxLen) detail = detail.slice(0, maxLen) + '…'
+  // 单行化：参数里的换行压成空格
+  detail = detail.replace(/\s+/g, ' ')
+  return `${verb}：${detail}`
+}
+
+/** 工具执行的友好耗时（毫秒 → 1.2s / 840ms） */
+export function formatToolDuration(ms: number | undefined): string | null {
+  if (ms == null || ms < 0) return null
+  return ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`
+}
