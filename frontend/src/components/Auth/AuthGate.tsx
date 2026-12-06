@@ -85,12 +85,27 @@ export default function AuthGate({ children }: { children: React.ReactNode }) {
 
   if (phase.kind === 'ready') return <>{children}</>
 
-  if (phase.kind === 'checking') {
+  // 服务异常/连不上：给出错误与重试入口，不卡死在「连接服务中」（评审 P3-3）
+  if (phase.kind === 'checking' && !error) {
     return (
       <div className="auth-screen">
         <div className="auth-card">
           <div className="auth-title">HiMate</div>
           <div className="auth-hint">连接服务中…</div>
+        </div>
+      </div>
+    )
+  }
+
+  if (phase.kind === 'checking') {
+    return (
+      <div className="auth-screen">
+        <div className="auth-card">
+          <div className="auth-title">HiMate</div>
+          <div className="auth-error">{error}</div>
+          <button className="auth-button" type="button" onClick={() => window.location.reload()}>
+            重试
+          </button>
         </div>
       </div>
     )

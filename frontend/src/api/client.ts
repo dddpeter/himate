@@ -145,9 +145,13 @@ export async function pushSessionMessages(sessionId: string, messages: unknown[]
 /** 页面卸载时的推送（fetch keepalive：axios 在卸载中会被中断）。不等待结果。 */
 export function pushSessionMessagesBeacon(sessionId: string, messages: unknown[]): void {
   try {
+    const token = localStorage.getItem('himate.auth.token')
     void fetch(`/api/v1/himate/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({ messages }),
       keepalive: true,
     })

@@ -77,7 +77,9 @@ v1 壳零改动：ready 轮询在豁免名单内；WebView 首次见登录页（
 | 风险 | 口径 |
 |---|---|
 | 局域网明文传输（无 TLS） | token 与密码在内网明文跑，同网段被动嗅探可截获。v1 接受（内网可信度高于公网，且 30 天过期 + 改密码撤销兜底）；如需 HTTPS 走自签证书，留 v2 |
-| 本机豁免被滥用 | 局域网内用户伪造来源为 loopback？不可能——TCP 源地址由内核栈保证，`X-Forwarded-For` 类头部不参与判断（直接读 `req.getRemoteAddr()`，与 LocalOnlyFilter 同源逻辑） |
+| 本机豁免被滥用 | （2026-12-07 拍板）本机不豁免，全来源强制 token，此风险消除 |
+| `/files/**` 静态豁免面（评审 P2-1） | WebMvcConfig 把本地存储目录映射到 `/files/**`，落在「非 /api/ 即豁免」内——局域网无 token 可 GET（文件名为 UUID 不可枚举，需先经带 token 的消息接口拿文件名，风险有限）。follow-up：需配套解决 `<img src="/files/...">` 不带 Authorization 的问题（blob fetch 或短时签名 URL），不宜本次草率收窄 |
+| verifyToken 每请求查库 | 已修（评审 P3-2）：token_version 内存缓存，setup/changePassword 写路径同步刷新 |
 | JWT 密钥落库 | 与密码哈希同库（`~/.himate`），本机盘上安全性 = LocalOnlyFilter 数据安全性，同一信任域，不引入额外暴露面 |
 | 忘记密码 | 删除 `~/.himate` 下凭据记录（或整库）重新初始化——文档写明操作，不做「找回密码」体系（单用户无邮箱可找回） |
 

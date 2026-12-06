@@ -39,10 +39,11 @@ public class AuthController {
     /** 状态：是否已初始化 + 当前请求是否已认证（登录页/设置页分流用）。 */
     @GetMapping("/status")
     public Map<String, Object> status(jakarta.servlet.http.HttpServletRequest req) {
+        Object authed = req.getAttribute(RequestSource.ATTR_AUTHENTICATED);
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("ok", true);
         m.put("initialized", authService.isInitialized());
-        m.put("authenticated", (boolean) req.getAttribute(RequestSource.ATTR_AUTHENTICATED));
+        m.put("authenticated", Boolean.TRUE.equals(authed));
         return m;
     }
 
@@ -72,7 +73,7 @@ public class AuthController {
     @PutMapping("/password")
     public Map<String, Object> changePassword(@RequestBody Map<String, Object> body, HttpServletRequest req) {
         // 改密码必须持有效 token（不在豁免语义内）；AuthFilter 已拦未认证请求，这里双保险
-        if (!(boolean) req.getAttribute(RequestSource.ATTR_AUTHENTICATED)) {
+        if (!Boolean.TRUE.equals(req.getAttribute(RequestSource.ATTR_AUTHENTICATED))) {
             return Map.of("ok", false, "error", "未认证");
         }
         var result = authService.changePassword(str(body, "oldPassword"), str(body, "newPassword"));
@@ -83,14 +84,6 @@ public class AuthController {
         m.put("ok", true);
         m.put("tokenVersion", result.tokenVersion());
         m.put("message", "密码已修改，所有已登录设备需要重新登录");
-        return m;
-    }
-
-    private Map<String, Object> loginPayload(String token) {
-        Map<String, Object> m = new LinkedHashMap<>();
-        m.put("ok", true);
-        m.put("token", token);
-        m.put("expiresInSeconds", 30L * 24 * 3600);
         return m;
     }
 

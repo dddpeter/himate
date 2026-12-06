@@ -62,6 +62,7 @@ public class AuthService {
             return LoginResult.fail(e.getMessage());
         }
         store.insert(encoder.encode(password));
+        cachedVersion = store.currentTokenVersion(); // 写路径同步缓存（否则未初始化期缓存的 0 会拒掉新 token）
         log.info("访问密码已设置（首次初始化）");
         return LoginResult.ok(jwt.issue(store.currentTokenVersion()), JwtService.TTL_SECONDS);
     }
@@ -117,18 +118,33 @@ public class AuthService {
             return ChangeResult.fail(e.getMessage());
         }
         int newVer = store.updatePassword(encoder.encode(newPassword));
+        cachedVersion = newVer; // 同进程缓存同步失效（verifyToken 不再读旧版本）
         log.info("访问密码已修改，token_version -> {}（全部旧 token 失效）", newVer);
         return ChangeResult.ok(newVer);
     }
 
     // ==================== Filter 用的 token 校验 ====================
 
+    /** token_version 内存缓存（P3-2：聊天高频路径免查库；改密码时随库更新一并失效）。 */
+    private volatile int cachedVersion = -1;
+
     /** 供 AuthFilter 调用：token 有效（签名/过期/ver 全对）返回 true。 */
     public boolean verifyToken(String token) {
         if (token == null || token.isBlank()) {
             return false;
         }
-        return jwt.verify(token, store.currentTokenVersion()).isPresent();
+        return jwt.verify(token, currentTokenVersionCached()).isPresent();
+    }
+
+    /** token_version：缓存优先，未命中查库并缓存（改密码路径主动刷新）。 */
+    private int currentTokenVersionCached() {
+        int v = cachedVersion;
+        if (v >= 0) {
+            return v;
+        }
+        v = store.currentTokenVersion();
+        cachedVersion = v;
+        return v;
     }
 
     // ==================== 限速 ====================
