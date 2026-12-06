@@ -541,6 +541,12 @@ export interface ShellStatus {
   maxTimeoutSeconds: number
   confirmTimeoutSeconds: number
   maxOutputBytes: number
+  /** Windows shell 选择（auto/bash/powershell/cmd/自定义路径；其他平台恒用 sh） */
+  shell?: string
+  /** 可选项（后端 ShellSettings.SHELLS） */
+  shells?: string[]
+  /** auto 探测/降级后实际使用的 shell（展示用，含路径） */
+  shellResolved?: string
   pending: ShellPending[]
 }
 

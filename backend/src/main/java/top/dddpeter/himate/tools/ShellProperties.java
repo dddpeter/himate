@@ -20,6 +20,8 @@ public class ShellProperties {
     private boolean allowed = false;
     /** 运行模式：off / confirm / auto（可在管理界面切换，存 SQLite）。 */
     private String mode = "confirm";
+    /** Windows shell 选择：auto / bash / powershell / cmd / 自定义可执行文件路径（存 SQLite，非 Windows 恒用 sh）。 */
+    private String shell = "auto";
     /** 工作目录（默认直接用 storage.local-path）。 */
     private String cwd = "";
     /** 单次执行最长秒数（硬上限，请求参数不能突破）。 */
@@ -47,6 +49,14 @@ public class ShellProperties {
 
     public void setMode(String mode) {
         this.mode = mode;
+    }
+
+    public String getShell() {
+        return shell;
+    }
+
+    public void setShell(String shell) {
+        this.shell = shell;
     }
 
     public String getCwd() {

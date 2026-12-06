@@ -248,6 +248,52 @@ class ShellSettingsTest {
     }
 
     @Test
+    void shell默认auto且切换持久化重建后保留() {
+        ShellSettings s = settings(tempDir);
+        assertEquals("auto", s.shell(), "未设置时默认 auto");
+        s.setShell("powershell");
+        assertEquals("powershell", s.shell());
+        assertEquals("powershell", kv.get(ShellSettings.KEY_SHELL));
+
+        ShellSettings reloaded = new ShellSettings(store(), emptyProjects(),
+                props(false, "confirm", tempDir), new MockEnvironment());
+        assertEquals("powershell", reloaded.shell(), "重建后应从库里读回");
+    }
+
+    @Test
+    void shell关键字大小写归一() {
+        ShellSettings s = settings(tempDir);
+        s.setShell("BASH");
+        assertEquals("bash", s.shell(), "关键字应大小写归一");
+    }
+
+    @Test
+    void shell非法关键字与不可用自定义路径被拒() throws Exception {
+        ShellSettings s = settings(tempDir);
+        assertThrows(IllegalArgumentException.class, () -> s.setShell("zsh"), "未知关键字应拒绝");
+        assertThrows(IllegalArgumentException.class, () -> s.setShell(""), "空值应拒绝");
+        assertThrows(IllegalArgumentException.class, () -> s.setShell(null), "null 应拒绝");
+        assertThrows(IllegalArgumentException.class, () -> s.setShell(tempDir.resolve("no-such-shell.exe").toString()),
+                "不存在的自定义路径应拒绝");
+        assertThrows(IllegalArgumentException.class, () -> s.setShell(tempDir.toString()),
+                "目录不能当 shell 可执行文件");
+
+        Path fake = tempDir.resolve("mybash.exe");
+        Files.write(fake, new byte[]{1});
+        s.setShell(fake.toString());
+        assertEquals(fake.toString(), s.shell(), "存在的可执行文件应可作为自定义 shell");
+    }
+
+    @Test
+    void shell配置损坏时回退auto不崩() {
+        kv.put(ShellSettings.KEY_SHELL, "");
+        assertEquals("auto", settings(tempDir).shell(), "空值回退默认");
+        kv.put(ShellSettings.KEY_SHELL, "garbage-value");
+        assertEquals("garbage-value", settings(tempDir).shell(),
+                "损坏值不崩、原样透传（运行时按降级链处理）");
+    }
+
+    @Test
     void 项目env覆盖经settings可见() {
         ShellSettings s = new ShellSettings(store(), projectStore(tempDir, "s-env"),
                 props(false, "confirm", tempDir), new MockEnvironment());

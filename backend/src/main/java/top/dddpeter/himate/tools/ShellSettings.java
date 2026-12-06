@@ -40,9 +40,13 @@ public class ShellSettings {
     public static final String KEY_ENABLED = "tools.shell.enabled";
     public static final String KEY_MODE = "tools.shell.mode";
     public static final String KEY_DIRS = "tools.shell.dirs";
+    public static final String KEY_SHELL = "tools.shell.shell";
 
     public static final Set<String> MODES = Set.of("off", "confirm", "auto");
     public static final String DEFAULT_MODE = "confirm";
+    /** Windows shell 选择：auto 探测（bash→PowerShell→cmd）/ 关键字直选 / 自定义可执行文件路径。 */
+    public static final Set<String> SHELLS = Set.of("auto", "bash", "powershell", "cmd");
+    public static final String DEFAULT_SHELL = "auto";
 
     private final SessionMetaStore store;
     private final ProjectStore projectStore;
@@ -52,6 +56,7 @@ public class ShellSettings {
     private volatile boolean enabled;
     private volatile String mode;
     private volatile List<Path> dirs;
+    private volatile String shell;
 
     public ShellSettings(SessionMetaStore store, ProjectStore projectStore,
                          ShellProperties properties, Environment env) {
@@ -59,6 +64,7 @@ public class ShellSettings {
         this.projectStore = projectStore;
         this.enabled = Boolean.parseBoolean(readStored(KEY_ENABLED, String.valueOf(properties.isAllowed())));
         this.mode = normalizeMode(readStored(KEY_MODE, properties.getMode()));
+        this.shell = normalizeShell(readStored(KEY_SHELL, properties.getShell()));
         this.defaultCwd = resolveDefaultCwd(properties, env);
         this.dirs = loadDirs(properties);
         log.info("本地命令设置: enabled={} mode={} dirs={} cwd={}",
@@ -77,6 +83,44 @@ public class ShellSettings {
         this.enabled = next;
         persist(KEY_ENABLED, String.valueOf(next));
         log.info("本地命令总闸切换为: {}", next);
+        return next;
+    }
+
+    // ==================== Windows shell 选择 ====================
+
+    /**
+     * 当前 shell 配置：auto / bash / powershell / cmd / 自定义可执行文件路径。
+     * 仅对 Windows 生效（其他平台恒用 sh）；auto 按 bash→PowerShell→cmd 探测。
+     */
+    public String shell() {
+        return shell;
+    }
+
+    /**
+     * 修改 shell 并持久化，下一轮命令即生效（无需重启）。
+     *
+     * @throws IllegalArgumentException 空值、未知关键字，或自定义路径不存在/非文件
+     */
+    public String setShell(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("shell 配置不能为空（可选 auto/bash/powershell/cmd 或可执行文件路径）");
+        }
+        String v = raw.trim();
+        String keyword = SHELLS.stream().filter(v::equalsIgnoreCase).findFirst().orElse(null);
+        String next;
+        if (keyword != null) {
+            next = keyword;
+        } else {
+            Path target = expand(v);
+            if (!Files.exists(target) || !Files.isRegularFile(target)) {
+                throw new IllegalArgumentException("非法 shell：" + v
+                        + "（可选 auto/bash/powershell/cmd，或指向可执行文件的完整路径）");
+            }
+            next = target.toString();
+        }
+        this.shell = next;
+        persist(KEY_SHELL, next);
+        log.info("本地命令 shell 切换为: {}", next);
         return next;
     }
 
@@ -374,5 +418,14 @@ public class ShellSettings {
     private static String normalizeMode(String raw) {
         String v = raw == null ? "" : raw.trim().toLowerCase();
         return v.isEmpty() ? DEFAULT_MODE : v;
+    }
+
+    /** 存库值清洗：空回退默认；关键字大小写归一；其余（自定义路径/损坏值）原样透传，运行时按降级链处理。 */
+    private static String normalizeShell(String raw) {
+        String v = raw == null ? "" : raw.trim();
+        if (v.isEmpty()) {
+            return DEFAULT_SHELL;
+        }
+        return SHELLS.stream().filter(v::equalsIgnoreCase).findFirst().orElse(v);
     }
 }

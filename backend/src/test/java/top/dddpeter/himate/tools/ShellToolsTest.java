@@ -19,6 +19,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -265,6 +266,41 @@ class ShellToolsTest {
         long started = System.currentTimeMillis();
         t.executeCommand(cmd, 999);
         assertTrue(System.currentTimeMillis() - started < 4500, "不能真的等 999s");
+    }
+
+    // ==================== shell 选择（Windows 优先 bash→PowerShell→cmd） ====================
+
+    @Test
+    void shell配置cmd时直选cmd并执行() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellSettings s = settings(p);
+        ShellTools t = tools(p, s);
+        s.setShell("cmd");
+        assertTrue(t.resolvedShell().startsWith("cmd"), "cmd 直选应解析为 cmd: " + t.resolvedShell());
+        String out = t.executeCommand(echoCmd("himate-cmd"), 3);
+        assertTrue(out.contains("exitCode: 0"), "cmd 下 echo 应成功: " + out);
+    }
+
+    @Test
+    void 执行摘要带实际shell且auto本机选bash() throws Exception {
+        ShellTools t = tools(props(true, "auto"));
+        String out = t.executeCommand(echoCmd("himate-shell"), 3);
+        assertTrue(out.contains("shell: "), "执行摘要应带 shell 行: " + out);
+        if (isWindows()) {
+            assertTrue(out.contains("shell: bash"), "本机装了 Git Bash，auto 应选 bash: " + out);
+        }
+    }
+
+    @Test
+    void 切换shell配置后解析即时变化() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellSettings s = settings(p);
+        ShellTools t = tools(p, s);
+        String before = t.resolvedShell();
+        s.setShell("cmd");
+        String after = t.resolvedShell();
+        assertNotEquals(before, after, "配置切换应重探（缓存按配置键控）");
+        assertTrue(after.startsWith("cmd"), "切换后应解析为 cmd: " + after);
     }
 
     // ==================== 截断 ====================

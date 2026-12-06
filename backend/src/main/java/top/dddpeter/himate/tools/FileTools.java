@@ -31,7 +31,8 @@ import java.util.stream.Stream;
 /**
  * 暴露给 LLM 的本地文件工具：读 / 写 / 精确编辑 / 列目录 / 正则检索。
  *
- * <p>为什么不让模型用 shell 读写文件：命令层走 {@code cmd /c}，heredoc、引号、换行转义都容易出错，
+ * <p>为什么不让模型用 shell 读写文件：命令层经 shell 执行（Windows 优先 bash/PowerShell，见
+ * {@link ShellLocator}），heredoc、引号、换行转义仍然容易出错，
  * 写文件正文还要过 ShellGuard 黑名单（正文里出现 {@code shutdown} 这类词会被整条拦下）。
  * 本工具的写入内容不经过 shell 解析，路径也由服务端校验，模型只需要给「路径 + 内容」。
  *

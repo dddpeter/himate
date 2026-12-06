@@ -3,6 +3,7 @@ import {
   clearShellHistory,
   fetchShellHistory,
   fetchShellStatus,
+  setShellChoice,
   setShellDirs,
   setShellEnabled,
   setShellMode,
@@ -17,6 +18,13 @@ const MODE_LABEL: Record<string, string> = {
   off: '关闭',
   confirm: '需确认',
   auto: '自动',
+}
+
+const SHELL_LABEL: Record<string, string> = {
+  auto: '自动探测',
+  bash: 'bash',
+  powershell: 'PowerShell',
+  cmd: 'cmd',
 }
 
 /**
@@ -39,6 +47,8 @@ export default function SettingsShellTab() {
   const [dirBaseline, setDirBaseline] = useState<string[]>([])
   const [dirDraft, setDirDraft] = useState<string[]>([])
   const [dirInput, setDirInput] = useState('')
+  // 自定义 shell 路径的输入态（与关键字选择互不干扰：填写后点「使用该路径」）
+  const [shellPath, setShellPath] = useState('')
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   const load = useCallback(async () => {
@@ -110,6 +120,19 @@ export default function SettingsShellTab() {
       return
     }
     flash(next ? '总闸已开启，模型下一轮对话即可使用本地命令' : '总闸已关闭，模型调用会被拒绝')
+    await load()
+  }
+
+  const changeShell = async (shell: string) => {
+    if (busy) return
+    setBusy(true)
+    const r = await setShellChoice(shell)
+    setBusy(false)
+    if (!r.ok) {
+      fail(r.error || '切换失败')
+      return
+    }
+    flash(r.message || '已切换')
     await load()
   }
 
@@ -244,6 +267,56 @@ export default function SettingsShellTab() {
               关闭 = 一律拒绝；需确认 = 每条命令弹待确认、由你放行；自动 = 通过黑名单即执行。
               黑名单只挡常见破坏性命令（删除/格式化/关机/管道执行远程脚本等），
               属于辅助拦截而非沙箱——不确定就留在「需确认」。
+            </p>
+          </div>
+
+          <div className="settings-memory__card">
+            <div className="settings-memory__head">
+              <span className="settings-memory__title">Shell 选择（仅 Windows）</span>
+              <span className="settings-memory__meta">
+                {status.shellResolved ? `当前实际使用：${status.shellResolved}` : '其他平台恒用 sh'}
+              </span>
+            </div>
+            <div className="settings-shell__modes">
+              {(status.shells ?? ['auto', 'bash', 'powershell', 'cmd']).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  className={`settings-btn ${status.shell === s ? 'settings-btn--primary' : ''}`}
+                  disabled={busy || status.shell === s}
+                  onClick={() => void changeShell(s)}
+                >
+                  {SHELL_LABEL[s] || s}
+                </button>
+              ))}
+            </div>
+            <div className="settings-shell__dir-input">
+              <label className="settings-field">
+                <input
+                  placeholder="自定义可执行文件路径，例如 C:\Program Files\Git\bin\bash.exe"
+                  value={shellPath}
+                  onChange={(e) => setShellPath(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      if (shellPath.trim()) void changeShell(shellPath.trim())
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="settings-btn"
+                disabled={busy || !shellPath.trim()}
+                onClick={() => void changeShell(shellPath.trim())}
+              >
+                使用该路径
+              </button>
+            </div>
+            <p className="settings-hint">
+              自动 = 按优先级探测：bash（Git Bash/MSYS2 等，排除 System32 的 WSL 启动器）→
+              PowerShell → cmd 兜底；PowerShell 输出已强制 UTF-8（修中文乱码）。
+              切换下一轮命令即生效；自定义路径不可用时自动降级。非 Windows 恒用 sh，此处不生效。
             </p>
           </div>
 

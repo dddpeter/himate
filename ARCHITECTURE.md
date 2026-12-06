@@ -172,6 +172,7 @@ HiMateService.chatStream
 | `DocumentTools` | PDF/Word/PPT/TXT 解析；路径经 `FileStorageService.resolve` 统一解析并**校验不得逃逸存储根目录**（防路径穿越）；单文档截断 5 万字符防爆上下文 |
 | `GuardedSearchTool` | SearXNG 的显式门面：`@P(name="query")` 显式参数名（langchain4j 1.18 的 `WebSearchTool` 参数名反射回退为 `arg0`，部分模型传参对不上）；会话 ID 经 `@ToolMemoryId` 由框架注入（不依赖 ThreadLocal，流式异步线程下依然可靠）；内置**会话级搜索硬预算**（默认 8 次），超预算返回降级提示强制 LLM 收敛，而非依赖提示词软约束 |
 | `SearchBudgetGuard` | 预算守卫的 ToolExecutor 装饰器形态（按 memoryId 计数），与门面方案二选一 |
+| `ShellTools` | 本地命令执行：三层安全门（总闸 `tools.shell.enabled` SQLite / 运行模式 off·confirm·auto / `ShellGuard` 黑名单）；工作目录锁死在允许目录内；超时强杀（含子孙进程）；stdout/stderr 各 8KB 截断；环形历史入库；会话只读档（ask/plan）与 HITL 白名单拦截。**Windows shell 选择（`ShellLocator`）**：`tools.shell.shell`（yml 首启默认 + SQLite，设置 → 本地工具可切，下一轮生效）= auto（按优先级探测：PATH 上的 bash——排除 System32 的 WSL 启动器 → PowerShell（PATH 或系统默认路径，argv 强制 `-NoProfile -NonInteractive` 且输出 UTF-8 修中文乱码）→ cmd 兜底）/ 关键字直选（不可用时沿链降级）/ 自定义可执行文件路径（按 `-c` 语法调用）；解析结果按配置值键控缓存，切换配置自动重探；执行摘要新增 `shell:` 行展示实际使用的 shell；非 Windows 恒用 `sh -c`。黑名单按命令文本匹配与 shell 种类无关，安全语义不变 |
 | `MediaTools` | 薄壳：稳定 `@Tool` 签名，实际生成委托 `MediaProviderRegistry`；新增厂商不动编排层 |
 | `MemoryTools` | OpenViking 共享记忆 recall/save；`@ConditionalOnProperty(openviking.enabled)`；失败绝不抛异常，返回可读降级文案 |
 | `UserMemoryTools` | 本机用户记忆读写（见 4.6），模型可跨会话记住用户画像与长期事实 |

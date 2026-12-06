@@ -581,6 +581,16 @@ export async function setShellMode(mode: string): Promise<ShellResult> {
   }
 }
 
+/** 切换 Windows shell（auto/bash/powershell/cmd/自定义可执行文件路径）；不抛错 */
+export async function setShellChoice(shell: string): Promise<ShellResult> {
+  try {
+    const { data } = await http.put<ShellResult>('/tools/shell/shell', { shell })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
 /** 开关本地命令总闸（即时生效）；不抛错 */
 export async function setShellEnabled(enabled: boolean): Promise<ShellResult> {
   try {

@@ -99,8 +99,31 @@ public class ShellController {
         m.put("maxTimeoutSeconds", properties.getMaxTimeoutSeconds());
         m.put("confirmTimeoutSeconds", properties.getConfirmTimeoutSeconds());
         m.put("maxOutputBytes", properties.getMaxOutputBytes());
+        m.put("shell", settings.shell());
+        m.put("shells", ShellSettings.SHELLS.stream().sorted().toList());
+        m.put("shellResolved", shellTools.resolvedShell());
         m.put("pending", confirmService.pending());
         return m;
+    }
+
+    /**
+     * 切换 shell（仅 Windows 生效，其他平台恒用 sh）：auto=bash→PowerShell→cmd 探测，
+     * 或关键字/自定义可执行文件路径；下一轮命令即生效，无需重启。
+     */
+    @PutMapping("/tools/shell/shell")
+    public Map<String, Object> setShell(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("shell");
+        if (raw == null || String.valueOf(raw).isBlank()) {
+            return Map.of("ok", false, "error", "缺少 shell 参数（可选 auto/bash/powershell/cmd 或可执行文件路径）");
+        }
+        try {
+            String shell = settings.setShell(String.valueOf(raw));
+            log.info("shell 切换为: {}（实际使用: {}）", shell, shellTools.resolvedShell());
+            return Map.of("ok", true, "shell", shell, "shellResolved", shellTools.resolvedShell(),
+                    "message", "已切换为 " + shell);
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        }
     }
 
     /** 开关总闸（即时生效；关闭后模型调用工具会被直接拒绝）。 */

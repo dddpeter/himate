@@ -49,6 +49,10 @@ public class ShellTools {
     private final java.util.concurrent.ConcurrentHashMap<String, ConfirmNotifier> notifiers =
             new java.util.concurrent.ConcurrentHashMap<>();
 
+    /** shell 解析缓存（按配置值键控：配置切换自动重探；探测结果进程级缓存）。 */
+    private volatile String cachedShellConfig;
+    private volatile ShellLocator.ResolvedShell cachedShell;
+
     /** 确认请求登记通知：id 已入表，界面可以立即回执。 */
     @FunctionalInterface
     public interface ConfirmNotifier {
@@ -200,7 +204,8 @@ public class ShellTools {
         long started = System.currentTimeMillis();
         Process process = null;
         try {
-            ProcessBuilder pb = new ProcessBuilder(shellCommand(command))
+            ShellLocator.ResolvedShell shell = resolvedShellCached();
+            ProcessBuilder pb = new ProcessBuilder(shell.argv(command))
                     .directory(workDir.toFile());
             pb.environment().clear();
             pb.environment().putAll(subprocessEnv.forShell(extraEnv));
@@ -233,6 +238,7 @@ public class ShellTools {
             StringBuilder sb = new StringBuilder();
             sb.append(finished ? "exitCode: " + process.exitValue() : "执行超时（>" + limit + "s）已被强制终止");
             sb.append("\ndurationMs: ").append(duration);
+            sb.append("\nshell: ").append(shell.display());
             sb.append("\ncwd: ").append(workDir);
             if (out.truncated || err.truncated) {
                 sb.append("\n注意：输出超过 ").append(properties.getMaxOutputBytes()).append(" 字节，已截断");
@@ -291,11 +297,27 @@ public class ShellTools {
     record Capped(String text, boolean truncated) {
     }
 
-    /** 平台 shell：Windows 用 cmd /c，其他用 sh -c。 */
-    private static String[] shellCommand(String command) {
-        String os = System.getProperty("os.name", "").toLowerCase();
-        return os.contains("win")
-                ? new String[]{"cmd.exe", "/c", command}
-                : new String[]{"sh", "-c", command};
+    /** 平台 shell（经 {@link ShellLocator}）：Windows 按配置选 auto（bash→PowerShell→cmd 探测）/关键字/自定义路径，其他平台恒用 sh。 */
+    private String[] shellCommand(String command) {
+        return resolvedShellCached().argv(command);
+    }
+
+    /** 当前实际使用的 shell 展示名（设置界面「当前实际使用」；含降级后的结果）。 */
+    public String resolvedShell() {
+        return resolvedShellCached().display();
+    }
+
+    /** 解析并缓存：探测 PATH 取子进程将看到的合并 PATH（与实际执行环境一致）。 */
+    private ShellLocator.ResolvedShell resolvedShellCached() {
+        String config = settings == null ? "auto" : settings.shell();
+        ShellLocator.ResolvedShell cached = cachedShell;
+        if (cached != null && config.equals(cachedShellConfig)) {
+            return cached;
+        }
+        ShellLocator.ResolvedShell resolved = ShellLocator.resolve(config,
+                ShellLocator.realEnv(subprocessEnv.mergedPath()));
+        this.cachedShellConfig = config;
+        this.cachedShell = resolved;
+        return resolved;
     }
 }
