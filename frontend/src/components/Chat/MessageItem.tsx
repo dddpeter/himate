@@ -400,8 +400,9 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
-        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本） */}
-        {(message.type === 'text' || message.type === 'file' || message.type === 'ppt') && (
+        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息） */}
+        {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
+          && !(message.error && !message.content) && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
