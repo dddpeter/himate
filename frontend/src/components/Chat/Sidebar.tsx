@@ -215,7 +215,9 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
   }, [listRef, activeId, placed])
 
   // 列表内容变化（会话增删、标题换行、删除确认条出现）后重量一次；
-  // 观察的是会话项而非整表，滚动容器自身高度变化不触发
+  // 同时观察列表容器本身：rail↔宽栏切换有 0.2s 宽度过渡，列表在 rail 宽度下挂载，
+  // 首测偏移是错的，而会话项是单行省略号（宽度变化不触发自身 resize），
+  // 只有容器宽度的逐帧变化能让指示器跟着收敛到动画结束后的正确位置
   useLayoutEffect(() => {
     const list = listRef.current
     if (!list) return
@@ -224,6 +226,7 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
       if (item) setRect({ top: item.offsetTop, height: item.offsetHeight })
     }
     const observer = new ResizeObserver(measure)
+    observer.observe(list)
     Array.from(list.querySelectorAll('[data-session-id]')).forEach((el) => observer.observe(el))
     return () => observer.disconnect()
   }, [listRef, activeId])
