@@ -452,6 +452,8 @@ public class HiMateService {
             if (polished) {
                 fullDesc = polishImagePrompt(trace, fullDesc);
             }
+            // 润色后冻结最终描述：fullDesc 已被重赋值不再是事实最终变量，lambda 无法直接捕获
+            final String descForGen = fullDesc;
             Map<String, Object> genInput = new java.util.LinkedHashMap<>();
             genInput.put("description", fullDesc);
             genInput.put("style", "realistic");
@@ -460,7 +462,7 @@ public class HiMateService {
                 genInput.put("size", size);
             }
             MediaResult r = tracedGenerate(trace, "generateImage", genInput,
-                    () -> mediaTools.generateImageFile(fullDesc, "realistic", size));
+                    () -> mediaTools.generateImageFile(descForGen, "realistic", size));
             log.info("[trace] media=image sessionId={} descLen={} polished={} success={} providerErr={}",
                     sessionId, fullDesc.length(), polished, r.success(), r.errorMessage());
             if (r.success()) {
