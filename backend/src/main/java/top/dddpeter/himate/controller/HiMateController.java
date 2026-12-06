@@ -54,6 +54,8 @@ public class HiMateController {
     private final top.dddpeter.himate.service.SessionTitleService titleService;
     /** 项目目录（会话归属校验）。 */
     private final top.dddpeter.himate.db.ProjectStore projectStore;
+    /** Agent 回合持久化（最近中断回合查询，会话横幅用）。 */
+    private final top.dddpeter.himate.db.AgentTurnStore agentTurnStore;
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
@@ -62,7 +64,8 @@ public class HiMateController {
                                      top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                                      top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                      top.dddpeter.himate.service.SessionTitleService titleService,
-                                     top.dddpeter.himate.db.ProjectStore projectStore) {
+                                     top.dddpeter.himate.db.ProjectStore projectStore,
+                                     top.dddpeter.himate.db.AgentTurnStore agentTurnStore) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
@@ -71,6 +74,7 @@ public class HiMateController {
         this.sessionMetaStore = sessionMetaStore;
         this.titleService = titleService;
         this.projectStore = projectStore;
+        this.agentTurnStore = agentTurnStore;
     }
 
     /** 健康检查。 */
@@ -235,6 +239,28 @@ public class HiMateController {
     @GetMapping("/sessions")
     public Map<String, Object> listSessions() {
         return Map.of("sessions", sessionMetaStore.listSessions());
+    }
+
+    /** 中断横幅的查询窗口：更久之前的中断不再打扰。 */
+    private static final long INTERRUPTED_WINDOW_MS = 24 * 3600_000L;
+
+    /**
+     * 会话 24 小时内最近一次被中断的回合（进程重启/崩溃对账产生），供前端渲染
+     * 「上次回复被中断」横幅与一键重发。无则 {@code turn} 为 null。
+     */
+    @GetMapping("/sessions/{sessionId}/turns/latest")
+    public Map<String, Object> latestInterruptedTurn(@PathVariable String sessionId) {
+        var turn = agentTurnStore.latestInterrupted(sessionId, INTERRUPTED_WINDOW_MS);
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("ok", true);
+        body.put("turn", turn.map(t -> Map.<String, Object>of(
+                "id", t.id(),
+                "status", t.status(),
+                "rounds", t.rounds(),
+                "userMessage", t.userMessage() == null ? "" : t.userMessage(),
+                "createdAt", t.createdAt(),
+                "updatedAt", t.updatedAt())).orElse(null));
+        return body;
     }
 
     /** 新增/更新会话元数据（前端会话创建/重命名/排序/移动项目时推送）。 */
