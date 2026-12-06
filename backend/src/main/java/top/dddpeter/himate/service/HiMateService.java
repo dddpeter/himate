@@ -429,6 +429,12 @@ public class HiMateService {
             if (polished.startsWith("```")) {
                 polished = "";
             }
+            // 契约守门：润色器输出「澄清提问」而非画面描述（如反问系统组成/技术栈）——
+            // 整段问句喂给文生图只会产出废图。视为不合规，降级用用户原话。
+            if (looksLikeClarification(polished)) {
+                log.warn("生图提示词润色输出疑似澄清提问，降级用原始描述");
+                polished = "";
+            }
             if (polished.length() > 500) {
                 polished = polished.substring(0, 500);
             }
@@ -441,18 +447,27 @@ public class HiMateService {
         return adopted;
     }
 
+    /** 润色输出澄清特征词：命中说明润色 LLM 违反「输出纯描述」契约（包内可见供单测）。 */
+    private static final List<String> PROMPT_CLARIFY_KEYS = List.of(
+            "请提供", "请描述", "请补充", "请说明", "请告诉", "需要了解", "需要哪些",
+            "哪些信息", "哪些内容", "可以先", "请先", "我很乐意");
+
+    /** 疑似澄清提问判定：特征词命中，或含问号（正经生图描述不会向用户提问）。 */
+    static boolean looksLikeClarification(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        return containsAny(text, PROMPT_CLARIFY_KEYS) || text.contains("？") || text.contains("?");
+    }
+
     private ChatResponse handleMedia(ChatRequest request, String sessionId, MediaTrace trace) {
         String msg = request.getMessage();
         String desc = msg == null ? "" : msg;
         if (containsAny(msg, IMAGE_KEYS) || imageSticky.containsKey(sessionId)
                 || pendingImagePrompts.containsKey(sessionId)) {
-            // 修复：进入图片分支前先清理过期的粘滞上下文（原 containsKey 命中过期条目后
-            // 走"粘滞拼接"分支，把新描述拼到 5 分钟前的旧 prompt 上，生成错误图片）
-            ImageSticky sticky = imageSticky.get(sessionId);
-            if (sticky != null && System.currentTimeMillis() - sticky.at() > IMAGE_STICKY_MS) {
-                imageSticky.remove(sessionId);
-                sticky = null;
-            }
+            // 读取即过期清理（原 containsKey 命中过期条目后会走"粘滞拼接"分支，把新描述
+            // 拼到 5 分钟前的旧 prompt 上生成错图）——过期口径统一收敛到 recentImageSticky
+            ImageSticky sticky = recentImageSticky(sessionId);
             // 优先级：LLM 融合描述 > 粘滞拼接 > 原始消息；前两级已是完整描述则跳过润色，
             // 只有原话直通时补一次 LLM 润色（短句生图模型吃不到细节，前端也才有"生成的提示词"可展示）
             String pending = pendingImagePrompts.remove(sessionId);
@@ -561,8 +576,9 @@ public class HiMateService {
      * 在**每一轮**出站请求里携带（追加在消息尾部，流收尾清理）——不走 ChatMemory，避开
      * langchain4j replaceLast（出站请求最后一条 UserMessage 被换回原始消息）吞掉插话的问题。
      * 模型从下一轮起看到插话；**本轮已进入最终作答轮（没有下一轮）时插话不会到达模型**，
-     * 也从不写入记忆——下一问模型看不到它。流结束（含超时摘除）时队列清空；
-     * 预算耗尽场景 detach 条件保留，随「继续」续跑注入。
+     * 也从不写入记忆——这种未送达插话由流收尾器经 {@code interjection_undelivered} 事件
+     * 下发（见 streamToken 收尾段），前端把气泡标记未送达并转正式消息自动补发。
+     * 流结束（含超时摘除）时队列清空；预算耗尽场景 detach 条件保留，随「继续」续跑注入。
      *
      * @return ok=false 且 error=NO_ACTIVE_STREAM 表示当前没有进行中的流（前端回退普通发送）
      */
@@ -889,15 +905,23 @@ public class HiMateService {
                     // joinStream 重连后仍能看到幽灵流的实时进度
                 },
                 () -> {
+                    // 未送达插话先摘先发（completeAll 后通道关闭，事件再也出不去）：
+                    // 最终作答轮注入的插话没有下一轮可携带、从未到达模型——发
+                    // interjection_undelivered 事件，前端把气泡标记未送达并自动补发
+                    if (!keepInterjections.get()) {
+                        var undelivered = registry.drainUnconsumedInterjections(sessionId);
+                        if (!undelivered.isEmpty()) {
+                            try {
+                                hub.send(SseEvent.interjectionUndelivered(undelivered));
+                            } catch (Exception ignored) {}
+                        }
+                    }
                     // 先摘 hub 再 completeAll：倒序窗口内 chatStream 的 join 会拿到已收尾的死 hub
                     // （订阅者挂进去既收不到事件也收不到 complete，挂到超时）——摘掉后 join 走 closed 拒绝
                     streamHubs.remove(sessionId);
                     hub.completeAll();
                     roundTracker.remove(sessionId);
                     registry.unbindEffort(sessionId);
-                    if (!keepInterjections.get()) {
-                        registry.clearInterjections(sessionId);
-                    }
                     registry.setCompactionListener(sessionId, null);
                     registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
@@ -1160,6 +1184,21 @@ public class HiMateService {
             "来一张", "来张", "一张图", "配图", "插画", "海报", "头像", "壁纸", "绘制",
             "image", "draw", "paint");
 
+    /**
+     * 结构图关键词：命中即视为「分析 + 绘制结构图」任务，不走文生图链路。
+     * 事故案例：「画一张线框图准确描述我们这个软件的架构」命中"画一"进媒体链路，
+     * 生图提示词润色器反问架构细节，整段问句被当描述喂给文生图，产出废图。
+     */
+    private static final List<String> DIAGRAM_KEYS = List.of(
+            "线框图", "架构图", "流程图", "时序图", "顺序图", "类图", "用例图", "状态图",
+            "组件图", "部署图", "泳道图", "拓扑图", "结构图", "框图", "思维导图", "脑图",
+            "鱼骨图", "甘特图", "er图", "uml", "mermaid", "线框", "原型图");
+
+    /** 同时命中画图词与结构图词 → chat 链路绘制（包内可见供单测）。 */
+    static boolean isStructureDiagramRequest(String msg) {
+        return msg != null && containsAny(msg, IMAGE_KEYS) && containsAny(msg, DIAGRAM_KEYS);
+    }
+
     /** 语音合成意图关键词。 */
     private static final List<String> SPEECH_KEYS = List.of(
             "语音", "朗读", "tts", "转语音", "读出来", "念出来", "读一遍", "念一遍",
@@ -1188,10 +1227,32 @@ public class HiMateService {
     /** 图片粘滞窗口：距上次成功生图不超过此时长，短句延续生图意图。 */
     private static final long IMAGE_STICKY_MS = 5 * 60 * 1000L;
 
-    /** 会话粘滞上下文：最近一次成功生图的 prompt 与时间。 */
-    private record ImageSticky(String prompt, long at) {}
+    /** 会话粘滞上下文：最近一次成功生图的 prompt 与时间（包内可见供单测）。 */
+    record ImageSticky(String prompt, long at) {}
 
     private final ConcurrentHashMap<String, ImageSticky> imageSticky = new ConcurrentHashMap<>();
+
+    /** 粘滞过期判定（包内可见供单测）：超 IMAGE_STICKY_MS 窗口即视为失效。 */
+    static boolean isStickyExpired(ImageSticky s, long now) {
+        return s == null || now - s.at() > IMAGE_STICKY_MS;
+    }
+
+    /**
+     * 取「未过期」的生图粘滞上下文，过期即清。所有消费口（媒体分支、LLM 兜底分类器）
+     * 统一走这里——2026-12-06 事故：classifyByLlm 直接 get() 不查过期，14 分钟前的
+     * 过期 prompt（还是润色器反问句）被当新鲜上下文喂给分类器，「移动过去」被判成
+     * 图内平移生图，答非所问。
+     */
+    private ImageSticky recentImageSticky(String sessionId) {
+        ImageSticky s = sessionId == null ? null : imageSticky.get(sessionId);
+        if (isStickyExpired(s, System.currentTimeMillis())) {
+            if (s != null) {
+                imageSticky.remove(sessionId);
+            }
+            return null;
+        }
+        return s;
+    }
 
     /** LLM 分类出的完整生图描述（sessionId → 融合上下文的 prompt），handleMedia 消费后移除。 */
     private final ConcurrentHashMap<String, String> pendingImagePrompts = new ConcurrentHashMap<>();
@@ -1247,6 +1308,13 @@ public class HiMateService {
             log.info("[trace] intent=research reason=规则关键词 sessionId={}", request.getSessionId());
             return Intent.RESEARCH;
         }
+        // 结构图排除（先于媒体关键词）：「画一张线框图/架构图」语义是分析软件+绘制结构图，
+        // 文生图画不准结构关系——改走 chat（agent 用 SVG/Mermaid 代码绘制，必要时 writeFile 落盘）
+        if (isStructureDiagramRequest(msg)) {
+            intentTelemetry.recordIntent("chat(结构图排除)");
+            log.info("[trace] intent=chat reason=结构图排除 sessionId={}", request.getSessionId());
+            return Intent.SIMPLE_CHAT;
+        }
         if (containsAny(msg, IMAGE_KEYS) || containsAny(msg, SPEECH_KEYS) || containsAny(msg, PPT_KEYS)) {
             intentTelemetry.recordIntent("media(规则)");
             log.info("[trace] intent=media reason=规则关键词 sessionId={}", request.getSessionId());
@@ -1267,10 +1335,10 @@ public class HiMateService {
         long start = System.currentTimeMillis();
         intentTelemetry.recordLlmFallback();
         try {
-            ImageSticky s = imageSticky.get(sessionId);
-            String ctx = s == null ? "（无最近生图上下文）"
-                    : "【最近生成的图片描述】" + s.prompt();
-            String out = getClassifier().classify(ctx + "\n【用户消息】" + msg);
+            // 过期安全读取（原 get() 不查过期， stale 上下文是本事故主驱动之一）
+            ImageSticky s = recentImageSticky(sessionId);
+            String out = getClassifier().classify(buildClassifierContext(sessionId, s, msg)
+                    + "\n【用户消息】" + msg);
             intentTelemetry.recordLlmLatency(System.currentTimeMillis() - start);
             JSONObject j = llmOutputParser.parseLlmJson(out);
             if (j == null) {
@@ -1282,6 +1350,15 @@ public class HiMateService {
             String intent = j.getString("intent");
             switch (intent == null ? "chat" : intent) {
                 case "image" -> {
+                    // 锚点守门：无未过期生图上下文时 image 判定缺乏依附——真·延续调图
+                    // （换个颜色/再来一张）只发生在刚生图后的粘滞窗口内；窗口外硬判 media
+                    // 会把「移动过去」这类对 chat 提议的确认句脑补成生图（2026-12-06 事故，
+                    // 同一句话连错两轮）。降级 chat，交回有完整记忆与本地命令/文件工具的主 agent。
+                    if (imageIntentUnanchored(s)) {
+                        log.info("[trace] intent=chat reason=image降级_无未过期生图上下文 sessionId={}", sessionId);
+                        intentTelemetry.recordIntent("image降级chat(无生图上下文)");
+                        return Intent.SIMPLE_CHAT;
+                    }
                     // 防御式校验：imagePrompt 非空且长度钳制（防超长 prompt 打爆媒体 API）
                     String p = LlmOutputParser.validString(j, "imagePrompt", 500);
                     if (p != null) {
@@ -1324,8 +1401,83 @@ public class HiMateService {
         if (sessionId == null || msg.length() > 20 || containsAny(msg, CHAT_SIGNAL_KEYS)) {
             return false;
         }
-        ImageSticky s = imageSticky.get(sessionId);
-        return s != null && System.currentTimeMillis() - s.at() <= IMAGE_STICKY_MS;
+        ImageSticky s = recentImageSticky(sessionId);
+        return s != null;
+    }
+
+    /** LLM 判 image 的锚点守门（包内可见供单测）：无未过期生图上下文 → 降级 chat。 */
+    static boolean imageIntentUnanchored(ImageSticky sticky) {
+        return sticky == null;
+    }
+
+    /**
+     * 分类器上下文组装：粘滞生图 prompt + 最近对话块。此前只给「最近生成的图片描述」，
+     * 分类器看不到主对话——agent 刚提议完「挪文件说一声就办」，「移动过去」这句确认
+     * 被拿着过期生图 prompt 脑补成图内平移（2026-12-06 事故）。
+     */
+    private String buildClassifierContext(String sessionId, ImageSticky sticky, String currentMessage) {
+        StringBuilder sb = new StringBuilder();
+        if (sticky != null) {
+            sb.append("【最近生成的图片描述】").append(sticky.prompt()).append('\n');
+        }
+        try {
+            String conv = recentConversationBlock(sessionMessageStore.load(sessionId),
+                    currentMessage, 4, 300, 1200);
+            if (!conv.isEmpty()) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(conv);
+            }
+        } catch (Exception e) {
+            log.debug("读取最近对话构建分类器上下文失败，降级: {}", e.getMessage());
+        }
+        return sb.length() == 0 ? "（无可用上下文）" : sb.toString();
+    }
+
+    /**
+     * 最近对话块（包内可见供单测）：从会话消息副本取最近 maxMessages 条 user/assistant
+     * 文本消息，按时间序拼成【最近对话】块；逐条截 maxPerMessage、总长钳 maxTotal（超预算
+     * 丢最旧）——分类器是无记忆的轻量单轮调用，不能被长历史打爆。尾部与当前消息重复的
+     * 条目剔除（classify 时该消息可能已被前端防抖推送入库）。
+     */
+    static String recentConversationBlock(List<Object> messages, String currentMessage,
+                                          int maxMessages, int maxPerMessage, int maxTotal) {
+        if (messages == null || messages.isEmpty() || maxMessages <= 0) {
+            return "";
+        }
+        List<String> lines = new ArrayList<>();
+        for (int i = messages.size() - 1; i >= 0 && lines.size() < maxMessages; i--) {
+            if (!(messages.get(i) instanceof Map<?, ?> map)) {
+                continue;
+            }
+            if (!(map.get("content") instanceof String text) || text.isBlank()) {
+                continue;
+            }
+            String speaker = switch (String.valueOf(map.get("role"))) {
+                case "user" -> "用户";
+                case "assistant" -> "助手";
+                default -> null;
+            };
+            if (speaker == null) {
+                continue;
+            }
+            if (i == messages.size() - 1 && "用户".equals(speaker) && text.equals(currentMessage)) {
+                continue;
+            }
+            if (text.length() > maxPerMessage) {
+                text = text.substring(0, maxPerMessage) + "…";
+            }
+            lines.add(speaker + "：" + text.replace('\n', ' '));
+        }
+        java.util.Collections.reverse(lines);
+        while (String.join("\n", lines).length() > maxTotal && lines.size() > 1) {
+            lines.remove(0);
+        }
+        if (lines.isEmpty()) {
+            return "";
+        }
+        return "【最近对话】\n" + String.join("\n", lines);
     }
 
     // ======================== 工具方法 ========================
