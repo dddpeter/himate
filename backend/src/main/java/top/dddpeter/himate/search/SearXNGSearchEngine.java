@@ -52,6 +52,11 @@ public class SearXNGSearchEngine implements WebSearchEngine {
     private final String baseUrl;
     private final String defaultLanguage;
     private final int defaultMaxResults;
+    /**
+     * 连接设置（PLAN-MEDIA-UI R3）：非 null 时每次请求读当前值（界面改完下一轮搜索生效）；
+     * null 时沿用构造期固定值（旧构造器路径，兼容既有调用方与单测）。
+     */
+    private final SearxngSettings settings;
     private final HttpClient httpClient;
 
     /**
@@ -60,19 +65,33 @@ public class SearXNGSearchEngine implements WebSearchEngine {
      * @param defaultMaxResults  默认返回结果数
      */
     public SearXNGSearchEngine(String baseUrl, String defaultLanguage, int defaultMaxResults) {
+        this(baseUrl, defaultLanguage, defaultMaxResults, null);
+    }
+
+    /** 运行时可变配置构造（界面连接设置每次请求读取）。 */
+    public SearXNGSearchEngine(String baseUrl, String defaultLanguage, int defaultMaxResults,
+                               SearxngSettings settings) {
         this.baseUrl = baseUrl == null ? "http://localhost:18080" : baseUrl.replaceAll("/+$", "");
         this.defaultLanguage = defaultLanguage;
         this.defaultMaxResults = defaultMaxResults;
+        this.settings = settings;
         this.httpClient = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(10))
                 .build();
     }
 
+    /** 当前生效根地址（settings 优先，构造值兕底）。 */
+    private String effectiveBaseUrl() {
+        return settings != null ? settings.baseUrlOrDefault() : baseUrl;
+    }
+
     @Override
     public WebSearchResults search(WebSearchRequest request) {
         String query = request.searchTerms();
-        int maxResults = request.maxResults() != null ? request.maxResults() : defaultMaxResults;
-        String language = request.language() != null ? request.language() : defaultLanguage;
+        int maxResults = request.maxResults() != null ? request.maxResults()
+                : (settings != null ? settings.maxResultsOrDefault() : defaultMaxResults);
+        String language = request.language() != null ? request.language()
+                : (settings != null ? settings.languageOrDefault() : defaultLanguage);
         Integer startPage = request.startPage();
 
         // 近期相同查询直接命中缓存，不重复出网（仅首页查询启用缓存）
@@ -86,7 +105,7 @@ public class SearXNGSearchEngine implements WebSearchEngine {
         }
 
         // 构造 SearXNG 查询 URL
-        StringBuilder urlBuilder = new StringBuilder(baseUrl)
+        StringBuilder urlBuilder = new StringBuilder(effectiveBaseUrl())
                 .append("/search?q=").append(encode(query))
                 .append("&format=json")
                 .append("&safesearch=").append(Boolean.TRUE.equals(request.safeSearch()) ? 1 : 0);

@@ -38,6 +38,8 @@ public class DependencyHealthChecker {
     private final ObjectProvider<top.dddpeter.himate.coupon.CouponAuthStore> couponAuthStoreProvider;
     private final McpManager mcpManager;
     private final String searxngBaseUrl;
+    /** SearXNG 连接设置（PLAN-MEDIA-UI R3）：启用开关与地址动态读。 */
+    private final top.dddpeter.himate.search.SearxngSettings searxngSettings;
 
     public DependencyHealthChecker(
             ObjectProvider<dev.langchain4j.web.search.WebSearchEngine> searchEngineProvider,
@@ -46,6 +48,7 @@ public class DependencyHealthChecker {
             ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider,
             ObjectProvider<top.dddpeter.himate.coupon.CouponAuthStore> couponAuthStoreProvider,
             McpManager mcpManager,
+            top.dddpeter.himate.search.SearxngSettings searxngSettings,
             org.springframework.core.env.Environment env) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
@@ -53,6 +56,7 @@ public class DependencyHealthChecker {
         this.couponSettingsProvider = couponSettingsProvider;
         this.couponAuthStoreProvider = couponAuthStoreProvider;
         this.mcpManager = mcpManager;
+        this.searxngSettings = searxngSettings;
         this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
 
@@ -86,17 +90,18 @@ public class DependencyHealthChecker {
     }
 
     private boolean probeSearxng(Map<String, Object> components) {
-        var engine = searchEngineProvider.getIfAvailable();
-        if (engine == null) {
-            components.put("searxng", Map.of("status", "DISABLED", "detail", "searxng.enabled=false"));
+        // 启用开关动态读（SearxngSettings）；关闭属主动停用不算故障
+        if (!searxngSettings.enabledOrDefault()) {
+            components.put("searxng", Map.of("status", "DISABLED", "detail", "已在设置中停用 SearXNG"));
             return true;
         }
         try {
             var client = RestClient.builder()
                     .requestFactory(timeoutFactory())
                     .build();
-            client.get().uri(searxngBaseUrl + "/search?q=health&format=json").retrieve().toEntity(String.class);
-            components.put("searxng", Map.of("status", "UP", "detail", searxngBaseUrl));
+            String url = searxngSettings.baseUrlOrDefault();
+            client.get().uri(url + "/search?q=health&format=json").retrieve().toEntity(String.class);
+            components.put("searxng", Map.of("status", "UP", "detail", url));
             return true;
         } catch (Exception e) {
             log.warn("SearXNG 探活失败: {}", e.getMessage());

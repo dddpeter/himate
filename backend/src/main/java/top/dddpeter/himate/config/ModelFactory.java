@@ -200,8 +200,9 @@ public class ModelFactory {
     }
 
     private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout) {
+        String[] creds = hqaiCredentialsOf(p);
         return OpenAiChatModel.builder()
-                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, hqaiKeyId, hqaiSecretKey))
+                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1]))
                 .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
@@ -210,13 +211,26 @@ public class ModelFactory {
     }
 
     private StreamingChatModel hqaiStreamingChatModel(ModelProfile p, double temperature, Duration timeout) {
+        String[] creds = hqaiCredentialsOf(p);
         return OpenAiStreamingChatModel.builder()
-                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, hqaiKeyId, hqaiSecretKey))
+                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1]))
                 .apiKey("hqai")
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
                 .timeout(timeout)
                 .build();
+    }
+
+    /**
+     * HQAI 凭证解析（PLAN-MEDIA-UI R3）：档案自带 keyId/secretKey 优先（DB 事实源），
+     * 未配置时回退服务端 env（旧升级路径向后兼容）。
+     *
+     * @return [keyId, secretKey]
+     */
+    private String[] hqaiCredentialsOf(ModelProfile p) {
+        String keyId = hasText(p.getKeyId()) ? p.getKeyId() : hqaiKeyId;
+        String secret = hasText(p.getSecretKey()) ? p.getSecretKey() : hqaiSecretKey;
+        return new String[]{keyId, secret};
     }
 
     private static boolean hasText(String s) {

@@ -52,6 +52,12 @@ public class ModelProfileController {
                     m.put("maxTokens", p.getMaxTokens());
                     m.put("apiKeyMasked", maskKey(p.getApiKey()));
                     m.put("hasApiKey", p.getApiKey() != null && !p.getApiKey().isBlank());
+                    // HQAI 双凭证（PLAN-MEDIA-UI R3）：脱敏回显 + 是否已配置（档案自带或 env 兜底）
+                    boolean hqaiEnvFallback = p.isHqai()
+                            && (p.getKeyId() == null || p.getKeyId().isBlank())
+                            && hasText(System.getenv("HQAI_KEY_ID"));
+                    m.put("keyIdMasked", maskKey(p.getKeyId()));
+                    m.put("hasKeyId", (p.getKeyId() != null && !p.getKeyId().isBlank()) || hqaiEnvFallback);
                     m.put("isDefault", p.getId().equals(defaultId));
                     m.put("streaming", p.streamingEnabled());
                     m.put("reasoning", p.reasoningEnabled());
@@ -76,6 +82,10 @@ public class ModelProfileController {
         return key.substring(0, 4) + "****" + key.substring(key.length() - 4);
     }
 
+    private static boolean hasText(String s) {
+        return s != null && !s.isBlank();
+    }
+
     /** 新增/更新档案（无 id 自动生成）。更新时 apiKey 留空 = 保留原值。setDefault=true 同时设为默认。 */
     @PostMapping("/model-profiles")
     public Map<String, Object> upsert(@RequestBody ModelProfile profile) {
@@ -91,6 +101,13 @@ public class ModelProfileController {
                 }
                 if (profile.getBaseUrl() == null || profile.getBaseUrl().isBlank()) {
                     profile.setBaseUrl(existing.getBaseUrl());
+                }
+                // HQAI 双凭证：空 = 保留原值（打码/留空提交约定，与 apiKey 同口径）
+                if (profile.getKeyId() == null || profile.getKeyId().isBlank()) {
+                    profile.setKeyId(existing.getKeyId());
+                }
+                if (profile.getSecretKey() == null || profile.getSecretKey().isBlank()) {
+                    profile.setSecretKey(existing.getSecretKey());
                 }
             }
             modelFactory.validate(profile);

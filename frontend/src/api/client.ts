@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -85,6 +85,23 @@ export async function cancelSessionStream(sessionId: string): Promise<void> {
   try {
     await http.post('/chat/stream/cancel', { sessionId })
   } catch { /* ignore */ }
+}
+
+/** 生成中插话结果：ok=false 时 error=NO_ACTIVE_STREAM（无进行中的流，前端回退普通发送） */
+export interface InterjectResult {
+  ok: boolean
+  round?: number
+  error?: string
+}
+
+/** 生成中插话（不打断）：注入活跃流，模型从下一轮看到；无活跃流返回 NO_ACTIVE_STREAM */
+export async function interjectSession(sessionId: string, message: string): Promise<InterjectResult> {
+  try {
+    const { data } = await http.post<InterjectResult>('/chat/interject', { sessionId, message })
+    return data
+  } catch {
+    return { ok: false, error: 'REQUEST_FAILED' }
+  }
 }
 
 /** 拉取会话消息的服务端副本；失败返回 null（保持本地数据） */
@@ -886,4 +903,38 @@ export async function putMediaSettings(patch: Partial<MediaSettingsDto>): Promis
   } catch (e) {
     throw new Error(mediaErr(e))
   }
+}
+
+// ==================== SearXNG 连接 + Agent 参数（PLAN-MEDIA-UI R3） ====================
+
+/** SearXNG 连接设置（失败返回 null） */
+export async function fetchSearxngSettings(): Promise<SearxngSettingsDto | null> {
+  try {
+    const { data } = await http.get<SearxngSettingsDto>('/tools/web/searxng')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 保存 SearXNG 连接（返回保存后的值；错误经 Error 抛出） */
+export async function putSearxngSettings(patch: Partial<SearxngSettingsDto>): Promise<SearxngSettingsDto> {
+  const { data } = await http.put<SearxngSettingsDto>('/tools/web/searxng', patch)
+  return data
+}
+
+/** Agent 参数（失败返回 null） */
+export async function fetchAgentTuning(): Promise<AgentTuningDto | null> {
+  try {
+    const { data } = await http.get<AgentTuningDto>('/runtime/agent-tuning')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 保存 Agent 参数（返回保存后的值；错误经 Error 抛出） */
+export async function putAgentTuning(patch: Record<string, unknown>): Promise<AgentTuningDto> {
+  const { data } = await http.put<AgentTuningDto>('/runtime/agent-tuning', patch)
+  return data
 }

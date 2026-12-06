@@ -2,6 +2,7 @@ package top.dddpeter.himate.service;
 
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
+import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.config.DelegatingMcpToolProvider;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -81,7 +82,7 @@ public class AssistantRegistry {
     private final top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore;
     private final top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools;
     private final AgentRoundTracker roundTracker;
-    private final int researchMaxSearches;
+    private final AgentTuningSettings tuningSettings;
 
     /** assistant 缓存：key = profileId|family|mode。 */
     private final ConcurrentHashMap<String, Object> cache = new ConcurrentHashMap<>();
@@ -122,6 +123,7 @@ public class AssistantRegistry {
                              top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                              top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools,
                              AgentRoundTracker roundTracker,
+                             AgentTuningSettings tuningSettings,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -142,7 +144,7 @@ public class AssistantRegistry {
         this.memoryCheckpointStore = memoryCheckpointStore;
         this.historyRecallTools = historyRecallTools;
         this.roundTracker = roundTracker;
-        this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
+        this.tuningSettings = tuningSettings;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
@@ -390,8 +392,30 @@ public class AssistantRegistry {
             if (effort != null) {
                 next = withReasoningEffort(next, effort);
             }
+            // 用户插话（生成中补充指示）：追加在出站请求尾部，**每轮都带**直到流收尾清理。
+            // transformer 在框架 replaceLast（出站最后一条 UserMessage 被换回原始消息）之后
+            // 应用，插话不会被吞；不写入 ChatMemory，记忆序列保持干净
+            var interjections = sessionId == null ? null : pendingInterjections.get(sessionId);
+            if (interjections != null) {
+                for (String line : interjections) {
+                    next = appendMessage(next,
+                            dev.langchain4j.data.message.UserMessage.from(line));
+                }
+            }
             return next;
         };
+    }
+
+    /** 出站请求追加一条消息（重建 ChatRequest；messages 不可变）。 */
+    private static dev.langchain4j.model.chat.request.ChatRequest appendMessage(
+            dev.langchain4j.model.chat.request.ChatRequest request, dev.langchain4j.data.message.ChatMessage extra) {
+        java.util.List<dev.langchain4j.data.message.ChatMessage> messages =
+                new java.util.ArrayList<>(request.messages());
+        messages.add(extra);
+        return dev.langchain4j.model.chat.request.ChatRequest.builder()
+                .messages(messages)
+                .parameters(request.parameters())
+                .build();
     }
 
     /** 调研链路：温度档位 transformer 先行，再走会话感知基础链。 */
@@ -485,6 +509,41 @@ public class AssistantRegistry {
         effortBySession.remove(sessionId);
     }
 
+    // ==================== 生成中插话 ====================
+
+    /** 每会话待注入的插话队列（流收尾清理；transformer 每轮追加到出站请求尾部）。 */
+    private final ConcurrentHashMap<String, java.util.Deque<String>> pendingInterjections =
+            new ConcurrentHashMap<>();
+
+    /**
+     * 挂一条用户插话（生成中补充指示）：此后该会话**每一轮**出站请求尾部都携带，
+     * 直到流收尾 {@link #clearInterjections} 清理。与写入 ChatMemory 的方式相比，
+     * 出站追加不受 langchain4j replaceLast 影响，也不污染记忆序列。
+     */
+    public void injectInterjection(String sessionId, String text) {
+        pendingInterjections.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
+                .add(text);
+    }
+
+    /** 清空某会话的插话队列（流收尾器调用；幂等）。 */
+    public void clearInterjections(String sessionId) {
+        pendingInterjections.remove(sessionId);
+    }
+
+    // ==================== 工具预算进度 ====================
+
+    /**
+     * 工具预算进度快照：{@code [searchUsed, searchMax, fetchUsed, fetchMax]}，
+     * 对应链路未生效时为 -1（前端按 -1 隐藏对应进度）。搜索预算只在调研链路挂载。
+     */
+    public int[] progressSnapshot(String sessionId) {
+        int searchUsed = searchBudgetGuard != null ? searchBudgetGuard.used(sessionId) : -1;
+        int searchMax = searchBudgetGuard != null ? searchBudgetGuard.maxSearches() : -1;
+        int fetchUsed = webFetchTools != null ? webFetchTools.used(sessionId) : -1;
+        int fetchMax = webFetchTools != null ? webFetchTools.maxFetches() : -1;
+        return new int[]{searchUsed, searchMax, fetchUsed, fetchMax};
+    }
+
     /**
      * 按链路温度覆盖请求参数：chatModel 只带 chat 档温度，research/docqa 需各自档位，
      * 通过 chatRequestTransformer 每次调用前改写，比新建多个模型实例更轻。
@@ -520,10 +579,12 @@ public class AssistantRegistry {
             return;
         }
         if (searchBudgetGuard == null) {
-            searchBudgetGuard = new GuardedSearchTool(webSearchTool, researchMaxSearches, CURRENT_SESSION_ID::get);
+            // 预算动态读 AgentTuningSettings：界面改研究预算下一轮研究生效
+            searchBudgetGuard = new GuardedSearchTool(webSearchTool,
+                    tuningSettings::researchMaxSearchesOrDefault, CURRENT_SESSION_ID::get);
         }
         builder.tools(searchBudgetGuard);
-        log.debug("已注册 GuardedSearchTool + 预算守卫 max={}", researchMaxSearches);
+        log.debug("已注册 GuardedSearchTool + 预算守卫 max={}", tuningSettings.researchMaxSearchesOrDefault());
     }
 
     private void registerMemoryTools(AiServices<?> builder) {

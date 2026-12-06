@@ -2,12 +2,12 @@ package top.dddpeter.himate.controller;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.dddpeter.himate.search.SearxngSettings;
 import top.dddpeter.himate.search.WebSearchSettings;
 import top.dddpeter.himate.web.WebFetchProperties;
 import top.dddpeter.himate.web.WebFetchSettings;
@@ -32,16 +32,17 @@ public class WebToolsController {
     private final WebFetchSettings fetchSettings;
     private final WebFetchProperties fetchProperties;
     private final WebSearchSettings searchSettings;
-    private final boolean searxngEnabled;
+    /** SearXNG 连接设置（PLAN-MEDIA-UI R3）：启用/地址/语言/结果数运行期可改。 */
+    private final SearxngSettings searxngSettings;
 
     public WebToolsController(WebFetchSettings fetchSettings,
                               WebFetchProperties fetchProperties,
                               WebSearchSettings searchSettings,
-                              @Value("${searxng.enabled:true}") boolean searxngEnabled) {
+                              SearxngSettings searxngSettings) {
         this.fetchSettings = fetchSettings;
         this.fetchProperties = fetchProperties;
         this.searchSettings = searchSettings;
-        this.searxngEnabled = searxngEnabled;
+        this.searxngSettings = searxngSettings;
     }
 
     /** 联网工具总览：抓取开关/Jina/预算/截断 + 引擎选择/Tavily 配置状态。 */
@@ -58,7 +59,7 @@ public class WebToolsController {
         search.put("provider", searchSettings.provider());
         search.put("providers", List.of("searxng", "tavily"));
         search.put("tavilyConfigured", searchSettings.tavilyConfigured());
-        search.put("searxngEnabled", searxngEnabled);
+        search.put("searxngEnabled", searxngSettings.enabledOrDefault());
 
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("fetch", fetch);
@@ -116,5 +117,54 @@ public class WebToolsController {
         }
         searchSettings.setTavilyApiKey(String.valueOf(raw));
         return Map.of("ok", true, "tavilyConfigured", searchSettings.tavilyConfigured());
+    }
+
+    // ==================== SearXNG 连接设置（PLAN-MEDIA-UI R3） ====================
+
+    /** SearXNG 连接设置（含各项来源标注）。 */
+    @GetMapping("/tools/web/searxng")
+    public Map<String, Object> searxngStatus() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("enabled", searxngSettings.enabledOrDefault());
+        m.put("baseUrl", searxngSettings.baseUrlOrDefault());
+        m.put("language", searxngSettings.languageOrDefault());
+        m.put("maxResults", searxngSettings.maxResultsOrDefault());
+        m.put("enabledSource", searxngSettings.sourceOf(searxngSettings.dbEnabledSet()));
+        m.put("baseUrlSource", searxngSettings.sourceOf(searxngSettings.dbBaseUrlSet()));
+        m.put("languageSource", searxngSettings.sourceOf(searxngSettings.dbLanguageSet()));
+        m.put("maxResultsSource", searxngSettings.sourceOf(searxngSettings.dbMaxResultsSet()));
+        return m;
+    }
+
+    /** 保存 SearXNG 连接（enabled/baseUrl/language/maxResults 任意子集；下一轮搜索生效）。 */
+    @PutMapping("/tools/web/searxng")
+    public Map<String, Object> putSearxng(@RequestBody Map<String, Object> body) {
+        try {
+            if (body.containsKey("enabled")) {
+                Object v = body.get("enabled");
+                searxngSettings.saveEnabled(Boolean.TRUE.equals(v) || "true".equals(String.valueOf(v)));
+            }
+            if (body.containsKey("baseUrl")) {
+                Object v = body.get("baseUrl");
+                searxngSettings.saveBaseUrl(v == null ? "" : String.valueOf(v));
+            }
+            if (body.containsKey("language")) {
+                Object v = body.get("language");
+                searxngSettings.saveLanguage(v == null ? "" : String.valueOf(v));
+            }
+            if (body.containsKey("maxResults")) {
+                Object v = body.get("maxResults");
+                Integer n = null;
+                if (v instanceof Number num) {
+                    n = num.intValue();
+                } else if (v != null) {
+                    n = Integer.parseInt(String.valueOf(v).strip());
+                }
+                searxngSettings.saveMaxResults(n);
+            }
+            return searxngStatus();
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        }
     }
 }

@@ -7,12 +7,14 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.logging.LogDirSettings;
 import top.dddpeter.himate.logging.LogbackRelocator;
 import top.dddpeter.himate.runtime.RuntimeInfoService;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -31,13 +33,62 @@ public class RuntimeController {
     private final RuntimeInfoService runtimeInfo;
     private final LogDirSettings logDirSettings;
     private final LogbackRelocator logbackRelocator;
+    /** Agent 参数（PLAN-MEDIA-UI R3）：温度分档 + 研究预算，界面读写。 */
+    private final AgentTuningSettings tuningSettings;
 
     public RuntimeController(RuntimeInfoService runtimeInfo,
                              LogDirSettings logDirSettings,
-                             LogbackRelocator logbackRelocator) {
+                             LogbackRelocator logbackRelocator,
+                             AgentTuningSettings tuningSettings) {
         this.runtimeInfo = runtimeInfo;
         this.logDirSettings = logDirSettings;
         this.logbackRelocator = logbackRelocator;
+        this.tuningSettings = tuningSettings;
+    }
+
+    // ==================== Agent 参数（PLAN-MEDIA-UI R3） ====================
+
+    /** Agent 参数：四档温度 + 研究搜索预算（含来源标注）。 */
+    @GetMapping("/runtime/agent-tuning")
+    public Map<String, Object> agentTuning() {
+        Map<String, Object> temps = new LinkedHashMap<>();
+        for (String p : List.of("chat", "research", "docqa", "classify")) {
+            temps.put(p, Map.of(
+                    "value", tuningSettings.temperatureOf(p),
+                    "source", tuningSettings.dbTemperatureSet(p) ? "db" : "default"));
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("temperatures", temps);
+        m.put("researchMaxSearches", tuningSettings.researchMaxSearchesOrDefault());
+        m.put("researchMaxSearchesSource", tuningSettings.dbResearchMaxSearchesSet() ? "db" : "default");
+        return m;
+    }
+
+    /** 保存 Agent 参数（temperatures.{chat|research|docqa|classify} + researchMaxSearches 任意子集）。 */
+    @PutMapping("/runtime/agent-tuning")
+    public Map<String, Object> putAgentTuning(@RequestBody Map<String, Object> body) {
+        try {
+            if (body.get("temperatures") instanceof Map<?, ?> temps) {
+                for (Map.Entry<?, ?> e : temps.entrySet()) {
+                    if (e.getKey() == null || e.getValue() == null) {
+                        continue;
+                    }
+                    double v = e.getValue() instanceof Number n ? n.doubleValue()
+                            : Double.parseDouble(String.valueOf(e.getValue()).strip());
+                    tuningSettings.saveTemperature(String.valueOf(e.getKey()), v);
+                }
+            }
+            if (body.containsKey("researchMaxSearches")) {
+                Object v = body.get("researchMaxSearches");
+                int n = v instanceof Number num ? num.intValue()
+                        : Integer.parseInt(String.valueOf(v).strip());
+                tuningSettings.saveResearchMaxSearches(n);
+            }
+            return agentTuning();
+        } catch (IllegalArgumentException e) {
+            // 含 NumberFormatException（数值格式错）与参数范围校验失败
+            return Map.of("ok", false, "error", e.getMessage());
+        }
     }
 
     /** 运行环境总览：app / java / os / paths。 */

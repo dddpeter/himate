@@ -35,9 +35,12 @@ public class AiConfig {
     public static final String MIGRATED_FLAG_KEY = "model_env_migrated";
 
     private final ModelProfileCatalog catalog;
+    /** Agent 参数（PLAN-MEDIA-UI R3）：温度分档界面化后每请求读当前值。 */
+    private final AgentTuningSettings tuningSettings;
 
-    public AiConfig(ModelProfileCatalog catalog) {
+    public AiConfig(ModelProfileCatalog catalog, AgentTuningSettings tuningSettings) {
         this.catalog = catalog;
+        this.tuningSettings = tuningSettings;
         ensureDefaultProfile();
     }
 
@@ -136,7 +139,7 @@ public class AiConfig {
         return p;
     }
 
-    /** env 的 HQAI_* 模型；未配置返回 null。 */
+    /** env 的 HQAI_* 模型；未配置返回 null。凭证写入档案（PLAN-MEDIA-UI R3：DB 事实源，删 env 后档案仍可用）。 */
     private ModelProfile buildHqaiProfile() {
         String keyId = System.getenv("HQAI_KEY_ID");
         String secret = System.getenv("HQAI_SECRET_KEY");
@@ -145,6 +148,8 @@ public class AiConfig {
         }
         ModelProfile p = new ModelProfile();
         p.setProtocol(ModelProfile.PROTOCOL_HQAI);
+        p.setKeyId(keyId);
+        p.setSecretKey(secret);
         p.setModel(hasText(System.getenv("HQAI_MODEL_NAME"))
                 ? System.getenv("HQAI_MODEL_NAME") : "kimi-k2.6");
         return p;
@@ -158,15 +163,12 @@ public class AiConfig {
 
     private final org.springframework.core.env.Environment env = new org.springframework.core.env.StandardEnvironment();
 
-    /** 按链路读取温度配置（chat/research/docqa/classify），缺省 0.5。 */
+    /**
+     * 按链路读温度（chat/research/docqa/classify）：db（界面设置）优先，yml/env 只作首次默认值。
+     * 每次构建模型请求时调用，改完下一轮对话即生效。
+     */
     public double temperatureOf(String profile) {
-        return switch (profile) {
-            case "chat" -> env.getProperty("agent.profiles.chat.temperature", Double.class, 0.5);
-            case "research" -> env.getProperty("agent.profiles.research.temperature", Double.class, 0.2);
-            case "docqa" -> env.getProperty("agent.profiles.docqa.temperature", Double.class, 0.2);
-            case "classify" -> env.getProperty("agent.profiles.classify.temperature", Double.class, 0.0);
-            default -> 0.5;
-        };
+        return tuningSettings.temperatureOf(profile);
     }
 
     /** 默认通道是否支持真流式：仅 demo 档案不支持（流式返回 '?'，降级为同步分句推送）。 */

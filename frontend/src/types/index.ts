@@ -35,8 +35,28 @@ export interface ToolCall {
   input: string
   output?: string
   status: ToolStatus
+  /** 发生时的 agent 轮次（tool_call 事件携带；ToolTrace 按轮分组展示） */
+  round?: number
+  /** 执行耗时毫秒（tool_result 事件携带） */
+  durationMs?: number
   /** 工具在等待用户确认时存在 */
   confirm?: ConfirmRequest
+}
+
+/** 一轮 LLM 调用完成的小计（round_stat SSE 事件；token 上游未返回时缺省） */
+export interface RoundStat {
+  round: number
+  inputTokens?: number
+  outputTokens?: number
+  durationMs?: number
+}
+
+/** 搜索/抓取预算进度（progress SSE 事件；-1 = 该预算不在本链路生效，不展示） */
+export interface ToolProgress {
+  searchUsed: number
+  searchMax: number
+  fetchUsed: number
+  fetchMax: number
 }
 
 /** 模型思考片段（reasoning 模型 think 标签内内容） */
@@ -60,6 +80,8 @@ export interface UsageInfo {
   contextTokens?: number
   /** 本次回复的 agent 轮数（LLM 调用次数，含最终作答轮；done 前的 usage 事件携带权威终值） */
   rounds?: number
+  /** 整条流的总耗时毫秒（首轮请求到完成） */
+  durationMs?: number
 }
 
 /** 上下文自动压缩进度（notice 事件 type=compacting/compacted/compaction_failed） */
@@ -108,6 +130,12 @@ export interface Message {
    * usage 事件的 rounds 在 done 前给权威终值。无工具的普通回复为 1，UI 不展示。
    */
   agentRounds?: number
+  /** 每轮 LLM 调用的小计（round_stat 事件；ToolTrace 按轮分组的小计行） */
+  roundStats?: RoundStat[]
+  /** 搜索/抓取预算进度（progress 事件；ToolTrace 头部进度条） */
+  progress?: ToolProgress
+  /** 生成中插话的用户消息（不打断注入下一轮；气泡带「已插话」标记） */
+  interjected?: boolean
 }
 
 /** 模型档案协议 */
@@ -120,6 +148,10 @@ export interface ModelProfile {
   protocol: ModelProtocol
   baseUrl?: string
   apiKey?: string
+  /** HQAI 凭证 keyId（hqai 协议；留空保留原值或回退 env） */
+  keyId?: string
+  /** HQAI 凭证 secretKey（hqai 协议；留空保留原值或回退 env） */
+  secretKey?: string
   model: string
   maxTokens?: number
   /** 流式开关（默认 true；个别兼容网关不支持时关掉） */
@@ -144,6 +176,10 @@ export interface ModelProfileView {
   maxTokens?: number
   apiKeyMasked?: string
   hasApiKey?: boolean
+  /** HQAI 凭证 keyId（脱敏回显） */
+  keyIdMasked?: string
+  /** HQAI 凭证是否已配置（档案自带或 env 兜底） */
+  hasKeyId?: boolean
   isDefault?: boolean
   streaming?: boolean
   reasoning?: boolean
@@ -243,6 +279,13 @@ export interface SsePayload {
   rounds?: number
   /** round 事件：agent 循环进入第 N 轮 LLM 调用 */
   round?: number
+  /** tool_result / usage 事件：耗时毫秒（工具执行 / 整条流总耗时） */
+  durationMs?: number
+  /** progress 事件：搜索/抓取预算进度（-1 = 不生效）；round_stat 复用上方 inputTokens/outputTokens */
+  searchUsed?: number
+  searchMax?: number
+  fetchUsed?: number
+  fetchMax?: number
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number
   keptCount?: number
@@ -762,4 +805,23 @@ export interface MediaProviderTestResult {
 export interface MediaMutationResult {
   ok?: boolean
   error?: string
+}
+
+/** SearXNG 连接设置（设置 → 联网；PLAN-MEDIA-UI R3） */
+export interface SearxngSettingsDto {
+  enabled: boolean
+  baseUrl: string
+  language: string
+  maxResults: number
+  enabledSource?: string
+  baseUrlSource?: string
+  languageSource?: string
+  maxResultsSource?: string
+}
+
+/** Agent 参数（设置 → 运行环境；PLAN-MEDIA-UI R3） */
+export interface AgentTuningDto {
+  temperatures: Record<string, { value: number; source: string }>
+  researchMaxSearches: number
+  researchMaxSearchesSource?: string
 }

@@ -49,6 +49,9 @@ export default function SettingsModelTab() {
   const [saving, setSaving] = useState(false)
   /** 编辑中档案的 key 掩码（有值时 API Key 输入框 placeholder 显示，表明库里已有 key） */
   const [editingMask, setEditingMask] = useState('')
+  /** 编辑中档案的 HQAI 凭证掩码（keyId 明文掩码 / secretKey 仅占位提示） */
+  const [editingKeyId, setEditingKeyId] = useState('')
+  const [editingSecret, setEditingSecret] = useState(false)
   /** 导入向导打开时记录来源（编辑已有档案会被向导预填替换） */
   const [wizardOpen, setWizardOpen] = useState(false)
 
@@ -64,6 +67,8 @@ export default function SettingsModelTab() {
     if (!view) {
       setForm({ ...EMPTY_FORM })
       setEditingMask('') // 新建无已存 key，清掉上次编辑残留的掩码，placeholder 回到 sk-...
+      setEditingKeyId('')
+      setEditingSecret(false)
       return
     }
     // 编辑：从视图重建表单（apiKey 不回填明文——留空表示保留原值，placeholder 显示掩码；
@@ -169,7 +174,21 @@ export default function SettingsModelTab() {
             </select>
           </label>
           {isHqai ? (
-            <p className="settings-hint">使用服务端 .env 配置的 HQAI 凭证，无需填写 API Key。</p>
+            <>
+              <p className="settings-hint">
+                HQAI 凭证已界面化：优先使用下方 keyId/secretKey（存本机 SQLite）；留空时回退服务端 env 的 HQAI_*。
+              </p>
+              <label>
+                Key ID{form.id ? (editingKeyId ? `（已保存 ${editingKeyId}，留空保留）` : '（留空保留原值）') : ''}
+                <input value={form.keyId ?? ''} onChange={(e) => setForm({ ...form, keyId: e.target.value })}
+                  placeholder={editingKeyId || 'hq 档 keyId，如 ak-…'} />
+              </label>
+              <label>
+                Secret Key{form.id ? '（留空保留原值）' : ''}
+                <input type="password" value={form.secretKey ?? ''} onChange={(e) => setForm({ ...form, secretKey: e.target.value })}
+                  placeholder={editingSecret ? '已保存（输入新值覆盖）' : 'hq 档 secretKey'} />
+              </label>
+            </>
           ) : (
             <>
               <label>

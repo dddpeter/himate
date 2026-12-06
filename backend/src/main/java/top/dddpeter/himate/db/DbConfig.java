@@ -188,6 +188,9 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE coupon_records ADD COLUMN redeem_code TEXT NOT NULL DEFAULT ''");
         // 旧表补列（已有库升级）：只有「列已存在」可忽略，其余（磁盘满/库锁）必须留痕
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN streaming INTEGER NOT NULL DEFAULT 1");
+        // HQAI 双凭证入 DB（PLAN-MEDIA-UI R3）：hqai 协议档案自带 keyId/secretKey，删 env 后不再依赖
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN key_id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN secret_key TEXT");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN vision INTEGER");

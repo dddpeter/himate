@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  fetchSearxngSettings,
+  putSearxngSettings,
   fetchWebToolsStatus,
   setWebFetchEnabled,
   setWebFetchJina,
   setWebSearchProvider,
   setWebTavilyKey,
 } from '../../api/client'
-import type { WebToolsStatus } from '../../types'
+import type { SearxngSettingsDto, WebToolsStatus } from '../../types'
 
 const PROVIDER_LABEL: Record<string, string> = {
   searxng: 'SearXNG（本地）',
@@ -26,15 +28,29 @@ export default function SettingsWebTab() {
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [apiKeyDraft, setApiKeyDraft] = useState('')
+  /** SearXNG 连接设置（PLAN-MEDIA-UI R3）：enabled/baseUrl/language/maxResults */
+  const [searxng, setSearxng] = useState<SearxngSettingsDto | null>(null)
+  const [sxBaseUrl, setSxBaseUrl] = useState('')
+  const [sxLanguage, setSxLanguage] = useState('')
+  const [sxMax, setSxMax] = useState('')
+  const [sxMsg, setSxMsg] = useState<string | null>(null)
+  const [sxError, setSxError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
-    const s = await fetchWebToolsStatus()
+    const [s, sx] = await Promise.all([fetchWebToolsStatus(), fetchSearxngSettings()])
     if (!s) {
       setLoadError('加载失败：无法连接后端服务')
       return
     }
     setLoadError(null)
     setStatus(s)
+    if (sx) {
+      setSearxng(sx)
+      // 草稿只在首次载入填充，保存成功后同步（不打断用户正在编辑的内容）
+      setSxBaseUrl((v) => (v === '' ? sx.baseUrl : v))
+      setSxLanguage((v) => (v === '' ? sx.language : v))
+      setSxMax((v) => (v === '' ? String(sx.maxResults) : v))
+    }
   }, [])
 
   useEffect(() => {
@@ -49,6 +65,22 @@ export default function SettingsWebTab() {
   const fail = (text: string) => {
     setError(text)
     setMsg(null)
+  }
+
+  /** 保存 SearXNG 连接（PLAN-MEDIA-UI R3）：改完下一轮搜索生效。 */
+  const saveSearxng = async (patch: Record<string, unknown>, okText: string) => {
+    if (busy) return
+    setBusy(true)
+    setSxError(null)
+    try {
+      const next = await putSearxngSettings(patch)
+      setSearxng(next)
+      setSxMsg(okText)
+    } catch (e) {
+      setSxError(e instanceof Error ? e.message : '保存失败')
+    } finally {
+      setBusy(false)
+    }
   }
 
   const toggleFetch = async () => {
@@ -220,11 +252,99 @@ export default function SettingsWebTab() {
               })}
             </div>
             <p className="settings-hint">
-              SearXNG 为本地元搜索实例（{status.search.searxngEnabled ? 'yml 已启用' : 'yml 已关闭'}，地址见
-              searxng.base-url）；Tavily 为云端搜索，免费额度 1000 次/月。选了 Tavily 但 key
+              SearXNG 为本地元搜索实例（{status.search.searxngEnabled ? '已启用' : '已停用'}，连接配置见下方）；Tavily 为云端搜索，免费额度 1000 次/月。选了 Tavily 但 key
               被清除时会自动回退 SearXNG。
             </p>
           </div>
+
+          {/* SearXNG 连接（PLAN-MEDIA-UI R3）：改完下一轮搜索生效 */}
+          {searxng && (
+            <div className="settings-memory__card">
+              <div className="settings-memory__head">
+                <span className="settings-memory__title">SearXNG 连接</span>
+                <span className="settings-memory__meta">
+                  {searxng.enabled ? '已启用 · 下一轮搜索生效' : '已停用（改用 Tavily 或恢复启用）'}
+                </span>
+              </div>
+              <div className="settings-shell__switch-row">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={searxng.enabled}
+                  aria-label="SearXNG 启用开关"
+                  className={`settings-switch ${searxng.enabled ? 'settings-switch--on' : ''}`}
+                  disabled={busy}
+                  onClick={() => void saveSearxng({ enabled: !searxng.enabled }, !searxng.enabled ? 'SearXNG 已启用' : 'SearXNG 已停用')}
+                >
+                  <span className="settings-switch__track">
+                    <span className="settings-switch__thumb" />
+                  </span>
+                </button>
+                <span className="settings-memory__meta">启用 SearXNG 元搜索</span>
+              </div>
+              <label className="settings-field">
+                <span>服务地址{searxng.baseUrlSource === 'db' ? '' : '（出厂默认）'}</span>
+                <input
+                  value={sxBaseUrl}
+                  placeholder="http://localhost:18080"
+                  onChange={(e) => setSxBaseUrl(e.target.value)}
+                  disabled={busy}
+                />
+              </label>
+              <label className="settings-field">
+                <span>搜索语言</span>
+                <input
+                  value={sxLanguage}
+                  placeholder="zh-CN"
+                  onChange={(e) => setSxLanguage(e.target.value)}
+                  disabled={busy}
+                />
+              </label>
+              <label className="settings-field">
+                <span>返回结果数（1-50）</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={sxMax}
+                  onChange={(e) => setSxMax(e.target.value)}
+                  disabled={busy}
+                />
+              </label>
+              <div className="settings-shell__switch-row">
+                <button
+                  type="button"
+                  className="settings-btn settings-btn--primary"
+                  disabled={busy}
+                  onClick={() =>
+                    void saveSearxng(
+                      { baseUrl: sxBaseUrl, language: sxLanguage, maxResults: sxMax === '' ? undefined : Number(sxMax) },
+                      'SearXNG 连接已保存，下一轮搜索生效',
+                    )
+                  }
+                >
+                  保存连接
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn"
+                  disabled={busy}
+                  onClick={() => {
+                    setSxBaseUrl(searxng.baseUrl)
+                    setSxLanguage(searxng.language)
+                    setSxMax(String(searxng.maxResults))
+                  }}
+                >
+                  还原显示
+                </button>
+              </div>
+              {sxMsg && <p className="settings-ok">{sxMsg}</p>}
+              {sxError && <p className="settings-error">{sxError}</p>}
+              <p className="settings-hint">
+                地址为 SearXNG 根地址（不带 /search）；留空语言回退 zh-CN。保存后下一轮搜索生效，无需重启。
+              </p>
+            </div>
+          )}
 
           <div className="settings-memory__card">
             <div className="settings-memory__head">

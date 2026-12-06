@@ -95,6 +95,8 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.memory.MemoryCheckpointStore.class),
                 mock(top.dddpeter.himate.memory.HistoryRecallTools.class),
                 mock(AgentRoundTracker.class),
+                new top.dddpeter.himate.config.AgentTuningSettings(
+                        mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8),
                 new MockEnvironment());
     }
 
@@ -240,5 +242,44 @@ class AssistantRegistryTest {
         registry.invalidateProfile("p1");
         HiMateAssistant def2 = registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT);
         assertSame(def1, def2);
+    }
+
+    /**
+     * 生成中插话：injectInterjection 后出站请求尾部追加插话 UserMessage（原文，前缀由
+     * HiMateService 注入时添加）；clearInterjections 后不再携带（流收尾清理语义）。
+     */
+    @Test
+    void interjectionIsAppendedToOutgoingRequestAndCleared() {
+        List<ChatRequest> requests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.ChatModel chatModel = Mockito.mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.when(chatModel.chat(Mockito.any(ChatRequest.class))).thenAnswer(inv -> {
+            requests.add(inv.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+        });
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                skillRegistryForTest());
+
+        registry.injectInterjection("s-interject", "补充：优先看续航数据");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("hi", "s-interject");
+
+        assertFalse(requests.isEmpty(), "CHAT 应发起模型请求");
+        var messages = requests.get(0).messages();
+        var last = messages.get(messages.size() - 1);
+        assertTrue(last instanceof dev.langchain4j.data.message.UserMessage,
+                "插话应以 UserMessage 追加在请求尾部");
+        String text = ((dev.langchain4j.data.message.UserMessage) last).singleText();
+        assertTrue(text.contains("补充：优先看续航数据"), "插话正文应完整携带");
+
+        registry.clearInterjections("s-interject");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("again", "s-interject");
+        var after = requests.get(1).messages();
+        assertTrue(after.stream().noneMatch(m -> m instanceof dev.langchain4j.data.message.UserMessage
+                        && ((dev.langchain4j.data.message.UserMessage) m).singleText().contains("补充：优先看续航数据")),
+                "清理后出站请求不应再携带插话");
     }
 }

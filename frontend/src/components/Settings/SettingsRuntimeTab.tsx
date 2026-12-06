@@ -1,13 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
+  fetchAgentTuning,
   fetchAutoStartStatus,
   fetchNetworkStatus,
   fetchRuntimeInfo,
+  putAgentTuning,
   setAutoStartEnabled,
   setLogDir,
   setNetworkMode,
 } from '../../api/client'
-import type { AutoStartStatus, NetworkStatus, PathEntry, RuntimeInfo } from '../../types'
+import type { AgentTuningDto, AutoStartStatus, NetworkStatus, PathEntry, RuntimeInfo } from '../../types'
 
 function formatBytes(n?: number): string {
   if (!n || n <= 0) return '0B'
@@ -25,6 +27,13 @@ function formatUptime(seconds: number): string {
   if (h > 0) return `${h}小时 ${m}分`
   if (m > 0) return `${m}分 ${s}秒`
   return `${s}秒`
+}
+
+const TEMP_LABEL: Record<string, string> = {
+  chat: '日常对话',
+  research: '深度调研',
+  docqa: '文档问答',
+  classify: '意图分类',
 }
 
 /** 路径行：路径 + 状态（存在/缺失 + 大小或文件数） */
@@ -74,6 +83,13 @@ export default function SettingsRuntimeTab() {
   const [netBusy, setNetBusy] = useState(false)
   const [netMsg, setNetMsg] = useState<string | null>(null)
   const [netError, setNetError] = useState<string | null>(null)
+  /** Agent 参数（PLAN-MEDIA-UI R3）：四档温度草稿 + 研究预算草稿 */
+  const [tuning, setTuning] = useState<AgentTuningDto | null>(null)
+  const [tempDraft, setTempDraft] = useState<Record<string, string>>({})
+  const [maxSearchesDraft, setMaxSearchesDraft] = useState('')
+  const [tuningBusy, setTuningBusy] = useState(false)
+  const [tuningMsg, setTuningMsg] = useState<string | null>(null)
+  const [tuningError, setTuningError] = useState<string | null>(null)
 
   const load = useCallback(async () => {
     const data = await fetchRuntimeInfo()
@@ -88,11 +104,54 @@ export default function SettingsRuntimeTab() {
     setAutoStart(as)
     const ns = await fetchNetworkStatus()
     setNetwork(ns)
+    const t = await fetchAgentTuning()
+    if (t) {
+      setTuning(t)
+      setMaxSearchesDraft(String(t.researchMaxSearches))
+      setTempDraft((prev) => {
+        const next = { ...prev }
+        for (const k of Object.keys(t.temperatures)) {
+          if (next[k] === undefined) next[k] = String(t.temperatures[k].value)
+        }
+        return next
+      })
+    }
   }, [])
 
   useEffect(() => {
     void load()
   }, [load])
+
+  /** 保存 Agent 参数（PLAN-MEDIA-UI R3）：温度 + 研究预算，下一轮对话/研究生效。 */
+  const saveTuning = async () => {
+    if (tuningBusy || !tuning) return
+    setTuningBusy(true)
+    setTuningError(null)
+    try {
+      const temperatures: Record<string, number> = {}
+      for (const k of Object.keys(tuning.temperatures)) {
+        const v = tempDraft[k]
+        if (v !== undefined && v.trim() !== '') {
+          temperatures[k] = Number(v)
+        }
+      }
+      const body: Record<string, unknown> = { temperatures }
+      if (maxSearchesDraft.trim() !== '') {
+        body.researchMaxSearches = Number(maxSearchesDraft)
+      }
+      const next = await putAgentTuning(body)
+      setTuning(next)
+      const d: Record<string, string> = {}
+      for (const k of Object.keys(next.temperatures)) d[k] = String(next.temperatures[k].value)
+      setTempDraft(d)
+      setMaxSearchesDraft(String(next.researchMaxSearches))
+      setTuningMsg('Agent 参数已保存，下一轮对话/研究生效')
+    } catch (e) {
+      setTuningError(e instanceof Error ? e.message : '保存失败')
+    } finally {
+      setTuningBusy(false)
+    }
+  }
 
   const saveLogDir = async (next?: string) => {
     const target = next ?? logDraft
@@ -380,6 +439,75 @@ export default function SettingsRuntimeTab() {
         {msg && <p className="settings-ok">{msg}</p>}
         {error && <p className="settings-error">{error}</p>}
       </div>
+
+      {/* Agent 参数（PLAN-MEDIA-UI R3）：改完下一轮对话/研究生效 */}
+      {tuning && (
+        <div className="settings-memory__card">
+          <div className="settings-memory__head">
+            <span className="settings-memory__title">Agent 参数</span>
+            <span className="settings-memory__meta">保存后下一轮对话/研究即生效，无需重启</span>
+          </div>
+          {Object.entries(tuning.temperatures).map(([key, t]) => (
+            <label className="settings-field" key={key}>
+              <span>
+                温度 · {TEMP_LABEL[key] ?? key}
+                {t.source === 'db' ? '' : '（出厂默认）'}
+              </span>
+              <input
+                type="number"
+                min={0}
+                max={2}
+                step={0.1}
+                value={tempDraft[key] ?? String(t.value)}
+                onChange={(e) => setTempDraft({ ...tempDraft, [key]: e.target.value })}
+                disabled={tuningBusy}
+              />
+            </label>
+          ))}
+          <label className="settings-field">
+            <span>
+              研究搜索预算（每会话最多搜索次数）
+              {tuning.researchMaxSearchesSource === 'db' ? '' : '（出厂默认）'}
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={50}
+              value={maxSearchesDraft}
+              onChange={(e) => setMaxSearchesDraft(e.target.value)}
+              disabled={tuningBusy}
+            />
+          </label>
+          <div className="settings-shell__switch-row">
+            <button
+              type="button"
+              className="settings-btn settings-btn--primary"
+              disabled={tuningBusy}
+              onClick={() => void saveTuning()}
+            >
+              {tuningBusy ? '保存中…' : '保存参数'}
+            </button>
+            <button
+              type="button"
+              className="settings-btn"
+              disabled={tuningBusy}
+              onClick={() => {
+                const d: Record<string, string> = {}
+                for (const k of Object.keys(tuning.temperatures)) d[k] = String(tuning.temperatures[k].value)
+                setTempDraft(d)
+                setMaxSearchesDraft(String(tuning.researchMaxSearches))
+              }}
+            >
+              还原显示
+            </button>
+          </div>
+          {tuningMsg && <p className="settings-ok">{tuningMsg}</p>}
+          {tuningError && <p className="settings-error">{tuningError}</p>}
+          <p className="settings-hint">
+            温度控制回答随机度：日常对话高一些、意图分类建议 0；研究预算限制单次深度调研最多联网搜索次数。
+          </p>
+        </div>
+      )}
 
       <div className="settings-memory__card">
         <div className="settings-memory__head">

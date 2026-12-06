@@ -4,9 +4,10 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import lombok.Data;
 
 /**
- * 用户自定义模型档案（存 app_config KV，key=model_profiles）。
+ * 用户自定义模型档案（存 model_providers 表）。
  *
- * <p>protocol=hqai 时忽略 baseUrl/apiKey/maxTokens，复用服务端 .env 的 HQAI 凭证——
+ * <p>protocol=hqai 时优先使用档案自带的 keyId/secretKey 双凭证（PLAN-MEDIA-UI R3 起
+ * 可在模型 Tab 界面配置，DB 是事实源）；档案未配凭证时回退服务端 env 的 HQAI_*——
  * HQAI 需要 keyId+secretKey 双凭证，单 apiKey 字段承载不了。
  */
 @Data
@@ -46,6 +47,12 @@ public class ModelProfile {
     private Boolean enabled;
     /** 上下文窗口（token 数，仅展示用；来自 models.dev limit.context）。 */
     private Long contextWindow;
+
+    /** HQAI 凭证 keyId（protocol=hqai 时使用；空时回退服务端 env，PLAN-MEDIA-UI R3 起可入 DB）。 */
+    private String keyId;
+    /** HQAI 凭证 secretKey（protocol=hqai 时使用；空时回退服务端 env，PLAN-MEDIA-UI R3 起可入 DB）。 */
+    private String secretKey;
+
     /** 保存后把该档案设为默认（前端"设为默认"按钮）。 */
     private Boolean setDefault;
 

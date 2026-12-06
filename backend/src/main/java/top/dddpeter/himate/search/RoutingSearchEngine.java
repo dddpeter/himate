@@ -25,7 +25,9 @@ public class RoutingSearchEngine implements WebSearchEngine {
     private static final Logger log = LoggerFactory.getLogger(RoutingSearchEngine.class);
 
     private final WebSearchSettings settings;
-    /** SearXNG 引擎；{@code searxng.enabled=false} 时为 null。 */
+    /** SearXNG 连接设置：启用开关动态读（界面改完下一轮搜索生效）。 */
+    private final SearxngSettings searxngSettings;
+    /** SearXNG 引擎；实例始终存在，是否参与路由由 {@link SearxngSettings#enabledOrDefault()} 决定。 */
     private final WebSearchEngine searxng;
     /** Tavily 引擎工厂（由 SearchConfig 提供，隔离对 Tavily 实现类的直接依赖）。 */
     private final Function<String, WebSearchEngine> tavilyFactory;
@@ -33,11 +35,18 @@ public class RoutingSearchEngine implements WebSearchEngine {
     private volatile String builtKey;
     private volatile WebSearchEngine tavily;
 
-    public RoutingSearchEngine(WebSearchSettings settings, WebSearchEngine searxng,
-            Function<String, WebSearchEngine> tavilyFactory) {
+    public RoutingSearchEngine(WebSearchSettings settings, SearxngSettings searxngSettings,
+            WebSearchEngine searxng, Function<String, WebSearchEngine> tavilyFactory) {
         this.settings = settings;
+        this.searxngSettings = searxngSettings;
         this.searxng = searxng;
         this.tavilyFactory = tavilyFactory;
+    }
+
+    /** 旧构造（无连接设置）：SearXNG 可用性由实例是否为 null 决定（兼容既有调用方/单测）。 */
+    public RoutingSearchEngine(WebSearchSettings settings, WebSearchEngine searxng,
+            Function<String, WebSearchEngine> tavilyFactory) {
+        this(settings, null, searxng, tavilyFactory);
     }
 
     @Override
@@ -49,10 +58,12 @@ public class RoutingSearchEngine implements WebSearchEngine {
             }
             log.warn("当前搜索引擎为 tavily 但未配置 API key，回退 SearXNG");
         }
-        if (searxng != null) {
+        boolean searxngUsable = searxng != null
+                && (searxngSettings == null || searxngSettings.enabledOrDefault());
+        if (searxngUsable) {
             return searxng.search(request);
         }
-        log.warn("无可用搜索引擎（searxng.enabled=false 且 Tavily 未配置）");
+        log.warn("无可用搜索引擎（SearXNG 未启用且 Tavily 未配置）");
         return new WebSearchResults(
                 WebSearchInformationResult.from(0L, null, Map.of("query", request.searchTerms())),
                 List.of());

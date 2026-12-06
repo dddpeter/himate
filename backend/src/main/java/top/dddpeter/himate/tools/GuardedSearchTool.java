@@ -23,7 +23,8 @@ import dev.langchain4j.web.search.WebSearchTool;
 public class GuardedSearchTool {
 
     private final WebSearchTool delegate;
-    private final int maxSearches;
+    /** 预算提供器：动态读（AgentTuningSettings），界面改预算下一轮研究生效；保留 int 兼容构造。 */
+    private final java.util.function.IntSupplier maxSearchesSupplier;
     /** 当前请求的会话 ID 提供器（编排层用 ThreadLocal 绑定）。 */
     private final java.util.function.Supplier<String> sessionIdSupplier;
     private final java.util.Map<String, java.util.concurrent.atomic.AtomicInteger> counters =
@@ -31,8 +32,13 @@ public class GuardedSearchTool {
 
     public GuardedSearchTool(WebSearchTool delegate, int maxSearches,
                              java.util.function.Supplier<String> sessionIdSupplier) {
+        this(delegate, () -> maxSearches, sessionIdSupplier);
+    }
+
+    public GuardedSearchTool(WebSearchTool delegate, java.util.function.IntSupplier maxSearchesSupplier,
+                             java.util.function.Supplier<String> sessionIdSupplier) {
         this.delegate = delegate;
-        this.maxSearches = maxSearches;
+        this.maxSearchesSupplier = maxSearchesSupplier;
         this.sessionIdSupplier = sessionIdSupplier;
     }
 
@@ -46,6 +52,7 @@ public class GuardedSearchTool {
         if (sessionId != null) {
             int used = counters.computeIfAbsent(sessionId, k -> new java.util.concurrent.atomic.AtomicInteger())
                     .incrementAndGet();
+            int maxSearches = maxSearchesSupplier.getAsInt();
             if (used > maxSearches) {
                 return "【系统提示】搜索次数已达上限（" + maxSearches + " 次），不能再调用搜索工具。"
                         + "请立即基于已获取的信息整理并输出最终报告。";
@@ -57,5 +64,19 @@ public class GuardedSearchTool {
     /** 会话结束后清理计数。 */
     public void clearSession(String sessionId) {
         counters.remove(sessionId);
+    }
+
+    /** 某会话已用搜索次数（预算进度展示用；未调用过返回 0）。 */
+    public int used(String sessionId) {
+        if (sessionId == null) {
+            return 0;
+        }
+        java.util.concurrent.atomic.AtomicInteger counter = counters.get(sessionId);
+        return counter == null ? 0 : counter.get();
+    }
+
+    /** 当前搜索预算上限（progress 事件展示用；动态读提供器）。 */
+    public int maxSearches() {
+        return maxSearchesSupplier.getAsInt();
     }
 }

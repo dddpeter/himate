@@ -45,6 +45,9 @@ public class ModelProfileCatalog {
                 p.setReasoning(rs.getBoolean("reasoning"));
                 long cw = rs.getLong("context_window");
                 p.setContextWindow(rs.wasNull() ? null : cw);
+                // HQAI 双凭证（PLAN-MEDIA-UI R3）：旧列缺失时按未配置处理
+                p.setKeyId(rs.getString("key_id"));
+                p.setSecretKey(rs.getString("secret_key"));
                 try {
                     // 三态：NULL=未标注（按支持处理），0=明确不支持，1=支持
                     Object vision = rs.getObject("vision");
@@ -107,6 +110,13 @@ public class ModelProfileCatalog {
                 if (profile.getBaseUrl() == null) {
                     profile.setBaseUrl(old.getBaseUrl());
                 }
+                // HQAI 凭证：null = 不修改（打码回显约定，界面空值提交不上来）
+                if (profile.getKeyId() == null) {
+                    profile.setKeyId(old.getKeyId());
+                }
+                if (profile.getSecretKey() == null) {
+                    profile.setSecretKey(old.getSecretKey());
+                }
                 if (profile.getMaxTokens() == null && !clearMaxTokens) {
                     profile.setMaxTokens(old.getMaxTokens());
                 }
@@ -129,20 +139,23 @@ public class ModelProfileCatalog {
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
                         model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,
-                        vision = ?, enabled = ?, updated_at = ? WHERE id = ?""",
+                        vision = ?, enabled = ?, key_id = ?, secret_key = ?, updated_at = ? WHERE id = ?""",
                     profile.getName(), profile.getProtocol(), profile.getBaseUrl(), profile.getApiKey(),
                     profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0, now, profile.getId());
+                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0,
+                    profile.getKeyId(), profile.getSecretKey(), now, profile.getId());
         } else {
             jdbc.update("""
                     INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
-                        streaming, reasoning, context_window, vision, enabled, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        streaming, reasoning, context_window, vision, enabled, key_id, secret_key,
+                        created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     profile.getId(), profile.getName(), profile.getProtocol(), profile.getBaseUrl(),
                     profile.getApiKey(), profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0, now, now);
+                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0,
+                    profile.getKeyId(), profile.getSecretKey(), now, now);
         }
         return profile;
     }
