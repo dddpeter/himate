@@ -25,6 +25,15 @@ spring:
 
 # Agent 编排参数
 agent:
+  # 工具往返预算（PLAN-LONG-TASK）：耗尽走 BUDGET_EXHAUSTED 分段续跑，进度不丢。
+  # 长任务实测 15/25 不够用（2026-12-06 评审任务连烧 6 段未完成）；防失控靠分段续跑
+  # 而非小上限（doom loop 根因已修，langchain4j 框架默认 100），故默认给足；
+  # 设置页可按链路覆盖（SQLite app_config 优先，本处仅首次默认值）
+  tool:
+    chat-round-trips: ${AGENT_TOOL_CHAT_ROUND_TRIPS:80}
+    research-round-trips: ${AGENT_TOOL_RESEARCH_ROUND_TRIPS:90}
+    # 预算耗尽自动补发「继续」（前端最多续 5 段）；关闭则提示手动继续
+    auto-resume: ${AGENT_TOOL_AUTO_RESUME:true}
   research:
     # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）
     max-searches: ${AGENT_RESEARCH_MAX_SEARCHES:8}

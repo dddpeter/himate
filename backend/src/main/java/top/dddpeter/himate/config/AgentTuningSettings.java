@@ -52,9 +52,9 @@ public class AgentTuningSettings {
                                @Value("${agent.profiles.docqa.temperature:0.2}") double envDocqa,
                                @Value("${agent.profiles.classify.temperature:0.0}") double envClassify,
                                @Value("${agent.research.max-searches:8}") int envMaxSearches,
-                               @Value("${agent.tool.chat-round-trips:15}") int envChatRoundTrips,
-                               @Value("${agent.tool.research-round-trips:25}") int envResearchRoundTrips,
-                               @Value("${agent.tool.auto-resume:false}") boolean envAutoResume) {
+                               @Value("${agent.tool.chat-round-trips:80}") int envChatRoundTrips,
+                               @Value("${agent.tool.research-round-trips:90}") int envResearchRoundTrips,
+                               @Value("${agent.tool.auto-resume:true}") boolean envAutoResume) {
         this.store = store;
         this.envTemperatures.put("chat", envChat);
         this.envTemperatures.put("research", envResearch);
