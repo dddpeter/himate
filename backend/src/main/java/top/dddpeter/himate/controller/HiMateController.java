@@ -121,8 +121,11 @@ public class HiMateController {
         requireMessage(request);
         log.info("chatStream: sessionId={}, messageChars={}", request.getSessionId(),
                 request.getMessage() == null ? 0 : request.getMessage().length());
-        // 超时 5 分钟，覆盖长调研场景
-        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);
+        // 超时 0 = 不限时。Tomcat 的 async 超时是「自流开始起的绝对时长」而非空闲计时，
+        // 任何正值都会把健康运行中的长流掐断（hub 被摘、BUDGET_EXHAUSTED/自动续跑事件无人
+        // 接收）——轮数预算加码后 >5 分钟是长任务常态。上游挂死有模型客户端读超时兜底
+        // （onError 走收尾器放锁）；abortStream/看门狗机制保留作防线。
+        SseEmitter emitter = new SseEmitter(0L);
         emitter.onTimeout(() -> {
             log.warn("SSE 超时: sessionId={}", request.getSessionId());
             // 上游迟迟不回调时，会话锁不能一直挂着：显式收尾（关闭订阅、移除 hub、解锁）。幂等。
@@ -152,7 +155,8 @@ public class HiMateController {
     @PostMapping(value = "/chat/stream/join", produces = "text/event-stream;charset=UTF-8")
     public SseEmitter joinStream(@RequestBody ChatRequest request) {
         log.info("joinStream: sessionId={}", request.getSessionId());
-        SseEmitter emitter = new SseEmitter(5 * 60 * 1000L);
+        // 超时 0：观看连接与被观看的流同生命周期（长任务不受 5 分钟绝对超时掐断）
+        SseEmitter emitter = new SseEmitter(0L);
         SSE_EXECUTOR.execute(() -> {
             try {
                 service.joinStream(request.getSessionId(), emitter);

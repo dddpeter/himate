@@ -159,7 +159,7 @@ class AssistantRegistryTest {
     }
 
     /**
-     * 用户指定技能强制注入：设置 CURRENT_FORCED_SKILLS 后，CHAT 请求的 system prompt
+     * 用户指定技能强制注入：绑定会话键表后，CHAT 请求的 system prompt
      * 必须包含技能全文；未命中的技能名静默跳过。
      */
     @Test
@@ -182,12 +182,12 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
                 skillRegistry);
 
-        AssistantRegistry.CURRENT_FORCED_SKILLS.set(List.of("my-skill", "disabled-skill"));
+        registry.bindForcedSkills("s-forced", List.of("my-skill", "disabled-skill"));
         try {
             registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
                     .chat("hi", "s-forced");
         } finally {
-            AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+            registry.unbindForcedSkills("s-forced");
         }
 
         assertFalse(requests.isEmpty(), "CHAT 应发起模型请求");
@@ -198,6 +198,60 @@ class AssistantRegistryTest {
         assertTrue(systemText.contains("用户指定技能"), "system prompt 应含指定技能段落标题");
         assertTrue(systemText.contains("技能指令全文XYZ"), "system prompt 应注入启用技能的全文");
         assertFalse(systemText.contains("disabled-skill"), "未启用的技能名不应注入");
+    }
+
+    /**
+     * 强制注入必须线程无关（流式 agent 循环第 2+ 轮的请求构建跑在 HTTP 回调线程上，
+     * ThreadLocal 在那里不可见——旧 ThreadLocal 实现技能从第 2 轮起静默丢失）。
+     * 回归口径：在**另一个线程**上构建同会话请求，system prompt 仍须携带技能全文；解绑后不再携带。
+     */
+    @Test
+    void forcedSkillsSurviveRequestBuildingOnOtherThreads() throws Exception {
+        List<ChatRequest> requests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv -> {
+            requests.add(inv.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+        });
+        SkillRegistry skillRegistry = mock(SkillRegistry.class);
+        when(skillRegistry.active()).thenReturn(List.of());
+        Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
+        when(skillRegistry.loadBody("my-skill")).thenReturn("技能指令全文XYZ");
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                skillRegistry);
+
+        registry.bindForcedSkills("s-thread", List.of("my-skill"));
+        try {
+            java.util.concurrent.ExecutorService callbackThread = java.util.concurrent.Executors.newSingleThreadExecutor();
+            try {
+                // 模拟回调线程：无 ThreadLocal 绑定的线程上构建请求
+                callbackThread.submit(() -> registry
+                        .syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                        .chat("round2", "s-thread")).get();
+            } finally {
+                callbackThread.shutdownNow();
+            }
+            assertFalse(requests.isEmpty(), "回调线程应发起模型请求");
+            String systemText = requests.get(0).messages().stream()
+                    .filter(m -> m instanceof SystemMessage)
+                    .map(m -> ((SystemMessage) m).text())
+                    .collect(java.util.stream.Collectors.joining("\n"));
+            assertTrue(systemText.contains("技能指令全文XYZ"),
+                    "回调线程上构建的请求也必须携带指定技能全文（第 2+ 轮不可丢失）");
+        } finally {
+            registry.unbindForcedSkills("s-thread");
+        }
+        // 解绑后同会话再发：不再注入
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("round3", "s-thread");
+        String afterUnbind = requests.get(requests.size() - 1).messages().stream()
+                .filter(m -> m instanceof SystemMessage)
+                .map(m -> ((SystemMessage) m).text())
+                .collect(java.util.stream.Collectors.joining("\n"));
+        assertFalse(afterUnbind.contains("技能指令全文XYZ"), "解绑后不应再注入技能全文");
     }
 
     private top.dddpeter.himate.model.ModelProfile profile(String id) {

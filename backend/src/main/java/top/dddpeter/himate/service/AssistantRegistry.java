@@ -57,11 +57,32 @@ public class AssistantRegistry {
     public static final ThreadLocal<String> CURRENT_SESSION_ID = new ThreadLocal<>();
 
     /**
-     * 当前请求用户指定技能的线程绑定（chat/chatStream 已绑定，模式同 CURRENT_SESSION_ID）。
-     * transformer 每次请求读取并把技能全文注入 system prompt；流式后续工具轮次在异步线程上
-     * 不重复注入，首轮注入的指令已在对话上下文中，模型凭上下文继续（与 reasoning_effort 同口径）。
+     * 用户指定技能的会话键表（chat/chatStream 已绑定）。不用 ThreadLocal：流式 agent 循环
+     * 第 2+ 轮的请求构建跑在 HTTP 客户端回调线程上，ThreadLocal 在那里不可见——技能全文
+     * 只注入了第 1 轮出站请求的 system message 且不进 ChatMemory，旧实现下多轮任务从
+     * 第 2 轮起技能指令静默丢失（与 reasoning_effort 丢失同类问题，会话键表是唯一可靠通道）。
      */
-    public static final ThreadLocal<java.util.List<String>> CURRENT_FORCED_SKILLS = new ThreadLocal<>();
+    private final ConcurrentHashMap<String, java.util.List<String>> forcedSkillsBySession =
+            new ConcurrentHashMap<>();
+
+    /** 绑定某会话的用户指定技能（空清单=清除）。chat/chatStream 入口调用。 */
+    public void bindForcedSkills(String sessionId, java.util.List<String> skills) {
+        if (sessionId == null) {
+            return;
+        }
+        if (skills == null || skills.isEmpty()) {
+            forcedSkillsBySession.remove(sessionId);
+        } else {
+            forcedSkillsBySession.put(sessionId, skills);
+        }
+    }
+
+    /** 解绑某会话的用户指定技能（流收尾/同步结束调用；任意线程可调）。 */
+    public void unbindForcedSkills(String sessionId) {
+        if (sessionId != null) {
+            forcedSkillsBySession.remove(sessionId);
+        }
+    }
 
     private final ModelFactory modelFactory;
     private final AiConfig aiConfig;
@@ -92,6 +113,13 @@ public class AssistantRegistry {
     private final ConcurrentHashMap<String, Long> memoryLastAccess = new ConcurrentHashMap<>();
     /** 每会话的压缩进度监听：流式链路挂 SSE hub，流结束摘除；无条目=无人在听。 */
     private final ConcurrentHashMap<String, AutoCompactingChatMemory.CompactionListener> compactionListeners =
+            new ConcurrentHashMap<>();
+    /**
+     * 每会话的进行中任务供给器（压缩摘要注入用）：会话键表 + {@link #memoryFor} 创建记忆时回填。
+     * 不能只挂到记忆对象上——langchain4j 流式链路的记忆在 {@code TokenStream.start()} 内才创建，
+     * 首回合挂供给器时 memoryStore 还没有条目（曾致首轮大消息压缩时缺「当前任务」注入）。
+     */
+    private final ConcurrentHashMap<String, java.util.function.Supplier<String>> currentTaskSuppliers =
             new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "memory-cleanup");
@@ -219,6 +247,8 @@ public class AssistantRegistry {
         memoryStore.remove(sessionId);
         memoryLastAccess.remove(sessionId);
         compactionListeners.remove(sessionId);
+        currentTaskSuppliers.remove(sessionId);
+        forcedSkillsBySession.remove(sessionId);
         fileChatMemoryStore.deleteMessages(sessionId);
         memoryCheckpointStore.deleteSession(sessionId);
         fileTools.clearSession(sessionId);
@@ -261,10 +291,16 @@ public class AssistantRegistry {
 
     /**
      * 挂/摘某会话记忆的进行中任务供给器（PLAN-LONG-TASK：流开工挂、收尾摘）。
-     * 压缩发生时供给器才被调用——摘要由此带上当前回合的目标与进展，
-     * 治"压缩摘要只写上一任务"的失忆。
+     * 供给器先进会话键表（记忆可能尚未创建，{@link #memoryFor} 建记忆时回填），
+     * 已存在的记忆立即同步。压缩发生时供给器才被调用——摘要由此带上当前回合的
+     * 目标与进展，治"压缩摘要只写上一任务"的失忆。
      */
     public void setCurrentTaskSupplier(String sessionId, java.util.function.Supplier<String> supplier) {
+        if (supplier == null) {
+            currentTaskSuppliers.remove(sessionId);
+        } else {
+            currentTaskSuppliers.put(sessionId, supplier);
+        }
         AutoCompactingChatMemory memory = memoryStore.get(sessionId);
         if (memory != null) {
             memory.setCurrentTaskSupplier(supplier);
@@ -391,7 +427,6 @@ public class AssistantRegistry {
     private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
         UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> shared = composeTransformers(
                 skillAppendingTransformer(),
-                forcedSkillsAppendingTransformer(),
                 userMemoryAppendingTransformer());
         return (request, memoryId) -> {
             String sessionId = memoryId == null ? null : memoryId.toString();
@@ -403,6 +438,11 @@ public class AssistantRegistry {
             String effort = sessionId == null ? null : effortBySession.get(sessionId);
             if (effort != null) {
                 next = withReasoningEffort(next, effort);
+            }
+            // 用户指定技能强制注入：会话键表读取（第 2+ 轮回调线程上 ThreadLocal 不可见）
+            var forcedSkills = sessionId == null ? null : forcedSkillsBySession.get(sessionId);
+            if (forcedSkills != null && !forcedSkills.isEmpty()) {
+                next = appendForcedSkills(next, forcedSkills);
             }
             // 用户插话（生成中补充指示）：追加在出站请求尾部，**每轮都带**直到流收尾清理。
             // transformer 在框架 replaceLast（出站最后一条 UserMessage 被换回原始消息）之后
@@ -456,30 +496,25 @@ public class AssistantRegistry {
     /**
      * 用户指定技能强制注入：把请求里用户主动选择的技能 SKILL.md 全文追加进 system message。
      * 与清单注入的区别：清单只给名称+描述由模型自行判断是否 loadSkill；这里直接注入全文，
-     * 不依赖模型判断。每次请求实时读取（技能启停/重扫即时生效）。
+     * 不依赖模型判断。每次请求实时读取（技能启停/重扫即时生效），agent 循环每轮都注入。
      */
-    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> forcedSkillsAppendingTransformer() {
-        return request -> {
-            java.util.List<String> names = CURRENT_FORCED_SKILLS.get();
-            if (names == null || names.isEmpty()) {
-                return request;
+    private dev.langchain4j.model.chat.request.ChatRequest appendForcedSkills(
+            dev.langchain4j.model.chat.request.ChatRequest request, java.util.List<String> names) {
+        StringBuilder sb = new StringBuilder("【用户指定技能（最高优先级）】\n");
+        sb.append("用户在发送本条消息时明确选择了以下技能。请先遵循技能全文中的指令执行任务；")
+          .append("指令与技能清单中的同名技能一致，无需再调用 loadSkill：\n");
+        boolean any = false;
+        for (String name : names) {
+            // loadBody：未安装/未启用/读取失败返回 null，与 loadSkill 同语义
+            String text = skillRegistry.loadBody(name);
+            if (text == null) {
+                continue;
             }
-            StringBuilder sb = new StringBuilder("【用户指定技能（最高优先级）】\n");
-            sb.append("用户在发送本条消息时明确选择了以下技能。请先遵循技能全文中的指令执行任务；")
-              .append("指令与技能清单中的同名技能一致，无需再调用 loadSkill：\n");
-            boolean any = false;
-            for (String name : names) {
-                // loadBody：未安装/未启用/读取失败返回 null，与 loadSkill 同语义
-                String text = skillRegistry.loadBody(name);
-                if (text == null) {
-                    continue;
-                }
-                any = true;
-                sb.append("\n--- 技能：").append(name).append(" ---\n")
-                  .append(truncate(text, FORCED_SKILL_CHARS)).append('\n');
-            }
-            return any ? appendSystemSection(request, sb.toString()) : request;
-        };
+            any = true;
+            sb.append("\n--- 技能：").append(name).append(" ---\n")
+              .append(truncate(text, FORCED_SKILL_CHARS)).append('\n');
+        }
+        return any ? appendSystemSection(request, sb.toString()) : request;
     }
 
     /**
@@ -679,6 +714,8 @@ public class AssistantRegistry {
                         }
                     });
             memory.bindStore(fileChatMemoryStore);
+            // 回填开工时挂上的进行中任务供给器（首回合记忆此刻才创建，此前只能挂在键表里）
+            memory.setCurrentTaskSupplier(currentTaskSuppliers.get(k));
             return memory;
         });
     }

@@ -52,7 +52,9 @@ public final class StreamFinale {
 
     /**
      * 超时摘除：只 detach 并登记看门狗——绝不放锁、绝不写终态。
-     * 所有权（map 里的条目仍属于本实例）由调用方先移除再调用。
+     * 调用方（abortStream）保留 streamFinishers 条目：幽灵流仍是锁与终态的所有者，
+     * 自然收尾经所有权校验（{@code remove(sessionId, finale)}）放锁并写真实终态；
+     * 仅当条目被新流顶替时，迟到的自然收尾才被校验拦下。
      */
     public boolean abort() {
         if (!detach()) {

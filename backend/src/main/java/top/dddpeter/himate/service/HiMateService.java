@@ -163,7 +163,7 @@ public class HiMateService {
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
         registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
-        AssistantRegistry.CURRENT_FORCED_SKILLS.set(sanitizeSkills(request.getSkills()));
+        registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
         try {
             if (isImageRequest(request)) {
                 return handleImageChat(request, sessionId);
@@ -181,7 +181,7 @@ public class HiMateService {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             registry.unbindEffort(sessionId);
-            AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+            registry.unbindForcedSkills(sessionId);
         }
     }
 
@@ -529,11 +529,11 @@ public class HiMateService {
             return;
         }
         boolean lockDelegatedToStream = false;
-        // 推理强度走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
-        // ThreadLocal 在那里不可见（曾导致多轮对话强度静默失效）；流收尾器解除绑定
+        // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
+        // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
         registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         var forcedSkills = sanitizeSkills(request.getSkills());
-        AssistantRegistry.CURRENT_FORCED_SKILLS.set(forcedSkills);
+        registry.bindForcedSkills(sessionId, forcedSkills);
         try {
             // 用户指定技能先推 skill 事件（发起端气泡渲染技能卡；观看端经用户消息的 skills 字段同步）
             if (!forcedSkills.isEmpty()) {
@@ -547,10 +547,12 @@ public class HiMateService {
             // 同步完成的路径（媒体/文档/降级/异常）在此兜底释放。移交后重复释放是幂等的
             if (!lockDelegatedToStream) {
                 unlockSession(sessionId);
-                AssistantRegistry.CURRENT_SESSION_ID.remove();
                 registry.unbindEffort(sessionId);
-                AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+                registry.unbindForcedSkills(sessionId);
             }
+            // 入口线程的 ThreadLocal 即用即清：委托后请求构建已完毕（流内各轮读会话键表），
+            // 回调线程上的 remove 清不到这里，残留值会驻留在池化线程上
+            AssistantRegistry.CURRENT_SESSION_ID.remove();
         }
     }
 
@@ -827,8 +829,9 @@ public class HiMateService {
     }
 
     /**
-     * SSE 超时兜底：显式执行已登记的收尾器（关订阅、摘 hub、放锁），防止上游挂死时会话锁永久占用。
-     * 收尾器内置所有权校验：迟到回调不会清掉顶替它的新流状态。幂等；无登记时为空操作。
+     * SSE 超时兜底：摘挂件（关订阅、摘 hub、摘确认通知器等）并登记看门狗，防止上游挂死时会话锁永久占用。
+     * 收尾器条目<b>留在原处</b>：幽灵流仍是锁与回合终态的所有者，其自然收尾经所有权校验
+     * 放锁并写入真实终态；条目被顶替（新流开工）时迟到回调才会被校验拦下。幂等；无登记时为空操作。
      */
     public void abortStream(String sessionId) {
         if (sessionId == null) {
@@ -840,13 +843,12 @@ public class HiMateService {
         }
         log.warn("SSE 超时，摘除会话流挂件（锁与终态留给幽灵流自然收尾，看门狗兜底）: sessionId={}", sessionId);
         try {
-            // 所有权先收再摘：条目已易主（被新流顶替）则本轮超时不再处理
-            if (streamFinishers.remove(sessionId, finale)) {
-                finale.abort();
-            }
+            finale.abort();
         } catch (Exception e) {
             log.warn("会话流摘除失败: sessionId={} error={}", sessionId, e.getMessage());
-            // 摘除本身失败也要把锁放掉，否则会话永久卡死
+            // 摘除本身失败也要把锁放掉，否则会话永久卡死；条目一并清掉，幽灵流的迟到
+            // 回调（self.run 的所有权校验）会因条目缺失而不再走 finish，不会双重放锁
+            streamFinishers.remove(sessionId, finale);
             finale.release(top.dddpeter.himate.db.AgentTurnStore.FAILED, "超时摘除失败");
         }
     }
@@ -893,15 +895,18 @@ public class HiMateService {
                 },
                 (status, error) -> {
                     unlockSession(sessionId);
-                    AssistantRegistry.CURRENT_SESSION_ID.remove();
-                    AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+                    // 会话键表解绑线程无关（回调线程上执行）；入口线程的 ThreadLocal
+                    // 已在 chatStream finally 即用即清
+                    registry.unbindEffort(sessionId);
+                    registry.unbindForcedSkills(sessionId);
                     // 回合收尾兜底：onError 已先写 FAILED 时被单向终态保护拦下（幂等空转）
                     if (turnId != null) {
                         turnStore.finishTurn(turnId, status, error);
                     }
                 });
         final Runnable self = () -> {
-            // 所有权校验——被超时摘除或被顶替后，本流的迟到回调不得清掉新流状态（幂等）
+            // 所有权校验——本流被新流顶替后，迟到的回调不得放新流的锁/清新流状态（幂等）。
+            // 超时摘除（abortStream）不摘条目：幽灵流自然收尾时仍能经此放锁并写真实终态
             if (!streamFinishers.remove(sessionId, finale)) {
                 return;
             }
@@ -1028,7 +1033,7 @@ public class HiMateService {
                                 sessionId, err.getClass().getName(),
                                 raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
                         if (budgetExhausted) {
-                            // 预算耗尽 ≠ 故障：超限检查在循环顶部，第 12 轮工具结果已完整落记忆
+                            // 预算耗尽 ≠ 故障：超限检查在循环顶部，最后一轮的工具结果已完整落记忆
                             //（序列无悬挂）——进度全在，续跑即接。保留插话队列供续跑消化；
                             // autoResume 随载荷下发，前端据此决定自动补发「继续」还是提示手动
                             keepInterjections.set(true);
@@ -1344,13 +1349,52 @@ public class HiMateService {
     private static boolean containsAny(String text, String... keywords) {
         String lower = text.toLowerCase();
         for (String kw : keywords) {
-            if (lower.contains(kw.toLowerCase())) return true;
+            if (containsKeyword(lower, kw.toLowerCase())) return true;
         }
         return false;
     }
 
     private static boolean containsAny(String text, List<String> keywords) {
         return containsAny(text, keywords.toArray(new String[0]));
+    }
+
+    /**
+     * 关键词命中：中文词按子串包含；纯 ASCII 字母词要求两侧都不是 ASCII 字母（词边界）——
+     * 否则 "review" 会命中 "preview"、"voice" 会命中 "invoice"，普通提问被误路由进
+     * 调研/媒体链路（吃错误的温度档与预算）。混合书写（"review一下"）不受影响：汉字不是
+     * ASCII 字母，边界判定放行。
+     */
+    static boolean containsKeyword(String lowerText, String lowerKeyword) {
+        int at = lowerText.indexOf(lowerKeyword);
+        if (at < 0) {
+            return false;
+        }
+        if (!isAsciiLettersOnly(lowerKeyword)) {
+            return true;
+        }
+        do {
+            char before = at == 0 ? ' ' : lowerText.charAt(at - 1);
+            int end = at + lowerKeyword.length();
+            char after = end >= lowerText.length() ? ' ' : lowerText.charAt(end);
+            if (!isAsciiLetter(before) && !isAsciiLetter(after)) {
+                return true;
+            }
+            at = lowerText.indexOf(lowerKeyword, at + 1);
+        } while (at >= 0);
+        return false;
+    }
+
+    private static boolean isAsciiLettersOnly(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (!isAsciiLetter(s.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
     }
 
     /** 判断异常是否为客户端主动断开（Broken pipe / Connection reset 及其中文变体），此类情况降级为 debug 日志。 */
