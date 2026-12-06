@@ -90,6 +90,76 @@ public final class ChatMessageText {
         return s == null ? 0 : s.length();
     }
 
+    /** 纯 ASCII/拉丁文本的 token 换算：每 4 字符 ≈ 1 token（向上取整，宁高勿低）。 */
+    private static final int PLAIN_CHARS_PER_TOKEN = 4;
+
+    /**
+     * CJK 感知的 token 估算：汉字/假名/谚文/全角按 ~1 token/字（GLM 实际 ~0.6-0.7，方向保守
+     * 高估），其余按 4 字符 1 token。旧算法（纯 length/4）对中文偏乐观 ~2.5 倍——0.6×contextWindow
+     * 的阈值换算成真实 token ≈ 150K+，在 128K 窗口爆掉之前根本够不着（2026-12-06 事故实证：
+     * 真实 126K 全程无压缩，下一回合 127K 进场即触发硬裁死亡螺旋）。
+     *
+     * <p>逐字符遍历（不拼字符串，同 {@link #textLength} 的理由）：窗口 ~40 万字符的遍历在
+     * 每轮一次的 add 里只是毫秒级开销。纯 ASCII 文本的估算与旧算法完全一致。
+     */
+    public static int tokenEstimate(ChatMessage m) {
+        if (m instanceof SystemMessage sm) {
+            return tokensOf(sm.text());
+        }
+        if (m instanceof UserMessage um) {
+            int total = 0;
+            for (Content c : um.contents()) {
+                if (c instanceof TextContent tc && tc.text() != null) {
+                    total += tokensOf(tc.text()) + 1;   // 每段文本后补一个换行
+                }
+            }
+            return total;
+        }
+        if (m instanceof AiMessage am) {
+            int total = tokensOf(am.text());
+            for (ToolExecutionRequest req : am.toolExecutionRequests()) {
+                total += 1 + tokensOf(req.name()) + 2 + tokensOf(req.arguments());
+            }
+            return total;
+        }
+        if (m instanceof ToolExecutionResultMessage tr) {
+            return 1 + tokensOf(tr.toolName()) + 2 + tokensOf(tr.text());
+        }
+        return 4;
+    }
+
+    /** 一段文本的 token 估算：CJK 计 1/字，其余 4 字符计 1（向上取整）；null 安全。 */
+    public static int tokensOf(String s) {
+        if (s == null || s.isEmpty()) {
+            return 0;
+        }
+        int cjk = 0;
+        int other = 0;
+        for (int i = 0; i < s.length(); ) {
+            char c = s.charAt(i);
+            if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
+                cjk++;          // 补充平面（emoji 等）保守按 1 token
+                i += 2;
+            } else {
+                if (isCjkChar(c)) {
+                    cjk++;
+                } else {
+                    other++;
+                }
+                i++;
+            }
+        }
+        return cjk + (other + PLAIN_CHARS_PER_TOKEN - 1) / PLAIN_CHARS_PER_TOKEN;
+    }
+
+    /** CJK 码位：部首/符号标点/平假名片假名/CJK 统一表意、谚文、兼容表意、全角形式。 */
+    private static boolean isCjkChar(char c) {
+        return (c >= 0x2E80 && c <= 0x9FFF)
+                || (c >= 0xAC00 && c <= 0xD7A3)
+                || (c >= 0xF900 && c <= 0xFAFF)
+                || (c >= 0xFF00 && c <= 0xFFEF);
+    }
+
     private static int trailingWhitespace(String s) {
         int n = 0;
         while (n < s.length() && Character.isWhitespace(s.charAt(s.length() - 1 - n))) {

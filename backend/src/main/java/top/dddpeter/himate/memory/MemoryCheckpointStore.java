@@ -29,9 +29,14 @@ public class MemoryCheckpointStore {
     /** 检查点元数据（不含消息体）。 */
     public record Checkpoint(int seq, String kind, long createdAt, int messageCount, int estTokens, String summary) {}
 
-    /** 归档类型：摘要压缩 / 超过硬上限的裁剪（无摘要）。 */
+    /**
+     * 归档类型：摘要压缩 / 超过硬上限的裁剪（无摘要）/ 占位降级（工具输出正文被换成占位提示，
+     * 原文整段存此）/ 摘要失败诊断（messages 为空，summary 存失败原因，供事后复盘不再黑盒）。
+     */
     public static final String KIND_COMPACT = "COMPACT";
     public static final String KIND_HARD_TRIM = "HARD_TRIM";
+    public static final String KIND_DEGRADE = "DEGRADE";
+    public static final String KIND_COMPACT_FAIL = "COMPACT_FAIL";
 
     private static final Logger log = LoggerFactory.getLogger(MemoryCheckpointStore.class);
     private static final String META_COLUMNS = "seq, kind, created_at, message_count, est_tokens, summary";

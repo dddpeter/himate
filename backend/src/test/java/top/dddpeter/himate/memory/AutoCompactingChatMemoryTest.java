@@ -307,16 +307,64 @@ class AutoCompactingChatMemoryTest {
         }
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
-        Fixture f = fixture(null, seed, store, 1); // 摘要失败：只留下硬裁剪这一个检查点
+        Fixture f = fixture(null, seed, store, 1); // 摘要失败：留下硬裁剪 + 失败诊断两个检查点
         f.memory().add(UserMessage.from("latest"));
 
-        // 222 条裁到 200：最旧的 22 条进检查点（无摘要），而不是静默丢弃
+        // 222 条裁到 ~192：UserMessage 受保护（保留最新 191 条），最旧的 30 条进检查点（无摘要），
+        // 而不是静默丢弃；摘要失败的诊断另落一行 COMPACT_FAIL
         List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
-        assertEquals(1, list.size());
+        assertEquals(2, list.size());
         assertEquals(MemoryCheckpointStore.KIND_HARD_TRIM, list.get(0).kind());
-        assertEquals(22, list.get(0).messageCount());
+        assertEquals(30, list.get(0).messageCount());
         assertNull(list.get(0).summary());
         assertEquals("m0", ((UserMessage) store.messagesOf("test-session", 1).get(0)).singleText());
+        assertEquals(MemoryCheckpointStore.KIND_COMPACT_FAIL, list.get(1).kind());
+        assertTrue(list.get(1).summary().contains("摘要失败"));
+    }
+
+    @Test
+    void hardTrimNeverDropsUserMessagesWhenUnderProtectBudget() {
+        // UserMessage 永不整删（PLAN-CONTEXT-ANCHOR L1）：硬裁只吃非 user 消息——
+        // 事故实证：第一刀裁掉的正是 13 token 的原始意图，目标从此蒸发
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        int users = 0;
+        for (int i = 0; i < 70; i++) {
+            seed.add(UserMessage.from("任务消息-u" + i));
+            users++;
+            ToolExecutionRequest req = ToolExecutionRequest.builder().id("t" + i).name("readFile")
+                    .arguments("{}").build();
+            seed.add(AiMessage.from(List.of(req)));
+            seed.add(ToolExecutionResultMessage.from("t" + i, "readFile", "r" + "x".repeat(500)));
+        }
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = fixture(null, seed, store, 1); // 摘要失败，走纯硬裁
+        f.memory().add(UserMessage.from("latest"));
+
+        List<ChatMessage> msgs = f.memory().messages();
+        long userCount = msgs.stream().filter(m -> m instanceof UserMessage).count();
+        assertEquals(users + 1, userCount, "全部 UserMessage（含新消息）都应保留");
+        for (int i = 0; i < users; i++) {
+            final int idx = i;
+            assertTrue(msgs.stream().anyMatch(m -> m instanceof UserMessage um
+                            && um.singleText().equals("任务消息-u" + idx)),
+                    "UserMessage u" + idx + " 不应被裁掉");
+        }
+        // 被裁的非 user 消息照旧归档（HARD_TRIM），且不混入 UserMessage
+        List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
+        MemoryCheckpointStore.Checkpoint trim = list.stream()
+                .filter(c -> MemoryCheckpointStore.KIND_HARD_TRIM.equals(c.kind())).findFirst().orElseThrow();
+        List<ChatMessage> archived = store.messagesOf("test-session", trim.seq());
+        assertTrue(archived.stream().noneMatch(m -> m instanceof UserMessage), "归档里不应有 UserMessage");
+        // 保留区内工具序列不破配对：每个 tool result 的请求 AiMessage 也在窗口里
+        for (ChatMessage m : msgs) {
+            if (m instanceof ToolExecutionResultMessage tr) {
+                boolean found = msgs.stream().anyMatch(x -> x instanceof AiMessage am
+                        && am.toolExecutionRequests().stream().anyMatch(r -> r.id() != null && r.id().equals(tr.id())));
+                assertTrue(found, "tool result 孤儿：id=" + tr.id());
+            }
+        }
     }
 
     // ==================== 进行中任务保护（PLAN-LONG-TASK） ====================
@@ -454,23 +502,23 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void oversizedRangeIsSummarizedInChunksCoveringOldestMessages() {
-        // 旧区间 21 条 × 7000 字符 ≈ 14.7 万字符 > 单块预算 6 万 → 3 块，最旧的消息也要进摘要
+        // 旧区间 21 条 × 7000 字符 ≈ 14.7 万字符 > 单块预算 3 万 → 6 块，最旧的消息也要进摘要
         List<ChatMessage> seed = bigSingleMessages(28);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
         f.memory().add(UserMessage.from("触发"));
 
-        assertEquals(3, f.model().prompts.size());
+        assertEquals(6, f.model().prompts.size());
         assertTrue(f.model().prompts.get(0).contains("MSG-0 "), "最旧的消息不能被静默丢弃");
-        assertTrue(f.model().prompts.get(2).contains("MSG-20 "));
+        assertTrue(f.model().prompts.get(5).contains("MSG-20 "));
         String summaryText = ((AiMessage) f.memory().messages().get(1)).text();
-        assertTrue(summaryText.contains("〔第 3 段〕"), "多块摘要按段拼接: " + summaryText);
+        assertTrue(summaryText.contains("〔第 6 段〕"), "多块摘要按段拼接: " + summaryText);
         // 整个旧区间仍完整归档
         assertEquals(21, newStore(newDb(true)).list("test-session").get(0).messageCount());
     }
 
     @Test
     void tooManyChunksKeepsFirstAndRecentChunks() {
-        // 旧区间 60 条 → 8 块，超过上限 4 块：首块（含上一轮摘要）+ 最近 3 块进摘要，其余只归档
+        // 旧区间 60 条 → 15 块，超过上限 6 块：首块（含上一轮摘要）+ 最近 5 块进摘要，其余只归档
         List<ChatMessage> seed = bigSingleMessages(67);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
         f.memory().add(UserMessage.from("触发"));
@@ -479,7 +527,7 @@ class AutoCompactingChatMemoryTest {
         assertTrue(f.model().prompts.get(0).contains("MSG-0 "));
         assertTrue(f.model().prompts.get(1).contains("MSG-40 "));
         String summaryText = ((AiMessage) f.memory().messages().get(1)).text();
-        assertTrue(summaryText.contains("另有 4 段较早的对话未纳入摘要"), summaryText);
+        assertTrue(summaryText.contains("另有 9 段较早的对话未纳入摘要"), summaryText);
         assertEquals(60, newStore(newDb(true)).list("test-session").get(0).messageCount());
     }
 
@@ -530,7 +578,7 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 窗口远小于模型窗口时不压缩_阈值挂钩contextWindow() {
-        List<ChatMessage> seed = bigHistory(6); // ≈1.2 万 token
+        List<ChatMessage> seed = bigHistory(6); // CJK 感知估算 ≈4.8 万 token
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setContextWindow(100_000L); // 有效阈值 = 6 万，兜底阈值 1 不应被用到
         Fixture f = fixture(profile, "摘要", seed, newStore(newDb(true)), 1);
@@ -544,7 +592,7 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 小窗口按contextWindow比例触发压缩_兜底阈值不遮蔽() {
-        List<ChatMessage> seed = bigHistory(6); // ≈1.2 万 token
+        List<ChatMessage> seed = bigHistory(6); // CJK 感知估算 ≈4.8 万 token
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setContextWindow(10_000L); // 有效阈值 = 6000，兜底 24000 若生效则压不着
         Fixture f = fixture(profile, "摘要", seed, newStore(newDb(true)), 24_000);
@@ -624,11 +672,11 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 摘要区增量不足时不重打摘要() {
-        // 10 对 1000 字符消息（每条 ≈258 tok）：首次压缩后，摘要区只滑入 ~258 tok（<500 增量线）
+        // 10 对 300 字消息（CJK 感知估算每条 ≈308 tok）：首次压缩后，摘要区只滑入 ~308 tok（<500 增量线）
         // → 即使成功冷却已过期，也不为几条小消息重打摘要
         List<ChatMessage> seed = new ArrayList<>();
         seed.add(SystemMessage.from("sys"));
-        String body = "字".repeat(1000);
+        String body = "字".repeat(300);
         for (int i = 0; i < 10; i++) {
             seed.add(UserMessage.from("U" + i + body));
             seed.add(AiMessage.from("A" + i + body));
@@ -641,5 +689,138 @@ class AutoCompactingChatMemoryTest {
 
         assertEquals(1, f.model().prompts.size(), "增量 <500 tok 不应重打摘要");
         assertEquals(List.of("compacting", "compacted"), phases(f), "第二次不发生压缩");
+    }
+
+    // ==================== 占位降级 / CJK 估算 / 部分摘要（PLAN-CONTEXT-ANCHOR） ====================
+
+    @Test
+    void cjk文本token估算高于同长ascii且纯ascii与旧算法一致() {
+        String cjk = "测试内容".repeat(100);           // 400 个汉字
+        String ascii = "abcd".repeat(100);             // 400 个 ASCII 字符
+        int cjkTokens = ChatMessageText.tokensOf(cjk);
+        int asciiTokens = ChatMessageText.tokensOf(ascii);
+        assertTrue(cjkTokens >= 400, "CJK 按 ~1 token/字（保守高估）: " + cjkTokens);
+        assertTrue(asciiTokens <= 120, "ASCII 按 4 字符 1 token: " + asciiTokens);
+        assertTrue(cjkTokens > asciiTokens * 2, "同字符数下中文估算必须显著高于英文");
+        // 纯 ASCII 与旧算法（length/4，逐部件取整）基本一致——不惊扰既有阈值行为
+        ChatMessage m = ToolExecutionResultMessage.from("t1", "read_file", ascii);
+        assertTrue(Math.abs(ChatMessageText.tokenEstimate(m) - ChatMessageText.textLength(m) / 4) <= 3,
+                "ASCII 估算应与旧算法等价: " + ChatMessageText.tokenEstimate(m) + " vs " + ChatMessageText.textLength(m) / 4);
+    }
+
+    /** 带窗口档案的装配（触发占位降级用）；窗口 1 万 → 阈值 6000 / 降级线 8500。 */
+    private static Fixture windowedFixture(String summary, List<ChatMessage> seed, MemoryCheckpointStore store) {
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        profile.setContextWindow(10_000L);
+        return fixture(profile, summary, seed, store, 1);
+    }
+
+    @Test
+    void 估算越过降级线时旧工具输出被占位降级() {
+        // 30 对工具结果（每条 ≈393 tok，总计 ≈1.2 万 tok）越过降级线 8500：
+        // 占位降级一次降够到阈值 6000 以下；消息槽保留、原文进 DEGRADE 检查点
+        List<ChatMessage> seed = toolRounds(30, 10, 1_500);
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = windowedFixture("摘要", seed, store);
+        f.memory().add(UserMessage.from("新任务"));
+
+        List<ChatMessage> msgs = f.memory().messages();
+        assertEquals(seed.size() + 1, msgs.size(), "占位降级保留消息槽（配对不破）");
+        long placeholders = msgs.stream().filter(m -> m instanceof ToolExecutionResultMessage tr
+                && AutoCompactingChatMemory.isDegraded(tr)).count();
+        assertTrue(placeholders >= 10, "应有一批工具输出被占位: " + placeholders);
+        assertTrue(AutoCompactingChatMemory.estimateTokens(msgs) < 6_000, "降级后应低于压缩阈值");
+        // 占位文本本身即 tombstone：带检查点号与 recallHistory 指引
+        String firstPlaceholder = msgs.stream().filter(m -> m instanceof ToolExecutionResultMessage tr
+                && AutoCompactingChatMemory.isDegraded(tr)).map(m -> ((ToolExecutionResultMessage) m).text())
+                .findFirst().orElseThrow();
+        assertTrue(firstPlaceholder.contains("检查点 #1"), firstPlaceholder);
+        assertTrue(firstPlaceholder.contains("recallHistory"), firstPlaceholder);
+        // 原文完整归档为 DEGRADE 检查点，可反序列化还原
+        List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
+        assertEquals(1, list.size());
+        assertEquals(MemoryCheckpointStore.KIND_DEGRADE, list.get(0).kind());
+        assertTrue(store.messagesOf("test-session", 1).stream()
+                .anyMatch(m -> m instanceof ToolExecutionResultMessage tr && tr.text().contains("MARKER-0")),
+                "原文应整段进检查点");
+        // 降级后 est 低于阈值 → 不再触发摘要压缩
+        assertEquals(List.of("degraded"), phases(f));
+    }
+
+    @Test
+    void 当前回合与新用户消息不被占位降级() {
+        // 当前回合（最后一条 UserMessage 之后）的工具结果不进候选；UserMessage 全保留。
+        // add 的是工具结果（模拟 agent 循环中途）：当前回合生成中新产出的结果必须原样在窗
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        String body = "x".repeat(1_500);
+        for (int i = 0; i < 20; i++) {
+            seed.add(UserMessage.from("旧任务-" + i));
+            ToolExecutionRequest req = ToolExecutionRequest.builder().id("t" + i).name("readFile")
+                    .arguments("{}").build();
+            seed.add(AiMessage.from(List.of(req)));
+            seed.add(ToolExecutionResultMessage.from("t" + i, "readFile", "r" + body));
+        }
+        // 当前回合：UserMessage + 大工具结果（新产出，必须原样保留）
+        ToolExecutionRequest curReq = ToolExecutionRequest.builder().id("cur").name("readFile").arguments("{}").build();
+        seed.add(UserMessage.from("当前任务"));
+        seed.add(AiMessage.from(List.of(curReq)));
+        seed.add(ToolExecutionResultMessage.from("cur", "readFile", "当前产出-" + body));
+
+        Fixture f = windowedFixture("摘要", seed, newStore(newDb(true)));
+        f.memory().add(ToolExecutionResultMessage.from("extra", "readFile", "新到结果"));
+
+        List<ChatMessage> msgs = f.memory().messages();
+        assertTrue(msgs.stream().anyMatch(m -> m instanceof ToolExecutionResultMessage tr
+                && tr.text().startsWith("当前产出-")), "当前回合的工具结果必须原样保留");
+        assertTrue(msgs.stream().anyMatch(m -> m instanceof ToolExecutionResultMessage tr
+                && tr.text().equals("新到结果")), "刚 add 的消息必须原样保留");
+        for (int i = 0; i < 20; i++) {
+            final int idx = i;
+            assertTrue(msgs.stream().anyMatch(m -> m instanceof UserMessage um
+                    && um.singleText().equals("旧任务-" + idx)), "UserMessage 永不被占位/裁剪");
+        }
+    }
+
+    @Test
+    void 降级线之下的窗口不触发占位降级() {
+        List<ChatMessage> seed = toolRounds(3, 10, 1_500); // ≈1200 tok，远低于降级线 8500
+        Fixture f = windowedFixture(null, seed, newStore(newDb(true)));
+
+        f.memory().add(UserMessage.from("正常消息"));
+
+        assertTrue(phases(f).isEmpty(), "降级线之下不该有任何驱逐动作");
+        assertEquals(seed.size() + 1, f.memory().messages().size());
+    }
+
+    @Test
+    void 流式摘要超时采用已回流的部分文本() {
+        // 流式模型吐出 300 个汉字后挂死：超时不再全盘作废，部分摘要 + 检查点指引入窗
+        var partialModel = new dev.langchain4j.model.chat.StreamingChatModel() {
+            @Override public void chat(dev.langchain4j.model.chat.request.ChatRequest request,
+                                       dev.langchain4j.model.chat.response.StreamingChatResponseHandler handler) {
+                handler.onPartialResponse("部分".repeat(150));
+                // 不回调 onCompleteResponse：模拟网关挂死
+            }
+        };
+        var profile = new top.dddpeter.himate.model.ModelProfile(); // streaming 默认启用
+        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
+                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> new FakeSummaryModel("不应被调"),
+                        p -> partialModel);
+        List<ChatMessage> seed = bigHistory(6);
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory(
+                "test-session", supplier, 1, newStore(newDb(true)), events -> {});
+        m.summaryTimeoutMs = 300;
+        m.bindStore(new InMemoryStore(seed));
+
+        m.add(UserMessage.from("新问题"));
+
+        String summaryText = ((AiMessage) m.messages().get(1)).text();
+        assertTrue(summaryText.contains("部分".repeat(50)), "部分摘要应入窗: " + summaryText.substring(0, 100));
+        assertTrue(summaryText.contains("摘要因超时不完整"), "部分摘要应带不完整标注");
+        assertTrue(summaryText.contains("recallHistory"), "部分摘要应带检查点指引");
+        assertEquals(2 + AutoCompactingChatMemory.KEEP_RECENT, m.messages().size(), "压缩正常写回");
     }
 }

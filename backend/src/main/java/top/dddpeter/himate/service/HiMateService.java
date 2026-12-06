@@ -815,7 +815,7 @@ public class HiMateService {
         return hub;
     }
 
-    /** 压缩进度 → SSE notice 载荷（type=compacting/compacted/compaction_failed，前端顶栏提示）。 */
+    /** 压缩进度 → SSE notice 载荷（type=compacting/compacted/compaction_failed/degraded，前端顶栏提示）。 */
     private static Map<String, Object> compactionPayload(
             top.dddpeter.himate.memory.AutoCompactingChatMemory.CompactionEvent event) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();

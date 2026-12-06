@@ -106,6 +106,8 @@ public class HistoryRecallTools {
                 String summary = cp.summary().strip();
                 sb.append(" · 摘要：").append(summary.length() > SUMMARY_PREVIEW_CHARS
                         ? summary.substring(0, SUMMARY_PREVIEW_CHARS) + "…" : summary);
+            } else if (MemoryCheckpointStore.KIND_DEGRADE.equals(cp.kind())) {
+                sb.append(" · 工具输出归档（上下文整理时移出窗口的原文，完整可检索）");
             } else {
                 sb.append(" · 无摘要（超条数上限的硬裁剪）");
             }
