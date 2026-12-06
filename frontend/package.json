@@ -11,6 +11,7 @@
   "dependencies": {
     "axios": "^1.7.9",
     "dayjs": "^1.11.13",
+    "docx-preview": "^0.4.1",
     "github-markdown-css": "^5.9.0",
     "mermaid": "^12.4.1",
     "normalize.css": "^8.0.1",

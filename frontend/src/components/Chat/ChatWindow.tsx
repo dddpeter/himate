@@ -11,6 +11,7 @@ import SettingsDrawer from '../Settings/SettingsDrawer'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
 import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
+import FilePreview from './FilePreview'
 import './ChatWindow.css'
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
@@ -212,6 +213,9 @@ export default function ChatWindow() {
           </>
         )}
       </main>
+
+      {/* 通用文件预览模态（portal 全局单例：工具卡 👁 / 附件行触发） */}
+      <FilePreview />
     </div>
   )
 }

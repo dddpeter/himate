@@ -295,3 +295,23 @@
   color: var(--color-warning);
   border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
 }
+
+/* 文件类工具卡的预览按钮（writeFile/editFile/readFile 行头 👁） */
+.tool-trace__eye {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: var(--radius-sm, 6px);
+  background: transparent;
+  color: var(--color-icon);
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.tool-trace__eye:hover {
+  background: var(--color-hover);
+  color: var(--color-icon-hover);
+}

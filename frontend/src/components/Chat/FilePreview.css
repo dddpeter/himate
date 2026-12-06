@@ -1,0 +1,235 @@
+/* 通用文件预览模态：居中大模态，骨架同 Lightbox（遮罩/ESC/锁滚动），全部 --color-* token */
+
+.file-preview {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--shadow-scrim, rgba(8, 10, 22, 0.78));
+  backdrop-filter: blur(10px);
+  animation: file-preview-fade 0.16s ease-out;
+}
+
+@keyframes file-preview-fade {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+.file-preview__panel {
+  display: flex;
+  flex-direction: column;
+  width: min(90vw, 1280px);
+  height: 85vh;
+  border-radius: var(--radius-lg, 14px);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+  animation: file-preview-zoom 0.18s ease-out;
+}
+
+@keyframes file-preview-zoom {
+  from { transform: scale(0.96); opacity: 0; }
+  to { transform: scale(1); opacity: 1; }
+}
+
+/* 头部：文件名 + 下载/关闭 */
+.file-preview__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface-2);
+  flex: 0 0 auto;
+}
+
+.file-preview__name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.file-preview__actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.file-preview__icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--color-icon);
+  font-size: 16px;
+  cursor: pointer;
+  text-decoration: none;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.file-preview__icon-btn:hover {
+  background: var(--color-hover);
+  color: var(--color-icon-hover);
+}
+
+/* 渲染/源码切换条 */
+.file-preview__modes {
+  display: flex;
+  justify-content: flex-end;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--color-border);
+  flex: 0 0 auto;
+}
+
+.file-preview__mode-btn {
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: 12px;
+  padding: 3px 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.file-preview__mode-btn:hover {
+  background: var(--color-hover);
+  color: var(--color-text);
+}
+
+/* 主体滚动区 */
+.file-preview__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow: auto;
+}
+
+/* markdown：复用消息气泡排版（.message-text 样式随主题），加内边距 */
+.file-preview__md {
+  padding: 18px 22px;
+  max-width: 860px;
+}
+
+/* svg：居中展示，亮底看图（svg 自带配色），可切源码 */
+.file-preview__svg {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: var(--color-codeblock-bg);
+}
+.file-preview__svg svg {
+  max-width: 100%;
+  height: auto;
+}
+
+/* html：iframe 白底（网页常态），占满 */
+.file-preview__html {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  background: #ffffff;
+}
+
+/* docx：docx-preview 渲染容器，纸感亮底 */
+.file-preview__docx {
+  min-height: 100%;
+  padding: 16px;
+  background: var(--color-codeblock-bg);
+}
+.file-preview__docx .docx-wrapper {
+  background: transparent;
+  padding: 0;
+}
+
+/* 文本/代码 */
+.file-preview__text {
+  min-height: 100%;
+}
+
+.file-preview__truncated {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 6px 14px;
+  font-size: 12px;
+  color: var(--color-warning);
+  background: var(--color-surface-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.file-preview__source {
+  margin: 0;
+  padding: 14px 16px;
+  min-height: 100%;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text);
+  background: var(--color-codeblock-bg);
+}
+
+/* 图片 */
+.file-preview__image {
+  min-height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.file-preview__image img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: var(--radius-sm, 8px);
+}
+
+/* 加载/空态/下载卡 */
+.file-preview__loading,
+.file-preview__empty {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3, 12px);
+  color: var(--color-text-secondary);
+  font-size: 13px;
+}
+
+.file-preview__empty p {
+  margin: 0;
+  max-width: 70%;
+  text-align: center;
+  line-height: 1.6;
+}
+
+.file-preview__download-btn {
+  padding: 6px 18px;
+  border-radius: var(--radius-sm, 8px);
+  background: var(--color-primary);
+  color: var(--color-text);
+  font-size: 13px;
+  text-decoration: none;
+  transition: filter 0.15s ease;
+}
+
+.file-preview__download-btn:hover {
+  filter: brightness(1.1);
+}

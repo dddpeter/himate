@@ -766,3 +766,19 @@
   padding: 1px 6px;
   white-space: nowrap;
 }
+
+/* 附件文件行可预览变体：按钮形态，点击打开通用预览模态 */
+button.message-item__file--link {
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: var(--color-text-secondary);
+  transition: color 0.15s ease;
+}
+
+button.message-item__file--link:hover {
+  color: var(--color-text);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

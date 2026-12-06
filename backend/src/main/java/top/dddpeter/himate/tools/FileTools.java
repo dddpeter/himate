@@ -516,6 +516,26 @@ public class FileTools {
     }
 
     /**
+     * 解析并校验一个绝对路径的已存在文件（HTTP 文件预览端点用，无会话上下文）。
+     * 与读类工具同一套安全口径：真实路径解析（符号链接落地后判定）+ 允许目录白名单。
+     */
+    public Path resolveForPreview(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw new IllegalArgumentException("path 不能为空");
+        }
+        Path target = Path.of(raw.trim());
+        if (!target.isAbsolute()) {
+            throw new IllegalArgumentException("需要绝对路径：" + raw);
+        }
+        Path real = realOf(target);
+        if (!isAllowedAny(real)) {
+            throw new IllegalArgumentException("路径不在允许范围内：" + real
+                    + "（可在 设置 → 本地工具 中添加允许目录）");
+        }
+        return real;
+    }
+
+    /**
      * 解析并校验一个写入目标：文件存在则按真实路径校验；不存在（新建）则解析最近的已存在祖先的真实路径，
      * 符号链接指向允许目录之外时在这里被挡下。
      *

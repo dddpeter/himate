@@ -1,14 +1,10 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
-import ReactMarkdown from 'react-markdown'
-import remarkGfm from 'remark-gfm'
-import SyntaxHighlighter from 'react-syntax-highlighter'
-import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
-import { useThemeStore, resolveTheme } from '../../stores/themeStore'
+import { useEffect, useRef, useState } from 'react'
 import type { Message } from '../../types'
 import { summarizeToolCall } from '../../utils/toolSummary'
+import { openFilePreview } from '../../stores/previewStore'
+import MarkdownContent from './MarkdownContent'
 import ToolTrace from './ToolTrace'
 import Lightbox from './Lightbox'
-import { MermaidBlock, SvgBlock } from './DiagramBlock'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import userAvatar from '../../assets/user-avatar.jpg'
@@ -49,46 +45,6 @@ function ThinkingBlock({ steps, streaming }: { steps: NonNullable<Message['think
         </pre>
       )}
     </div>
-  )
-}
-
-/** 代码块渲染组件。
- *
- * react-markdown v10 已移除 code 组件的 inline prop（v9 起废弃）：
- * 行内代码与块级代码都只会收到 {node, children, className?}。
- * 因此块级判定改由 pre 拦截完成：MarkdownAsync 渲染块级代码时结构为 pre > code，
- * pre 覆盖组件提取内层 code 的 className/children 渲染高亮器；
- * code 覆盖组件只会再收到行内代码（块级已被 pre 拦截），直接渲染原生 code。
- */
-function CodeBlock({ className, children }: { className?: string; children?: React.ReactNode }) {
-  const match = /language-(\w+)/.exec(className || '')
-  const language = match ? match[1] : ''
-  const codeString = String(children).replace(/\n$/, '')
-  // 高亮配色与代码块底色随生效主题（底色 var(--color-codeblock-bg) 在 index.css 分主题定义）
-  const themePref = useThemeStore((s) => s.themePref)
-  const systemDark = useThemeStore((s) => s.systemDark)
-  const lightMode = resolveTheme(themePref, systemDark).startsWith('light')
-
-  // 结构图直接渲染成图（mermaid 走官方渲染器；svg 带预览/源码切换），失败回落源码
-  if (language === 'mermaid') return <MermaidBlock code={codeString} lightMode={lightMode} />
-  if (language === 'svg') return <SvgBlock code={codeString} lightMode={lightMode} />
-
-  return (
-    <SyntaxHighlighter
-      style={lightMode ? atelierForestLight : atelierForestDark}
-      language={language || 'text'}
-      PreTag="div"
-      customStyle={{
-        margin: '6px 0',
-        borderRadius: '8px',
-        fontSize: '13px',
-        background: 'var(--color-codeblock-bg)',
-        border: '1px solid var(--color-border)',
-      }}
-      codeTagProps={{ style: { textShadow: 'none' } }}
-    >
-      {codeString}
-    </SyntaxHighlighter>
   )
 }
 
@@ -292,24 +248,6 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
 
-  const markdownComponents = useMemo(() => ({
-    // 块级代码：拦截 pre，提取内层 code 的 props 交给高亮器
-    pre: ({ children }: { children?: React.ReactNode }) => {
-      const child = React.Children.toArray(children)[0] as React.ReactElement<{
-        className?: string
-        children?: React.ReactNode
-      }> | undefined
-      if (!child || child.type !== 'code') {
-        return <pre>{children}</pre>
-      }
-      return <CodeBlock className={child.props.className}>{child.props.children}</CodeBlock>
-    },
-    // 行内代码（块级已被 pre 拦截，不会到达这里）
-    code: ({ children }: { children?: React.ReactNode }) => (
-      <code className="inline-code">{children}</code>
-    ),
-  }), [])
-
   return (
     <div className={`message-item ${isUser ? 'message-item--user' : 'message-item--assistant'}`}>
       <div className="message-item__main">
@@ -363,7 +301,18 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
         {!isUser && <ActivityRow message={message} />}
 
         {message.fileName && (
-          <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
+          message.filePath ? (
+            <button
+              type="button"
+              className="message-item__file message-item__file--link"
+              title="点击预览"
+              onClick={() => openFilePreview(message.filePath!, message.fileName)}
+            >
+              <Icon.Doc /> {message.fileName}
+            </button>
+          ) : (
+            <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
+          )
         )}
 
         {/* 用户指定的技能（发送时选择；随消息持久化，历史/多窗口可见） */}
@@ -428,19 +377,13 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             {isUser ? (
               /* 用户消息：纯文本 */
               <span className="message-text">{message.content}</span>
+            ) : message.content ? (
+              /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
+              <MarkdownContent text={message.content} className="message-text" />
             ) : (
-              /* Assistant 消息：Markdown 渲染；已结束但内容为空时显示占位（覆盖历史空消息/被取消的流） */
+              /* 已结束但内容为空时显示占位（覆盖历史空消息/被取消的流） */
               <div className="message-text">
-                {message.content ? (
-                  <ReactMarkdown
-                    remarkPlugins={[remarkGfm]}
-                    components={markdownComponents}
-                  >
-                    {message.content}
-                  </ReactMarkdown>
-                ) : (
-                  !message.isStreaming && !message.error && EMPTY_REPLY
-                )}
+                {!message.isStreaming && !message.error && EMPTY_REPLY}
               </div>
             )}
             {/* 流式光标 */}

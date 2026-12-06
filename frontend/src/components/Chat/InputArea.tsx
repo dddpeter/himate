@@ -255,6 +255,8 @@ export default function InputArea() {
       skills,
       autoResumeSegment: opts?.autoResumeSegment,
       fileName: attached?.name,
+      // 附件服务端路径：文档类消息文件行点击可打开通用预览
+      filePath: attached?.path,
       // 图片单独用 image 类型展示缩略图（/files/** 静态映射），文档仍走文件卡片
       fileUrl: isImage ? `/files/${attached!.path}` : undefined,
       type: attached ? (isImage ? 'image' : 'file') : 'text',

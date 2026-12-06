@@ -110,6 +110,8 @@ export interface Message {
   content: string
   fileName?: string
   fileUrl?: string
+  /** 附件在服务端的路径（存储相对名或绝对路径）：点击文件行打开通用预览 */
+  filePath?: string
   timestamp: number
   toolCalls?: ToolCall[]
   thinking?: ThinkingStep[]

@@ -2,8 +2,34 @@ import { useEffect, useMemo, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { settleShellConfirm } from '../../api/client'
 import { summarizeToolCall, formatToolDuration } from '../../utils/toolSummary'
+import { openFilePreview } from '../../stores/previewStore'
 import type { RoundStat, ToolCall, ToolProgress } from '../../types'
 import './ToolTrace.css'
+
+/** 可预览的文件类工具（与后端 FileTools 的 @Tool 方法名对齐） */
+const PREVIEWABLE_TOOLS = new Set(['readFile', 'writeFile', 'editFile'])
+
+/** 可预览扩展名（与后端 FilePreviewController.kindOf 对齐） */
+const PREVIEWABLE_EXTS = new Set([
+  'md', 'markdown', 'html', 'htm', 'svg', 'png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico',
+  'docx', 'txt', 'log', 'json', 'xml', 'yml', 'yaml', 'csv', 'ini', 'conf',
+  'java', 'kt', 'ts', 'tsx', 'js', 'jsx', 'py', 'go', 'rs', 'c', 'h', 'cpp',
+  'cs', 'sh', 'bat', 'ps1', 'sql', 'css', 'toml', 'properties', 'gradle',
+])
+
+/** 从文件类工具的 input JSON 里取可预览的 path；不可预览返回 null */
+function previewablePathOf(name: string, input?: string): string | null {
+  if (!input || !PREVIEWABLE_TOOLS.has(name)) return null
+  try {
+    const parsed = JSON.parse(input) as { path?: unknown }
+    if (typeof parsed.path !== 'string' || !parsed.path) return null
+    const dot = parsed.path.lastIndexOf('.')
+    const ext = dot < 0 ? '' : parsed.path.slice(dot + 1).toLowerCase()
+    return PREVIEWABLE_EXTS.has(ext) ? parsed.path : null
+  } catch {
+    return null
+  }
+}
 
 /** 单条待确认操作：说明 + 允许/拒绝。回执后按钮变灰，等服务端继续。 */
 function ConfirmBox({ messageId, toolId, confirm }: {
@@ -194,6 +220,7 @@ export default function ToolTrace({ messageId, toolCalls, progress, roundStats }
               <ol className="tool-trace__list">
                 {items.map(({ tc, idx }) => {
                   const duration = formatToolDuration(tc.durationMs)
+                  const previewPath = previewablePathOf(tc.name, tc.input)
                   return (
                     <li
                       key={tc.id}
@@ -202,6 +229,20 @@ export default function ToolTrace({ messageId, toolCalls, progress, roundStats }
                       <div className="tool-trace__item-head">
                         <span className="tool-trace__step">{idx + 1}</span>
                         <code className="tool-trace__name">{tc.name}</code>
+                        {previewPath && (
+                          <button
+                            type="button"
+                            className="tool-trace__eye"
+                            title="预览文件"
+                            aria-label={`预览 ${previewPath}`}
+                            onClick={() => openFilePreview(previewPath)}
+                          >
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                              <circle cx="12" cy="12" r="3" />
+                            </svg>
+                          </button>
+                        )}
                         {duration && <span className="tool-trace__duration">{duration}</span>}
                         <span className={`tool-trace__status tool-trace__status--${tc.status}`}>
                           {tc.status === 'running'
