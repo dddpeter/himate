@@ -53,6 +53,17 @@ class AssistantRegistryTest {
                                           dev.langchain4j.model.chat.StreamingChatModel streamingModel,
                                           top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider,
                                           SkillRegistry skillRegistry) {
+        top.dddpeter.himate.db.AgentTurnStore turnStore = mock(top.dddpeter.himate.db.AgentTurnStore.class);
+        Mockito.lenient().when(turnStore.activeTaskGoal(Mockito.anyString())).thenReturn(null);
+        return newRegistry(chatModel, streamingModel, mcpProvider, skillRegistry, turnStore);
+    }
+
+    @SuppressWarnings("unchecked")
+    private AssistantRegistry newRegistry(dev.langchain4j.model.chat.ChatModel chatModel,
+                                          dev.langchain4j.model.chat.StreamingChatModel streamingModel,
+                                          top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider,
+                                          SkillRegistry skillRegistry,
+                                          top.dddpeter.himate.db.AgentTurnStore turnStore) {
         AiConfig aiConfig = mock(AiConfig.class);
         when(aiConfig.defaultProfile()).thenReturn(null);
         when(aiConfig.demoChatModel()).thenReturn(chatModel);
@@ -98,6 +109,7 @@ class AssistantRegistryTest {
                 mock(AgentRoundTracker.class),
                 new top.dddpeter.himate.config.AgentTuningSettings(
                         mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false),
+                turnStore,
                 new MockEnvironment());
     }
 
@@ -364,5 +376,47 @@ class AssistantRegistryTest {
         var unconsumed = registry.drainUnconsumedInterjections("s-drain");
         assertEquals(List.of("模型从未看到我"), unconsumed, "drain 只返回从未到达模型的插话");
         assertTrue(registry.drainUnconsumedInterjections("s-drain").isEmpty(), "drain 后队列清空（幂等）");
+    }
+
+    @Test
+    void 任务锚点随出站请求注入_无活跃回合零注入() {
+        // PLAN-CONTEXT-ANCHOR L3：活跃回合的任务链目标每轮随出站 system 注入——
+        // 记忆窗口里的一切驱逐（硬裁/压缩/占位降级）都动不到它；无活跃回合零注入（闲聊零噪音）。
+        // 时间线图事故：目标只活在第一条 user 消息里，一次硬裁就蒸发。
+        java.util.concurrent.atomic.AtomicReference<String> goal =
+                new java.util.concurrent.atomic.AtomicReference<>(null);
+        top.dddpeter.himate.db.AgentTurnStore turnStore =
+                Mockito.mock(top.dddpeter.himate.db.AgentTurnStore.class);
+        Mockito.when(turnStore.activeTaskGoal(Mockito.anyString()))
+                .thenAnswer(inv -> goal.get());
+
+        List<ChatRequest> requests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.ChatModel chatModel = Mockito.mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.when(chatModel.chat(Mockito.any(ChatRequest.class))).thenAnswer(inv -> {
+            requests.add(inv.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+        });
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                skillRegistryForTest(), turnStore);
+
+        // 回合 1：无活跃目标（goal=null）→ 出站请求不带【当前任务】
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("你好", "s-anchor");
+        assertEquals(1, requests.size());
+        assertFalse(requests.get(0).messages().get(0).toString().contains("【当前任务】"),
+                "无活跃回合不应注入任务锚点: " + requests.get(0).messages().get(0));
+
+        // 回合 2：模拟活跃回合带着继承目标 → 同一 assistant 的出站请求立刻带上锚点
+        goal.set("画一张本软件开发历程的时间线图");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("继续", "s-anchor");
+        assertEquals(2, requests.size());
+        String sys = requests.get(1).messages().get(0).toString();
+        assertTrue(sys.contains("【当前任务】"), "活跃回合应注入任务锚点: " + sys);
+        assertTrue(sys.contains("画一张本软件开发历程的时间线图"), "锚点应带目标原文");
+        assertTrue(sys.contains("勿偏离"), "锚点应带收敛指引");
     }
 }

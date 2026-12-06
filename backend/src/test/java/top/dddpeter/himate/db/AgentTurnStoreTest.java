@@ -214,4 +214,60 @@ class AgentTurnStoreTest {
         store.finishTurn(turnId, AgentTurnStore.FAILED, "错".repeat(2000));
         // 收尾只校验不抛即可（error 长度钳制在 SQL 参数里，此处验证链路完整）
     }
+
+    @Test
+    void 续跑回合继承任务链目标_新任务重置目标() {
+        // PLAN-CONTEXT-ANCHOR L3：目标成为回合行一等字段——续跑继承原始目标，
+        // 「继续」不再把活跃回合的 userMessage 顶成目标（时间线图事故的根因）
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-goal", "画一张本软件开发历程的时间线图");
+        store.finishTurn(t1, AgentTurnStore.FAILED, "exceeded tool calling round trips");
+
+        // 裸「继续」→ 继承上一回合目标
+        store.startTurn("s-goal", "继续");
+        assertEquals("画一张本软件开发历程的时间线图", store.activeTaskGoal("s-goal"));
+        assertEquals("画一张本软件开发历程的时间线图", store.goalOfTurn(
+                store.findActiveBySession("s-goal").id()));
+
+        // 再续跑（目标上一格是继承来的）→ 链式回溯仍是原始目标
+        String t3 = store.findActiveBySession("s-goal").id();
+        store.finishTurn(t3, AgentTurnStore.FAILED, null);
+        store.startTurn("s-goal", "继续当前任务：画一张本软件开发历程的时间线图");
+        assertEquals("画一张本软件开发历程的时间线图", store.activeTaskGoal("s-goal"));
+        String t4 = store.findActiveBySession("s-goal").id();
+        store.finishTurn(t4, AgentTurnStore.COMPLETED, null);
+
+        // 用户发新任务 → 目标重置为本次消息
+        store.startTurn("s-goal", "现在帮我领美团外卖券");
+        assertEquals("现在帮我领美团外卖券", store.activeTaskGoal("s-goal"));
+    }
+
+    @Test
+    void 时效窗外的继续不继承旧目标_段标记强制视为续跑() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-fresh", "旧任务");
+        store.finishTurn(t1, AgentTurnStore.INTERRUPTED, null);
+        // 把上一回合 updated_at 拨到时效窗之外（30 分钟前）
+        store.backdateUpdatedAtForTest(t1, System.currentTimeMillis() - AgentTurnStore.GOAL_INHERIT_WINDOW_MS - 60_000);
+
+        // 窗外「继续」：不继承旧目标，按新任务处理
+        store.startTurn("s-fresh", "继续");
+        assertEquals("继续", store.activeTaskGoal("s-fresh"));
+
+        // 段标记（autoResumeSegment>0）即续跑：即便消息不像续跑也继承上一格目标
+        String t2 = store.findActiveBySession("s-fresh").id();
+        store.finishTurn(t2, AgentTurnStore.COMPLETED, null);
+        store.startTurn("s-fresh", "接着上面干", 3);
+        assertEquals("继续", store.activeTaskGoal("s-fresh"), "段标记续跑继承上一格目标（链式）");
+    }
+
+    @Test
+    void 无活跃回合时锚点查询返回空() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-idle", "普通消息");
+        assertNotNull(store.activeTaskGoal("s-idle"), "活跃回合内目标可用");
+        store.finishTurn(turnId, AgentTurnStore.COMPLETED, null);
+        assertEquals(null, store.activeTaskGoal("s-idle"), "回合结束后锚点查询为空（闲聊零噪音）");
+        assertEquals(null, store.goalOfTurn("nonexistent"), "不存在的回合返回空");
+    }
 }

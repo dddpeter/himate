@@ -53,10 +53,14 @@ public class AgentTurnStore {
     public static final int MAX_USER_MESSAGE = 8000;
     public static final int MAX_ERROR = 500;
     public static final int MAX_TOOL_JSON = 2000;
+    /** 任务链目标钳制：进 task_goal 列与锚点注入的都已是截后文本（原始消息可达 8000，锚点别超重）。 */
+    public static final int MAX_TASK_GOAL = 2000;
     /** 单回合 pending 工具数上限（防御性：正常远小于此）。 */
     private static final int MAX_PENDING = 16;
     /** 终态回合保留条数（环形修剪）。 */
     private static final int KEEP_TERMINAL = 500;
+    /** 续跑继承目标的时效窗：超过则视为新任务（隔天的「继续」不该继承昨天的目标）。 */
+    static final long GOAL_INHERIT_WINDOW_MS = 30 * 60 * 1000L;
 
     /** 一次尚未收到结果的工具调用。 */
     public record PendingTool(String id, String name, String arguments) {
@@ -69,8 +73,8 @@ public class AgentTurnStore {
 
     /** 一个回合的完整状态（JSON 列已解析；解析失败降级为空清单）。 */
     public record AgentTurn(String id, String sessionId, String status, int rounds, String userMessage,
-                            List<PendingTool> pendingTools, List<Approval> approvals, String error,
-                            long createdAt, long updatedAt) {
+                            String taskGoal, List<PendingTool> pendingTools, List<Approval> approvals,
+                            String error, long createdAt, long updatedAt) {
 
         public boolean isActive() {
             return RUNNING.equals(status) || AWAITING_APPROVAL.equals(status);
@@ -94,21 +98,73 @@ public class AgentTurnStore {
      * userMessage 为原始用户消息（供中断横幅重发），可 null。
      */
     public String startTurn(String sessionId, String userMessage) {
+        return startTurn(sessionId, userMessage, null);
+    }
+
+    /**
+     * 开启一个回合（带续跑标记）：任务链目标继承（PLAN-CONTEXT-ANCHOR L3）。
+     *
+     * <p>目标无锚是「上下文丢失」事故的第一根因——目标只活在会话第一条 user 消息这个
+     * 最脆弱的位置，一次硬裁/摘要失手就蒸发。本方法让目标成为回合行的一等字段：
+     * 续跑类回合（autoResumeSegment 非空，或消息是「继续/继续当前任务」前缀）继承
+     * 时效窗内最近终态回合的 task_goal（为空回退其 user_message），新任务回合以本次
+     * 消息为目标。锚点注入与摘要注入都读这一列。
+     */
+    public String startTurn(String sessionId, String userMessage, Integer autoResumeSegment) {
         String id = "t" + UUID.randomUUID().toString().replace("-", "");
         try {
             checkId(sessionId, "非法的 sessionId");
             long now = System.currentTimeMillis();
+            String goal = resolveGoal(sessionId, userMessage, autoResumeSegment, now);
             jdbc.update("""
-                    INSERT INTO agent_turns (id, session_id, status, rounds, user_message,
+                    INSERT INTO agent_turns (id, session_id, status, rounds, user_message, task_goal,
                                              pending_tools_json, approvals_json, error, created_at, updated_at)
-                    VALUES (?, ?, ?, 0, ?, NULL, NULL, NULL, ?, ?)""",
-                    id, sessionId, RUNNING, clamp(userMessage, MAX_USER_MESSAGE), now, now);
+                    VALUES (?, ?, ?, 0, ?, ?, NULL, NULL, NULL, ?, ?)""",
+                    id, sessionId, RUNNING, clamp(userMessage, MAX_USER_MESSAGE),
+                    clamp(goal, MAX_TASK_GOAL), now, now);
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
             log.warn("回合落盘失败（不影响对话）: sessionId={} error={}", sessionId, e.getMessage());
         }
         return id;
+    }
+
+    /** 续跑判定：前端透传的段标记非空，或消息本身是裸「继续」/带目标的「继续当前任务：…」。 */
+    public static boolean isResumeLike(String message, Integer autoResumeSegment) {
+        if (autoResumeSegment != null && autoResumeSegment > 0) {
+            return true;
+        }
+        if (message == null) {
+            return false;
+        }
+        String t = message.strip();
+        return t.equals("继续") || t.startsWith("继续当前任务");
+    }
+
+    /** 任务链目标解析：续跑继承时效窗内最近终态回合的目标，否则以本次消息为目标。 */
+    private String resolveGoal(String sessionId, String userMessage, Integer autoResumeSegment, long now) {
+        if (!isResumeLike(userMessage, autoResumeSegment)) {
+            return userMessage;
+        }
+        try {
+            var rows = jdbc.queryForList("""
+                    SELECT task_goal, user_message FROM agent_turns
+                    WHERE session_id = ? AND status IN (?, ?, ?) AND updated_at >= ?
+                    ORDER BY updated_at DESC LIMIT 1""",
+                    sessionId, COMPLETED, FAILED, INTERRUPTED, now - GOAL_INHERIT_WINDOW_MS);
+            if (rows.isEmpty()) {
+                return userMessage;
+            }
+            String goal = (String) rows.get(0).get("task_goal");
+            if (goal == null || goal.isBlank()) {
+                goal = (String) rows.get(0).get("user_message");
+            }
+            return goal == null || goal.isBlank() ? userMessage : goal;
+        } catch (Exception e) {
+            log.warn("任务目标继承查询失败（按新任务处理）: sessionId={} error={}", sessionId, e.getMessage());
+            return userMessage;
+        }
     }
 
     /**
@@ -250,7 +306,7 @@ public class AgentTurnStore {
         try {
             checkId(sessionId, "非法的 sessionId");
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, pending_tools_json,
+                    SELECT id, session_id, status, rounds, user_message, task_goal, pending_tools_json,
                            approvals_json, error, created_at, updated_at
                     FROM agent_turns WHERE session_id = ? AND status IN (?, ?)
                     ORDER BY created_at DESC LIMIT 1""",
@@ -265,6 +321,34 @@ public class AgentTurnStore {
     }
 
     /**
+     * 当前活跃回合的任务目标（无活跃回合或目标为空返回 null）。
+     * 任务锚点注入（AssistantRegistry，每轮出站请求）与压缩摘要注入共用——
+     * 目标只在干活期间入窗，闲聊会话零噪音。
+     */
+    public String activeTaskGoal(String sessionId) {
+        AgentTurn t = findActiveBySession(sessionId);
+        if (t == null) {
+            return null;
+        }
+        return t.taskGoal() == null || t.taskGoal().isBlank() ? null : t.taskGoal();
+    }
+
+    /** 某回合的任务目标（预算耗尽横幅的续跑简报用）；无/出错返回 null。 */
+    public String goalOfTurn(String turnId) {
+        try {
+            var rows = jdbc.queryForList("SELECT task_goal FROM agent_turns WHERE id = ?", turnId);
+            if (rows.isEmpty()) {
+                return null;
+            }
+            String goal = (String) rows.get(0).get("task_goal");
+            return goal == null || goal.isBlank() ? null : goal;
+        } catch (Exception e) {
+            log.warn("回合目标查询失败: turnId={} error={}", turnId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
      * 会话在时间窗内最近的 INTERRUPTED 回合（中断横幅查询）；无则 empty。
      * 查询异常同样返回 empty（横幅属于体验增强，不值得报错）。
      */
@@ -272,7 +356,7 @@ public class AgentTurnStore {
         try {
             checkId(sessionId, "非法的 sessionId");
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, pending_tools_json,
+                    SELECT id, session_id, status, rounds, user_message, task_goal, pending_tools_json,
                            approvals_json, error, created_at, updated_at
                     FROM agent_turns
                     WHERE session_id = ? AND status = ? AND updated_at >= ?
@@ -298,7 +382,7 @@ public class AgentTurnStore {
         List<AgentTurn> active;
         try {
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, pending_tools_json,
+                    SELECT id, session_id, status, rounds, user_message, task_goal, pending_tools_json,
                            approvals_json, error, created_at, updated_at
                     FROM agent_turns WHERE status IN (?, ?) AND updated_at <= ?""",
                     RUNNING, AWAITING_APPROVAL, cutoff);
@@ -333,7 +417,7 @@ public class AgentTurnStore {
     // ==================== 内部 ====================
 
     private static final String SELECT_COLUMNS =
-            "id, session_id, status, rounds, user_message, pending_tools_json, approvals_json, error, created_at, updated_at";
+            "id, session_id, status, rounds, user_message, task_goal, pending_tools_json, approvals_json, error, created_at, updated_at";
 
     private AgentTurn fromRow(java.util.Map<String, Object> row) {
         List<PendingTool> pending = new ArrayList<>();
@@ -370,6 +454,7 @@ public class AgentTurnStore {
                 String.valueOf(row.get("status")),
                 row.get("rounds") instanceof Number n ? n.intValue() : 0,
                 (String) row.get("user_message"),
+                (String) row.get("task_goal"),
                 List.copyOf(pending),
                 List.copyOf(approvals),
                 (String) row.get("error"),
@@ -455,6 +540,15 @@ public class AgentTurnStore {
                     COMPLETED, FAILED, INTERRUPTED, KEEP_TERMINAL);
         } catch (Exception e) {
             log.debug("终态回合修剪失败: {}", e.getMessage());
+        }
+    }
+
+    /** 测试专用：把回合 updated_at 拨到指定时刻（目标继承时效窗边界用），包级可见。 */
+    void backdateUpdatedAtForTest(String turnId, long updatedAt) {
+        try {
+            jdbc.update("UPDATE agent_turns SET updated_at = ? WHERE id = ?", updatedAt, turnId);
+        } catch (Exception e) {
+            log.warn("测试拨钟失败: turnId={} error={}", turnId, e.getMessage());
         }
     }
 

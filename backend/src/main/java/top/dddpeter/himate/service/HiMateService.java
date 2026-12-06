@@ -658,7 +658,8 @@ public class HiMateService {
                             imageContentOf(imagePath));
                     var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                     StreamHub hub = createHub(emitter, sessionId, request);
-                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text, "chat");
+                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text, "chat",
+                            request.getAutoResumeSegment());
                     return true;
                 } catch (IllegalArgumentException e) {
                     emitter.send(SseEvent.error(e.getMessage(), "IMAGE_INVALID"));
@@ -676,7 +677,7 @@ public class HiMateService {
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH);
                 StreamHub hub = createHub(emitter, sessionId, request);
                 streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
-                        request.getMessage(), "research");
+                        request.getMessage(), "research", request.getAutoResumeSegment());
                 return true;
             } else if (intent == Intent.FILE_QA) {
                 // 文档问答流式：解析文档文本注入模板，逐 token 推送；
@@ -715,14 +716,14 @@ public class HiMateService {
                 String question = request.getMessage() == null || request.getMessage().isBlank()
                         ? "请总结这篇文档的核心内容。" : request.getMessage();
                 streamToken(assistant.chatAboutDocument(docText, question, sessionId), hub, sessionId, ref,
-                        question, "chat");
+                        question, "chat", request.getAutoResumeSegment());
                 return true;
             } else {
                 // 简单聊天
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
                 streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
-                        request.getMessage(), "chat");
+                        request.getMessage(), "chat", request.getAutoResumeSegment());
                 return true;
             }
         } catch (Exception e) {
@@ -951,7 +952,7 @@ public class HiMateService {
     }
 
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
-                             ProfileRef ref, String userMessage, String family) {
+                             ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
         // 插话清理守卫（TOCTOU）：interject 与流收尾清队列之间存在竞态——收尾后到达的插话会
         // 残留到队列里，串进下一个无关回合。开工先清。例外：以「继续」开头的续跑消息保留
         // 队列——预算耗尽后用户/自动续跑的「继续」要能带上未消化的插话（detach 在 budget
@@ -960,14 +961,18 @@ public class HiMateService {
         if (!msgHead.startsWith("继续")) {
             registry.clearInterjections(sessionId);
         }
-        // 压缩摘要注入进行中任务：压缩发生时供给器查活跃回合的用户消息——
-        // 摘要由此带上当前任务目标与进展（治"摘要只写上一任务"的失忆，doom loop 第三根因）
+        // 压缩摘要注入进行中任务：压缩发生时供给器查活跃回合的任务链目标（续跑回合继承的
+        // 原始目标，旧数据回退 user_message）——摘要由此带上当前任务目标与进展
+        //（治"摘要只写上一任务"的失忆，doom loop 第三根因；「继续」顶掉目标是时间线图事故根因）
         registry.setCurrentTaskSupplier(sessionId, () -> {
             var t = turnStore.findActiveBySession(sessionId);
-            return t == null ? null : t.userMessage();
+            if (t == null) {
+                return null;
+            }
+            return t.taskGoal() == null || t.taskGoal().isBlank() ? t.userMessage() : t.taskGoal();
         });
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
-        final String turnId = startTurnQuietly(sessionId, userMessage);
+        final String turnId = startTurnQuietly(sessionId, userMessage, autoResumeSegment);
         // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
         // 正常结束/超时摘除路径照旧清理
         final java.util.concurrent.atomic.AtomicBoolean keepInterjections = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -1147,15 +1152,26 @@ public class HiMateService {
                         if (budgetExhausted) {
                             // 预算耗尽 ≠ 故障：超限检查在循环顶部，最后一轮的工具结果已完整落记忆
                             //（序列无悬挂）——进度全在，续跑即接。保留插话队列供续跑消化；
-                            // autoResume 随载荷下发，前端据此决定自动补发「继续」还是提示手动
+                            // autoResume 随载荷下发，前端据此决定自动补发「继续」还是提示手动。
+                            // resumeGoal：本回合的任务链目标随载荷下发，前端自动续跑时发
+                            //「继续当前任务：<goal>」而非裸「继续」——模型在上下文里直接看得见目标
+                            //（时间线图事故：裸「继续」让 turn2 把绘图目标漂移成文档摘要报告）
                             keepInterjections.set(true);
                             int rounds = roundTracker.current(sessionId);
                             String msg = "本轮工具轮数预算已用完（" + rounds + " 轮）。"
                                     + "已完成进度已保留，发送「继续」可在现有基础上接着做。";
-                            hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, java.util.Map.of(
-                                    "rounds", rounds,
-                                    "roundsMax", tuningSettings.roundTripsFor(family),
-                                    "autoResume", tuningSettings.autoResumeEnabled())));
+                            String resumeGoal = turnId == null ? null : turnStore.goalOfTurn(turnId);
+                            if (resumeGoal != null && resumeGoal.length() > 200) {
+                                resumeGoal = resumeGoal.substring(0, 200) + "…";
+                            }
+                            java.util.Map<String, Object> extras = new java.util.LinkedHashMap<>();
+                            extras.put("rounds", rounds);
+                            extras.put("roundsMax", tuningSettings.roundTripsFor(family));
+                            extras.put("autoResume", tuningSettings.autoResumeEnabled());
+                            if (resumeGoal != null) {
+                                extras.put("resumeGoal", resumeGoal);
+                            }
+                            hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, extras));
                         } else {
                             String msg = paramError
                                     ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
@@ -1185,10 +1201,10 @@ public class HiMateService {
         }
     }
 
-    /** 静默开启回合落盘；失败返回 null（本回合不落盘，不影响对话）。 */
-    private String startTurnQuietly(String sessionId, String userMessage) {
+    /** 静默开启回合落盘（autoResumeSegment 用于续跑目标继承）；失败返回 null（本回合不落盘，不影响对话）。 */
+    private String startTurnQuietly(String sessionId, String userMessage, Integer autoResumeSegment) {
         try {
-            return turnStore.startTurn(sessionId, userMessage);
+            return turnStore.startTurn(sessionId, userMessage, autoResumeSegment);
         } catch (Exception e) {
             log.debug("回合开启落盘失败（忽略）: {}", e.getMessage());
             return null;

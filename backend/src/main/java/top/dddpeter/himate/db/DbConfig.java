@@ -148,6 +148,7 @@ public class DbConfig {
                     status             TEXT NOT NULL,
                     rounds             INTEGER NOT NULL DEFAULT 0,
                     user_message       TEXT,               -- 原始用户消息（中断横幅重发用）
+                    task_goal          TEXT,               -- 任务链目标（续跑继承，任务锚点/摘要注入共用）
                     pending_tools_json TEXT,               -- [{"id","name","arguments"}] 未收到结果的工具调用
                     approvals_json     TEXT,               -- [{"confirmId","kind","description","state","requestedAt","settledAt"}]
                     error              TEXT,
@@ -155,6 +156,8 @@ public class DbConfig {
                     updated_at         INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_agent_turns_session ON agent_turns(session_id, created_at)");
+        // 任务链目标列（PLAN-CONTEXT-ANCHOR L3）：续跑回合继承原始目标，旧库补列幂等
+        addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN task_goal TEXT");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,

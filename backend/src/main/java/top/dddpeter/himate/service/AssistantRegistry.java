@@ -104,6 +104,7 @@ public class AssistantRegistry {
     private final top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools;
     private final AgentRoundTracker roundTracker;
     private final AgentTuningSettings tuningSettings;
+    private final top.dddpeter.himate.db.AgentTurnStore turnStore;
 
     /** assistant 缓存：key = profileId|family|mode。 */
     private final ConcurrentHashMap<String, Object> cache = new ConcurrentHashMap<>();
@@ -152,6 +153,7 @@ public class AssistantRegistry {
                              top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools,
                              AgentRoundTracker roundTracker,
                              AgentTuningSettings tuningSettings,
+                             top.dddpeter.himate.db.AgentTurnStore turnStore,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -173,6 +175,7 @@ public class AssistantRegistry {
         this.historyRecallTools = historyRecallTools;
         this.roundTracker = roundTracker;
         this.tuningSettings = tuningSettings;
+        this.turnStore = turnStore;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
@@ -434,6 +437,16 @@ public class AssistantRegistry {
             String docs = sessionId == null ? "" : projectDocs.sectionFor(sessionId);
             if (!docs.isEmpty()) {
                 next = appendSystemSection(next, docs);
+            }
+            // 任务目标锚点（PLAN-CONTEXT-ANCHOR L3）：活跃回合的任务链目标每轮随出站请求注入
+            // system——记忆窗口里的一切驱逐（硬裁/压缩/占位降级）都动不到它，长任务与续跑的
+            // 模型永远看得见原始目标。时间线图事故：目标只活在第一条 user 消息里，一次硬裁
+            // 就蒸发，turn2 拿着 127K 上下文把「画图」漂移成了文档摘要报告。只在干活期间注入
+            // （无活跃回合返回 null），闲聊会话零噪音。查询轻（索引表主键级，每轮一次）。
+            String taskGoal = sessionId == null ? null : turnStore.activeTaskGoal(sessionId);
+            if (taskGoal != null) {
+                next = appendSystemSection(next, "【当前任务】" + taskGoal
+                        + "\n（长任务或续跑时以此为纲，勿偏离；工具轮数预算有限，过半请收敛产出，阶段性成果尽早落盘）");
             }
             String effort = sessionId == null ? null : effortBySession.get(sessionId);
             if (effort != null) {

@@ -32,7 +32,7 @@ agent:
   tool:
     chat-round-trips: ${AGENT_TOOL_CHAT_ROUND_TRIPS:200}
     research-round-trips: ${AGENT_TOOL_RESEARCH_ROUND_TRIPS:300}
-    # 预算耗尽自动补发「继续」（前端最多续 5 段）；关闭则提示手动继续
+    # 预算耗尽自动补发「继续当前任务：<目标>」（前端最多续 20 段）；关闭则提示手动继续
     auto-resume: ${AGENT_TOOL_AUTO_RESUME:true}
   research:
     # 研究链路每会话搜索调用硬预算（超过后工具返回降级提示，强制 LLM 收敛）

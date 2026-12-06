@@ -37,4 +37,10 @@ public class ChatRequest {
      * 服务端把指定技能的 SKILL.md 全文强制注入 system prompt，不依赖模型自主判断。
      */
     private java.util.List<String> skills;
+
+    /**
+     * 自动续跑段号（可选；BUDGET_EXHAUSTED 自动续跑时前端透传，>0 表示这是续跑消息）。
+     * 续跑回合据此继承任务链目标（AgentTurnStore.startTurn 的 goal 继承），不重新立目标。
+     */
+    private Integer autoResumeSegment;
 }
