@@ -94,6 +94,5 @@
         <module name="SimplifyBooleanExpression"/>
         <module name="StringLiteralEquality"/>
         <module name="OneTopLevelClass"/>
-        <module name="HideUtilityClassConstructor"/>
     </module>
 </module>

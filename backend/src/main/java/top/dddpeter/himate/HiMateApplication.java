@@ -9,9 +9,6 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 @EnableConfigurationProperties(MediaProperties.class)
 public class HiMateApplication {
 
-    private HiMateApplication() {
-    }
-
     public static void main(String[] args) {
         SpringApplication.run(HiMateApplication.class, args);
     }
