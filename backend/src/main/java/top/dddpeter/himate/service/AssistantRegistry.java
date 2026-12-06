@@ -103,6 +103,7 @@ public class AssistantRegistry {
     private final FileTools fileTools;
     private final WebFetchTools webFetchTools;
     private final CouponTools couponTools;
+    private final top.dddpeter.himate.cron.CronTools cronTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
     private final top.dddpeter.himate.project.ProjectDocsReader projectDocs;
@@ -112,6 +113,7 @@ public class AssistantRegistry {
     private final AgentRoundTracker roundTracker;
     private final AgentTuningSettings tuningSettings;
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
+    private final top.dddpeter.himate.chat.ChatModeService chatModeService;
 
     /** assistant 缓存：key = profileId|family|mode。 */
     private final ConcurrentHashMap<String, Object> cache = new ConcurrentHashMap<>();
@@ -155,12 +157,14 @@ public class AssistantRegistry {
                              FileTools fileTools,
                              WebFetchTools webFetchTools,
                              CouponTools couponTools,
+                             top.dddpeter.himate.cron.CronTools cronTools,
                              FileChatMemoryStore fileChatMemoryStore,
                              top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                              top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools,
                              AgentRoundTracker roundTracker,
                              AgentTuningSettings tuningSettings,
                              top.dddpeter.himate.db.AgentTurnStore turnStore,
+                             top.dddpeter.himate.chat.ChatModeService chatModeService,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -177,12 +181,14 @@ public class AssistantRegistry {
         this.fileTools = fileTools;
         this.webFetchTools = webFetchTools;
         this.couponTools = couponTools;
+        this.cronTools = cronTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.memoryCheckpointStore = memoryCheckpointStore;
         this.historyRecallTools = historyRecallTools;
         this.roundTracker = roundTracker;
         this.tuningSettings = tuningSettings;
         this.turnStore = turnStore;
+        this.chatModeService = chatModeService;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
@@ -378,6 +384,7 @@ public class AssistantRegistry {
                 registerShellTools(builder);
                 registerWebFetchTools(builder);
                 registerCouponTools(builder);
+                registerCronTools(builder);
             }
             case RESEARCH -> {
                 builder.toolProvider(mcpToolProvider)
@@ -425,6 +432,7 @@ public class AssistantRegistry {
             registerShellTools(builder);
             registerWebFetchTools(builder);
             registerCouponTools(builder);
+            registerCronTools(builder);
         }
         return builder.build();
     }
@@ -455,6 +463,21 @@ public class AssistantRegistry {
             if (taskGoal != null) {
                 next = appendSystemSection(next, "【当前任务】" + taskGoal
                         + "\n（长任务或续跑时以此为纲，勿偏离；工具轮数预算有限，过半请收敛产出，阶段性成果尽早落盘）");
+            }
+            // 对话模式锚点（PLAN-CAPABILITY-UPGRADES 二）：ask/plan 档每轮注入只答约束。
+            // craft 无注入零噪音。模式是会话粘滞值（app_config），工具门与这里读同一来源。
+            String chatMode = sessionId == null ? null : chatModeService.modeOf(sessionId);
+            if (top.dddpeter.himate.chat.ChatModeService.ASK.equals(chatMode)) {
+                next = appendSystemSection(next, """
+                        【对话模式：ask（只答不干）】
+                        本轮用户只想问问题。不要执行任何写操作：不写文件、不改文件、不跑本地命令、不生成图片/媒体。
+                        只读取必要的信息后直接回答。用户没有让你动手时，安静当顾问。""");
+            } else if (top.dddpeter.himate.chat.ChatModeService.PLAN.equals(chatMode)) {
+                next = appendSystemSection(next, """
+                        【对话模式：plan（先规划后执行）】
+                        本轮不要执行任何写操作（不写文件、不跑本地命令、不生成媒体）。先用只读工具做必要的调研，
+                        然后输出一份可执行的方案：Markdown 清单（目标 / 步骤 / 涉及文件或命令 / 风险），以
+                        「—— 计划结束 ——」一行收尾。用户确认后会另起一轮让你按计划执行。""");
             }
             String effort = sessionId == null ? null : effortBySession.get(sessionId);
             if (effort != null) {
@@ -743,6 +766,11 @@ public class AssistantRegistry {
         builder.tools(couponTools);
     }
 
+    /** 定时任务工具（PLAN-CAPABILITY-UPGRADES 一）：仅挂 CHAT 家族，任务只能绑当前会话。 */
+    private void registerCronTools(AiServices<?> builder) {
+        builder.tools(cronTools);
+    }
+
     // ==================== 会话记忆窗口 ====================
 
     private AutoCompactingChatMemory memoryFor(String id) {
@@ -764,6 +792,8 @@ public class AssistantRegistry {
             memory.bindStore(fileChatMemoryStore);
             // 回填开工时挂上的进行中任务供给器（首回合记忆此刻才创建，此前只能挂在键表里）
             memory.setCurrentTaskSupplier(currentTaskSuppliers.get(k));
+            // 已读保护探针：窗口内读过文件时，压缩降级不碰 readFile 结果（治「读了又忘再读」）
+            memory.setRecentReadProbe(() -> fileTools.wasReadRecently(k));
             return memory;
         });
     }

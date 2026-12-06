@@ -101,6 +101,7 @@
 /* 输入框容器（扁平卡片 + 浮起质感）：文本框在上，工具栏一行在下。
    质感 = 顶部 1px 内高光（暗色 UI 经典 bevel）+ 环境投影；聚焦时克制的主题色描边光环 */
 .input-area__box {
+  position: relative; /* 斜杠菜单的定位锚 */
   display: flex;
   flex-direction: column;
   padding: 6px var(--space-2) 10px;
@@ -576,4 +577,61 @@
   white-space: nowrap;
   font-size: 11px;
   color: var(--color-text-secondary);
+}
+
+/* 对话模式选择器：非 craft 档高亮提示当前处于受限模式 */
+.input-area__effort--mode {
+  color: var(--color-warning, #d9a441);
+  border-color: var(--color-warning, #d9a441);
+}
+
+/* 斜杠命令菜单：浮在输入卡片上方 */
+.input-area__slash-menu {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  max-height: 280px;
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 10px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
+  z-index: 30;
+  padding: 4px;
+}
+
+.input-area__slash-item {
+  display: grid;
+  grid-template-columns: 20px 88px 72px 1fr;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  background: none;
+  border-radius: 7px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--color-text);
+  font-size: 13px;
+}
+.input-area__slash-item:hover {
+  background: var(--color-hover);
+}
+.input-area__slash-icon {
+  text-align: center;
+}
+.input-area__slash-cmd {
+  font-family: var(--font-mono, monospace);
+  color: var(--color-primary, #4a7dff);
+}
+.input-area__slash-label {
+  font-weight: 500;
+}
+.input-area__slash-desc {
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

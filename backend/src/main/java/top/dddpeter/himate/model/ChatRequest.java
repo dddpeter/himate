@@ -51,4 +51,17 @@ public class ChatRequest {
      * 绕过意图重分类（短续跑消息会被关键词表截胡，见 e734395）。
      */
     private String resumeTurnId;
+
+    /**
+     * 对话模式（可选；ask=只答不干 / plan=只出计划 / craft=自由执行，空=沿用会话粘滞值）。
+     * 显式传入时写回会话粘滞（{@code chat.mode.<sessionId>}，{@code ChatModeService}）；
+     * ask/plan 档写类工具直接拒绝、生图等烧资源意图分流降级。
+     */
+    private String chatMode;
+
+    /**
+     * 跳过意图分类直派简单聊天链路（可选；仅服务端内部使用——定时任务 AGENT 型投递时置位，
+     * 避免 cron 提示词被关键词表误路由到生图/研究等链路）。前端不应传。
+     */
+    private boolean forceSimpleChat;
 }

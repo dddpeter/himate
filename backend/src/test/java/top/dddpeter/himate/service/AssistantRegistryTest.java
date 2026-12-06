@@ -103,6 +103,7 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.tools.FileTools.class),
                 mock(top.dddpeter.himate.web.WebFetchTools.class),
                 mock(top.dddpeter.himate.coupon.CouponTools.class),
+                mock(top.dddpeter.himate.cron.CronTools.class),
                 memoryStore,
                 mock(top.dddpeter.himate.memory.MemoryCheckpointStore.class),
                 mock(top.dddpeter.himate.memory.HistoryRecallTools.class),
@@ -110,6 +111,7 @@ class AssistantRegistryTest {
                 new top.dddpeter.himate.config.AgentTuningSettings(
                         mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false),
                 turnStore,
+                mock(top.dddpeter.himate.chat.ChatModeService.class),
                 new MockEnvironment());
     }
 

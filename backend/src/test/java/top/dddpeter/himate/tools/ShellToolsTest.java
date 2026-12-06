@@ -85,7 +85,7 @@ class ShellToolsTest {
 
     private ShellTools tools(ShellProperties p, ShellSettings s) throws Exception {
         return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(null), s,
-                new ShellHistoryStore(jdbc(), p), new SubprocessEnv());
+                new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null, null);
     }
 
     private JdbcTemplate jdbc() throws Exception {
@@ -146,10 +146,10 @@ class ShellToolsTest {
         // 审计视角：拒绝只有命令没有结果条目，会被误读成"执行过但丢了输出"
         ShellHistoryStore history = new ShellHistoryStore(jdbc(), props(false, "auto"));
         ShellTools closed = new ShellTools(props(false, "auto"), new ShellGuard(props(false, "auto")),
-                new ShellConfirmService(null), settings(props(false, "auto")), history, new SubprocessEnv());
+                new ShellConfirmService(null), settings(props(false, "auto")), history, new SubprocessEnv(), null, null);
         ShellProperties offProps = props(true, "off");
         ShellTools off = new ShellTools(offProps, new ShellGuard(offProps),
-                new ShellConfirmService(null), settings(offProps), history, new SubprocessEnv());
+                new ShellConfirmService(null), settings(offProps), history, new SubprocessEnv(), null, null);
 
         assertTrue(closed.executeCommand("echo hi", 1).contains("未开启"));
         assertTrue(off.executeCommand("echo hi", 1).contains("关闭状态"));

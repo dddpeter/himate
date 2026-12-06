@@ -944,3 +944,87 @@ export async function putAgentTuning(patch: Record<string, unknown>): Promise<Ag
   const { data } = await http.put<AgentTuningDto>('/runtime/agent-tuning', patch)
   return data
 }
+
+/** 会话级 HITL 档位查询（ask=每次问 / allow_all=全放行 / allow_tools=白名单）。 */
+export async function fetchHitlPolicy(sessionId: string): Promise<{ mode: string; tools: string[] }> {
+  const { data } = await http.get<{ mode: string; tools: string[] }>(`/tools/hitl/${encodeURIComponent(sessionId)}`)
+  return data
+}
+
+/** 会话级 HITL 档位设置（ask 时白名单被服务端清空）。 */
+export async function updateHitlPolicy(
+  sessionId: string,
+  mode: string,
+): Promise<{ ok: boolean; mode?: string; error?: string }> {
+  const { data } = await http.put(`/tools/hitl/${encodeURIComponent(sessionId)}`, { mode })
+  return data
+}
+
+/** 斜杠命令元数据（后端目录下发，前端按 clientAction 本地分发）。 */
+export interface SlashCommand {
+  name: string
+  command: string
+  label: string
+  description: string
+  category: string
+  icon: string
+  clientAction: string
+  arg?: string
+}
+
+/** 拉取斜杠命令目录（q=前缀过滤；省略返回全量）。 */
+export async function fetchSlashCommands(q?: string): Promise<SlashCommand[]> {
+  const { data } = await http.get<{ commands: SlashCommand[] }>('/slash/commands', {
+    params: q ? { q } : undefined,
+  })
+  return data.commands
+}
+
+/** 定时任务（PLAN-CAPABILITY-UPGRADES 一）。 */
+export interface CronJobView {
+  id: string
+  name: string
+  scheduleSpec: string
+  sessionId: string
+  prompt: string
+  taskType: 'TEXT' | 'AGENT'
+  modelId?: string
+  enabled: boolean
+  lastRunAt: number
+  lastStatus: string
+  lastError: string
+  createdAt: number
+}
+
+export async function fetchCronJobs(sessionId?: string): Promise<CronJobView[]> {
+  const { data } = await http.get<{ jobs: CronJobView[] }>('/cron/jobs', {
+    params: sessionId ? { sessionId } : undefined,
+  })
+  return data.jobs
+}
+
+export async function createCronJob(input: {
+  name: string
+  scheduleSpec: string
+  sessionId: string
+  prompt: string
+  taskType: string
+}): Promise<{ ok: boolean; job?: CronJobView; error?: string }> {
+  const { data } = await http.post('/cron/jobs', input)
+  return data
+}
+
+export async function setCronJobEnabled(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }> {
+  const { data } = await http.put(`/cron/jobs/${encodeURIComponent(id)}/enabled`, { enabled })
+  return data
+}
+
+export async function runCronJobNow(id: string): Promise<{ ok: boolean; error?: string }> {
+  const { data } = await http.post(`/cron/jobs/${encodeURIComponent(id)}/run`)
+  return data
+}
+
+export async function deleteCronJob(id: string): Promise<{ ok: boolean; error?: string }> {
+  const { data } = await http.delete(`/cron/jobs/${encodeURIComponent(id)}`)
+  return data
+}

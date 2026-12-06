@@ -41,16 +41,45 @@ public class ShellController {
     private final ShellHistoryStore historyStore;
     private final ShellTools shellTools;
 
+    private final top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService;
+
     public ShellController(ShellProperties properties,
                            ShellSettings settings,
                            ShellConfirmService confirmService,
                            ShellHistoryStore historyStore,
-                           ShellTools shellTools) {
+                           ShellTools shellTools,
+                           top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService) {
         this.properties = properties;
         this.settings = settings;
         this.confirmService = confirmService;
         this.historyStore = historyStore;
         this.shellTools = shellTools;
+        this.hitlPolicyService = hitlPolicyService;
+    }
+
+    /** 会话级 HITL 档位查询（ask 默认）。 */
+    @org.springframework.web.bind.annotation.GetMapping("/tools/hitl/{sessionId}")
+    public Map<String, Object> hitlPolicy(@org.springframework.web.bind.annotation.PathVariable String sessionId) {
+        var policy = hitlPolicyService.policyOf(sessionId);
+        return Map.of("mode", policy.mode(), "tools", policy.tools());
+    }
+
+    /** 会话级 HITL 档位设置：{mode: ask|allow_all|allow_tools, tools?: [工具名...]}；mode=ask 清白名单。 */
+    @org.springframework.web.bind.annotation.PutMapping("/tools/hitl/{sessionId}")
+    public Map<String, Object> setHitlPolicy(
+            @org.springframework.web.bind.annotation.PathVariable String sessionId,
+            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
+        try {
+            String mode = body == null ? null : String.valueOf(body.getOrDefault("mode", "ask"));
+            @SuppressWarnings("unchecked")
+            List<String> tools = body == null ? null : (List<String>) body.getOrDefault("tools", List.of());
+            var policy = hitlPolicyService.setPolicy(sessionId, mode, tools);
+            return Map.of("ok", true, "mode", policy.mode(), "tools", policy.tools());
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        } catch (Exception e) {
+            return Map.of("ok", false, "error", "策略保存失败：" + e.getMessage());
+        }
     }
 
     /** 本地命令总览：总闸、允许目录（用户配置 + 项目目录分区）、模式、默认工作目录、待确认列表。 */

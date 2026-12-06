@@ -213,7 +213,24 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
         // 旧库补列：项目多目录（JSON 数组；旧 dir 列保留为主目录兼容读）
         addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN dirs_json TEXT");
-        // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
+        // 定时任务（PLAN-CAPABILITY-UPGRADES 一）：schedule_spec 形如 cron:<5字段> / interval:<秒> / date:<ISO8601>
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS cron_jobs (
+                    id          TEXT PRIMARY KEY,             -- 用户可读 id（cj-<ts>-<seq>）
+                    name        TEXT NOT NULL,                -- 任务名（≤80 字，cron 名可作会话标题）
+                    schedule_spec TEXT NOT NULL,              -- 触发描述（cron:/interval:/date: 三式）
+                    session_id  TEXT NOT NULL,                -- 绑定会话（任务只能绑创建时的会话）
+                    prompt      TEXT NOT NULL,                -- ≤2000 字：TEXT 型=推送文案；AGENT 型=本轮指令
+                    task_type   TEXT NOT NULL DEFAULT 'TEXT', -- TEXT=直推不烧 token / AGENT=每轮真跑 LLM
+                    model_id    TEXT,                         -- 可选档案 id（NULL=会话默认）
+                    enabled     INTEGER NOT NULL DEFAULT 1,
+                    last_run_at INTEGER NOT NULL DEFAULT 0,
+                    last_status TEXT NOT NULL DEFAULT '',     -- ok / error / missed
+                    last_error  TEXT NOT NULL DEFAULT '',
+                    created_at  INTEGER NOT NULL DEFAULT 0
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_cron_jobs_session ON cron_jobs(session_id)");
+                // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
         // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
         // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留
         // （该列是上一版才引入，历史 0 全部是默认值）。

@@ -41,6 +41,10 @@ public class ShellTools {
     private final ShellSettings settings;
     private final ShellHistoryStore history;
     private final SubprocessEnv subprocessEnv;
+    /** 会话级对话模式（ask/plan 档拒绝执行命令；null=单测等无装配场景不拦）。 */
+    private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /** 会话级 HITL 策略（allow_all/allow_tools 白名单跳过确认；null=单测等无装配场景不生效）。 */
+    private final HitlPolicyService hitlPolicyService;
     /** 确认请求的监听（流式链路据此往聊天窗口推确认卡），按会话持有（对齐 FileTools 同款机制）。 */
     private final java.util.concurrent.ConcurrentHashMap<String, ConfirmNotifier> notifiers =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -56,13 +60,30 @@ public class ShellTools {
                       ShellConfirmService confirmService,
                       ShellSettings settings,
                       ShellHistoryStore history,
-                      SubprocessEnv subprocessEnv) {
+                      SubprocessEnv subprocessEnv,
+                      top.dddpeter.himate.chat.ChatModeService chatModeService,
+                      HitlPolicyService hitlPolicyService) {
         this.properties = properties;
         this.guard = guard;
         this.confirmService = confirmService;
         this.settings = settings;
         this.history = history;
         this.subprocessEnv = subprocessEnv;
+        this.chatModeService = chatModeService;
+        this.hitlPolicyService = hitlPolicyService;
+    }
+
+    /**
+     * 会话处于只读档（ask/plan）时拒绝执行命令。命令执行是典型的「动手」，
+     * 对话模式在能力面上收窄（与 HITL 审批正交）。无会话上下文（memoryId=null）放行：
+     * 同步重载等内部调用不走该门。
+     */
+    private String chatModeDenial(String sessionId, String command) {
+        if (sessionId == null || chatModeService == null || !chatModeService.readOnly(sessionId)) {
+            return null;
+        }
+        history.append(command, "readonly", -1, 0, false, "对话模式只读档拦截");
+        return chatModeService.denial(sessionId, "执行命令");
     }
 
     /** 挂/摘某会话的确认通知（流式链路进 hub 前挂上，流结束摘除）；传 null 即摘除。 */
@@ -117,6 +138,10 @@ public class ShellTools {
             history.append(command, settings.mode(), -1, 0, false, "能力未开启");
             return "本地命令能力未开启（可在 设置 → 本地工具 打开开关）。";
         }
+        String modeDenial = chatModeDenial(memoryId == null ? null : memoryId.toString(), command);
+        if (modeDenial != null) {
+            return modeDenial;
+        }
         String mode = settings.mode();
         if ("off".equals(mode)) {
             history.append(command, mode, -1, 0, false, "总闸关闭");
@@ -137,6 +162,14 @@ public class ShellTools {
             return "命令已被安全策略拒绝：" + verdict.reason() + "。请换一种不涉及破坏性操作的方案。";
         }
         if ("confirm".equals(mode)) {
+            // 会话级 HITL 覆盖（PLAN-CAPABILITY-UPGRADES 五）：allow_all / 白名单命中跳过确认。
+            // 只在此处生效——ShellGuard 黑名单（上方）与敏感文件写确认（FileTools）永不 bypass；
+            // 历史留痕 bypass 语义，审计可回查
+            boolean hitlBypass = hitlPolicyService != null && hitlPolicyService.bypass(sessionId, "executeCommand");
+            if (hitlBypass) {
+                history.append(command, mode, -1, 0, true, "会话 HITL 档位放行（"
+                        + hitlPolicyService.policyOf(sessionId).mode() + "）");
+            } else {
             // 带会话登记：审批写活跃回合（审计）；同时推确认卡到聊天窗口（此前只有管理界面能确认）
             String id = confirmService.request(sessionId, command, null, "shell");
             notifyConfirm(sessionId, id, command, "shell");
@@ -144,6 +177,7 @@ public class ShellTools {
             if (!approved) {
                 history.append(command, mode, -1, 0, false, "用户未确认（拒绝或超时）");
                 return "用户未确认执行该命令（拒绝或超时），不要重试同一命令，请改用其他方式或询问用户。";
+            }
             }
         }
         return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId));

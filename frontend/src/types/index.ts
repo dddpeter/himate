@@ -268,6 +268,8 @@ export interface ChatRequest {
   autoResumeSegment?: number
   /** 断点续跑的回合 id（中断横幅「从断点继续」时透传；后端校验后按存档家族直派，绕过意图重分类） */
   resumeTurnId?: string
+  /** 对话模式（ask=只答不干 / plan=只出计划 / craft=自由执行；空=沿用会话粘滞值，显式传入即写回粘滞） */
+  chatMode?: string
 }
 
 /** 同步聊天响应 */

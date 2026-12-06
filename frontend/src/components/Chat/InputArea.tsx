@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
 import { useSSE } from '../../hooks/useSSE'
-import { interjectSession, uploadFile, fetchSkills } from '../../api/client'
+import { interjectSession, uploadFile, fetchSkills, updateHitlPolicy, fetchSlashCommands, putConfig } from '../../api/client'
+import type { SlashCommand } from '../../api/client'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
 import { TemplatePickerButton } from './PromptTemplates'
-import { useTemplates } from '../../stores/promptTemplateStore'
+import { useTemplates, usePromptTemplateStore } from '../../stores/promptTemplateStore'
 import type { SkillItem } from '../../types'
 import './InputArea.css'
 
@@ -40,6 +41,10 @@ export default function InputArea() {
     sessionModels,
     sessionEfforts,
     setSessionEffort,
+    sessionChatModes,
+    setSessionChatMode,
+    sessionHitlModes,
+    setSessionHitlMode,
     pendingRetry,
     clearPendingRetry,
     dropMessage,
@@ -51,6 +56,14 @@ export default function InputArea() {
   // 会话级模型/强度选择：切换只影响当前会话
   const currentModelId = sessionModels[sessionId] || ''
   const currentEffort = sessionEfforts[sessionId] || ''
+  // 会话级对话模式（ask=只答不干 / plan=只出计划 / craft=自由执行）
+  const currentChatMode = sessionChatModes[sessionId] || 'craft'
+  // 会话级 HITL 档位（ask=每次确认 / allow_all=命令免确认）；切换即 PUT 服务端粘滞
+  const currentHitl = sessionHitlModes[sessionId] || 'ask'
+  const changeHitl = (mode: string) => {
+    setSessionHitlMode(sessionId, mode)
+    void updateHitlPolicy(sessionId, mode)
+  }
 
   // ==================== 技能选择器：用户主动指定本轮使用的技能 ====================
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
@@ -113,8 +126,9 @@ export default function InputArea() {
       skills: userSkills,
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
+      chatMode: currentChatMode !== 'craft' ? currentChatMode : undefined,
     })
-  }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, currentModelId, currentEffort])
+  }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, currentModelId, currentEffort, currentChatMode])
 
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
   // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）。
@@ -165,6 +179,64 @@ export default function InputArea() {
     window.addEventListener('quick-prompt', handler)
     return () => window.removeEventListener('quick-prompt', handler)
   }, [])
+
+  // ==================== 斜杠命令菜单（后端目录下发，动作本地分发） ====================
+  const [slashItems, setSlashItems] = useState<SlashCommand[] | null>(null)
+  const [slashOpen, setSlashOpen] = useState(false)
+  // 整段输入形如 /xxx 时进入联想：实时按前缀过滤
+  const slashQuery = /^\/\S*$/.test(text) ? text : ''
+  useEffect(() => {
+    if (!slashQuery) {
+      setSlashOpen(false)
+      return
+    }
+    let cancelled = false
+    void (async () => {
+      try {
+        const items = await fetchSlashCommands(slashQuery)
+        if (!cancelled) {
+          setSlashItems(items)
+          setSlashOpen(items.length > 0)
+        }
+      } catch {
+        if (!cancelled) setSlashOpen(false)
+      }
+    })()
+    return () => { cancelled = true }
+  }, [slashQuery])
+
+  /** 执行一条斜杠命令的客户端动作（新命令只需后端目录加条目 + 这里加一个 case）。 */
+  const runSlashCommand = (c: SlashCommand) => {
+    setText('')
+    setSlashOpen(false)
+    textareaRef.current?.focus()
+    switch (c.clientAction) {
+      case 'NEW_CHAT':
+        void useChatStore.getState().newSession()
+        break
+      case 'CANCEL_STREAM':
+        abort()
+        break
+      case 'SET_CHAT_MODE':
+        if (c.arg) {
+          setSessionChatMode(sessionId, c.arg)
+          // 服务端粘滞值同步写回（craft 也落库，保证切回时有显式记录）
+          void putConfig(`chat.mode.${sessionId}`, c.arg)
+        }
+        break
+      case 'OPEN_TEMPLATES':
+        usePromptTemplateStore.getState().openPicker()
+        break
+      case 'OPEN_SCENES':
+        window.location.hash = '#/scenes'
+        break
+      case 'OPEN_SETTINGS':
+        window.dispatchEvent(new Event('open-settings'))
+        break
+      default:
+        break
+    }
+  }
 
   // ==================== 行内补全（幽灵文字 + Tab 接受） ====================
 
@@ -279,6 +351,7 @@ export default function InputArea() {
       skills,
       autoResumeSegment: opts?.autoResumeSegment,
       resumeTurnId: opts?.resumeTurnId,
+      chatMode: currentChatMode !== 'craft' ? currentChatMode : undefined,
     })
   }
 
@@ -368,8 +441,17 @@ export default function InputArea() {
       setGhost('')
       return
     }
+    if (e.key === 'Escape' && slashOpen) {
+      e.preventDefault()
+      setSlashOpen(false)
+      return
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault()
+      if (slashOpen && slashItems && slashItems.length > 0) {
+        runSlashCommand(slashItems[0])
+        return
+      }
       send()
     }
   }
@@ -445,6 +527,28 @@ export default function InputArea() {
 
       {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下——左上传，右模型选择 + 发送/停止 */}
       <div className="input-area__box">
+        {/* 斜杠命令菜单：整段输入 /xxx 时联想；Enter 选第一项，Esc 关闭 */}
+        {slashOpen && slashItems && slashItems.length > 0 && (
+          <div className="input-area__slash-menu" role="listbox" aria-label="斜杠命令">
+            {slashItems.map((c) => (
+              <button
+                key={c.name}
+                type="button"
+                role="option"
+                aria-selected={false}
+                className="input-area__slash-item"
+                onClick={() => runSlashCommand(c)}
+                title={c.description}
+              >
+                <span className="input-area__slash-icon" aria-hidden>{c.icon}</span>
+                <span className="input-area__slash-cmd">{c.command}</span>
+                <span className="input-area__slash-label">{c.label}</span>
+                <span className="input-area__slash-desc">{c.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* 行内补全层：幽灵文字垫在透明正文下面，Tab 接受（对齐依赖同字体/内边距/换行规则） */}
         <div className="input-area__autofill">
           <div
@@ -560,6 +664,29 @@ export default function InputArea() {
           <div className="input-area__toolbar-right">
             {/* 上下文占用环（原顶栏迁来）：悬停显示 token 明细 */}
             <ContextRing />
+            {/* 会话级 HITL 档位（PLAN-CAPABILITY-UPGRADES 五）：命令确认的会话级覆盖，改切即同步服务端 */}
+            <select
+              className={`input-area__effort ${currentHitl !== 'ask' ? 'input-area__effort--mode' : ''}`}
+              value={currentHitl}
+              onChange={(e) => changeHitl(e.target.value)}
+              title="命令确认档位（仅当前会话生效）：每次确认 / 命令免确认（安全拦截仍然生效）"
+              aria-label="命令确认档位"
+            >
+              <option value="ask">每次确认</option>
+              <option value="allow_all">命令免确认</option>
+            </select>
+            {/* 会话级对话模式（ask/plan/craft）：craft 不上送（后端粘滞值回落），其余显式写回粘滞 */}
+            <select
+              className={`input-area__effort ${currentChatMode !== 'craft' ? 'input-area__effort--mode' : ''}`}
+              value={currentChatMode}
+              onChange={(e) => setSessionChatMode(sessionId, e.target.value)}
+              title="对话模式（仅当前会话生效）：只答不干 / 只出计划 / 自由执行"
+              aria-label="对话模式"
+            >
+              <option value="craft">自由执行</option>
+              <option value="ask">只答不干</option>
+              <option value="plan">只出计划</option>
+            </select>
             {/* 会话级推理强度（与模型选择同款隔离：切换只影响当前会话） */}
             <select
               className="input-area__effort"

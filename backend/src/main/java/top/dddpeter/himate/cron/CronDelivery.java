@@ -46,7 +46,7 @@ public class CronDelivery {
 
     /** 投递结果摘要（写 last_status/last_error 用）。 */
     public record Result(boolean ok, String error) {
-        public static Result ok() {
+        public static Result success() {
             return new Result(true, null);
         }
     }
