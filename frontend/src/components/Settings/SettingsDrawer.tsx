@@ -5,6 +5,7 @@ import SettingsSkillTab from './SettingsSkillTab'
 import SettingsMcpTab from './SettingsMcpTab'
 import SettingsShellTab from './SettingsShellTab'
 import SettingsWebTab from './SettingsWebTab'
+import SettingsMediaTab from './SettingsMediaTab'
 import SettingsInterfaceTab from './SettingsInterfaceTab'
 import SettingsRuntimeTab from './SettingsRuntimeTab'
 import './Settings.css'
@@ -17,12 +18,13 @@ const TABS = [
   { key: 'skill', label: 'Skill' },
   { key: 'shell', label: '本地工具' },
   { key: 'web', label: '联网' },
+  { key: 'media', label: '媒体' },
   { key: 'runtime', label: '运行环境' },
 ] as const
 
 type TabKey = (typeof TABS)[number]['key']
 
-/** 设置抽屉：右侧滑出，Tab 导航（界面/模型/记忆/MCP/Skill/本地工具/联网/运行环境）。 */
+/** 设置抽屉：右侧滑出，Tab 导航（界面/模型/记忆/MCP/Skill/本地工具/联网/媒体/运行环境）。 */
 export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<TabKey>('model')
 
@@ -55,6 +57,7 @@ export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
           <div hidden={tab !== 'mcp'}><SettingsMcpTab /></div>
           <div hidden={tab !== 'shell'}><SettingsShellTab /></div>
           <div hidden={tab !== 'web'}><SettingsWebTab /></div>
+          <div hidden={tab !== 'media'}><SettingsMediaTab /></div>
           <div hidden={tab !== 'runtime'}><SettingsRuntimeTab /></div>
         </div>
       </aside>

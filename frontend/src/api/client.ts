@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -802,5 +802,88 @@ export async function savePromptTemplates(templates: StoredPromptTemplate[]): Pr
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '模板保存失败' }
+  }
+}
+
+// ==================== 媒体 Provider 多实例（PLAN-MEDIA-UI） ====================
+
+/** 通用错误归一：服务端 error 字段优先 */
+function mediaErr(e: unknown): string {
+  return e instanceof Error ? e.message : '操作失败'
+}
+
+/** 媒体 provider 实例列表（apiKey 已打码；失败返回 null） */
+export async function fetchMediaProviders(): Promise<MediaProvidersResponse | null> {
+  try {
+    const { data } = await http.get<MediaProvidersResponse>('/media/providers')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 新增实例；不抛错 */
+export async function createMediaProvider(body: Partial<MediaProviderDto>): Promise<MediaProvidersResponse | null> {
+  try {
+    const { data } = await http.post<MediaProvidersResponse>('/media/providers', body)
+    return data
+  } catch (e) {
+    throw new Error(mediaErr(e))
+  }
+}
+
+/** 修改实例（apiKey 空/打码 = 保留原值）；错误经 Error 抛出由调用方展示 */
+export async function updateMediaProvider(id: string, body: Partial<MediaProviderDto>): Promise<MediaProvidersResponse | null> {
+  const { data } = await http.put<MediaProvidersResponse>(`/media/providers/${encodeURIComponent(id)}`, body)
+  return data
+}
+
+/** 启停实例；不抛错 */
+export async function setMediaProviderEnabled(id: string, enabled: boolean): Promise<MediaMutationResult> {
+  try {
+    await http.put(`/media/providers/${encodeURIComponent(id)}/enabled`, { enabled })
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: mediaErr(e) }
+  }
+}
+
+/** 删除实例；不抛错 */
+export async function deleteMediaProvider(id: string): Promise<MediaMutationResult> {
+  try {
+    await http.delete(`/media/providers/${encodeURIComponent(id)}`)
+    return { ok: true }
+  } catch (e) {
+    return { ok: false, error: mediaErr(e) }
+  }
+}
+
+/** 在线测试（真实最小生成请求；失败也返回结果体） */
+export async function testMediaProvider(id: string): Promise<MediaProviderTestResult | null> {
+  try {
+    const { data } = await http.post<MediaProviderTestResult>(`/media/providers/${encodeURIComponent(id)}/test`, {}, { timeout: 180_000 })
+    return data
+  } catch (e) {
+    return { success: false, durationMs: 0, error: mediaErr(e) }
+  }
+}
+
+/** 媒体能力级设置（失败返回 null） */
+export async function fetchMediaSettings(): Promise<MediaSettingsDto | null> {
+  try {
+    const { data } = await http.get<MediaSettingsDto>('/media/settings')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 保存媒体能力级设置（返回保存后的值；失败返回 null） */
+export async function putMediaSettings(patch: Partial<MediaSettingsDto>): Promise<MediaSettingsDto | null> {
+  try {
+    const { data } = await http.put<MediaSettingsDto>('/media/settings', patch)
+    return data
+  } catch (e) {
+    throw new Error(mediaErr(e))
   }
 }

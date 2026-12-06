@@ -718,3 +718,48 @@ export interface PromptTemplatesSaveResult {
   error?: string
   templates?: StoredPromptTemplate[]
 }
+
+// ==================== 媒体 Provider 多实例（PLAN-MEDIA-UI） ====================
+
+/** 媒体 provider 实例（media_providers 表一行一实例；apiKey 回显已打码） */
+export interface MediaProviderDto {
+  id: string
+  type: string
+  name: string
+  enabled: boolean
+  priority: number
+  endpoint: string
+  apiKey: string
+  model: string
+  params: Record<string, string>
+  createdAt: number
+  updatedAt: number
+}
+
+export interface MediaProvidersResponse {
+  providers: MediaProviderDto[]
+  /** 后端支持的厂商类型（type 下拉选项） */
+  types: string[]
+  /** 当前在册（实际参与路由）的实例 id */
+  inUse: string[]
+}
+
+/** 媒体能力级设置（设置 → 媒体） */
+export interface MediaSettingsDto {
+  imageDefaultProvider: string
+  imageDefaultProviderSource: string
+  downloadToLocal: boolean
+}
+
+/** 在线测试结果 */
+export interface MediaProviderTestResult {
+  success: boolean
+  durationMs: number
+  location?: string
+  error?: string
+}
+
+export interface MediaMutationResult {
+  ok?: boolean
+  error?: string
+}
