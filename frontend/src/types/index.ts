@@ -243,6 +243,8 @@ export interface ChatRequest {
   reasoningEffort?: string
   /** 用户指定的技能名（发送时在输入区主动选择；服务端强制注入全文） */
   skills?: string[]
+  /** 自动续跑段号（BUDGET_EXHAUSTED 自动续跑时透传；后端据此继承任务链目标，不重新立目标） */
+  autoResumeSegment?: number
 }
 
 /** 同步聊天响应 */
@@ -308,6 +310,8 @@ export interface SsePayload {
   roundsMax?: number
   /** error(BUDGET_EXHAUSTED)：该会话开启了长任务自动续跑（前端据此自动补发「继续」） */
   autoResume?: boolean
+  /** error(BUDGET_EXHAUSTED)：任务链目标（截 200 字；自动续跑发「继续当前任务：<goal>」而非裸「继续」） */
+  resumeGoal?: string
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number
   keptCount?: number

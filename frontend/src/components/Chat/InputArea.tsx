@@ -277,6 +277,7 @@ export default function InputArea() {
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
       skills,
+      autoResumeSegment: opts?.autoResumeSegment,
     })
   }
 
@@ -304,9 +305,13 @@ export default function InputArea() {
       void sendRef.current(prompt)
     }
     const autoResumeHandler = (e: Event) => {
-      // 自动续跑（PLAN-LONG-TASK）：带段号标记发送「继续」，与手动发送区分展示
-      const seg = (e as CustomEvent<number>).detail
-      void sendRef.current('继续', { autoResumeSegment: seg })
+      // 自动续跑（PLAN-LONG-TASK + PLAN-CONTEXT-ANCHOR L4）：带段号标记与目标简报，
+      // 与手动发送区分展示。resumeGoal 来自 BUDGET_EXHAUSTED 载荷——续跑消息直接带上
+      // 原始目标（进 ChatMemory，模型立刻看得见），不再发裸「继续」让模型从海量
+      // 工具输出里自己猜任务（时间线图事故：裸「继续」→ turn2 把绘图目标漂移成文档摘要）
+      const { seg, goal } = (e as CustomEvent<{ seg: number; goal?: string }>).detail
+      const message = goal ? `继续当前任务：${goal}` : '继续'
+      void sendRef.current(message, { autoResumeSegment: seg })
     }
     const undeliveredHandler = (e: Event) => {
       // 插话补发（未送达通道）：最终作答轮注入的插话模型从未看到（后端

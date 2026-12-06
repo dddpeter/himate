@@ -315,17 +315,18 @@ export function useSSE() {
             errorCode: payload.code ?? 'INTERNAL',
             errorDetail: payload.detail,
           }, sid)
-          // 长任务自动续跑（PLAN-LONG-TASK）：预算耗尽且开关开启时自动补发「继续」，
-          // 记忆里进度全在（超限检查在循环顶部），等效分段执行。段数上限 5，防跑飞；
-          // 延迟 800ms 等本条流的 busy 状态落定，走 InputArea 的 auto-resume 事件通道
-          // （带段号标记，区别于手动「继续」）
+          // 长任务自动续跑（PLAN-LONG-TASK + PLAN-CONTEXT-ANCHOR L4）：预算耗尽且开关开启时
+          // 自动补发「继续当前任务：<resumeGoal>」，记忆里进度全在（超限检查在循环顶部），
+          // 等效分段执行。段数上限 20，防跑飞；延迟 800ms 等本条流的 busy 状态落定，
+          // 走 InputArea 的 auto-resume 事件通道（带段号与目标，区别于手动「继续」）
           if (payload.code === 'BUDGET_EXHAUSTED' && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
             // 分段上限 20（×单段预算 200 轮=4000 轮，实质不设限仍留兜底）；防跑飞靠
             // GuardedSearchTool/WebFetchTools 的会话级硬约束兜底
             if (seg <= 20) {
+              const goal = typeof payload.resumeGoal === 'string' ? payload.resumeGoal : undefined
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('auto-resume', { detail: seg }))
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal } }))
               }, 800)
             }
           }
