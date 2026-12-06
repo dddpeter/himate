@@ -26,6 +26,14 @@ class ImageRoutingGuardTest {
         assertTrue(HiMateService.isStructureDiagramRequest("画一张数据库ER图"));
         assertTrue(HiMateService.isStructureDiagramRequest("draw a UML class diagram"),
                 "英文 uml 词命中");
+        // 2026-12-06 二连事故原话（会话 1796541903871-st3cmj）：技术图/svg 措辞漏网进文生图
+        assertTrue(HiMateService.isStructureDiagramRequest("现在画一张技术图，说明本软件的完整的开发历程"),
+                "技术图事故原话必须命中");
+        assertTrue(HiMateService.isStructureDiagramRequest("试试使用svg再画一张"),
+                "svg 事故原话必须命中");
+        assertTrue(HiMateService.isStructureDiagramRequest("画一张流程示意图"));
+        assertTrue(HiMateService.isStructureDiagramRequest("用SVG画一张部署图"),
+                "大小写不敏感");
     }
 
     @Test
@@ -35,6 +43,9 @@ class ImageRoutingGuardTest {
         assertFalse(HiMateService.isStructureDiagramRequest("生成一张头像"));
         assertFalse(HiMateService.isStructureDiagramRequest("图神经网络是什么"), "无画图词，双条件不满足");
         assertFalse(HiMateService.isStructureDiagramRequest(null));
+        // svg 排除的边界：无画图词时不受影响（classifyIntent 本就不进媒体分支）
+        assertFalse(HiMateService.isStructureDiagramRequest("svg 是什么格式的文件"),
+                "svg 问答无画图词，双条件不满足");
     }
 
     @Test
