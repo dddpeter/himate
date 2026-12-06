@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import type { Message } from '../../types'
-import { summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
-import ToolTrace from './ToolTrace'
+import TurnProcess, { hasProcessContent } from './TurnProcess'
 import Lightbox from './Lightbox'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
@@ -14,39 +13,6 @@ import './MessageItem.css'
 
 /** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
 const EMPTY_REPLY = '(回复为空)'
-
-/** 思考过程块（前端从原始流剥离 think 标签内容 + 原生思考流）。
- *  流式思考时默认展开直播，正文开始输出后自动收起把焦点让给正文，可手动展开回看。 */
-function ThinkingBlock({ steps, streaming }: { steps: NonNullable<Message['thinking']>; streaming?: boolean }) {
-  const [open, setOpen] = useState(!!streaming)
-  const wasStreaming = useRef(streaming)
-  useEffect(() => {
-    if (wasStreaming.current && !streaming) setOpen(false)
-    wasStreaming.current = streaming
-  }, [streaming])
-  const text = steps.map((s) => s.text).join('')
-  return (
-    <div className="tool-trace">
-      <button type="button" className="tool-trace__header" onClick={() => setOpen((v) => !v)}>
-        <span className="tool-trace__icon">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 4a4 4 0 0 0-4 4 4 4 0 0 0-2 7 4 4 0 0 0 3 5h6a4 4 0 0 0 3-5 4 4 0 0 0-2-7 4 4 0 0 0-4-4z" />
-            <path d="M9 14h.01M15 14h.01M10 17.5h4" />
-          </svg>
-        </span>
-        <span>{streaming ? '深度思考中…' : '已深度思考'}</span>
-        {!open && text && <span className="tool-trace__names">{text.length} 字</span>}
-        <span className={`tool-trace__arrow ${open ? 'open' : ''}`}>▾</span>
-      </button>
-      {open && (
-        <pre className="tool-trace__io tool-trace__io--in tool-trace__thinking">
-          {text}
-          {streaming && <span className="streaming-cursor">▋</span>}
-        </pre>
-      )}
-    </div>
-  )
-}
 
 /** 时间戳显示 */
 function Timestamp({ ts }: { ts: number }) {
@@ -108,42 +74,6 @@ function RoundsBadge({ rounds, toolCount, streaming }: { rounds: number; toolCou
       <span className="message-rounds__icon" aria-hidden>⟳</span>
       <span key={label} className="message-rounds__value">{label}</span>
     </span>
-  )
-}
-
-/**
- * 实时活动行（仅流式态渲染）：优先显示正在执行的工具（人话摘要 + 已进行秒数），
- * 无运行中工具时显示"思考中"。进度预算（搜索/抓取）以 chips 并列。
- * 每秒重渲染刷新计时；结束（isStreaming=false）整体淡出。
- */
-function ActivityRow({ message }: { message: Message }) {
-  const [, setTick] = useState(0)
-  const streaming = !!message.isStreaming
-  useEffect(() => {
-    if (!streaming) return
-    const timer = setInterval(() => setTick((v) => v + 1), 1000)
-    return () => clearInterval(timer)
-  }, [streaming])
-  if (!streaming) return null
-  const running = [...(message.toolCalls ?? [])].reverse().find((t) => t.status === 'running')
-  const seconds = Math.max(0, Math.round((Date.now() - message.timestamp) / 1000))
-  const elapsed = seconds >= 90
-    ? `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`
-    : `${seconds}s`
-  const text = running
-    ? `${summarizeToolCall(running.name, running.input, 48)} · ${elapsed}`
-    : `思考中 · ${elapsed}`
-  return (
-    <div className="message-activity" role="status">
-      <span className="message-activity__dot" aria-hidden />
-      <span className="message-activity__text">{text}</span>
-      {message.progress?.searchUsed != null && message.progress.searchUsed >= 0 && message.progress.searchMax > 0 && (
-        <span className="message-activity__progress">搜索 {message.progress.searchUsed}/{message.progress.searchMax}</span>
-      )}
-      {message.progress?.fetchUsed != null && message.progress.fetchUsed >= 0 && message.progress.fetchMax > 0 && (
-        <span className="message-activity__progress">抓取 {message.progress.fetchUsed}/{message.progress.fetchMax}</span>
-      )}
-    </div>
   )
 }
 
@@ -297,8 +227,8 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           )}
         </div>
 
-        {/* 实时活动行：正在执行的工具/思考中 + 轮次 + 已进行时长（"看起来在积极工作"的主视觉） */}
-        {!isUser && <ActivityRow message={message} />}
+        {/* 回复过程折叠组：思考/工具/技能按发生顺序交替，最下面是最终文本（时序化气泡） */}
+        {!isUser && <TurnProcess message={message} />}
 
         {message.fileName && (
           message.filePath ? (
@@ -324,34 +254,6 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
               </span>
             ))}
           </div>
-        )}
-
-        {/* 技能加载卡（skill 事件与 loadSkill 工具调用写入；比工具轨迹更显眼） */}
-        {!isUser && message.skillsLoaded && message.skillsLoaded.length > 0 && (
-          <div className="message-item__skill-loads" aria-label="已加载技能">
-            <span className="message-item__skill-loads-icon" aria-hidden>⚡</span>
-            <span className="message-item__skill-loads-text">
-              已加载技能：
-              {message.skillsLoaded.map((s) => (
-                <span key={s} className="message-item__skill-load-chip">{s}</span>
-              ))}
-            </span>
-          </div>
-        )}
-
-        {/* 思考过程（前端从原始流剥离 think 标签内容，独立于工具轨迹） */}
-        {!isUser && message.thinking && message.thinking.length > 0 && (
-          <ThinkingBlock steps={message.thinking} streaming={message.isStreaming && !message.content} />
-        )}
-
-        {/* 工具调用追踪（仅 assistant 渲染一次；按轮分组 + 预算进度 + 轮小计） */}
-        {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
-          <ToolTrace
-            messageId={message.id}
-            toolCalls={message.toolCalls}
-            progress={message.progress}
-            roundStats={message.roundStats}
-          />
         )}
 
         {/* 场景卡（scene 信封事件写入，随消息持久化；PptCard 同位渲染） */}
@@ -391,8 +293,8 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           </div>
         )}
 
-        {/* 流式进行中且尚无内容时的占位 */}
-        {message.isStreaming && !message.content && message.type === 'text' && (
+        {/* 流式进行中且尚无内容时的占位（过程组已显示活跃信号时不再叠三点） */}
+        {message.isStreaming && !message.content && message.type === 'text' && !hasProcessContent(message) && (
           <span className="message-typing">
             <span /> <span /> <span />
           </span>

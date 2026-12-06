@@ -1,0 +1,281 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Message, ToolCall, TurnSegment } from '../../types'
+import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
+import { openFilePreview } from '../../stores/previewStore'
+import { CollapsibleIO, ConfirmBox, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
+import './TurnProcess.css'
+
+/**
+ * 回复过程折叠组（时序化气泡）：一轮回复里的思考、工具调用、技能加载按真实发生
+ * 顺序交替排列在一个「正在处理/已处理，用时 X」可折叠组里，最终正文独立渲染在组外。
+ *
+ * 数据源 message.timeline（useSSE 按事件到达顺序写入，随消息持久化）；旧消息没有
+ * timeline 时从 thinking/toolCalls/skillsLoaded 推导，保证历史可渲染。
+ */
+export default function TurnProcess({ message }: { message: Message }) {
+  const [open, setOpen] = useState(true)
+  const streaming = !!message.isStreaming
+  // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!streaming) return
+    const timer = setInterval(() => setTick((v) => v + 1), 1000)
+    return () => clearInterval(timer)
+  }, [streaming])
+
+  const segments = resolveTimeline(message)
+  // 流式中即使还没有任何事件也渲染组头（「正在处理」是唯一的活跃信号）
+  if (!segments.length && !streaming) return null
+
+  const elapsedText = streaming
+    ? formatElapsedShort(Math.max(0, Date.now() - message.timestamp))
+    : formatElapsedSentence(message.usage?.durationMs)
+  const stateText = streaming ? '正在处理' : (message.error ? '处理失败' : '已处理')
+
+  return (
+    <div className="turn-process">
+      <button type="button" className="turn-process__header" onClick={() => setOpen((v) => !v)}>
+        {streaming && <span className="turn-process__dot" aria-hidden />}
+        <span className="turn-process__state">
+          {stateText}
+          {elapsedText && `，用时 ${elapsedText}`}
+        </span>
+        {streaming && <ProgressChips message={message} />}
+        <span className={`turn-process__arrow ${open ? 'open' : ''}`}>▾</span>
+      </button>
+
+      {open && (
+        <div className="turn-process__body">
+          {segments.map((seg, i) => {
+            const live = streaming && i === segments.length - 1
+            if (seg.kind === 'thinking') return <ThinkingRow key={seg.id} seg={seg} live={live} />
+            if (seg.kind === 'skill') return <SkillRow key={seg.id} seg={seg} />
+            return (
+              <ToolRow
+                key={seg.id}
+                seg={seg}
+                toolCall={(message.toolCalls ?? []).find((t) => t.id === seg.id)}
+                messageId={message.id}
+              />
+            )
+          })}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 本条消息是否带有过程内容（timeline/思考/工具/技能任一非空）——MessageItem 抑制三点占位用。 */
+export function hasProcessContent(message: Message): boolean {
+  return !!(message.timeline?.length
+    || message.thinking?.length
+    || message.toolCalls?.length
+    || message.skillsLoaded?.length)
+}
+
+/** timeline 优先；旧消息从旧字段推导（思考拼接为一段 → 工具按序 → 未被 loadSkill 覆盖的技能）。 */
+function resolveTimeline(message: Message): TurnSegment[] {
+  if (message.timeline?.length) return message.timeline
+  const segments: TurnSegment[] = []
+  const thinkText = (message.thinking ?? []).map((s) => s.text).join('')
+  if (thinkText) segments.push({ kind: 'thinking', id: `${message.id}-think`, text: thinkText })
+  const coveredSkills = new Set<string>()
+  for (const tc of message.toolCalls ?? []) {
+    segments.push({ kind: 'tool', id: tc.id, name: tc.name })
+    if (tc.name === 'loadSkill' && tc.input) {
+      try {
+        const args = JSON.parse(tc.input) as { name?: unknown }
+        if (typeof args.name === 'string') coveredSkills.add(args.name)
+      } catch {
+        // input 非 JSON 时忽略，技能名回落到下面的 skillsLoaded 兜底
+      }
+    }
+  }
+  for (const name of message.skillsLoaded ?? []) {
+    if (!coveredSkills.has(name)) {
+      segments.push({ kind: 'skill', id: `${message.id}-skill-${name}`, name })
+    }
+  }
+  return segments
+}
+
+/** 流式计时（紧凑）：50s / 2m05s */
+function formatElapsedShort(ms: number): string {
+  const totalSec = Math.max(0, Math.round(ms / 1000))
+  return totalSec >= 90
+    ? `${Math.floor(totalSec / 60)}m${String(totalSec % 60).padStart(2, '0')}s`
+    : `${totalSec}s`
+}
+
+/** 完成态耗时（句子级，截图口径）：2 分 20 秒 / 45 秒；无数据返回 null */
+function formatElapsedSentence(ms?: number): string | null {
+  if (ms == null || ms <= 0) return null
+  const totalSec = Math.round(ms / 1000)
+  if (totalSec < 60) return `${totalSec} 秒`
+  return `${Math.floor(totalSec / 60)} 分 ${totalSec % 60} 秒`
+}
+
+/** 流式中的预算进度 chips（搜索/抓取/轮数，从旧 ToolTrace 头部迁来）。 */
+function ProgressChips({ message }: { message: Message }) {
+  const p = message.progress
+  return (
+    <>
+      {p?.searchUsed != null && p.searchUsed >= 0 && p.searchMax > 0 && (
+        <span className="turn-process__chip" title={`本会话搜索预算 ${p.searchUsed}/${p.searchMax}`}>
+          搜索 {p.searchUsed}/{p.searchMax}
+        </span>
+      )}
+      {p?.fetchUsed != null && p.fetchUsed >= 0 && p.fetchMax > 0 && (
+        <span className="turn-process__chip" title={`本会话网页抓取预算 ${p.fetchUsed}/${p.fetchMax}`}>
+          抓取 {p.fetchUsed}/{p.fetchMax}
+        </span>
+      )}
+      {p?.roundsUsed != null && p.roundsUsed >= 0 && p.roundsMax > 0 && (
+        <span
+          className={`turn-process__chip ${p.roundsUsed >= p.roundsMax ? 'turn-process__chip--hit' : ''}`}
+          title={`工具轮数预算 ${p.roundsUsed}/${p.roundsMax}——耗尽后可发「继续」接着做，进度不会丢`}
+        >
+          轮 {p.roundsUsed}/{p.roundsMax}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** 思考段：折叠行「已思考 · N 字」；live 段（流式末段）自动展开直播、结束后自动收起。 */
+function ThinkingRow({ seg, live }: { seg: TurnSegment; live: boolean }) {
+  const [open, setOpen] = useState(live)
+  const wasLive = useRef(live)
+  useEffect(() => {
+    if (wasLive.current && !live) setOpen(false)
+    if (!wasLive.current && live) setOpen(true)
+    wasLive.current = live
+  }, [live])
+  const text = seg.text ?? ''
+  return (
+    <div className="turn-process__row">
+      <button type="button" className="turn-process__row-head" onClick={() => setOpen((v) => !v)}>
+        <span className="turn-process__row-icon" aria-hidden>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {/* lucide brain：大脑轮廓 + 中缝与两半球 */}
+            <path d="M12 18V5" />
+            <path d="M15 13a4.17 4.17 0 0 1-3-4 4.17 4.17 0 0 1-3 4" />
+            <path d="M17.707 6.294A3 3 0 1 0 12 5a3 3 0 1 0-5.707 1.294" />
+            <path d="M17.996 5.125a4 4 0 0 1 2.526 5.77" />
+            <path d="M18 18a4 4 0 0 0 2-7.465" />
+            <path d="M19.967 17.482a4 4 0 1 1-7.967.517 4 4 0 1 1-7.967-.517" />
+            <path d="M6 18a4 4 0 0 1-2-7.465" />
+            <path d="M6.004 5.125a4 4 0 0 0-2.526 5.77" />
+          </svg>
+        </span>
+        <span className="turn-process__row-label">{live ? '思考中…' : '已思考'}</span>
+        {!open && text && <span className="turn-process__row-preview">{text.length} 字</span>}
+        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`}>▾</span>
+      </button>
+      {open && (
+        <pre className="turn-process__io turn-process__io--in turn-process__thinking">
+          {text}
+          {live && <span className="streaming-cursor">▋</span>}
+        </pre>
+      )}
+    </div>
+  )
+}
+
+/** 工具段：行 = 工具名 + 人话摘要预览 + 状态（执行中/执行失败/耗时）；展开看输入输出/diff/确认卡。 */
+function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?: ToolCall; messageId: string }) {
+  const [open, setOpen] = useState(false)
+  // 待确认的敏感操作自动弹出（确认卡在展开区里，收起时收不到用户回执）
+  useEffect(() => {
+    if (tc?.confirm && tc.status === 'running') setOpen(true)
+  }, [tc?.confirm, tc?.status])
+  if (!tc) return null
+  const running = tc.status === 'running'
+  const failed = tc.status === 'error'
+  const duration = formatToolDuration(tc.durationMs)
+  const previewPath = previewablePathOf(tc.name, tc.input)
+  const hasDiff = editDiffPairsOf(tc.name, tc.input).length > 0
+  return (
+    <div className={`turn-process__row ${running ? 'turn-process__row--running' : ''}`}>
+      <button type="button" className="turn-process__row-head" onClick={() => setOpen((v) => !v)}>
+        <span className="turn-process__row-icon turn-process__row-icon--tool" aria-hidden>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            {/* lucide wrench：工具行标识（与旧 ToolTrace 组头同款） */}
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+          </svg>
+        </span>
+        <code className="turn-process__row-name">{seg.name ?? tc.name}</code>
+        <span className="turn-process__row-preview" title={summarizeToolCall(tc.name, tc.input, 200)}>
+          {summarizeToolCall(tc.name, tc.input, 80)}
+        </span>
+        {previewPath && (
+          <span
+            className="turn-process__eye"
+            title="预览文件"
+            role="button"
+            tabIndex={0}
+            aria-label={`预览 ${previewPath}`}
+            onClick={(e) => {
+              e.stopPropagation()
+              openFilePreview(previewPath)
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') {
+                e.stopPropagation()
+                openFilePreview(previewPath)
+              }
+            }}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+              <circle cx="12" cy="12" r="3" />
+            </svg>
+          </span>
+        )}
+        {running && (
+          <span className="turn-process__row-status turn-process__row-status--running">
+            {tc.confirm ? '等待确认' : '执行中'}
+          </span>
+        )}
+        {failed && <span className="turn-process__row-status turn-process__row-status--error">⚠ 执行失败</span>}
+        {!running && !failed && duration && <span className="turn-process__row-duration">{duration}</span>}
+        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`}>▾</span>
+      </button>
+
+      {open && (
+        <div className="turn-process__row-body">
+          {hasDiff ? (
+            /* editFile/editFileBatch：替换对以红绿 diff 展示（diff 只进 UI，回喂模型的是精简回执） */
+            <>
+              <EditDiff input={tc.input} />
+              {tc.confirm && tc.status === 'running' && (
+                <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
+              )}
+              {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
+            </>
+          ) : (
+            <>
+              {tc.input && <CollapsibleIO kind="in" text={tc.input} />}
+              {tc.confirm && tc.status === 'running' && (
+                <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
+              )}
+              {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 技能段：静态一行「已加载技能：xxx」（skill 事件在流首注入，用户指定路径）。 */
+function SkillRow({ seg }: { seg: TurnSegment }) {
+  return (
+    <div className="turn-process__row turn-process__row--skill">
+      <span className="turn-process__row-icon" aria-hidden>⚡</span>
+      <span className="turn-process__row-label">
+        已加载技能：<span className="turn-process__skill-name">{seg.name}</span>
+      </span>
+    </div>
+  )
+}

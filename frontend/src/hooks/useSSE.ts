@@ -36,6 +36,8 @@ export function useSSE() {
     updateMessage,
     addToolCall,
     updateToolCall,
+    appendTimelineSegment,
+    appendTimelineThinking,
     mergeSkillsLoaded,
     setProcessing,
     setSessionStreaming,
@@ -97,6 +99,8 @@ export function useSSE() {
     let raw = ''
     // 原生思考流（thinking SSE 事件，推理模型 reasoning 通道）：与 <think> 内联拆分并列展示
     let nativeThinking = ''
+    // 已喂给时间线的 <think> 内联思考文本（splitThink 前缀稳定，长度差即本次增量）
+    let prevThink = ''
     // 空回复兜底的排除条件：出过错或产出过媒体附件时不算"回复为空"
     let errored = false
     let hasMedia = false
@@ -104,6 +108,11 @@ export function useSSE() {
     const applySplit = (final: boolean) => {
       if (!ids.assistantId) return
       const { thinking, content } = splitThink(raw, final)
+      // 内联 <think> 通道的思考增量进时间线（与工具调用交替的关键）
+      if (thinking.length > prevThink.length) {
+        appendTimelineThinking(ids.assistantId, thinking.slice(prevThink.length), sid)
+        prevThink = thinking
+      }
       const steps: { id: string; text: string }[] = []
       if (thinking) steps.push({ id: `${ids.assistantId}-think`, text: thinking })
       if (nativeThinking) steps.push({ id: `${ids.assistantId}-native`, text: nativeThinking })
@@ -149,6 +158,14 @@ export function useSSE() {
             status: 'running',
             round: typeof payload.round === 'number' ? payload.round : undefined,
           }, sid)
+          // 时间线按时序记录工具段（与思考/技能交替渲染的关键）
+          if (ids.assistantId) {
+            appendTimelineSegment(ids.assistantId, {
+              kind: 'tool',
+              id: toolId,
+              name: payload.name ?? 'unknown',
+            }, sid)
+          }
           // 技能加载在气泡上显性展示：模型自主调 loadSkill 时解析参数里的技能名
           if (payload.name === 'loadSkill' && payload.input) {
             try {
@@ -170,14 +187,16 @@ export function useSSE() {
           }
           break
         case 'thinking':
-          // 原生思考流（推理模型 reasoning 通道）：累积后与 <think> 内联拆分并列展示
+          // 原生思考流（推理模型 reasoning 通道）：累积后与 <think> 内联拆分并列展示；
+          // 增量同步喂给时间线（思考与工具交替）
           if (payload.content) {
             nativeThinking += payload.content
+            if (ids.assistantId) appendTimelineThinking(ids.assistantId, payload.content, sid)
             applySplit(false)
           }
           break
         case 'round_stat':
-          // 一轮 LLM 调用完成的小计（耗时/token），ToolTrace 按轮分组的小计展示用
+          // 一轮 LLM 调用完成的小计（耗时/token），随消息持久化供气泡展示
           if (typeof payload.round === 'number') {
             updateMessage(ids.assistantId, { roundStats: appendRoundStat(ids.assistantId, {
               round: payload.round,
@@ -212,6 +231,14 @@ export function useSSE() {
             : []
           if (ids.assistantId && names.length) {
             mergeSkillsLoaded(ids.assistantId, names, sid)
+            // 时间线记录技能段（skill 事件在流首到达，位于所有思考/工具之前）
+            names.forEach((name, i) => {
+              appendTimelineSegment(ids.assistantId, {
+                kind: 'skill',
+                id: `${ids.assistantId}-skill-${i}-${name}`,
+                name,
+              }, sid)
+            })
           }
           break
         }

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { CompactionNotice, ConfirmRequest, Message, ToolCall } from '../types'
+import type { CompactionNotice, ConfirmRequest, Message, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   createProject,
@@ -215,6 +215,10 @@ interface ChatState {
   dropMessage: (id: string, targetSessionId?: string) => void
   addToolCall: (messageId: string, tool: ToolCall, targetSessionId?: string) => void
   updateToolCall: (messageId: string, toolId: string, patch: Partial<ToolCall>, targetSessionId?: string) => void
+  /** 回复时间线尾插一段（tool/skill 段；useSSE 事件到达时写入） */
+  appendTimelineSegment: (messageId: string, seg: TurnSegment, targetSessionId?: string) => void
+  /** 回复时间线追加思考增量：末段是 thinking 就追加文本，否则新起一段（两条思考通道共用） */
+  appendTimelineThinking: (messageId: string, delta: string, targetSessionId?: string) => void
   /** 合并写入消息的已加载技能名（去重；skill 事件与 loadSkill 工具调用时写入） */
   mergeSkillsLoaded: (messageId: string, names: string[], targetSessionId?: string) => void
   setProcessing: (v: boolean, targetSessionId?: string) => void
@@ -306,6 +310,7 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       skillsLoaded: better.skillsLoaded ?? other.skillsLoaded,
       // C5 空侧补非空侧：toolCalls/场景/错误/进度/每轮小计在另一副本可能更完整
       toolCalls: better.toolCalls?.length ? better.toolCalls : other.toolCalls,
+      timeline: better.timeline?.length ? better.timeline : other.timeline,
       roundStats: better.roundStats?.length ? better.roundStats : other.roundStats,
       scene: better.scene ?? other.scene,
       fileUrl: better.fileUrl ?? other.fileUrl,
@@ -638,6 +643,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         fileUrl: msg.fileUrl,
         timestamp: Date.now(),
         toolCalls: msg.toolCalls,
+        timeline: msg.timeline,
         skills: msg.skills,
         skillsLoaded: msg.skillsLoaded,
         isStreaming: msg.isStreaming,
@@ -714,6 +720,46 @@ export const useChatStore = create<ChatState>((set, get) => {
           ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] }
           : m,
       )
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
+    },
+
+    appendTimelineSegment: (messageId, seg, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.map((m) =>
+        m.id === messageId
+          ? { ...m, timeline: [...(m.timeline ?? []), seg] }
+          : m,
+      )
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
+    },
+
+    appendTimelineThinking: (messageId, delta, targetSessionId) => {
+      if (!delta) return
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.map((m) => {
+        if (m.id !== messageId) return m
+        const tl = m.timeline ?? []
+        const tail = tl[tl.length - 1]
+        // 末段是 thinking 就原地追加；否则新起一段（与工具调用交替）
+        const timeline = tail && tail.kind === 'thinking'
+          ? [...tl.slice(0, -1), { ...tail, text: (tail.text ?? '') + delta }]
+          : [...tl, { kind: 'thinking' as const, id: `${messageId}-tl-${tl.length}`, text: delta }]
+        return { ...m, timeline }
+      })
       if (inCurrent) {
         set({ messages: next })
       } else {

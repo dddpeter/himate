@@ -35,7 +35,7 @@ export interface ToolCall {
   input: string
   output?: string
   status: ToolStatus
-  /** 发生时的 agent 轮次（tool_call 事件携带；ToolTrace 按轮分组展示） */
+  /** 发生时的 agent 轮次（tool_call 事件携带） */
   round?: number
   /** 执行耗时毫秒（tool_result 事件携带） */
   durationMs?: number
@@ -106,6 +106,21 @@ export interface CompactionNotice {
   receivedAt: number
 }
 
+/**
+ * 回复过程时间线段（按 SSE 事件到达顺序追加，思考/工具/技能交替）。
+ * tool 段的 id = toolCall.id，渲染时回查 message.toolCalls 取详情；
+ * 最终正文不在时间线里（固定渲染在折叠组下方）。
+ */
+export interface TurnSegment {
+  kind: 'thinking' | 'tool' | 'skill'
+  /** thinking/skill 段自身 id；tool 段为 toolCall id */
+  id: string
+  /** thinking 段累积文本 */
+  text?: string
+  /** tool 段冗余工具名 / skill 段技能名（渲染免回查） */
+  name?: string
+}
+
 /** 聊天消息 */
 export interface Message {
   id: string
@@ -119,6 +134,8 @@ export interface Message {
   timestamp: number
   toolCalls?: ToolCall[]
   thinking?: ThinkingStep[]
+  /** 回复过程时间线（思考/工具/技能按时序交替；useSSE 事件到达时写入，随消息持久化） */
+  timeline?: TurnSegment[]
   isStreaming?: boolean
   /** 本轮 token 用量（done 前由 usage 事件写入，气泡头部行尾展示） */
   usage?: UsageInfo
@@ -139,9 +156,9 @@ export interface Message {
    * usage 事件的 rounds 在 done 前给权威终值。无工具的普通回复为 1，UI 不展示。
    */
   agentRounds?: number
-  /** 每轮 LLM 调用的小计（round_stat 事件；ToolTrace 按轮分组的小计行） */
+  /** 每轮 LLM 调用的小计（round_stat 事件；时序化气泡后不再按轮渲染小计，字段保留） */
   roundStats?: RoundStat[]
-  /** 搜索/抓取预算进度（progress 事件；ToolTrace 头部进度条） */
+  /** 搜索/抓取预算进度（progress 事件；TurnProcess 组头 chips） */
   progress?: ToolProgress
   /** 生成中插话的用户消息（不打断注入下一轮；气泡带「已插话」→「已注入」标记） */
   interjected?: boolean
