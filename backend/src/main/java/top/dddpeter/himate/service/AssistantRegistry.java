@@ -516,11 +516,14 @@ public class AssistantRegistry {
 
     /** 注入单条技能全文的字符上限（技能全文应短小精炼，超大技能截断防撑爆上下文）。 */
     private static final int FORCED_SKILL_CHARS = 32000;
+    /** 技能注入总字符上限（评审 D1）：默认技能可配多个，无上限时每轮请求膨胀无界。超限技能本轮跳过，模型可 loadSkill 调用。 */
+    private static final int FORCED_SKILL_TOTAL_CHARS = 64_000;
 
     /**
      * 用户指定技能强制注入：把请求里用户主动选择的技能 SKILL.md 全文追加进 system message。
      * 与清单注入的区别：清单只给名称+描述由模型自行判断是否 loadSkill；这里直接注入全文，
      * 不依赖模型判断。每次请求实时读取（技能启停/重扫即时生效），agent 循环每轮都注入。
+     * 注：未显式选择技能的会话走「默认技能」，同样经此注入（作用面 = 所有未指定技能的会话，非仅新会话）。
      */
     private dev.langchain4j.model.chat.request.ChatRequest appendForcedSkills(
             dev.langchain4j.model.chat.request.ChatRequest request, java.util.List<String> names) {
@@ -528,15 +531,27 @@ public class AssistantRegistry {
         sb.append("用户在发送本条消息时明确选择了以下技能。请先遵循技能全文中的指令执行任务；")
           .append("指令与技能清单中的同名技能一致，无需再调用 loadSkill：\n");
         boolean any = false;
+        int total = 0;
+        int skipped = 0;
         for (String name : names) {
             // loadBody：未安装/未启用/读取失败返回 null，与 loadSkill 同语义
             String text = skillRegistry.loadBody(name);
             if (text == null) {
                 continue;
             }
+            int chars = Math.min(text.length(), FORCED_SKILL_CHARS);
+            if (total + chars > FORCED_SKILL_TOTAL_CHARS) {
+                skipped++;
+                continue;
+            }
             any = true;
+            total += chars;
             sb.append("\n--- 技能：").append(name).append(" ---\n")
               .append(truncate(text, FORCED_SKILL_CHARS)).append('\n');
+        }
+        if (any && skipped > 0) {
+            sb.append("\n（另有 ").append(skipped)
+              .append(" 个技能因注入总量已达上限未加载，需要时调用 loadSkill）\n");
         }
         return any ? appendSystemSection(request, sb.toString()) : request;
     }
