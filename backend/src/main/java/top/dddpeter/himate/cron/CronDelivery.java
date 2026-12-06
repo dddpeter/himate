@@ -37,7 +37,7 @@ public class CronDelivery {
     private final ObjectMapper objectMapper = new ObjectMapper();
 
     public CronDelivery(SessionMessageStore messageStore,
-                        HiMateService hiMateService,
+                        @org.springframework.context.annotation.Lazy HiMateService hiMateService,
                         HitlPolicyService hitlPolicyService) {
         this.messageStore = messageStore;
         this.hiMateService = hiMateService;
