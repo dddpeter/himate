@@ -539,10 +539,21 @@ export interface PathEntry {
 }
 
 /** 运行环境快照 */
+export interface RuntimeReadyInfo {
+  ready: boolean
+  name: string
+  version: string
+  port: string
+  pid: number
+  uptimeSeconds: number
+}
+
 export interface RuntimeInfo {
   app: {
     name: string
     version: string
+    /** 构建时间（yyyy-MM-dd HH:mm:ss）；源码直跑时为空串 */
+    buildTime?: string
     profile: string
     port: string
     startedAt: number

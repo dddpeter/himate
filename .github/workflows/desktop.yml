@@ -64,8 +64,12 @@ jobs:
           mkdir -p backend/src/main/resources/static
           cp -r frontend/dist/. backend/src/main/resources/static/
 
-      - name: 打包后端 jar（finalName=himate-app）
-        run: mvn -B -DskipTests -f backend/pom.xml package
+      - name: 打包后端 jar（finalName=himate-app；注入桌面版本号）
+        shell: bash
+        run: |
+          # 版本单一真源：tauri.conf.json（安装包文件名/MajorUpgrade 都看它），界面"关于"显示同一值
+          VER=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          mvn -B -DskipTests -Dhimate.version="$VER" -f backend/pom.xml package
 
       - name: 组装桌面资源（jar + jlink 运行时）
         shell: bash

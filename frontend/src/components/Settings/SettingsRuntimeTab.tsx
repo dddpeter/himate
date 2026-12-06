@@ -171,6 +171,9 @@ export default function SettingsRuntimeTab() {
           端口 {app.port} · 已运行 {formatUptime(app.uptimeSeconds)} · PID {app.pid}
           {app.profile ? ` · profile ${app.profile}` : ''}
         </p>
+        <p className="settings-runtime__line">
+          {app.buildTime ? `构建时间 ${app.buildTime}` : '源码运行（未打包，版本为占位值）'}
+        </p>
       </div>
 
       <div className="settings-memory__card">

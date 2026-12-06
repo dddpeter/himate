@@ -11,13 +11,19 @@ import top.dddpeter.himate.tools.FileStorageService;
 import top.dddpeter.himate.tools.ShellSettings;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Instant;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.stream.Stream;
 
 /**
@@ -46,6 +52,8 @@ public class RuntimeInfoService {
 
     /** 进程启动时间（Bean 创建时刻，与 Spring 启动基本同期）。 */
     private final long startedAt = System.currentTimeMillis();
+    /** 构建期写入的版本/时间（pom 过滤生成 himate-version.properties）。 */
+    private final Properties buildInfo = loadBuildInfo();
 
     public RuntimeInfoService(Environment env,
                               UserMemoryStore userMemoryStore,
@@ -111,6 +119,7 @@ public class RuntimeInfoService {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("name", env.getProperty("spring.application.name", "himate"));
         m.put("version", appVersion());
+        m.put("buildTime", buildTime());
         m.put("profile", String.join(",", env.getActiveProfiles()));
         m.put("port", actualPort());
         m.put("startedAt", startedAt);
@@ -119,9 +128,48 @@ public class RuntimeInfoService {
         return m;
     }
 
-    private static String appVersion() {
-        String v = RuntimeInfoService.class.getPackage().getImplementationVersion();
-        return v == null || v.isBlank() ? "dev" : v;
+    /** 读构建期注入的版本信息；资源缺失（IDE 直跑源码）时返回空表。 */
+    private static Properties loadBuildInfo() {
+        Properties p = new Properties();
+        try (InputStream in = RuntimeInfoService.class.getClassLoader()
+                .getResourceAsStream("himate-version.properties")) {
+            if (in != null) {
+                p.load(in);
+            }
+        } catch (IOException e) {
+            log.warn("读取构建版本信息失败，回退 dev: {}", e.getMessage());
+        }
+        return p;
+    }
+
+    /**
+     * 应用版本：优先构建期注入的 {@code himate.version}，其次 jar manifest 实现版本，
+     * 都缺失（源码直跑）时显示 dev。
+     */
+    private String appVersion() {
+        String v = buildInfo.getProperty("version", "").trim();
+        if (!v.isEmpty() && !"dev".equals(v) && !v.startsWith("@")) {
+            return v;
+        }
+        Package pkg = RuntimeInfoService.class.getPackage();
+        String manifest = pkg == null ? null : pkg.getImplementationVersion();
+        return manifest == null || manifest.isBlank() ? "dev" : manifest;
+    }
+
+    /** 构建时间（本地时区 yyyy-MM-dd HH:mm:ss），未知返回空串。 */
+    private String buildTime() {
+        String t = buildInfo.getProperty("buildTime", "").trim();
+        if (t.isEmpty() || t.startsWith("@")) {
+            return "";
+        }
+        // Maven 写入的是 UTC ISO-8601（2026-12-06T00:34:14Z），转成本地时区展示
+        try {
+            return DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
+                    .withZone(ZoneId.systemDefault())
+                    .format(Instant.parse(t));
+        } catch (DateTimeParseException e) {
+            return t;
+        }
     }
 
     private Map<String, Object> javaInfo() {

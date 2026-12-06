@@ -1,8 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
-import { health, type ProjectDto } from '../../api/client'
+import { health, fetchAppVersion, type ProjectDto } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
+import AboutDialog from './AboutDialog'
 import './Sidebar.css'
 
 /** 相对时间：刚刚 / n 分钟前 / n 小时前 / 昨天 / n 天前 / M/D */
@@ -279,6 +280,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     projects, loadProjects, removeProject, assignSession, draft,
   } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
+  /** 后端应用版本（侧边栏底部展示 + 关于弹窗入口）；取不到时不显示假版本 */
+  const [appVersion, setAppVersion] = useState<string | null>(null)
+  const [aboutOpen, setAboutOpen] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState<string | null>(null)
   const [confirmDeleteProject, setConfirmDeleteProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
@@ -330,8 +334,11 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   useEffect(() => {
     let alive = true
     const check = async () => {
-      const ok = await health()
-      if (alive) setOnline(ok)
+      const [ok, v] = await Promise.all([health(), fetchAppVersion()])
+      if (alive) {
+        setOnline(ok)
+        if (v) setAppVersion(v)
+      }
     }
     check()
     const timer = setInterval(check, 30_000)
@@ -900,6 +907,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       )}
 
       <ProjectDialog open={dialogOpen} project={editingProject} onClose={() => setDialogOpen(false)} />
+      <AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
 
       {/* 场景中心（快捷动作已迁至输入框上方 chip 行）；rail 态图标在上文字在下 */}
       <nav className="sidebar__nav">
@@ -922,11 +930,18 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
             <span className={`sidebar__dot ${online === false ? 'sidebar__dot--down' : ''}`} />
             <span>{online === null ? '检测中…' : online ? '服务在线' : '服务离线'}</span>
           </div>
-          <p className="sidebar__footer-ver">v0.1 · AI 助手</p>
+          <button
+            type="button"
+            className="sidebar__footer-ver sidebar__footer-ver--btn"
+            onClick={() => setAboutOpen(true)}
+            title="查看版本与运行信息"
+          >
+            {appVersion ? `v${appVersion}` : 'v—'} · AI 助手
+          </button>
         </div>
       )}
       {rail && (
-        <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} title={online === null ? '检测中…' : online ? '服务在线' : '服务离线'}>
+        <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} title={(online === null ? '检测中…' : online ? '服务在线' : '服务离线') + (appVersion ? ` · v${appVersion}` : '')}>
           <span className={`sidebar__rail-dot ${online === false ? 'sidebar__rail-dot--down' : ''}`} />
           <span className={`sidebar__rail-status ${online === false ? 'sidebar__rail-status--down' : ''}`}>
             {online === null ? '检测中' : online ? '在线' : '离线'}

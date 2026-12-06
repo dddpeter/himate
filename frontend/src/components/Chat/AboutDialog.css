@@ -1,0 +1,159 @@
+/* 关于 HiMate：版本查看弹窗（与项目弹窗同风格，深色主题变量） */
+.about-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--shadow-scrim);
+}
+
+.about-dialog {
+  width: min(430px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: var(--space-4, 20px);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3, 12px);
+}
+
+.about-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.about-dialog__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.about-dialog__close {
+  border: none;
+  background: none;
+  color: var(--color-muted);
+  font-size: 14px;
+  cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.about-dialog__close:hover {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+
+.about-dialog__hero {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--color-primary-lighter);
+  border: 1px solid var(--color-border-light);
+}
+
+.about-dialog__logo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  background: var(--grad-accent);
+  color: #fff;
+  font-weight: 700;
+  font-size: 15px;
+  flex: none;
+}
+
+.about-dialog__hero-text {
+  min-width: 0;
+}
+
+.about-dialog__app-name {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.about-dialog__version {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  color: var(--color-text-secondary);
+}
+
+.about-dialog__version strong {
+  font-size: 13.5px;
+  color: var(--color-primary-hover);
+}
+
+.about-dialog__build {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--color-muted);
+}
+
+.about-dialog__grid {
+  display: grid;
+  grid-template-columns: 72px 1fr;
+  gap: 6px 10px;
+  font-size: 12.5px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--color-border-light);
+}
+
+.about-dialog__k {
+  color: var(--color-muted);
+}
+
+.about-dialog__v {
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.about-dialog__v--path {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+}
+
+.about-dialog__error {
+  margin: 0;
+  font-size: 12px;
+  color: var(--color-error);
+}
+
+.about-dialog__hint {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  color: var(--color-muted);
+}
+
+/* 侧边栏底部版本号：可点击入口（替换静态文本） */
+.sidebar__footer-ver--btn {
+  border: none;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.sidebar__footer-ver--btn:hover {
+  color: var(--color-text-secondary);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

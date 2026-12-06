@@ -23,6 +23,9 @@
         <langchain4j-mcp.version>1.18.0-beta28</langchain4j-mcp.version>
         <langchain4j-websearch.version>1.18.0-beta28</langchain4j-websearch.version>
         <flexmark.version>0.64.8</flexmark.version>
+        <!-- 应用展示版本：桌面发布由构建命令注入 -Dhimate.version=<tauri.conf.json version>，
+             未注入时（IDE/单测）显示 dev。构建时间由 Maven 过滤填入 himate-version.properties。 -->
+        <himate.version>dev</himate.version>
     </properties>
 
     <dependencies>
@@ -113,6 +116,24 @@
     <build>
         <!-- 固定产物名（himate-app.jar）：与运行实例占用的 target/himate.jar 解耦，打包不打断服务 -->
         <finalName>himate-app</finalName>
+        <resources>
+            <!-- 只对 himate-version.properties 开启过滤（注入版本/构建时间），其余资源保持原样：
+                 全局过滤会误伤含 ${} 的模板与前端静态产物。 -->
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>himate-version.properties</exclude>
+                </excludes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>himate-version.properties</include>
+                </includes>
+            </resource>
+        </resources>
         <plugins>
             <plugin>
                 <groupId>org.springframework.boot</groupId>

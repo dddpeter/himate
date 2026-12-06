@@ -196,6 +196,23 @@ class RuntimeInfoServiceTest {
 
     @Test
     @SuppressWarnings("unchecked")
+    void 应用版本与构建时间来自构建资源() throws Exception {
+        RuntimeInfoService svc = service();
+        Map<String, Object> app = (Map<String, Object>) svc.snapshot().get("app");
+        String version = String.valueOf(app.get("version"));
+        assertFalse(version.isBlank(), "版本不能为空串");
+        // 构建过滤后是注入值或 dev；绝不能把未替换的占位符暴露给界面
+        assertFalse(version.startsWith("@"), "占位符未被 Maven 过滤替换: " + version);
+        assertTrue(app.containsKey("buildTime"));
+        String buildTime = String.valueOf(app.get("buildTime"));
+        assertFalse(buildTime.startsWith("@"), "构建时间占位符未被过滤替换");
+        // 就绪端点与快照版本一致（侧边栏/启动画面与设置页显示同一版本）
+        Map<String, Object> ready = svc.readyInfo();
+        assertEquals(version, String.valueOf(ready.get("version")));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
     void 缺失目录按不存在处理不抛异常() throws Exception {
         RuntimeInfoService svc = service();
         Map<String, Object> paths = (Map<String, Object>) svc.snapshot().get("paths");
