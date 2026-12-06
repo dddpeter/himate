@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
@@ -19,9 +19,15 @@ import './MessageItem.css'
 /** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
 const EMPTY_REPLY = '(回复为空)'
 
-/** 思考过程块（前端从原始流剥离 think 标签内容，默认折叠）。 */
+/** 思考过程块（前端从原始流剥离 think 标签内容 + 原生思考流）。
+ *  流式思考时默认展开直播，正文开始输出后自动收起把焦点让给正文，可手动展开回看。 */
 function ThinkingBlock({ steps, streaming }: { steps: NonNullable<Message['thinking']>; streaming?: boolean }) {
-  const [open, setOpen] = useState(false)
+  const [open, setOpen] = useState(!!streaming)
+  const wasStreaming = useRef(streaming)
+  useEffect(() => {
+    if (wasStreaming.current && !streaming) setOpen(false)
+    wasStreaming.current = streaming
+  }, [streaming])
   const text = steps.map((s) => s.text).join('')
   return (
     <div className="tool-trace">
@@ -33,9 +39,15 @@ function ThinkingBlock({ steps, streaming }: { steps: NonNullable<Message['think
           </svg>
         </span>
         <span>{streaming ? '深度思考中…' : '已深度思考'}</span>
+        {!open && text && <span className="tool-trace__names">{text.length} 字</span>}
         <span className={`tool-trace__arrow ${open ? 'open' : ''}`}>▾</span>
       </button>
-      {open && <pre className="tool-trace__io tool-trace__io--in tool-trace__thinking">{text}</pre>}
+      {open && (
+        <pre className="tool-trace__io tool-trace__io--in tool-trace__thinking">
+          {text}
+          {streaming && <span className="streaming-cursor">▋</span>}
+        </pre>
+      )}
     </div>
   )
 }

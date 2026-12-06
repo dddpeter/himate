@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { settleShellConfirm } from '../../api/client'
 import { summarizeToolCall, formatToolDuration } from '../../utils/toolSummary'
@@ -120,9 +120,18 @@ export default function ToolTrace({ messageId, toolCalls, progress, roundStats }
   progress?: ToolProgress
   roundStats?: RoundStat[]
 }) {
-  const [open, setOpen] = useState(true)
+  // 默认折叠只留概要（工具名序列），点开展开全部细节；有待确认的敏感操作时自动弹出
+  const [open, setOpen] = useState(false)
   const groups = groupByRound(toolCalls)
   const multiRound = groups.some((g) => g.round != null)
+  // 折叠态概要：工具名顿号连接，超长截断（全文在 title 提示里）
+  const namesSummary = useMemo(() => toolCalls.map((tc) => tc.name).join('、'), [toolCalls])
+  useEffect(() => {
+    // 确认卡（允许/拒绝按钮）在展开区里：折叠时收不到用户回执，必须自动弹出
+    if (toolCalls.some((tc) => tc.confirm && tc.status === 'running')) {
+      setOpen(true)
+    }
+  }, [toolCalls])
 
   return (
     <div className="tool-trace">
@@ -133,11 +142,15 @@ export default function ToolTrace({ messageId, toolCalls, progress, roundStats }
       >
         <span className="tool-trace__icon">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 4a4 4 0 0 0-4 4 4 4 0 0 0-2 7 4 4 0 0 0 3 5h6a4 4 0 0 0 3-5 4 4 0 0 0-2-7 4 4 0 0 0-4-4z" />
-            <path d="M9 14h.01M15 14h.01M10 17.5h4" />
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
           </svg>
         </span>
-        <span>思考过程 ({toolCalls.length})</span>
+        <span>工具调用 ({toolCalls.length})</span>
+        {!open && namesSummary && (
+          <span className="tool-trace__names" title={namesSummary}>
+            {namesSummary.length > 60 ? `${namesSummary.slice(0, 60)}…` : namesSummary}
+          </span>
+        )}
         {progress?.searchUsed != null && progress.searchUsed >= 0 && progress.searchMax > 0 && (
           <span
             className="tool-trace__progress"

@@ -29,6 +29,19 @@
   transition: transform 0.2s;
 }
 
+/* 折叠态概要（工具调用=工具名序列 / 思考块=字数）：占满剩余宽度，超长省略 */
+.tool-trace__names {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-style: normal;
+  font-size: 11px;
+  color: var(--color-faint);
+  text-align: left;
+}
+
 .tool-trace__arrow.open {
   transform: rotate(0deg);
 }
