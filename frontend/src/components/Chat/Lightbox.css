@@ -16,18 +16,6 @@
   animation: lightbox-fade 0.18s ease-out;
 }
 
-/* 顶部渐变光条（呼应顶栏） */
-.lightbox::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  top: 0;
-  height: 2px;
-  background: var(--grad-accent);
-  opacity: 0.65;
-}
-
 .lightbox__img {
   max-width: min(92vw, 1200px);
   max-height: 86vh;

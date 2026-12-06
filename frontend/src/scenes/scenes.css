@@ -299,7 +299,7 @@
   display: flex;
   flex-direction: column;
   gap: 3px;
-  padding: 9px 10px 9px 13px;
+  padding: 9px 10px;
   border-radius: 10px;
   border: 1px solid var(--color-border);
   background: color-mix(in oklab, var(--tone) 6%, var(--color-surface-2));
@@ -310,23 +310,13 @@
   border-color: color-mix(in oklab, var(--tone) 55%, var(--color-border));
   transform: translateY(-1px);
 }
-/* 左侧状态色条 */
-.scene-panel__record::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 9px;
-  bottom: 9px;
-  width: 3px;
-  border-radius: 0 var(--radius-full) var(--radius-full) 0;
-  background: var(--tone);
-}
+/* 状态语义：底色随 --tone 混色区分 */
 .scene-panel__record--success { --tone: var(--color-success); }
 .scene-panel__record--info { --tone: var(--color-cyan); }
 .scene-panel__record--danger { --tone: var(--color-error); }
 .scene-panel__record--muted { --tone: var(--color-muted); }
 
-/* 券面板：记录卡与磁贴统一暖底，状态色条保留语义但整体偏暖 */
+/* 券面板：记录卡与磁贴统一暖底，状态仍由底色淡混区分 */
 .scene-panel--coupon .scene-panel__record {
   background: color-mix(in oklab, var(--tone) 7%, var(--warm-surface));
   border-color: var(--warm-border);
