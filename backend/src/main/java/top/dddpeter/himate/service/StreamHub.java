@@ -42,6 +42,10 @@ class StreamHub {
     private final Map<SseEmitter, List<Object>> pending = new ConcurrentHashMap<>();
     /** 流是否已收尾（completeAll 之后 join 拒绝，防 join 死 hub 挂住观看窗口）。 */
     private volatile boolean closed;
+    /** 用户已叫停（2026-12-06 16:14 事故：停止状态原先只记在前端 localStorage，没有该记录的
+     *  客户端——另开浏览器标签/多窗口——3s 自动接入把 hub 仍在的余热流重新接回聊天窗）。
+     *  后端为权威事实源：cancelStream 打标记，activeStreams 不再列出、join 一律拒绝。 */
+    private volatile boolean userStopped;
     /** 流开始时间（活跃流列表展示用）。 */
     private final long startedAt = System.currentTimeMillis();
     /** 触发本流的消息（前端自动接入时用于合成用户气泡）。 */
@@ -63,6 +67,15 @@ class StreamHub {
 
     String userMessage() {
         return userMessage;
+    }
+
+    /** 用户叫停标记（后端权威）：活跃流列表据此过滤，观看接入据此拒绝。 */
+    void markUserStopped() {
+        this.userStopped = true;
+    }
+
+    boolean isUserStopped() {
+        return userStopped;
     }
 
     /**

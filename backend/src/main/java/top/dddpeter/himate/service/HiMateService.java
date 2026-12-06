@@ -802,9 +802,17 @@ public class HiMateService {
         return data;
     }
 
-    /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入的数据源）。 */
+    /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入的数据源）。
+     *  用户已叫停的流不列出——2026-12-06 事故：余热幽灵流在自然结束前仍留在本列表，
+     *  没有前端叫停记录的客户端（另开标签/多窗口）3s 轮询据此自动接入，聊天「复活」。 */
     public java.util.List<Map<String, Object>> activeStreams() {
-        return streamHubs.entrySet().stream()
+        return activeStreamPayloads(streamHubs);
+    }
+
+    /** 活跃流列表组装（包内可见供单测）：用户已叫停的流不出现在列表里。 */
+    static java.util.List<Map<String, Object>> activeStreamPayloads(java.util.Map<String, StreamHub> hubs) {
+        return hubs.entrySet().stream()
+                .filter(e -> !e.getValue().isUserStopped())
                 .map(e -> Map.<String, Object>of(
                         "sessionId", e.getKey(),
                         "startedAt", e.getValue().startedAt(),
@@ -827,10 +835,14 @@ public class HiMateService {
     /**
      * 前端「停止」：脱离本会话流的订阅（关闭 hub 订阅者），**不终止底层生成、不提前放锁**。
      *
+     * <p>停止状态<b>以后端为权威事实源</b>（2026-12-06 事故：只记前端 localStorage 时，
+     * 没有该记录的客户端 3s 自动接入把余热流重新接回聊天窗）：{@code markUserStopped}
+     * 后 activeStreams 不再列出本会话（自动接入与「聊天中」动效失去数据源）、join 一律拒绝。
+     *
      * <p>会话锁与 hub 保留到模型自然结束（{@link #streamToken} 的收尾器释放）：
      * 若提前放锁，新流会与仍在生成的旧流并发写同一会话记忆（token 交错、上下文污染）。
-     * 取消期间的新请求照常走既有路径——锁被占则接入 hub 观看，流结束后由前端排队重发。
-     * 幂等；无进行中的流时为空操作。
+     * langchain4j 1.18 流式无取消句柄，底层生成无法硬中断——停止语义=所有客户端立即静默，
+     * 生成在后台静默跑到自然结束并正常落记忆。幂等；无进行中的流时为空操作。
      */
     public void cancelStream(String sessionId) {
         if (sessionId == null) {
@@ -840,7 +852,8 @@ public class HiMateService {
         if (hub == null) {
             return;
         }
-        log.info("会话流取消（脱离订阅，底层生成继续至自然结束）: sessionId={}", sessionId);
+        log.info("会话流取消（后端标记停止：activeStreams 摘除+join 拒绝，底层生成继续至自然结束）: sessionId={}", sessionId);
+        hub.markUserStopped();
         hub.completeAll();
     }
 
