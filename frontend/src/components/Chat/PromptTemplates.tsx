@@ -234,7 +234,7 @@ function TemplateEditDialog() {
   }
 
   return (
-    <div className="tpl-overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) closeEdit() }}>
+    <div className="tpl-overlay">
       <div className="tpl-dialog" role="dialog" aria-modal="true" aria-label={isNew ? '新建提示词模板' : '编辑提示词模板'}>
         <div className="tpl-dialog__head">
           <span className="tpl-dialog__title">{isNew ? '新建提示词模板' : '编辑提示词模板'}</span>

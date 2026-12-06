@@ -103,7 +103,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
   }
 
   return (
-    <div className="project-dialog__overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="project-dialog__overlay">
       <div className="project-dialog" role="dialog" aria-modal="true" aria-label={project ? '编辑项目' : '新建项目'}>
         <div className="project-dialog__head">
           <span className="project-dialog__title">{project ? '编辑项目' : '新建项目'}</span>

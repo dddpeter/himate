@@ -138,7 +138,7 @@ export default function SceneCenterPage({
 
       {/* 场景面板弹窗：点卡片就地看着操作，不跳详情子页面 */}
       {active && (
-        <div className="scene-modal-backdrop" onClick={() => setActiveId(null)}>
+        <div className="scene-modal-backdrop">
           <div
             className="scene-modal"
             role="dialog"

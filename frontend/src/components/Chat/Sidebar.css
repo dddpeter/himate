@@ -885,7 +885,7 @@
   justify-content: center;
 }
 .project-dialog {
-  width: min(460px, calc(100vw - 48px));
+  width: min(680px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
   overflow-y: auto;
   background: var(--color-surface);
@@ -1163,7 +1163,7 @@
   justify-content: center;
 }
 .dir-picker {
-  width: min(520px, calc(100vw - 48px));
+  width: min(680px, calc(100vw - 48px));
   height: min(480px, calc(100vh - 96px));
   background: var(--color-surface);
   border: 1px solid var(--color-border);

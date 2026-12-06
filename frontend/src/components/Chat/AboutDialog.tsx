@@ -60,7 +60,7 @@ export default function AboutDialog({ open, onClose }: Props) {
   const version = app?.version ?? '…'
 
   return (
-    <div className="about-dialog__overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="about-dialog__overlay">
       <div className="about-dialog" role="dialog" aria-modal="true" aria-label="关于 HiMate">
         <div className="about-dialog__head">
           <span className="about-dialog__title">关于 {app?.name ?? 'HiMate'}</span>

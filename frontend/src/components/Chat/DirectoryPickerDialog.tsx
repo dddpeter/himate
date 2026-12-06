@@ -63,7 +63,7 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
   const atRootsView = currentPath === ''
 
   return (
-    <div className="dir-picker__overlay" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}>
+    <div className="dir-picker__overlay">
       <div className="dir-picker" role="dialog" aria-modal="true" aria-label="选择目录">
         <div className="dir-picker__head">
           <span className="dir-picker__title">选择目录</span>
