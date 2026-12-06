@@ -80,6 +80,8 @@ public class HiMateService {
     });
     /** 研究链路每会话搜索调用硬预算（application.yml 可覆盖）。 */
     private final int researchMaxSearches;
+    /** Agent 参数（轮数预算/自动续跑）：BUDGET_EXHAUSTED 事件载荷与 progress 轮数上限读取。 */
+    private final top.dddpeter.himate.config.AgentTuningSettings tuningSettings;
 
     public HiMateService(AssistantRegistry registry,
                                   top.dddpeter.himate.config.ModelFactory modelFactory,
@@ -92,7 +94,9 @@ public class HiMateService {
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                   AgentRoundTracker roundTracker,
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
+                                  top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   org.springframework.core.env.Environment env) {
+        this.tuningSettings = tuningSettings;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -610,7 +614,7 @@ public class HiMateService {
                             imageContentOf(imagePath));
                     var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                     StreamHub hub = createHub(emitter, sessionId, request);
-                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text);
+                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text, "chat");
                     return true;
                 } catch (IllegalArgumentException e) {
                     emitter.send(SseEvent.error(e.getMessage(), "IMAGE_INVALID"));
@@ -628,7 +632,7 @@ public class HiMateService {
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH);
                 StreamHub hub = createHub(emitter, sessionId, request);
                 streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
-                        request.getMessage());
+                        request.getMessage(), "research");
                 return true;
             } else if (intent == Intent.FILE_QA) {
                 // 文档问答流式：解析文档文本注入模板，逐 token 推送；
@@ -667,14 +671,14 @@ public class HiMateService {
                 String question = request.getMessage() == null || request.getMessage().isBlank()
                         ? "请总结这篇文档的核心内容。" : request.getMessage();
                 streamToken(assistant.chatAboutDocument(docText, question, sessionId), hub, sessionId, ref,
-                        question);
+                        question, "chat");
                 return true;
             } else {
                 // 简单聊天
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
                 streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
-                        request.getMessage());
+                        request.getMessage(), "chat");
                 return true;
             }
         } catch (Exception e) {
@@ -848,7 +852,7 @@ public class HiMateService {
     }
 
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
-                             ProfileRef ref, String userMessage) {
+                             ProfileRef ref, String userMessage, String family) {
         // 插话清理守卫（TOCTOU）：interject 与流收尾清队列之间存在竞态——收尾后到达的插话会
         // 残留到队列里，串进下一个无关回合。开工先清。例外：以「继续」开头的续跑消息保留
         // 队列——预算耗尽后用户/自动续跑的「继续」要能带上未消化的插话（detach 在 budget
@@ -859,6 +863,9 @@ public class HiMateService {
         }
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage);
+        // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
+        // 正常结束/超时摘除路径照旧清理
+        final java.util.concurrent.atomic.AtomicBoolean keepInterjections = new java.util.concurrent.atomic.AtomicBoolean(false);
         // 收尾控制两段分离：detach（摘挂件）/ release（放锁+终态）。
         // 自然结束（onComplete/onError）走 self → finish()；SSE 超时走 abortStream → abort()
         // （只摘挂件+看门狗，锁与终态留给幽灵流自然收尾——防"放锁的幽灵流"并发写记忆）。
@@ -870,7 +877,9 @@ public class HiMateService {
                     hub.completeAll();
                     roundTracker.remove(sessionId);
                     registry.unbindEffort(sessionId);
-                    registry.clearInterjections(sessionId);
+                    if (!keepInterjections.get()) {
+                        registry.clearInterjections(sessionId);
+                    }
                     registry.setCompactionListener(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
@@ -960,7 +969,7 @@ public class HiMateService {
                     } catch (Exception ignored) {}
                 })
                 .onToolExecuted(toolExecution -> {
-                    // 工具调用结束：耗时 + 预算进度随结果下发
+                    // 工具调用结束：耗时 + 预算进度（含轮数）随结果下发
                     try {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
                         String id = req.id() == null ? req.name() : req.id();
@@ -968,8 +977,11 @@ public class HiMateService {
                         Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
                         hub.send(SseEvent.toolResult(id, req.name(), toolExecution.result(), durationMs));
                         int[] progress = registry.progressSnapshot(sessionId);
-                        if (progress[0] >= 0 || progress[2] >= 0) {
-                            hub.send(SseEvent.progress(progress[0], progress[1], progress[2], progress[3]));
+                        int roundsUsed = roundTracker.current(sessionId);
+                        int roundsMax = tuningSettings.roundTripsFor(family);
+                        if (progress[0] >= 0 || progress[2] >= 0 || roundsMax > 0) {
+                            hub.send(SseEvent.progress(progress[0], progress[1], progress[2], progress[3],
+                                    roundsUsed, roundsMax));
                         }
                         if (turnId != null) {
                             turnStore.removePendingTool(turnId, req.name());
@@ -994,6 +1006,7 @@ public class HiMateService {
                     try {
                         String raw = err.getMessage() == null ? "" : err.getMessage();
                         boolean paramError = top.dddpeter.himate.llm.MessageSanitizer.isMessageParamError(err);
+                        boolean budgetExhausted = top.dddpeter.himate.llm.MessageSanitizer.isRoundTripExhausted(err);
                         if (paramError) {
                             // 消息序列被拒：先修复记忆里残留的畸形序列（未回应 tool_calls 等），
                             // 否则脏序列会在后续每一轮复发，会话就此卡死
@@ -1007,10 +1020,24 @@ public class HiMateService {
                         log.error("流式调用失败: sessionId={} type={} msg={}",
                                 sessionId, err.getClass().getName(),
                                 raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
-                        String msg = paramError
-                                ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
-                                : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
-                        hub.send(SseEvent.error(msg, paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL", raw));
+                        if (budgetExhausted) {
+                            // 预算耗尽 ≠ 故障：超限检查在循环顶部，第 12 轮工具结果已完整落记忆
+                            //（序列无悬挂）——进度全在，续跑即接。保留插话队列供续跑消化；
+                            // autoResume 随载荷下发，前端据此决定自动补发「继续」还是提示手动
+                            keepInterjections.set(true);
+                            int rounds = roundTracker.current(sessionId);
+                            String msg = "本轮工具轮数预算已用完（" + rounds + " 轮）。"
+                                    + "已完成进度已保留，发送「继续」可在现有基础上接着做。";
+                            hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, java.util.Map.of(
+                                    "rounds", rounds,
+                                    "roundsMax", tuningSettings.roundTripsFor(family),
+                                    "autoResume", tuningSettings.autoResumeEnabled())));
+                        } else {
+                            String msg = paramError
+                                    ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
+                                    : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
+                            hub.send(SseEvent.error(msg, paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL", raw));
+                        }
                         // 先落 FAILED 再走收尾器（收尾的 COMPLETED 兜底被单向终态拦下，不会覆盖）
                         if (turnId != null) {
                             turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, raw);

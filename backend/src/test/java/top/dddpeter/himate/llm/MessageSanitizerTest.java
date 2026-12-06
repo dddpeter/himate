@@ -196,6 +196,27 @@ class MessageSanitizerTest {
         assertTrue(MessageSanitizer.isMessageParamError(e));
     }
 
+    // ---- 工具轮数预算耗尽分类 ----
+
+    @Test
+    void recognizesRoundTripExhaustedExactMessage() {
+        // langchain4j 1.18 ToolService 的原文（循环顶部抛出）
+        RuntimeException e = new RuntimeException(
+                "Something is wrong, exceeded 12 tool calling round trips (maxToolCallingRoundTrips)");
+        assertTrue(MessageSanitizer.isRoundTripExhausted(e));
+        // 嵌在 cause 链里（SelfHealingChatModel 包装）也能识别
+        assertTrue(MessageSanitizer.isRoundTripExhausted(new RuntimeException("wrap", e)));
+    }
+
+    @Test
+    void rejectsNonRoundTripErrors() {
+        assertFalse(MessageSanitizer.isRoundTripExhausted(
+                new RuntimeException("connection reset")));
+        assertFalse(MessageSanitizer.isRoundTripExhausted(
+                new RuntimeException("{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法\"}}")));
+        assertFalse(MessageSanitizer.isRoundTripExhausted(new RuntimeException()));
+    }
+
     // ---- 最小序列降级 ----
 
     @Test

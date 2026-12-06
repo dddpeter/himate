@@ -108,14 +108,18 @@ public final class SseEvent {
 
     /**
      * 预算进度事件（{@code progress}）：搜索/网页抓取的已用次数与上限（-1 = 该预算
-     * 不在本链路生效，前端不展示对应进度）。在工具执行完成后广播。
+     * 不在本链路生效，前端不展示对应进度），外加工具轮数预算（roundsUsed/roundsMax，
+     * PLAN-LONG-TASK）。在工具执行完成后广播。
      */
-    public static SseEmitter.SseEventBuilder progress(int searchUsed, int searchMax, int fetchUsed, int fetchMax) {
+    public static SseEmitter.SseEventBuilder progress(int searchUsed, int searchMax, int fetchUsed, int fetchMax,
+                                                      int roundsUsed, int roundsMax) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("searchUsed", searchUsed);
         data.put("searchMax", searchMax);
         data.put("fetchUsed", fetchUsed);
         data.put("fetchMax", fetchMax);
+        data.put("roundsUsed", roundsUsed);
+        data.put("roundsMax", roundsMax);
         return of("progress", data);
     }
 
@@ -171,11 +175,23 @@ public final class SseEvent {
      * body（可空），前端折叠展示用于排障。
      */
     public static SseEmitter.SseEventBuilder error(String message, String code, String detail) {
-        Map<String, String> data = new java.util.LinkedHashMap<>();
+        return error(message, code, detail, null);
+    }
+
+    /**
+     * 错误事件（带扩展键）：BUDGET_EXHAUSTED 等需要额外载荷（rounds/roundsMax/autoResume）
+     * 的错误用此变体；extras 的键并入顶层 payload。
+     */
+    public static SseEmitter.SseEventBuilder error(String message, String code, String detail,
+                                                   java.util.Map<String, Object> extras) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("message", message == null ? "" : message);
         data.put("code", code);
         if (detail != null && !detail.isBlank()) {
             data.put("detail", detail);
+        }
+        if (extras != null) {
+            data.putAll(extras);
         }
         return of("error", data);
     }

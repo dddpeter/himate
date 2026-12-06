@@ -188,6 +188,27 @@ public final class MessageSanitizer {
     }
 
     /**
+     * 是否工具轮数预算耗尽（langchain4j 1.18 ToolService 在循环顶部抛
+     * "Something is wrong, exceeded N tool calling round trips (maxToolCallingRoundTrips)"）。
+     * 这不是故障：第 N 轮的工具结果已完整写入记忆（序列无悬挂），续跑即可接。
+     */
+    public static boolean isRoundTripExhausted(Throwable e) {
+        Throwable t = e;
+        int depth = 0;
+        while (t != null && depth++ < 10) {
+            String msg = t.getMessage();
+            if (msg != null && msg.contains("tool calling round trips")) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+            t = t.getCause();
+        }
+        return false;
+    }
+
+    /**
      * 是否"消息参数类"错误（1214「messages 参数非法」等，400 家族）——只有这类错误值得修复重试；
      * 余额不足/限流/网络中断不在此列，避免掩盖真实故障。沿 cause 链找。
      */
