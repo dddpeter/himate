@@ -36,6 +36,7 @@ import java.util.Map;
  *       compacting / compacted / compaction_failed（上下文自动压缩进度，载荷由 HiMateService 组装）</li>
  *   <li>{@code confirm_required} — 危险操作待确认 {@code {confirmId,description,kind}}，
  *       见 {@link #confirmRequired}</li>
+ *   <li>{@code interjection_undelivered} — 插话未送达 {@code {texts:[...]}}，见 {@link #interjectionUndelivered}</li>
  * </ul>
  */
 public final class SseEvent {
@@ -129,6 +130,15 @@ public final class SseEvent {
      */
     public static SseEmitter.SseEventBuilder skill(java.util.List<String> names) {
         return of("skill", Map.of("names", names, "source", "user"));
+    }
+
+    /**
+     * 插话未送达事件（{@code interjection_undelivered}）：流正常收尾时，若有插话
+     * 在最终作答轮注入（没有下一轮可携带，从未到达模型），摘队列时挑出来下发。
+     * 载荷 {@code {texts:[...]}}；前端把对应气泡标记「未送达」并把文本转正式消息补发。
+     */
+    public static SseEmitter.SseEventBuilder interjectionUndelivered(java.util.List<String> texts) {
+        return of("interjection_undelivered", Map.of("texts", texts));
     }
 
     public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {

@@ -21,6 +21,7 @@ import top.dddpeter.himate.skills.SkillTools;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -335,5 +336,33 @@ class AssistantRegistryTest {
         assertTrue(after.stream().noneMatch(m -> m instanceof dev.langchain4j.data.message.UserMessage
                         && ((dev.langchain4j.data.message.UserMessage) m).singleText().contains("补充：优先看续航数据")),
                 "清理后出站请求不应再携带插话");
+    }
+
+    /**
+     * 未送达插话语义：模型真正看到（transformer 追加进出站请求）的插话 drain 时不返回；
+     * 从未被追加（最终作答轮注入、没有下一轮）的插话 drain 时原样返回且队列清空。
+     * 这是流收尾 interjection_undelivered 事件的判定依据。
+     */
+    @Test
+    void drainReturnsOnlyInterjectionsNeverSeenByModel() {
+        dev.langchain4j.model.chat.ChatModel chatModel = Mockito.mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.when(chatModel.chat(Mockito.any(ChatRequest.class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                skillRegistryForTest());
+
+        // 条目 A：经一次 chat 出站，transformer 追加 → 模型已看到
+        registry.injectInterjection("s-drain", "模型应该看到我");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("hi", "s-drain");
+        // 条目 B：只注入，从未出站（模拟最终作答轮注入后流即收尾）
+        registry.injectInterjection("s-drain", "模型从未看到我");
+
+        var unconsumed = registry.drainUnconsumedInterjections("s-drain");
+        assertEquals(List.of("模型从未看到我"), unconsumed, "drain 只返回从未到达模型的插话");
+        assertTrue(registry.drainUnconsumedInterjections("s-drain").isEmpty(), "drain 后队列清空（幂等）");
     }
 }

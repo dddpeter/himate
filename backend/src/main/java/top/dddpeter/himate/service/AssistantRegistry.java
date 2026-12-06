@@ -446,12 +446,14 @@ public class AssistantRegistry {
             }
             // 用户插话（生成中补充指示）：追加在出站请求尾部，**每轮都带**直到流收尾清理。
             // transformer 在框架 replaceLast（出站最后一条 UserMessage 被换回原始消息）之后
-            // 应用，插话不会被吞；不写入 ChatMemory，记忆序列保持干净
+            // 应用，插话不会被吞；不写入 ChatMemory，记忆序列保持干净。
+            // 追加即置 consumed：该插话本轮真实到达模型（流收尾只对未消费的走未送达事件）
             var interjections = sessionId == null ? null : pendingInterjections.get(sessionId);
             if (interjections != null) {
-                for (String line : interjections) {
+                for (InterjectionEntry entry : interjections) {
                     next = appendMessage(next,
-                            dev.langchain4j.data.message.UserMessage.from(line));
+                            dev.langchain4j.data.message.UserMessage.from(entry.text()));
+                    entry.consumed().set(true);
                 }
             }
             return next;
@@ -558,8 +560,14 @@ public class AssistantRegistry {
 
     // ==================== 生成中插话 ====================
 
+    /**
+     * 插话条目：{@code consumed} 由 transformer 在实际把该条追加进出站请求时置位——
+     * 流收尾据此区分「模型已看到」与「最终作答轮注入、没有下一轮、从未到达模型」的插话。
+     */
+    private record InterjectionEntry(String text, java.util.concurrent.atomic.AtomicBoolean consumed) {}
+
     /** 每会话待注入的插话队列（流收尾清理；transformer 每轮追加到出站请求尾部）。 */
-    private final ConcurrentHashMap<String, java.util.Deque<String>> pendingInterjections =
+    private final ConcurrentHashMap<String, java.util.Deque<InterjectionEntry>> pendingInterjections =
             new ConcurrentHashMap<>();
 
     /**
@@ -569,12 +577,31 @@ public class AssistantRegistry {
      */
     public void injectInterjection(String sessionId, String text) {
         pendingInterjections.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
-                .add(text);
+                .add(new InterjectionEntry(text, new java.util.concurrent.atomic.AtomicBoolean(false)));
     }
 
     /** 清空某会话的插话队列（流收尾器调用；幂等）。 */
     public void clearInterjections(String sessionId) {
         pendingInterjections.remove(sessionId);
+    }
+
+    /**
+     * 摘走并清空某会话插话队列，返回其中<b>从未到达模型</b>的文本（流收尾器调用；幂等）。
+     * 最终作答轮注入的插话没有下一轮可携带，随队列清理会静默蒸发——这里挑出来交给
+     * 调用方经 {@code interjection_undelivered} 事件下发，前端把气泡标记未送达并自动补发。
+     */
+    public java.util.List<String> drainUnconsumedInterjections(String sessionId) {
+        var deque = pendingInterjections.remove(sessionId);
+        if (deque == null) {
+            return java.util.List.of();
+        }
+        var unconsumed = new java.util.ArrayList<String>();
+        for (InterjectionEntry e : deque) {
+            if (!e.consumed().get()) {
+                unconsumed.add(e.text());
+            }
+        }
+        return java.util.List.copyOf(unconsumed);
     }
 
     // ==================== 工具预算进度 ====================
