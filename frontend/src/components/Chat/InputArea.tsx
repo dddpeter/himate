@@ -35,6 +35,7 @@ export default function InputArea() {
     sessionId,
     touchSession,
     activeStreams,
+    dismissedStreams,
     busySessions,
     sessionModels,
     sessionEfforts,
@@ -111,7 +112,9 @@ export default function InputArea() {
   }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, currentModelId, currentEffort])
 
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
-  // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）
+  // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）。
+  // 用户已叫停的会话不再自动接入——停止后 3 秒轮询会把后端余热旧流重新接回来，
+  // 表现为「点了停止还在往外蹦字」；新起的流 startedAt 晚于叫停时刻，不受影响
   const watchedRef = useRef<Map<string, number>>(new Map())
   useEffect(() => {
     if (isProcessing) return
@@ -120,11 +123,13 @@ export default function InputArea() {
       watchedRef.current.delete(sessionId)
       return
     }
+    const dismissedAt = dismissedStreams[sessionId]
+    if (dismissedAt !== undefined && dismissedAt >= target.startedAt) return
     // 仅当本窗口未在该会话上跑流/观看时才自动接入
     if (watchedRef.current.get(sessionId) === target.startedAt || busySessions[sessionId]) return
     watchedRef.current.set(sessionId, target.startedAt)
     void watchSession(sessionId)
-  }, [activeStreams, sessionId, isProcessing, busySessions, watchSession])
+  }, [activeStreams, dismissedStreams, sessionId, isProcessing, busySessions, watchSession])
 
   // 输入框随内容自动长高（上限 160px，超出滚动），清空后回落。
   // 动画时序：height:auto 量取 scrollHeight 的那次同步重算会让「auto」成为过渡起点
