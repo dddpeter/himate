@@ -179,6 +179,8 @@ interface ChatState {
   /** 插话追踪：发出时记 (messageId, round)；round 事件到达该轮后把消息标记为已注入 */
   markInterjected: (sessionId: string, messageId: string, round?: number) => void
   consumeInterjection: (sessionId: string, round: number) => void
+  /** 插话未送达（interjection_undelivered 事件）：把匹配的气泡标记「未送达」供补发与展示 */
+  markInterjectionsUndelivered: (sessionId: string, texts: string[]) => void
   /** 项目清单（会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
   loadProjects: () => Promise<void>
@@ -316,6 +318,7 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       interjected: better.interjected ?? other.interjected,
       interjectedRound: better.interjectedRound ?? other.interjectedRound,
       interjectedConsumed: better.interjectedConsumed ?? other.interjectedConsumed,
+      interjectionUndelivered: better.interjectionUndelivered ?? other.interjectionUndelivered,
       autoResumeSegment: better.autoResumeSegment ?? other.autoResumeSegment,
     })
   }
@@ -596,6 +599,30 @@ export const useChatStore = create<ChatState>((set, get) => {
       get().updateMessage(hit.messageId, { interjectedConsumed: true }, sessionId)
     },
 
+    markInterjectionsUndelivered: (sessionId, texts) => {
+      if (!sessionId || !texts?.length) return
+      const sid = sessionId
+      const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      let changed = false
+      const next = source.map((m) => {
+        // 未被模型看到的插话（round 事件从未到达该轮）：标「未送达」，文案由 MessageItem 渲染
+        if (m.role === 'user' && m.interjected && !m.interjectedConsumed && !m.interjectionUndelivered
+            && texts.includes(m.content)) {
+          changed = true
+          return { ...m, interjectionUndelivered: true }
+        }
+        return m
+      })
+      if (changed) {
+        if (get().sessionId === sid) {
+          set({ messages: next })
+        } else {
+          set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+        }
+        persistAndSync(sid, next)
+      }
+    },
+
     /**
      * 消息路由写入：targetSessionId 缺省=当前会话（同步 UI）；
      * 指定其他会话时只更新后台缓存，切回该会话时由 switchSession 恢复。
@@ -618,6 +645,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         // 插话/自动续跑标记：不进字面量就会在 store 层静默丢失（「已插话」徽章曾死于此）
         interjected: msg.interjected,
         interjectedRound: msg.interjectedRound,
+        interjectionUndelivered: msg.interjectionUndelivered,
         autoResumeSegment: msg.autoResumeSegment,
       }
       const sid = targetSessionId ?? get().sessionId

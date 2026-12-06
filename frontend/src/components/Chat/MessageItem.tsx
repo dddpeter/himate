@@ -8,6 +8,7 @@ import type { Message } from '../../types'
 import { summarizeToolCall } from '../../utils/toolSummary'
 import ToolTrace from './ToolTrace'
 import Lightbox from './Lightbox'
+import { MermaidBlock, SvgBlock } from './DiagramBlock'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import userAvatar from '../../assets/user-avatar.jpg'
@@ -55,6 +56,10 @@ function CodeBlock({ className, children }: { className?: string; children?: Rea
   const themePref = useThemeStore((s) => s.themePref)
   const systemDark = useThemeStore((s) => s.systemDark)
   const lightMode = resolveTheme(themePref, systemDark).startsWith('light')
+
+  // 结构图直接渲染成图（mermaid 走官方渲染器；svg 带预览/源码切换），失败回落源码
+  if (language === 'mermaid') return <MermaidBlock code={codeString} lightMode={lightMode} />
+  if (language === 'svg') return <SvgBlock code={codeString} lightMode={lightMode} />
 
   return (
     <SyntaxHighlighter
@@ -308,12 +313,16 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           {isUser && message.interjected && (
             <span className="message-item__meta-end">
               <span
-                className={`message-item__interjected ${message.interjectedConsumed ? 'message-item__interjected--consumed' : ''}`}
-                title={message.interjectedConsumed
+                className={`message-item__interjected ${message.interjectionUndelivered ? 'message-item__interjected--undelivered' : message.interjectedConsumed ? 'message-item__interjected--consumed' : ''}`}
+                title={message.interjectionUndelivered
+                  ? '插话在回复收尾时注入，模型没有看到；文本已转正式消息自动补发（若当时正在生成则请手动重发）'
+                  : message.interjectedConsumed
                   ? '插话已被模型看到（不打断原回复）'
                   : '生成中插话：排队等待注入，模型从下一轮起看到本条'}
               >
-                {message.interjectedConsumed
+                {message.interjectionUndelivered
+                  ? '插话未送达'
+                  : message.interjectedConsumed
                   ? (message.interjectedRound != null && message.interjectedRound > 0 ? `已注入 · 第 ${message.interjectedRound} 轮` : '已注入')
                   : '已插话'}
               </span>

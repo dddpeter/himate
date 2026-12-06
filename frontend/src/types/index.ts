@@ -143,6 +143,8 @@ export interface Message {
   interjectedRound?: number
   /** 该插话是否已被模型看到（round 事件到达 interjectedRound 后置位） */
   interjectedConsumed?: boolean
+  /** 插话未被模型看到（最终作答轮注入，无下一轮；interjection_undelivered 事件确认）——气泡标「未送达」，前端自动补发 */
+  interjectionUndelivered?: boolean
   /** 自动续跑段号（BUDGET_EXHAUSTED 后自动补发「继续」的消息；用户气泡带弱样式段号标签） */
   autoResumeSegment?: number
 }
@@ -271,6 +273,8 @@ export interface SsePayload {
   code?: string
   /** 错误事件携带的上游原始错误 body（可缺省，前端折叠展示） */
   detail?: string
+  /** interjection_undelivered 事件：从未到达模型的插话文本（前端标记气泡并自动补发） */
+  texts?: unknown[]
   /** notice(watching)：发起端用户消息 id 与内容（观看端复用） */
   userMessageId?: string
   userMessage?: string

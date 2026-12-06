@@ -685,6 +685,77 @@
   border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
 }
 
+/* 插话未被模型看到（最终作答轮注入）：警示色，文本已转正式消息补发 */
+.message-item__interjected--undelivered {
+  color: var(--color-warning);
+  border-color: color-mix(in srgb, var(--color-warning) 45%, transparent);
+}
+
+/* ---- 消息内结构图渲染块（mermaid / svg 代码块直接成图） ---- */
+.diagram-block {
+  margin: 6px 0;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  background: var(--color-codeblock-bg);
+  overflow: hidden;
+}
+
+.diagram-block__bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 10px;
+  border-bottom: 1px dashed var(--color-border);
+}
+
+.diagram-block__tag {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--color-faint);
+}
+
+.diagram-block__toggle {
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--color-primary);
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
+  border-radius: 6px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+.diagram-block__toggle:hover {
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+/* 画布：模型出的图自带配色（暗底橙线之类），容器只管尺寸与留白 */
+.diagram-block__canvas {
+  padding: 12px;
+  max-height: 480px;
+  overflow: auto;
+  display: flex;
+  justify-content: center;
+}
+
+.diagram-block__canvas svg {
+  max-width: 100%;
+  height: auto;
+}
+
+.diagram-block--loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+  color: var(--color-faint);
+  font-size: 12px;
+}
+
+.diagram-block--error {
+  padding: 8px 10px;
+}
+
 /* 自动续跑段号标签：弱样式中性色，与手动消息区分 */
 .message-item__autoresume {
   font-size: 10.5px;

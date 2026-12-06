@@ -306,11 +306,26 @@ export default function InputArea() {
       const seg = (e as CustomEvent<number>).detail
       void sendRef.current('继续', { autoResumeSegment: seg })
     }
+    const undeliveredHandler = (e: Event) => {
+      // 插话补发（未送达通道）：最终作答轮注入的插话模型从未看到（后端
+      // interjection_undelivered 事件确认），气泡已标「未送达」，这里转正式消息重发。
+      // 逐条串行 await——上一条流结束后再发下一条，避免中途 busy 又落回插话路径
+      const { sessionId: sid, texts } = (e as CustomEvent<{ sessionId: string; texts: string[] }>).detail
+      if (sid !== sessionId || !texts?.length) return
+      void (async () => {
+        for (const t of texts) {
+          if (currentBusyRef.current) return // 用户已抢先发起新回复：不自动插队，未送达气泡可手动重发
+          await sendRef.current(t)
+        }
+      })()
+    }
     window.addEventListener('quick-send', handler)
     window.addEventListener('auto-resume', autoResumeHandler)
+    window.addEventListener('interjection-undelivered', undeliveredHandler)
     return () => {
       window.removeEventListener('quick-send', handler)
       window.removeEventListener('auto-resume', autoResumeHandler)
+      window.removeEventListener('interjection-undelivered', undeliveredHandler)
     }
   }, [])
 

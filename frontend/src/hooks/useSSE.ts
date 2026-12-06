@@ -287,6 +287,20 @@ export function useSSE() {
             })
           }
           break
+        case 'interjection_undelivered': {
+          // 插话未送达（最终作答轮注入，没有下一轮、模型从未看到）：气泡标「未送达」，
+          // 再交 InputArea 补发通道把文本转正式消息自动重发（延 800ms 等本条流 busy 落定）
+          const texts = Array.isArray(payload.texts)
+            ? payload.texts.filter((t): t is string => typeof t === 'string' && t.length > 0)
+            : []
+          if (texts.length) {
+            useChatStore.getState().markInterjectionsUndelivered(sid, texts)
+            setTimeout(() => {
+              window.dispatchEvent(new CustomEvent('interjection-undelivered', { detail: { sessionId: sid, texts } }))
+            }, 800)
+          }
+          break
+        }
         case 'error':
           errored = true
           updateMessage(ids.assistantId, {
