@@ -60,6 +60,8 @@ public class ModelFactory {
                         .apiKey(p.getApiKey())
                         .modelName(p.getModel())
                         .temperature(temperature)
+                        // 上游 reasoning 内容映射进 AiMessage.thinking（默认 false 时被静默丢弃）
+                        .returnThinking(true)
                         .timeout(DEFAULT_TIMEOUT);
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
@@ -72,6 +74,8 @@ public class ModelFactory {
                         .modelName(p.getModel())
                         .temperature(temperature)
                         .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
+                        // 响应里的 thinking 块映射进 AiMessage.thinking（默认 false 时被静默丢弃）
+                        .returnThinking(true)
                         .timeout(DEFAULT_TIMEOUT);
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
@@ -96,6 +100,8 @@ public class ModelFactory {
                         .apiKey(p.getApiKey())
                         .modelName(p.getModel())
                         .temperature(temperature)
+                        // 上游 reasoning 增量映射到 onPartialThinking（默认 false 时不回调，思考流被静默丢弃）
+                        .returnThinking(true)
                         .timeout(DEFAULT_TIMEOUT);
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
@@ -108,6 +114,8 @@ public class ModelFactory {
                         .modelName(p.getModel())
                         .temperature(temperature)
                         .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
+                        // 响应 thinking 增量映射到 onPartialThinking（默认 false 时不回调）
+                        .returnThinking(true)
                         .timeout(DEFAULT_TIMEOUT);
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
@@ -206,6 +214,7 @@ public class ModelFactory {
                 .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
+                .returnThinking(true)    // 同 openai 协议：reasoning 映射进 AiMessage.thinking
                 .timeout(timeout)
                 .build();
     }
@@ -217,6 +226,7 @@ public class ModelFactory {
                 .apiKey("hqai")
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
+                .returnThinking(true)    // 同 openai 协议：reasoning 增量映射到 onPartialThinking
                 .timeout(timeout)
                 .build();
     }
