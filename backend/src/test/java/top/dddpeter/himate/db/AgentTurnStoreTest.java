@@ -103,13 +103,26 @@ class AgentTurnStoreTest {
         store.markAwaitingApproval(turnId);
         assertEquals(AgentTurnStore.AWAITING_APPROVAL, store.findActiveBySession("s-approval").status());
 
-        store.settleApproval("s-approval", "sh-1", AgentTurnStore.APPROVAL_APPROVED);
+        assertTrue(store.settleApproval("s-approval", "sh-1", AgentTurnStore.APPROVAL_APPROVED), "PENDING 审批应匹配");
         AgentTurnStore.AgentTurn turn = store.findActiveBySession("s-approval");
         assertEquals(1, turn.approvals().size());
         assertEquals(AgentTurnStore.APPROVAL_APPROVED, turn.approvals().get(0).state());
 
         store.markRunning(turnId);
         assertEquals(AgentTurnStore.RUNNING, store.findActiveBySession("s-approval").status());
+    }
+
+    @Test
+    void 审批回执匹配性如实返回() {
+        // 无匹配必须返回 false：调用方（persistSettle）据此决定是否把回合拉回 RUNNING，
+        // 防止重复回执/已被对账置 EXPIRED 的审批误翻转回合状态
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-match", "x");
+        store.appendApproval(turnId, "sh-1", "shell", "x");
+
+        assertFalse(store.settleApproval("s-match", "sh-404", AgentTurnStore.APPROVAL_APPROVED), "不存在的审批不匹配");
+        assertTrue(store.settleApproval("s-match", "sh-1", AgentTurnStore.APPROVAL_APPROVED));
+        assertFalse(store.settleApproval("s-match", "sh-1", AgentTurnStore.APPROVAL_REJECTED), "已回执的不再匹配");
     }
 
     @Test

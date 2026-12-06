@@ -62,6 +62,16 @@ class ShellConfirmServiceTest {
     }
 
     @Test
+    void 超时后的迟来回执不再生效() {
+        // 竞态语义：UI 显示已批准，但命令实际被超时拒绝——回执必须落空并如实返回 false，
+        // 让前端能提示"已超时"而不是永远显示"已批准"
+        ShellConfirmService service = new ShellConfirmService(null);
+        String id = service.request("echo late");
+        assertFalse(service.await(id, 1), "超时拒绝");
+        assertFalse(service.settle(id, true), "已超时的条目回执不生效");
+    }
+
+    @Test
     void 未知id返回false() {
         assertFalse(new ShellConfirmService(null).await("sh-nope", 1));
         assertFalse(new ShellConfirmService(null).settle("sh-nope", true));

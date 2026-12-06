@@ -193,14 +193,16 @@ public class AgentTurnStore {
 
     /**
      * 回执某条审批：在 sessionId 的活跃回合内找 confirmId 匹配的 PENDING 记录改状态。
-     * 回合已结束/不存在（如重启后）则空转——对账会把遗留 PENDING 统一置 EXPIRED。
+     * 回合已结束/不存在（如重启后）或无匹配的 PENDING 记录则空转返回 false——对账会把
+     * 遗留 PENDING 统一置 EXPIRED。返回是否真的匹配并改写了记录（调用方据此决定是否
+     * 把回合拉回 RUNNING，防止无匹配时误翻转）。
      */
-    public void settleApproval(String sessionId, String confirmId, String newState) {
+    public boolean settleApproval(String sessionId, String confirmId, String newState) {
         try {
             synchronized (jsonLock) {
                 AgentTurn turn = findActiveBySession(sessionId);
                 if (turn == null) {
-                    return;
+                    return false;
                 }
                 List<Approval> list = new ArrayList<>(turn.approvals());
                 for (int i = 0; i < list.size(); i++) {
@@ -210,12 +212,14 @@ public class AgentTurnStore {
                         list.set(i, new Approval(a.confirmId(), a.kind(), a.description(),
                                 newState, a.requestedAt(), System.currentTimeMillis()));
                         updateApprovals(turn.id(), list);
-                        return;
+                        return true;
                     }
                 }
+                return false;
             }
         } catch (Exception e) {
             log.warn("审批回执落盘失败: sessionId={} confirmId={} error={}", sessionId, confirmId, e.getMessage());
+            return false;
         }
     }
 

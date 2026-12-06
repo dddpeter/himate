@@ -12,18 +12,19 @@ import top.dddpeter.himate.db.AgentTurnStore;
  * 其 PENDING 审批置 EXPIRED。
  *
  * <p>崩溃/重启后回合线程已死、SSE 已断，但 {@code agent_turns} 表里还躺着活跃行——
- * 不对账的话会话的「最近中断回合」查询和对账语义都缺位。真实崩溃遗留的行必然远早于启动时刻，
- * 因此带 30 秒宽限：Web 服务器先于 ready 事件接客的窗口内刚创建的回合不被误伤。
+ * 不对账的话会话的「最近中断回合」查询和对账语义都缺位。分界线取**本进程构造时刻**：
+ * 构造之后创建的回合必然属于本进程（Web 服务器先于 ready 事件接客的窗口内也不误伤），
+ * 构造之前的一律视为上次进程遗留——严格优于按 30 秒猜测（快速重启 &lt;30s 时旧口径会把
+ * 遗留行误当新回合放走）。
  */
 @Component
 public class AgentTurnReconciler {
 
     private static final Logger log = LoggerFactory.getLogger(AgentTurnReconciler.class);
 
-    /** 宽限窗口：updated_at 距启动时刻不足此值的活跃回合视为「刚创建」，跳过。 */
-    static final long GRACE_MILLIS = 30_000L;
-
     private final AgentTurnStore turnStore;
+    /** 本进程构造时刻：早于此创建的活跃回合视为上次进程遗留。 */
+    private final long constructedAt = System.currentTimeMillis();
 
     public AgentTurnReconciler(AgentTurnStore turnStore) {
         this.turnStore = turnStore;
@@ -32,7 +33,7 @@ public class AgentTurnReconciler {
     @EventListener(ApplicationReadyEvent.class)
     public void reconcileOnStartup() {
         try {
-            int count = turnStore.interruptAllActive(GRACE_MILLIS);
+            int count = turnStore.interruptAllActive(System.currentTimeMillis() - constructedAt);
             if (count > 0) {
                 log.info("启动对账：{} 个上次遗留的进行中回合已标记为 INTERRUPTED（其待确认审批一并失效）", count);
             }

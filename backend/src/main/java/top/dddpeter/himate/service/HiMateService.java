@@ -511,10 +511,10 @@ public class HiMateService {
         AssistantRegistry.CURRENT_SESSION_ID.set(sessionId);
         if (!tryLockSession(sessionId)) {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
-            // 同会话已有流在运行：不报错，把本窗口接入为观看者（多开窗口同步观看流式输出）
+            // 同会话已有流在运行：不报错，把本窗口接入为观看者（多开窗口同步观看流式输出）；
+            // join=false 表示 hub 恰好已收尾（自然结束进行中）——落到 SESSION_BUSY 兜底
             StreamHub hub = streamHubs.get(sessionId);
-            if (hub != null) {
-                hub.join(emitter);
+            if (hub != null && hub.join(emitter)) {
                 return;
             }
             try {
@@ -554,7 +554,9 @@ public class HiMateService {
      * 生成中插话（不打断）：把用户补充指示挂到活跃流的会话队列上，chatRequestTransformer
      * 在**每一轮**出站请求里携带（追加在消息尾部，流收尾清理）——不走 ChatMemory，避开
      * langchain4j replaceLast（出站请求最后一条 UserMessage 被换回原始消息）吞掉插话的问题。
-     * 模型从下一轮起看到插话；本轮已进入最终作答轮时，插话随记忆语境在下一问生效。
+     * 模型从下一轮起看到插话；**本轮已进入最终作答轮（没有下一轮）时插话不会到达模型**，
+     * 也从不写入记忆——下一问模型看不到它。流结束（含超时摘除）时队列清空；
+     * 预算耗尽场景 detach 条件保留，随「继续」续跑注入。
      *
      * @return ok=false 且 error=NO_ACTIVE_STREAM 表示当前没有进行中的流（前端回退普通发送）
      */
@@ -788,11 +790,10 @@ public class HiMateService {
                 .toList();
     }
 
-    /** 观看窗口接入正在运行的会话流（多开窗口同步观看）。无进行中的流时推 done 收尾。 */
+    /** 观看窗口接入正在运行的会话流（多开窗口同步观看）。无进行中的流或 hub 已收尾时推 done 收尾。 */
     public void joinStream(String sessionId, SseEmitter emitter) {
         StreamHub hub = streamHubs.get(sessionId);
-        if (hub != null) {
-            hub.join(emitter);
+        if (hub != null && hub.join(emitter)) {
             return;
         }
         try {
@@ -848,6 +849,14 @@ public class HiMateService {
 
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
                              ProfileRef ref, String userMessage) {
+        // 插话清理守卫（TOCTOU）：interject 与流收尾清队列之间存在竞态——收尾后到达的插话会
+        // 残留到队列里，串进下一个无关回合。开工先清。例外：以「继续」开头的续跑消息保留
+        // 队列——预算耗尽后用户/自动续跑的「继续」要能带上未消化的插话（detach 在 budget
+        // 路径同样条件保留，见 clearInterjectionsIfNotResuming）
+        String msgHead = userMessage == null ? "" : userMessage.strip();
+        if (!msgHead.startsWith("继续")) {
+            registry.clearInterjections(sessionId);
+        }
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage);
         // 收尾控制两段分离：detach（摘挂件）/ release（放锁+终态）。
@@ -855,8 +864,10 @@ public class HiMateService {
         // （只摘挂件+看门狗，锁与终态留给幽灵流自然收尾——防"放锁的幽灵流"并发写记忆）。
         final StreamFinale finale = new StreamFinale(turnId, ghostWatchdog,
                 () -> {
-                    hub.completeAll();
+                    // 先摘 hub 再 completeAll：倒序窗口内 chatStream 的 join 会拿到已收尾的死 hub
+                    // （订阅者挂进去既收不到事件也收不到 complete，挂到超时）——摘掉后 join 走 closed 拒绝
                     streamHubs.remove(sessionId);
+                    hub.completeAll();
                     roundTracker.remove(sessionId);
                     registry.unbindEffort(sessionId);
                     registry.clearInterjections(sessionId);
@@ -897,6 +908,8 @@ public class HiMateService {
                 turnStore.updateRounds(turnId, round);
             }
         });
+        // 链式注册整体包 try：start() 抛异常时 onError 不会再回调，必须显式收尾（见下方 catch）
+        try {
         stream.onPartialResponse(token -> {
                     try {
                         hub.broadcastText(token);
@@ -1006,6 +1019,19 @@ public class HiMateService {
                     self.run();
                 })
                 .start();
+        } catch (Exception e) {
+            // start() 失败（如模型客户端构建异常）：onError 不会再回调，走显式收尾
+            // ——否则锁与 hub 永久悬挂、回合永远 RUNNING
+            log.error("流启动失败: sessionId={}", sessionId, e);
+            try {
+                hub.send(SseEvent.error("流启动失败：" + e.getMessage(), "INTERNAL", String.valueOf(e)));
+                hub.send(SseEvent.done(sessionId));
+            } catch (Exception ignored) {}
+            if (turnId != null) {
+                turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, String.valueOf(e));
+            }
+            self.run();
+        }
     }
 
     /** 静默开启回合落盘；失败返回 null（本回合不落盘，不影响对话）。 */
@@ -1264,8 +1290,12 @@ public class HiMateService {
         return sessionId;
     }
 
-    /** 删除会话：清内存缓存 + 删持久化文件 + 清理预算计数。 */
+    /** 删除会话：清内存缓存 + 删持久化文件 + 清理预算计数。会话生成中拒绝（防删后消息副本"复活"与半截回合）。 */
     public void deleteSession(String sessionId) {
+        java.util.concurrent.atomic.AtomicBoolean lock = sessionLocks.get(sessionId);
+        if ((lock != null && lock.get()) || streamHubs.containsKey(sessionId)) {
+            throw new IllegalStateException("会话正在生成中，等当前回复完成后再删除");
+        }
         registry.clearSession(sessionId);
         sessionMessageStore.delete(sessionId);
         sessionMetaStore.deleteSession(sessionId);

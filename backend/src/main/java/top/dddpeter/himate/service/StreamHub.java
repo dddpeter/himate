@@ -3,7 +3,11 @@ package top.dddpeter.himate.service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import top.dddpeter.himate.model.SseEvent;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -14,6 +18,12 @@ import java.util.concurrent.CopyOnWriteArrayList;
  *
  * <p>观看端通过 {@code userMessageId}/{@code assistantId} 复用发起端的消息 id，
  * 多窗口消息合并时天然去重。
+ *
+ * <p><b>join 的有序接入</b>：重放与订阅之间存在竞态——先订阅再重放，重放间隙广播的
+ * token 会重复；先重放再订阅，间隙的 token 会丢失。现在 join 时（持 bufferLock）把
+ * 订阅者同时记入「缓冲名单」，此后广播的 token 不直发而是排进该订阅者的待发队列；
+ * 重放完毕后在同一把锁内摘缓冲并按序补发队列——广播线程要么在补发前排进队列、
+ * 要么在补发后直发，不存在穿插。
  */
 class StreamHub {
 
@@ -22,6 +32,12 @@ class StreamHub {
     private final StringBuilder replayBuffer = new StringBuilder();
     /** 保护 replayBuffer 的锁（StringBuilder 非线程安全）。 */
     private final Object bufferLock = new Object();
+    /** 正在重放中的订阅者：期间的 token 不直发，排进 {@link #pending} 按序补发。 */
+    private final Set<SseEmitter> buffered = ConcurrentHashMap.newKeySet();
+    /** 缓冲订阅者的待发队列（token 按到达序拼接）。 */
+    private final Map<SseEmitter, StringBuilder> pending = new ConcurrentHashMap<>();
+    /** 流是否已收尾（completeAll 之后 join 拒绝，防 join 死 hub 挂住观看窗口）。 */
+    private volatile boolean closed;
     /** 流开始时间（活跃流列表展示用）。 */
     private final long startedAt = System.currentTimeMillis();
     /** 触发本流的消息（前端自动接入时用于合成用户气泡）。 */
@@ -45,10 +61,21 @@ class StreamHub {
         return userMessage;
     }
 
-    /** 观看窗口接入：先推 watching 通知（携带消息 id）与已积累文本，再订阅后续事件。 */
-    void join(SseEmitter emitter) {
+    /**
+     * 观看窗口接入：先推 watching 通知（携带消息 id）与已积累文本，再订阅后续事件。
+     *
+     * @return false = hub 已收尾（closed），调用方应走 SESSION_BUSY 兜底而不是挂着观看
+     */
+    boolean join(SseEmitter emitter) {
         String replay;
         synchronized (bufferLock) {
+            if (closed) {
+                return false;
+            }
+            // 订阅与缓冲登记一气呵成（持锁）：此刻起的 token 只进队列，不会与重放穿插
+            subscribers.add(emitter);
+            buffered.add(emitter);
+            pending.put(emitter, new StringBuilder());
             replay = replayBuffer.toString();
         }
         try {
@@ -56,18 +83,35 @@ class StreamHub {
             if (!replay.isEmpty()) {
                 emitter.send(SseEvent.text(replay));
             }
-        } catch (Exception ignored) {
-            return;
+        } catch (Exception e) {
+            drop(emitter);
+            return true;
         }
-        subscribers.add(emitter);
+        // 重放完毕：持锁摘缓冲并按序补发——广播线程要么排进队列（补发前）、要么直发（补发后）
+        synchronized (bufferLock) {
+            StringBuilder q = pending.remove(emitter);
+            buffered.remove(emitter);
+            if (q != null && q.length() > 0) {
+                try {
+                    emitter.send(SseEvent.text(q.toString()));
+                } catch (Exception e) {
+                    subscribers.remove(emitter);
+                }
+            }
+        }
+        return true;
     }
 
     /** 广播一个正文 token（并记入重放缓冲）。 */
     void broadcastText(String token) {
-        synchronized (bufferLock) {
-            replayBuffer.append(token);
+        List<SseEmitter> direct = enqueueToBuffered(token);
+        for (SseEmitter subscriber : direct) {
+            try {
+                subscriber.send(SseEvent.text(token));
+            } catch (Exception e) {
+                subscribers.remove(subscriber);
+            }
         }
-        send(SseEvent.text(token));
     }
 
     /**
@@ -77,7 +121,7 @@ class StreamHub {
      * 框架把各轮文本直接拼接后会出现「上一轮收尾：下一轮开头」糊成一句。
      * 在工具执行边界补一次分隔，已有空行时不重复补。
      *
-     * <p>补的分隔经 {@link #broadcastText(String)} 同时写入重放缓冲并推给在线订阅者，
+     * <p>补的分隔经 {@link #broadcastText(String)} 同一路径写入重放缓冲与待发队列，
      * 因此后接入窗口的重放内容与实时流一致（不会出现 1 字节偏差）。
      */
     void ensureParagraphBreak() {
@@ -98,13 +142,41 @@ class StreamHub {
             }
             replayBuffer.append(separator);
         }
-        // 锁外发送：避免订阅者 send 阻塞时把 buffer 锁一起拖住
-        send(SseEvent.text(separator));
+        for (SseEmitter subscriber : enqueueToBuffered(separator)) {
+            try {
+                subscriber.send(SseEvent.text(separator));
+            } catch (Exception e) {
+                subscribers.remove(subscriber);
+            }
+        }
     }
 
-    /** 广播任意事件；发送失败的订阅者移除。 */
+    /**
+     * 把一段文本写入重放缓冲与缓冲订阅者的队列（持 bufferLock），返回需要直发的订阅者。
+     * 广播线程在锁外直发，避免慢订阅者把 buffer 锁拖住。
+     */
+    private List<SseEmitter> enqueueToBuffered(String token) {
+        List<SseEmitter> direct;
+        synchronized (bufferLock) {
+            replayBuffer.append(token);
+            for (SseEmitter s : buffered) {
+                StringBuilder q = pending.get(s);
+                if (q != null) {
+                    q.append(token);
+                }
+            }
+            direct = new ArrayList<>(subscribers);
+            direct.removeAll(buffered);
+        }
+        return direct;
+    }
+
+    /** 广播任意事件（工具轨迹/轮次等非文本）；发送失败的订阅者移除；重放中的订阅者跳过（文本连贯性由 join 队列保证）。 */
     void send(SseEmitter.SseEventBuilder event) {
         for (SseEmitter subscriber : subscribers) {
+            if (buffered.contains(subscriber)) {
+                continue;
+            }
             try {
                 subscriber.send(event);
             } catch (Exception e) {
@@ -113,13 +185,24 @@ class StreamHub {
         }
     }
 
-    /** 流结束：完成所有订阅者。 */
+    /** 流结束：完成所有订阅者。此后 join 一律拒绝。 */
     void completeAll() {
+        synchronized (bufferLock) {
+            closed = true;
+            buffered.clear();
+            pending.clear();
+        }
         for (SseEmitter subscriber : subscribers) {
             try {
                 subscriber.complete();
             } catch (Exception ignored) {}
         }
         subscribers.clear();
+    }
+
+    private void drop(SseEmitter emitter) {
+        subscribers.remove(emitter);
+        buffered.remove(emitter);
+        pending.remove(emitter);
     }
 }

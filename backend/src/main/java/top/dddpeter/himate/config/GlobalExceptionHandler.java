@@ -30,6 +30,12 @@ public class GlobalExceptionHandler {
         return ResponseEntity.badRequest().body(Map.of("error", safeMessage(e)));
     }
 
+    /** 状态冲突（如删除生成中的会话）：不是服务错误，409 带原语义文案回给前端。 */
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<Map<String, String>> conflict(IllegalStateException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("error", safeMessage(e)));
+    }
+
     @ExceptionHandler(Exception.class)
     public ResponseEntity<Map<String, String>> internal(Exception e) {
         // 客户端主动断开（如浏览器取消 SSE）不是服务错误，降级为 debug

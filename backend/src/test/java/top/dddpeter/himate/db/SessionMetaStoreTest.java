@@ -134,6 +134,11 @@ class SessionMetaStoreTest {
     @Test
     void 消息副本存取与删除() throws Exception {
         var store = newMessageStore();
+        // 副本只落在真实存在的会话下（save 会拒绝不存在的会话，防已删会话消息复活）
+        try (var conn = java.sql.DriverManager.getConnection("jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
+             var stmt = conn.createStatement()) {
+            stmt.execute("INSERT INTO sessions (id, title, created_at, updated_at) VALUES ('s-9', 't', 1, 1)");
+        }
         List<Object> messages = List.of(
                 Map.of("id", "m1", "role", "user", "content", "你好", "timestamp", 1),
                 Map.of("id", "m2", "role", "assistant", "content", "你好呀", "timestamp", 2));

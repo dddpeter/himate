@@ -67,8 +67,10 @@ public class FileChatMemoryStore implements ChatMemoryStore {
         cache.put(id, messages);
         evictIfNeeded(id);
         Path file = memoryDir.resolve(safeFileName(id) + ".json");
-        // 临时文件 + 原子替换：磁盘满/中断时原文件保持完整，不会留下半截 JSON
-        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        // 临时文件 + 原子替换：磁盘满/中断时原文件保持完整，不会留下半截 JSON。
+        // tmp 名带随机后缀：两个写者（幽灵流与新流并发窗口）共享同名 tmp 会互相踩——
+        // 一方刚写完另一方再写、或 move 走了对方刚写的半截内容
+        Path tmp = file.resolveSibling(file.getFileName() + "." + java.util.UUID.randomUUID() + ".tmp");
         try {
             Files.writeString(tmp, ChatMessageSerializer.messagesToJson(messages));
             try {

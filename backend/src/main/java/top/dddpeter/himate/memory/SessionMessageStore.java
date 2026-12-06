@@ -47,10 +47,15 @@ public class SessionMessageStore {
         this.legacyDir = Path.of(storagePath, "sessions");
     }
 
-    /** 全量保存某会话的消息列表（事务内先清后插，幂等覆盖）。 */
+    /** 全量保存某会话的消息列表（事务内先清后插，幂等覆盖）。会话行不存在则拒绝（防已删会话的消息经合并推送"复活"）。 */
     public void save(String sessionId, List<Object> messages) {
         if (!SessionMetaStore.SAFE_ID.matcher(sessionId).matches()) {
             throw new IllegalArgumentException("非法的 sessionId");
+        }
+        Integer count = jdbc.queryForObject("SELECT COUNT(*) FROM sessions WHERE id = ?", Integer.class, sessionId);
+        if (count == null || count == 0) {
+            log.warn("会话不存在，跳过消息副本落盘: sessionId={}", sessionId);
+            return;
         }
         tx.executeWithoutResult(status -> {
             jdbc.update("DELETE FROM messages WHERE session_id = ?", sessionId);

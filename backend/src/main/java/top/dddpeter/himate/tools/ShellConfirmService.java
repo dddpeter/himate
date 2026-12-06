@@ -136,6 +136,12 @@ public class ShellConfirmService {
         try {
             boolean ok = p.latch.await(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
             if (!ok) {
+                // 超时与回执同时到达的竞态：以回执为准做最后一次重查——
+                // 回执已到（approved 已定）就尊重回执，不能把 UI 显示已批准的命令悄悄拒掉
+                if (Boolean.TRUE.equals(p.approved)) {
+                    log.info("本地命令确认超时但回执已到，以回执为准放行: id={}", id);
+                    return true;
+                }
                 p.expired = true;
                 persistSettle(p, AgentTurnStore.APPROVAL_EXPIRED);
                 log.info("本地命令确认超时自动拒绝: id={}", id);
@@ -149,10 +155,10 @@ public class ShellConfirmService {
         }
     }
 
-    /** 界面回执：放行或拒绝某条待确认命令。 */
+    /** 界面回执：放行或拒绝某条待确认命令。已超时自动拒绝的条目不再生效（返回 false，UI 如实提示）。 */
     public boolean settle(String id, boolean approve) {
         Pending p = pending.get(id);
-        if (p == null) {
+        if (p == null || p.expired) {
             return false;
         }
         p.approved = approve;
@@ -206,13 +212,16 @@ public class ShellConfirmService {
         }
     }
 
-    /** 尘埃落定即落盘：改审批状态 + 回合回 RUNNING（找不到活跃回合则空转，对账兜底）。 */
+    /** 尘埃落定即落盘：改审批状态 + 回合回 RUNNING（仅在确实匹配到 PENDING 审批时；无匹配不翻转）。 */
     private void persistSettle(Pending p, String approvalState) {
         if (p.sessionId() == null || turnStore == null) {
             return;
         }
         try {
-            turnStore.settleApproval(p.sessionId(), p.id(), approvalState);
+            boolean matched = turnStore.settleApproval(p.sessionId(), p.id(), approvalState);
+            if (!matched) {
+                return; // 无匹配（如已被对账置 EXPIRED/重复回执）：回合状态不该被这次回执动
+            }
             AgentTurnStore.AgentTurn turn = turnStore.findActiveBySession(p.sessionId());
             if (turn != null) {
                 turnStore.markRunning(turn.id());
