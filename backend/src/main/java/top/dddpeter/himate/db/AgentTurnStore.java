@@ -111,11 +111,14 @@ public class AgentTurnStore {
         return id;
     }
 
-    /** 轮次更新（chatRequestTransformer 每轮调用）。 */
+    /**
+     * 轮次更新（chatRequestTransformer 每轮调用）。带活跃状态守卫：
+     * 幽灵流（SSE 超时后被弃、仍在生成的旧流）迟到的 bump 不得改写已终态回合的轮数。
+     */
     public void updateRounds(String turnId, int rounds) {
         try {
-            jdbc.update("UPDATE agent_turns SET rounds = ?, updated_at = ? WHERE id = ?",
-                    Math.max(0, rounds), System.currentTimeMillis(), turnId);
+            jdbc.update("UPDATE agent_turns SET rounds = ?, updated_at = ? WHERE id = ? AND status IN (?, ?)",
+                    Math.max(0, rounds), System.currentTimeMillis(), turnId, RUNNING, AWAITING_APPROVAL);
         } catch (Exception e) {
             log.warn("回合轮次更新失败: turnId={} error={}", turnId, e.getMessage());
         }
@@ -222,15 +225,16 @@ public class AgentTurnStore {
      */
     public boolean finishTurn(String turnId, String status, String error) {
         try {
+            // 终态同时清 pending_tools_json：onError/看门狗路径不再残留"执行中"的幽灵工具
             int rows = jdbc.update("""
-                    UPDATE agent_turns SET status = ?, error = ?, updated_at = ?
+                    UPDATE agent_turns SET status = ?, error = ?, pending_tools_json = '[]', updated_at = ?
                     WHERE id = ? AND status IN (?, ?)""",
                     status, clamp(error, MAX_ERROR), System.currentTimeMillis(),
                     turnId, RUNNING, AWAITING_APPROVAL);
             pruneTerminalIfNeeded();
             return rows > 0;
         } catch (Exception e) {
-            log.warn("回合收尾落盘失败: turnId={} status={} error={}", turnId, status, e.getMessage());
+            log.warn("回合收尾落盘失败: turnId={} status={} error={}", turnId, status, error, e.getMessage());
             return false;
         }
     }

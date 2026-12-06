@@ -58,6 +58,27 @@ class AgentTurnStoreTest {
     }
 
     @Test
+    void 终态回合拒绝迟到轮次且终态清pending工具() {
+        // 幽灵流场景：SSE 超时摘除后旧流仍在生成，迟到的 bump 与未完成的工具登记
+        // 都不得污染已终态的回合
+        var ds = new org.springframework.jdbc.datasource.SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
+        var jdbc = new JdbcTemplate(ds);
+        DbConfig.initSchema(jdbc);
+        AgentTurnStore store = new AgentTurnStore(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
+
+        String turnId = store.startTurn("s-ghost", "评审任务");
+        store.addPendingTool(turnId, new AgentTurnStore.PendingTool("t1", "executeCommand", "{}"));
+        store.updateRounds(turnId, 5);
+        assertTrue(store.finishTurn(turnId, AgentTurnStore.FAILED, "上游失败"));
+
+        store.updateRounds(turnId, 99);
+        var row = jdbc.queryForMap("SELECT rounds, pending_tools_json FROM agent_turns WHERE id = ?", turnId);
+        assertEquals(5, ((Number) row.get("rounds")).intValue(), "终态回合的轮数不得被迟到 bump 改写");
+        assertEquals("[]", String.valueOf(row.get("pending_tools_json")), "终态应清空 pending 工具登记");
+    }
+
+    @Test
     void pending工具按名称首个匹配移除() {
         AgentTurnStore store = newStore();
         String turnId = store.startTurn("s-tools", "x");

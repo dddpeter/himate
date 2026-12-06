@@ -66,8 +66,18 @@ public class HiMateService {
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
-    /** 会话流的收尾器：sessionId → 收尾器（SSE 超时时由 abortStream 显式执行并释放锁）。 */
-    private final ConcurrentHashMap<String, Runnable> streamFinishers = new ConcurrentHashMap<>();
+    /**
+     * 会话流的收尾控制：sessionId → StreamFinale（detach/release 两段分离）。
+     * SSE 超时时 abortStream 只走 abort()（摘挂件+看门狗）——锁与回合终态留给幽灵流
+     * 自己的自然收尾，杜绝"放锁的幽灵流"并发写记忆。
+     */
+    private final ConcurrentHashMap<String, StreamFinale> streamFinishers = new ConcurrentHashMap<>();
+    /** 幽灵流看门狗：abort 后仍未自然收尾的流，到点强制放锁（单守护线程足够）。 */
+    private final ScheduledExecutorService ghostWatchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "ghost-stream-watchdog");
+        t.setDaemon(true);
+        return t;
+    });
     /** 研究链路每会话搜索调用硬预算（application.yml 可覆盖）。 */
     private final int researchMaxSearches;
 
@@ -819,17 +829,20 @@ public class HiMateService {
         if (sessionId == null) {
             return;
         }
-        Runnable finisher = streamFinishers.get(sessionId);
-        if (finisher == null) {
+        StreamFinale finale = streamFinishers.get(sessionId);
+        if (finale == null) {
             return;
         }
-        log.warn("SSE 超时，显式收尾会话流: sessionId={}", sessionId);
+        log.warn("SSE 超时，摘除会话流挂件（锁与终态留给幽灵流自然收尾，看门狗兜底）: sessionId={}", sessionId);
         try {
-            finisher.run();
+            // 所有权先收再摘：条目已易主（被新流顶替）则本轮超时不再处理
+            if (streamFinishers.remove(sessionId, finale)) {
+                finale.abort();
+            }
         } catch (Exception e) {
-            log.warn("会话流收尾失败: sessionId={} error={}", sessionId, e.getMessage());
-            // 收尾器本身失败也要把锁放掉，否则会话永久卡死
-            unlockSession(sessionId);
+            log.warn("会话流摘除失败: sessionId={} error={}", sessionId, e.getMessage());
+            // 摘除本身失败也要把锁放掉，否则会话永久卡死
+            finale.release(top.dddpeter.himate.db.AgentTurnStore.FAILED, "超时摘除失败");
         }
     }
 
@@ -837,32 +850,37 @@ public class HiMateService {
                              ProfileRef ref, String userMessage) {
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage);
-        // 流结束（完成或出错）时释放会话锁——锁在 chatStream 获取、经 doChatStream 移交到这里。
-        // 收尾器登记到 streamFinishers：SSE 超时（上游迟迟不回调）时由 abortStream 显式执行一次；
-        // 执行前先做所有权校验——被超时收尾或被顶替后，本流的迟到回调不得清掉新流状态（幂等）。
-        final Runnable[] self = new Runnable[1];
-        self[0] = () -> {
-            if (streamFinishers.get(sessionId) != self[0]) {
+        // 收尾控制两段分离：detach（摘挂件）/ release（放锁+终态）。
+        // 自然结束（onComplete/onError）走 self → finish()；SSE 超时走 abortStream → abort()
+        // （只摘挂件+看门狗，锁与终态留给幽灵流自然收尾——防"放锁的幽灵流"并发写记忆）。
+        final StreamFinale finale = new StreamFinale(turnId, ghostWatchdog,
+                () -> {
+                    hub.completeAll();
+                    streamHubs.remove(sessionId);
+                    roundTracker.remove(sessionId);
+                    registry.unbindEffort(sessionId);
+                    registry.clearInterjections(sessionId);
+                    registry.setCompactionListener(sessionId, null);
+                    registry.setFileConfirmNotifier(sessionId, null);
+                    registry.setShellConfirmNotifier(sessionId, null);
+                },
+                (status, error) -> {
+                    unlockSession(sessionId);
+                    AssistantRegistry.CURRENT_SESSION_ID.remove();
+                    AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+                    // 回合收尾兜底：onError 已先写 FAILED 时被单向终态保护拦下（幂等空转）
+                    if (turnId != null) {
+                        turnStore.finishTurn(turnId, status, error);
+                    }
+                });
+        final Runnable self = () -> {
+            // 所有权校验——被超时摘除或被顶替后，本流的迟到回调不得清掉新流状态（幂等）
+            if (!streamFinishers.remove(sessionId, finale)) {
                 return;
             }
-            streamFinishers.remove(sessionId, self[0]);
-            hub.completeAll();
-            streamHubs.remove(sessionId);
-            roundTracker.remove(sessionId);
-            registry.unbindEffort(sessionId);
-            registry.clearInterjections(sessionId);
-            registry.setCompactionListener(sessionId, null);
-            registry.setFileConfirmNotifier(sessionId, null);
-            registry.setShellConfirmNotifier(sessionId, null);
-            unlockSession(sessionId);
-            AssistantRegistry.CURRENT_SESSION_ID.remove();
-            AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
-            // 回合收尾兜底 COMPLETED：onError 已先写 FAILED 时被单向终态保护拦下（幂等空转）
-            if (turnId != null) {
-                turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.COMPLETED, null);
-            }
+            finale.finish();
         };
-        streamFinishers.put(sessionId, self[0]);
+        streamFinishers.put(sessionId, finale);
         // 轮次追踪：chatRequestTransformer 每轮（含最终作答轮）自增并经 hub 推 round 事件；
         // 收尾移除（所有权守卫已覆盖超时/顶替场景，迟到的 bump 因无注册而静默放行）。
         // roundStart 供 round_stat 计算每轮耗时（transformer 与该轮 chat 同线程顺序执行）。
@@ -957,7 +975,7 @@ public class HiMateService {
                                 roundTracker.current(sessionId), totalMs)));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
-                    self[0].run();
+                    self.run();
                 })
                 .onError(err -> {
                     try {
@@ -985,7 +1003,7 @@ public class HiMateService {
                             turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, raw);
                         }
                     } catch (Exception ignored) {}
-                    self[0].run();
+                    self.run();
                 })
                 .start();
     }
