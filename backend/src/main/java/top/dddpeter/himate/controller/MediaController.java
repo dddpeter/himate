@@ -150,7 +150,13 @@ public class MediaController {
         if (result.success()) {
             out.put("location", result.location());
         } else {
-            out.put("error", result.errorMessage());
+            String error = result.errorMessage();
+            // 常见误配：画图 Provider 填了 Chat 对话端点——厂商的 400 报「messages 无效」，让人摸不着头脑
+            if (error != null && entity.endpoint() != null && entity.endpoint().contains("/chat/")) {
+                error = error + "（提示：当前端点是 Chat 对话接口，画图需要图像生成端点与画图模型，"
+                        + "如 https://token.sensenova.cn/v1/images/generations + sensenova-u1-fast）";
+            }
+            out.put("error", error);
         }
         return out;
     }
