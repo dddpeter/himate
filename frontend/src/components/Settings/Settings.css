@@ -883,7 +883,7 @@
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .settings-media__edit {
-  width: min(480px, 100%); max-height: 86vh; overflow-y: auto;
+  width: min(680px, 94vw); max-height: 86vh; overflow-y: auto;
   background: var(--color-surface); border-radius: 14px; padding: 18px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }

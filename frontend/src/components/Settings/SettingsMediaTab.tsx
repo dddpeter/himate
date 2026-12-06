@@ -362,10 +362,10 @@ export default function SettingsMediaTab() {
         )
       })}
 
-      {/* 编辑抽屉 */}
+      {/* 编辑抽屉：遮罩点击不关闭（防误触丢表单），只走 ✕ / 取消 */}
       {edit && (
-        <div className="settings-media__edit-backdrop" onClick={() => setEdit(null)}>
-          <div className="settings-media__edit" role="dialog" aria-label="编辑媒体实例" onClick={(e) => e.stopPropagation()}>
+        <div className="settings-media__edit-backdrop">
+          <div className="settings-media__edit" role="dialog" aria-label="编辑媒体实例">
             <header className="settings-media__edit-head">
               <h3>{edit.isNew ? '新增媒体实例' : `编辑实例：${edit.id}`}</h3>
               <button type="button" className="settings-media__edit-close" onClick={() => setEdit(null)} aria-label="关闭">✕</button>
