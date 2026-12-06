@@ -327,9 +327,9 @@ export function useSSE() {
               }, 800)
             }
           }
-          // 停止后的余热锁：挡路的是用户叫停的流（后台收尾中）——交给排队重发回调，
-          // 自动等收尾后重发，而不是留一张要手动点的错误卡
-          if (payload.code === 'SESSION_BUSY' && payload.blockedByStopped) {
+          // 会话忙（停止后的余热收尾 / 媒体生成占锁 / 跨窗口并发）：一律自动排队等收尾
+          // 后重发，不再弹「请稍候再发送」的手动重试卡（2026-12-06 用户反馈：继续要立马响应）
+          if (payload.code === 'SESSION_BUSY') {
             onBusyStopped?.()
           }
           break

@@ -537,10 +537,11 @@ public class HiMateService {
             return;
         }
         try {
-            // blockedByStopped：挡路的是用户叫停后的余热锁（后台收尾中）——前端据此自动排队
-            // 等锁释放后重发，而不是弹手动重试错误卡（2026-12-06「点停止后接着聊天」体验）
+            // blockedByStopped：挡路的是用户叫停后的余热（聊天幽灵 hub / 媒体弃用标记）——
+            // 前端据此自动排队等收尾后重发，而不是弹手动重试错误卡
             emitter.send(SseEvent.error("该会话正在处理上一个请求，请稍候再发送。", "SESSION_BUSY", null,
-                    Map.of("blockedByStopped", hub != null && hub.isUserStopped())));
+                    Map.of("blockedByStopped",
+                            (hub != null && hub.isUserStopped()) || stoppedTurns.containsKey(sessionId))));
             emitter.send(SseEvent.done(sessionId));
             emitter.complete();
         } catch (Exception ignored) {}
@@ -613,18 +614,37 @@ public class HiMateService {
         try {
             if (intent == Intent.MEDIA_GENERATION) {
                 // 媒体生成不走 LLM 流式，先推状态再执行，最后推 media 事件；
-                // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见
+                // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见。
+                // 登记 turn 类型：叫停放锁只认 media（sync 聊天写记忆不能早放锁）
+                noHubTurnKinds.put(sessionId, "media");
                 try {
-                    emitter.send(SseEvent.text("正在生成，请稍候…"));
-                } catch (Exception ignored) {}
-                ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(emitter));
-                emitter.send(SseEvent.text(r.getContent()));
-                if (r.getFileUrl() != null) {
-                    emitter.send(SseEvent.media(r.getMediaType(), r.getFileUrl()));
+                    try {
+                        emitter.send(SseEvent.text("正在生成，请稍候…"));
+                    } catch (Exception ignored) {}
+                    if (stoppedTurns.remove(sessionId) != null) {
+                        // 叫停发生在生成开跑前：直接静默收尾（锁已被 cancelStream 提前释放），不再烧生图配额
+                        emitter.send(SseEvent.done(sessionId));
+                        emitter.complete();
+                        return false;
+                    }
+                    ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(emitter));
+                    if (stoppedTurns.remove(sessionId) != null) {
+                        // 用户已叫停本媒体回合（cancelStream 已提前放锁）：结果弃用静默收尾。
+                        // 媒体不写会话记忆，早放锁无污染风险——「停止后继续」可即刻开新流
+                        emitter.send(SseEvent.done(sessionId));
+                        emitter.complete();
+                        return false;
+                    }
+                    emitter.send(SseEvent.text(r.getContent()));
+                    if (r.getFileUrl() != null) {
+                        emitter.send(SseEvent.media(r.getMediaType(), r.getFileUrl()));
+                    }
+                    emitter.send(SseEvent.done(sessionId));
+                    emitter.complete();
+                    return false;
+                } finally {
+                    noHubTurnKinds.remove(sessionId);
                 }
-                emitter.send(SseEvent.done(sessionId));
-                emitter.complete();
-                return false;
             }
 
             if (isImageRequest(request)) {
@@ -874,6 +894,14 @@ public class HiMateService {
         }
         StreamHub hub = streamHubs.get(sessionId);
         if (hub == null) {
+            // 无 hub 的占锁者：媒体生成分支（不建 hub、不写会话记忆）→ 立即放锁 + 结果弃用标记，
+            // 在途生图调用完成后弃用静默收尾——锁即刻释放，「停止后继续」马上开新流；
+            // 遗留同步 /chat 回合（写会话记忆）不动，维持原语义（前端不使用同步链路）
+            if ("media".equals(noHubTurnKinds.get(sessionId))) {
+                stoppedTurns.put(sessionId, Boolean.TRUE);
+                unlockSession(sessionId);
+                log.info("媒体回合叫停：立即放锁+结果弃用标记: sessionId={}", sessionId);
+            }
             return;
         }
         // 叫停前先摘未消费插话并下发（订阅者还在场）：completeAll 之后通道关闭，收尾器的
@@ -1307,6 +1335,12 @@ public class HiMateService {
     /** LLM 分类出的完整生图描述（sessionId → 融合上下文的 prompt），handleMedia 消费后移除。 */
     private final ConcurrentHashMap<String, String> pendingImagePrompts = new ConcurrentHashMap<>();
 
+    /** 被叫停的无 hub 回合（媒体生成）：结果弃用标记，媒体分支开跑前/完成后消费；deleteSession 一并清理。 */
+    private final ConcurrentHashMap<String, Boolean> stoppedTurns = new ConcurrentHashMap<>();
+
+    /** 在途无 hub 回合的类型（media/sync）：叫停放锁只对 media 生效——sync 聊天写会话记忆，提前放锁有并发污染风险。 */
+    private final ConcurrentHashMap<String, String> noHubTurnKinds = new ConcurrentHashMap<>();
+
     private volatile IntentClassifier cachedClassifier;
     private final LlmOutputParser llmOutputParser = new LlmOutputParser();
     private final IntentTelemetry intentTelemetry = new IntentTelemetry();
@@ -1555,6 +1589,8 @@ public class HiMateService {
         sessionMetaStore.deleteSession(sessionId);
         imageSticky.remove(sessionId);
         pendingImagePrompts.remove(sessionId);
+        stoppedTurns.remove(sessionId);
+        noHubTurnKinds.remove(sessionId);
         log.info("会话已删除: {}", sessionId);
     }
 
