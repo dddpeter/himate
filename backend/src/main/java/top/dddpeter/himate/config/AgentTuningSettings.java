@@ -64,13 +64,13 @@ public class AgentTuningSettings {
         this.envChatRoundTrips = envChatRoundTrips;
         this.envResearchRoundTrips = envResearchRoundTrips;
         this.envAutoResume = envAutoResume;
-        this.tempChat = parseDouble(store.getConfig(KEY_TEMP_CHAT));
-        this.tempResearch = parseDouble(store.getConfig(KEY_TEMP_RESEARCH));
-        this.tempDocqa = parseDouble(store.getConfig(KEY_TEMP_DOCQA));
-        this.tempClassify = parseDouble(store.getConfig(KEY_TEMP_CLASSIFY));
-        this.researchMaxSearches = parseInt(store.getConfig(KEY_RESEARCH_MAX_SEARCHES));
-        this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS));
-        this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS));
+        this.tempChat = parseDouble(store.getConfig(KEY_TEMP_CHAT), 0.0, 2.0);
+        this.tempResearch = parseDouble(store.getConfig(KEY_TEMP_RESEARCH), 0.0, 2.0);
+        this.tempDocqa = parseDouble(store.getConfig(KEY_TEMP_DOCQA), 0.0, 2.0);
+        this.tempClassify = parseDouble(store.getConfig(KEY_TEMP_CLASSIFY), 0.0, 2.0);
+        this.researchMaxSearches = parseInt(store.getConfig(KEY_RESEARCH_MAX_SEARCHES), 1, 50);
+        this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS), 1, 100);
+        this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS), 1, 100);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null : Boolean.parseBoolean(rawAutoResume.strip());
         log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={} 自动续跑={}（db 优先，env 兜底）",
@@ -115,40 +115,35 @@ public class AgentTuningSettings {
         return researchMaxSearches != null;
     }
 
-    /** 保存某档温度（0.0-2.0；非法值抛 IllegalArgumentException）。 */
+    /** 保存某档温度（0.0-2.0；非法值抛 IllegalArgumentException）。先落库后改内存，落库失败内存保持旧值。 */
     public void saveTemperature(String profile, double value) {
         if (value < 0.0 || value > 2.0) {
             throw new IllegalArgumentException("温度须为 0.0-2.0");
         }
         String key = switch (profile == null ? "" : profile) {
-            case "chat" -> {
-                tempChat = value;
-                yield KEY_TEMP_CHAT;
-            }
-            case "research" -> {
-                tempResearch = value;
-                yield KEY_TEMP_RESEARCH;
-            }
-            case "docqa" -> {
-                tempDocqa = value;
-                yield KEY_TEMP_DOCQA;
-            }
-            case "classify" -> {
-                tempClassify = value;
-                yield KEY_TEMP_CLASSIFY;
-            }
+            case "chat" -> KEY_TEMP_CHAT;
+            case "research" -> KEY_TEMP_RESEARCH;
+            case "docqa" -> KEY_TEMP_DOCQA;
+            case "classify" -> KEY_TEMP_CLASSIFY;
             default -> throw new IllegalArgumentException("未知温度档：" + profile);
         };
         persist(key, String.valueOf(value));
+        switch (profile == null ? "" : profile) {
+            case "chat" -> tempChat = value;
+            case "research" -> tempResearch = value;
+            case "docqa" -> tempDocqa = value;
+            case "classify" -> tempClassify = value;
+            default -> { }
+        }
     }
 
-    /** 保存研究搜索预算（1-50）。 */
+    /** 保存研究搜索预算（1-50）。先落库后改内存。 */
     public void saveResearchMaxSearches(int value) {
         if (value < 1 || value > 50) {
             throw new IllegalArgumentException("研究预算须为 1-50 的整数");
         }
-        researchMaxSearches = value;
         persist(KEY_RESEARCH_MAX_SEARCHES, String.valueOf(value));
+        researchMaxSearches = value;
     }
 
     // ==================== 工具轮数预算 + 自动续跑（PLAN-LONG-TASK） ====================
@@ -181,28 +176,28 @@ public class AgentTuningSettings {
         return autoResume != null;
     }
 
-    /** 保存某链路的工具轮数预算（1-100）。改后调用方需 invalidateAllProfiles。 */
+    /** 保存某链路的工具轮数预算（1-100）。先落库后改内存。改后调用方需 invalidateAllProfiles。 */
     public void saveRoundTrips(String family, int value) {
         if (value < 1 || value > 100) {
             throw new IllegalArgumentException("工具轮数预算须为 1-100 的整数");
         }
         if ("research".equalsIgnoreCase(family)) {
-            researchRoundTrips = value;
             persist(KEY_TOOL_RESEARCH_ROUND_TRIPS, String.valueOf(value));
+            researchRoundTrips = value;
             return;
         }
         if ("chat".equalsIgnoreCase(family)) {
-            chatRoundTrips = value;
             persist(KEY_TOOL_CHAT_ROUND_TRIPS, String.valueOf(value));
+            chatRoundTrips = value;
             return;
         }
         throw new IllegalArgumentException("未知链路：" + family);
     }
 
-    /** 保存自动续跑开关。 */
+    /** 保存自动续跑开关。先落库后改内存。 */
     public void saveAutoResume(boolean value) {
-        autoResume = value;
         persist(KEY_TOOL_AUTO_RESUME, String.valueOf(value));
+        autoResume = value;
     }
 
     private void persist(String key, String value) {
@@ -210,23 +205,26 @@ public class AgentTuningSettings {
         log.info("Agent 参数已保存: {}={}（下一轮对话/研究生效）", key, value);
     }
 
-    private static Double parseDouble(String raw) {
+    /** 解析 db 值并按保存同款范围钳制：越界（手改库/旧版本写入）视为未设置，回退 env 默认。 */
+    private static Double parseDouble(String raw, double min, double max) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         try {
-            return Double.parseDouble(raw.strip());
+            double v = Double.parseDouble(raw.strip());
+            return v >= min && v <= max ? v : null;
         } catch (NumberFormatException e) {
             return null;
         }
     }
 
-    private static Integer parseInt(String raw) {
+    private static Integer parseInt(String raw, int min, int max) {
         if (raw == null || raw.isBlank()) {
             return null;
         }
         try {
-            return Integer.parseInt(raw.strip());
+            int v = Integer.parseInt(raw.strip());
+            return v >= min && v <= max ? v : null;
         } catch (NumberFormatException e) {
             return null;
         }

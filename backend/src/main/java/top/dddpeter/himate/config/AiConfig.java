@@ -17,8 +17,8 @@ import java.time.Duration;
  * app_config 指针），此后 DB 是唯一事实源；标记位 model_env_migrated 置位后 env 变更不再生效，
  * 改模型请走设置界面（增删改即时生效）。
  *
- * <p>HQAI 双凭证（keyId+secretKey）单 apiKey 字段装不下，凭证本体仍由 env 持有，
- * hqai 协议档案仅引用；删掉 env 凭证会使 hqai 档案不可用。
+ * <p>HQAI 双凭证（keyId+secretKey）单 apiKey 字段装不下：PLAN-MEDIA-UI R3 起凭证已随档案
+ * 写入 DB（key_id/secret_key 列），删除 env 凭证不影响已导入的 hqai 档案（DB 是唯一事实源）。
  */
 @Slf4j
 @Configuration
@@ -160,8 +160,6 @@ public class AiConfig {
     }
 
     // ==================== 温度分档与 demo 模型构建（供 ModelFactory） ====================
-
-    private final org.springframework.core.env.Environment env = new org.springframework.core.env.StandardEnvironment();
 
     /**
      * 按链路读温度（chat/research/docqa/classify）：db（界面设置）优先，yml/env 只作首次默认值。

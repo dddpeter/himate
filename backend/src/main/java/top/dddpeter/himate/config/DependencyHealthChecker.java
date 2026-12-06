@@ -37,7 +37,6 @@ public class DependencyHealthChecker {
     private final ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider;
     private final ObjectProvider<top.dddpeter.himate.coupon.CouponAuthStore> couponAuthStoreProvider;
     private final McpManager mcpManager;
-    private final String searxngBaseUrl;
     /** SearXNG 连接设置（PLAN-MEDIA-UI R3）：启用开关与地址动态读。 */
     private final top.dddpeter.himate.search.SearxngSettings searxngSettings;
 
@@ -48,8 +47,7 @@ public class DependencyHealthChecker {
             ObjectProvider<top.dddpeter.himate.coupon.CouponSettings> couponSettingsProvider,
             ObjectProvider<top.dddpeter.himate.coupon.CouponAuthStore> couponAuthStoreProvider,
             McpManager mcpManager,
-            top.dddpeter.himate.search.SearxngSettings searxngSettings,
-            org.springframework.core.env.Environment env) {
+            top.dddpeter.himate.search.SearxngSettings searxngSettings) {
         this.searchEngineProvider = searchEngineProvider;
         this.openVikingProvider = openVikingProvider;
         this.sharedMemorySettings = sharedMemorySettings;
@@ -57,7 +55,6 @@ public class DependencyHealthChecker {
         this.couponAuthStoreProvider = couponAuthStoreProvider;
         this.mcpManager = mcpManager;
         this.searxngSettings = searxngSettings;
-        this.searxngBaseUrl = env.getProperty("searxng.base-url", "http://localhost:18080");
     }
 
     /** 执行全部探活，返回 {status, components:{name:{status,detail}}}。 */
