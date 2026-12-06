@@ -60,6 +60,8 @@ public class HiMateService {
     /** 会话元数据 + 键值配置（SQLite）。 */
     private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
     private final AgentRoundTracker roundTracker;
+    /** Agent 回合持久化（日志性质：落盘失败不影响对话）。 */
+    private final top.dddpeter.himate.db.AgentTurnStore turnStore;
     /** 会话级互斥锁：同一会话同时只处理一个请求（AtomicBoolean：流式链路的锁要在 TokenStream 回调线程上释放）。 */
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
@@ -79,6 +81,7 @@ public class HiMateService {
                                   top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                   AgentRoundTracker roundTracker,
+                                  top.dddpeter.himate.db.AgentTurnStore turnStore,
                                   org.springframework.core.env.Environment env) {
         this.registry = registry;
         this.modelFactory = modelFactory;
@@ -90,6 +93,7 @@ public class HiMateService {
         this.sessionMessageStore = sessionMessageStore;
         this.sessionMetaStore = sessionMetaStore;
         this.roundTracker = roundTracker;
+        this.turnStore = turnStore;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         if (!modelFactory.streamingCapable(null)) {
             log.warn("默认档案为 demo 端点，流式接口将降级为同步调用+分句推送（demo 端点不支持流式中文）");
@@ -453,7 +457,7 @@ public class HiMateService {
                             imageContentOf(imagePath));
                     var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                     StreamHub hub = createHub(emitter, sessionId, request);
-                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref);
+                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text);
                     return true;
                 } catch (IllegalArgumentException e) {
                     emitter.send(SseEvent.error(e.getMessage(), "IMAGE_INVALID"));
@@ -470,7 +474,8 @@ public class HiMateService {
                 // 带工具的流式：LLM 可自主调用 MCP + SearXNG + 记忆/技能工具
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH);
                 StreamHub hub = createHub(emitter, sessionId, request);
-                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref);
+                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
+                        request.getMessage());
                 return true;
             } else if (intent == Intent.FILE_QA) {
                 // 文档问答流式：解析文档文本注入模板，逐 token 推送
@@ -489,13 +494,15 @@ public class HiMateService {
                 // 只传文件不打字时给默认问题，避免空 user 消息被严格网关拒绝
                 String question = request.getMessage() == null || request.getMessage().isBlank()
                         ? "请总结这篇文档的核心内容。" : request.getMessage();
-                streamToken(assistant.chatAboutDocument(docText, question, sessionId), hub, sessionId, ref);
+                streamToken(assistant.chatAboutDocument(docText, question, sessionId), hub, sessionId, ref,
+                        question);
                 return true;
             } else {
                 // 简单聊天
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
-                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref);
+                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
+                        request.getMessage());
                 return true;
             }
         } catch (Exception e) {
@@ -664,7 +671,10 @@ public class HiMateService {
         }
     }
 
-    private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId, ProfileRef ref) {
+    private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
+                             ProfileRef ref, String userMessage) {
+        // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
+        final String turnId = startTurnQuietly(sessionId, userMessage);
         // 流结束（完成或出错）时释放会话锁——锁在 chatStream 获取、经 doChatStream 移交到这里。
         // 收尾器登记到 streamFinishers：SSE 超时（上游迟迟不回调）时由 abortStream 显式执行一次；
         // 执行前先做所有权校验——被超时收尾或被顶替后，本流的迟到回调不得清掉新流状态（幂等）。
@@ -683,6 +693,10 @@ public class HiMateService {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+            // 回合收尾兜底 COMPLETED：onError 已先写 FAILED 时被单向终态保护拦下（幂等空转）
+            if (turnId != null) {
+                turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.COMPLETED, null);
+            }
         };
         streamFinishers.put(sessionId, self[0]);
         // 轮次追踪：chatRequestTransformer 每轮（含最终作答轮）自增并经 hub 推 round 事件；
@@ -691,6 +705,9 @@ public class HiMateService {
             try {
                 hub.send(SseEvent.round(round));
             } catch (Exception ignored) {}
+            if (turnId != null) {
+                turnStore.updateRounds(turnId, round);
+            }
         });
         stream.onPartialResponse(token -> {
                     try {
@@ -712,6 +729,11 @@ public class HiMateService {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
                         String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();
                         hub.send(SseEvent.toolCall(id, req.name(), req.arguments()));
+                        if (turnId != null) {
+                            turnStore.addPendingTool(turnId,
+                                    new top.dddpeter.himate.db.AgentTurnStore.PendingTool(
+                                            id, req.name(), req.arguments()));
+                        }
                     } catch (Exception ignored) {}
                 })
                 .onToolExecuted(toolExecution -> {
@@ -720,6 +742,9 @@ public class HiMateService {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
                         String id = req.id() == null ? req.name() : req.id();
                         hub.send(SseEvent.toolResult(id, req.name(), toolExecution.result()));
+                        if (turnId != null) {
+                            turnStore.removePendingTool(turnId, req.name());
+                        }
                     } catch (Exception ignored) {}
                     // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，
                     // 与工具名解耦；经 hub 广播，观看窗口同步渲染卡片）
@@ -756,10 +781,24 @@ public class HiMateService {
                                 ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
                                 : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
                         hub.send(SseEvent.error(msg, paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL", raw));
+                        // 先落 FAILED 再走收尾器（收尾的 COMPLETED 兜底被单向终态拦下，不会覆盖）
+                        if (turnId != null) {
+                            turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, raw);
+                        }
                     } catch (Exception ignored) {}
                     self[0].run();
                 })
                 .start();
+    }
+
+    /** 静默开启回合落盘；失败返回 null（本回合不落盘，不影响对话）。 */
+    private String startTurnQuietly(String sessionId, String userMessage) {
+        try {
+            return turnStore.startTurn(sessionId, userMessage);
+        } catch (Exception e) {
+            log.debug("回合开启落盘失败（忽略）: {}", e.getMessage());
+            return null;
+        }
     }
 
     /**

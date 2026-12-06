@@ -280,17 +280,20 @@ public class AgentTurnStore {
     }
 
     /**
-     * 启动对账：全部活跃回合置 INTERRUPTED，其 PENDING 审批置 EXPIRED。
-     * 只应在启动时调用（此时无活跃流，无竞态）。返回对账的回合数。
+     * 启动对账：活跃回合置 INTERRUPTED，其 PENDING 审批置 EXPIRED。
+     * 只处理 {@code updated_at} 早于 {@code now - olderThanMillis} 的行——真实崩溃遗留的回合
+     * 必然远早于此；刚启动瞬间创建的活跃回合不被误伤（Web 服务器先于 ready 事件接客的窗口）。
+     * 只应在启动时调用。返回对账的回合数。
      */
-    public int interruptAllActive() {
+    public int interruptAllActive(long olderThanMillis) {
+        long cutoff = System.currentTimeMillis() - Math.max(0, olderThanMillis);
         List<AgentTurn> active;
         try {
             var rows = jdbc.queryForList("""
                     SELECT id, session_id, status, rounds, user_message, pending_tools_json,
                            approvals_json, error, created_at, updated_at
-                    FROM agent_turns WHERE status IN (?, ?)""",
-                    RUNNING, AWAITING_APPROVAL);
+                    FROM agent_turns WHERE status IN (?, ?) AND updated_at <= ?""",
+                    RUNNING, AWAITING_APPROVAL, cutoff);
             active = rows.stream().map(this::fromRow).toList();
         } catch (Exception e) {
             log.warn("启动对账查询失败: {}", e.getMessage());

@@ -119,7 +119,7 @@ class AgentTurnStoreTest {
         String t3 = store.startTurn("s-r3", "任务三");
         store.finishTurn(t3, AgentTurnStore.COMPLETED, null);
 
-        int count = store.interruptAllActive();
+        int count = store.interruptAllActive(0);
         assertEquals(2, count);
 
         Optional<AgentTurnStore.AgentTurn> i1 = store.latestInterrupted("s-r1", 60_000);
@@ -130,14 +130,23 @@ class AgentTurnStoreTest {
         assertTrue(i2.isPresent());
         assertEquals(AgentTurnStore.APPROVAL_EXPIRED, i2.get().approvals().get(0).state());
         // 再跑一次对账：终态后幂等
-        assertEquals(0, store.interruptAllActive());
+        assertEquals(0, store.interruptAllActive(0));
+    }
+
+    @Test
+    void 对账宽限窗口内的活跃回合不误伤() {
+        AgentTurnStore store = newStore();
+        store.startTurn("s-grace", "刚创建");
+        // 宽限 1 小时：刚写入的活跃回合不被对账波及
+        assertEquals(0, store.interruptAllActive(3600_000L));
+        assertEquals(AgentTurnStore.RUNNING, store.findActiveBySession("s-grace").status());
     }
 
     @Test
     void 中断查询按时间窗过滤() throws Exception {
         AgentTurnStore store = newStore();
         store.startTurn("s-window", "旧中断");
-        store.interruptAllActive();
+        store.interruptAllActive(0);
         // 时间窗内可见
         assertTrue(store.latestInterrupted("s-window", 60_000).isPresent());
         // 手动把 updated_at 拨回 2 小时前，窗口 1 小时应查不到
