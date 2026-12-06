@@ -101,7 +101,7 @@ HiMateService.chatStream
   ├─ MEDIA_GENERATION：不走 LLM 流式 → handleMedia（原话描述先经 LLM 润色成完整生图
   │   提示词，LLM 融合/粘滞拼接路径跳过；过程以 tool_call/tool_result 事件透出，
   │   前端思考过程 UI 展示提示词与耗时）→ Registry 路由 → 推 media 事件
-  ├─ FILE_QA：DocumentTools 解析(路径穿越校验+5万字截断) → 注入模板 → TokenStream
+  ├─ FILE_QA：DocumentTools 解析(路径穿越校验+5万字截断，过程以 tool_call/tool_result 透出) → 注入模板 → TokenStream
   ├─ RESEARCH：AssistantRegistry 取流式 assistant（MCP + GuardedSearchTool + MemoryTools + Skills）
   └─ SIMPLE_CHAT：AssistantRegistry 取流式 assistant（MemoryTools + Skills + UserMemoryTools）
   │

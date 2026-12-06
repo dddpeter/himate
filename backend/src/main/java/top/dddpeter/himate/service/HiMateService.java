@@ -617,16 +617,35 @@ public class HiMateService {
                         request.getMessage());
                 return true;
             } else if (intent == Intent.FILE_QA) {
-                // 文档问答流式：解析文档文本注入模板，逐 token 推送
+                // 文档问答流式：解析文档文本注入模板，逐 token 推送；
+                // 解析在 agent 循环之外，过程以 tool_call/tool_result 透出（思考过程 UI 可见，观看端不广播）
+                String parseToolId = UUID.randomUUID().toString();
+                long parseStart = System.currentTimeMillis();
+                try {
+                    emitter.send(SseEvent.toolCall(parseToolId, "parseDocument",
+                            toolInput(Map.of("path", String.valueOf(request.getFilePath()),
+                                    "fileType", String.valueOf(request.getFileType())))));
+                } catch (Exception ignored) {
+                }
                 String docText;
                 try {
                     docText = documentTools.parseDocument(request.getFilePath(), request.getFileType());
                 } catch (Exception e) {
                     log.warn("文档解析失败: {}", e.getMessage());
+                    try {
+                        emitter.send(SseEvent.toolResult(parseToolId, "parseDocument",
+                                "【失败】" + e.getMessage(), System.currentTimeMillis() - parseStart));
+                    } catch (Exception ignored) {
+                    }
                     emitter.send(SseEvent.error("文件解析失败: " + e.getMessage(), "FILE_PARSE"));
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
                     return false;
+                }
+                try {
+                    emitter.send(SseEvent.toolResult(parseToolId, "parseDocument",
+                            "解析完成 " + docText.length() + " 字", System.currentTimeMillis() - parseStart));
+                } catch (Exception ignored) {
                 }
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request);
