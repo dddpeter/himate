@@ -58,6 +58,9 @@ public class FileTools {
     static final long GREP_MAX_FILE_BYTES = 2L * 1024 * 1024;
     /** read_file / edit_file 的文件大小上限：整文件进内存前的保护。 */
     static final long MAX_EDIT_FILE_BYTES = 8L * 1024 * 1024;
+
+    /** readFile 未指定 max_lines 时的默认行数：够看清一个文件的骨架，又不至于把上下文一次灌满。 */
+    static final int DEFAULT_READ_LINES = 600;
     /** grep / list_dir 的结果条数上限。 */
     static final int MAX_MATCHES = 200;
     /** 检索深度上限，防止在巨大的目录树里走太久。 */
@@ -139,7 +142,8 @@ public class FileTools {
 
     // ==================== 读 ====================
 
-    @Tool("读取本地文本文件的内容，带行号。大文件可分段读（start_line 从 1 起）。"
+    @Tool("读取本地文本文件的内容，带行号。大文件可分段读（start_line 从 1 起）；"
+            + "不传 max_lines 时默认最多读 600 行，返回末尾会提示剩余行数，可用 start_line 继续读。"
             + "路径必须在允许目录内；二进制文件不会被读取。需要了解或引用某个文件时优先用它，而不是用 shell 的 cat/type。")
     public String readFile(
             @P(value = "文件路径，绝对路径或 ~ 开头", name = "path", required = true) String path,
@@ -171,7 +175,8 @@ public class FileTools {
             }
             List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
             int from = Math.max(1, startLine == null ? 1 : startLine);
-            int count = maxLines == null ? Integer.MAX_VALUE : Math.max(1, maxLines);
+            // 默认分段：整文件灌给模型会撑上下文触发压缩，压缩又把刚读的吃掉，模型再读——死循环温床
+            int count = maxLines == null ? DEFAULT_READ_LINES : Math.max(1, maxLines);
             int to = Math.min(lines.size(), from - 1 + count);
 
             StringBuilder sb = new StringBuilder();

@@ -166,6 +166,23 @@ class FileToolsTest {
         assertFalse(out.contains("o.txt"), "越界文件不能出现在结果里: " + out);
     }
 
+    @Test
+    void grep跳过符号链接文件() throws Exception {
+        // 链接目标本身也在允许目录内——即便如此，链接文件也跳过：
+        // isAllowedAny 只看路径字符串，目标在不在允许范围它说了不算
+        Path target = file("real.txt", "needle-in-link");
+        Path link = inside.resolve("alias.txt");
+        try {
+            Files.createSymbolicLink(link, target);
+        } catch (Exception e) {
+            assumeTrue(false, "无法创建符号链接，跳过: " + e.getMessage());
+        }
+        String out = tools.grep("needle-in-link", inside.toString(), null, "s");
+        assertFalse(out.contains("alias.txt"), "符号链接文件应被跳过: " + out);
+        // 真身仍可被 grep 到
+        assertTrue(out.contains("real.txt"), out);
+    }
+
     // ==================== 读 ====================
 
     @Test
