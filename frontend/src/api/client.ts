@@ -68,12 +68,18 @@ export interface ActiveStream {
   sessionId: string
   startedAt: number
   userMessage: string
+  /** 仅 includeStopped 时出现：用户已叫停的余热流（后台收尾中，锁未释放） */
+  stopped?: boolean
 }
 
-/** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）；失败返回空 */
-export async function fetchActiveStreams(): Promise<ActiveStream[]> {
+/** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）；失败返回空。
+ *  includeStopped=true 时用户已叫停的余热流也列出（带 stopped 标记）——「停止后发消息」
+ *  的排队重发轮询用：要等后台真正收尾（条目消失）才能重发。 */
+export async function fetchActiveStreams(includeStopped = false): Promise<ActiveStream[]> {
   try {
-    const { data } = await http.get<ActiveStream[]>('/chat/streams/active')
+    const { data } = await http.get<ActiveStream[]>('/chat/streams/active', {
+      params: includeStopped ? { includeStopped: true } : undefined,
+    })
     return Array.isArray(data) ? data : []
   } catch {
     return []

@@ -532,16 +532,19 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             // 同会话已有流在运行：不报错，把本窗口接入为观看者（多开窗口同步观看流式输出）；
             // join=false 表示 hub 恰好已收尾（自然结束进行中）——落到 SESSION_BUSY 兜底
-            StreamHub hub = streamHubs.get(sessionId);
-            if (hub != null && hub.join(emitter)) {
-                return;
-            }
-            try {
-                emitter.send(SseEvent.error("该会话正在处理上一个请求，请稍候再发送。", "SESSION_BUSY"));
-                emitter.send(SseEvent.done(sessionId));
-                emitter.complete();
-            } catch (Exception ignored) {}
+        StreamHub hub = streamHubs.get(sessionId);
+        if (hub != null && hub.join(emitter)) {
             return;
+        }
+        try {
+            // blockedByStopped：挡路的是用户叫停后的余热锁（后台收尾中）——前端据此自动排队
+            // 等锁释放后重发，而不是弹手动重试错误卡（2026-12-06「点停止后接着聊天」体验）
+            emitter.send(SseEvent.error("该会话正在处理上一个请求，请稍候再发送。", "SESSION_BUSY", null,
+                    Map.of("blockedByStopped", hub != null && hub.isUserStopped())));
+            emitter.send(SseEvent.done(sessionId));
+            emitter.complete();
+        } catch (Exception ignored) {}
+        return;
         }
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
@@ -806,18 +809,36 @@ public class HiMateService {
      *  用户已叫停的流不列出——2026-12-06 事故：余热幽灵流在自然结束前仍留在本列表，
      *  没有前端叫停记录的客户端（另开标签/多窗口）3s 轮询据此自动接入，聊天「复活」。 */
     public java.util.List<Map<String, Object>> activeStreams() {
-        return activeStreamPayloads(streamHubs);
+        return activeStreams(false);
     }
 
-    /** 活跃流列表组装（包内可见供单测）：用户已叫停的流不出现在列表里。 */
-    static java.util.List<Map<String, Object>> activeStreamPayloads(java.util.Map<String, StreamHub> hubs) {
-        return hubs.entrySet().stream()
-                .filter(e -> !e.getValue().isUserStopped())
-                .map(e -> Map.<String, Object>of(
-                        "sessionId", e.getKey(),
-                        "startedAt", e.getValue().startedAt(),
-                        "userMessage", e.getValue().userMessage()))
-                .toList();
+    /**
+     * 活跃流列表。includeStopped=true 时已叫停的余热流也列出（带 stopped 标记）——供前端
+     * 「停止后发消息」的排队重发轮询判断后台是否仍在收尾；展示/自动接入走默认重载（不含）。
+     */
+    public java.util.List<Map<String, Object>> activeStreams(boolean includeStopped) {
+        return activeStreamPayloads(streamHubs, includeStopped);
+    }
+
+    /** 活跃流列表组装（包内可见供单测）：默认用户已叫停的流不出现在列表里。 */
+    static java.util.List<Map<String, Object>> activeStreamPayloads(java.util.Map<String, StreamHub> hubs,
+                                                                    boolean includeStopped) {
+        java.util.List<Map<String, Object>> result = new ArrayList<>();
+        for (var e : hubs.entrySet()) {
+            boolean stopped = e.getValue().isUserStopped();
+            if (stopped && !includeStopped) {
+                continue;
+            }
+            Map<String, Object> item = new java.util.LinkedHashMap<>();
+            item.put("sessionId", e.getKey());
+            item.put("startedAt", e.getValue().startedAt());
+            item.put("userMessage", e.getValue().userMessage());
+            if (stopped) {
+                item.put("stopped", true);
+            }
+            result.add(item);
+        }
+        return result;
     }
 
     /** 观看窗口接入正在运行的会话流（多开窗口同步观看）。无进行中的流或 hub 已收尾时推 done 收尾。 */

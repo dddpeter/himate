@@ -260,6 +260,8 @@ export interface UploadResponse {
 
 /** SSE 事件数据载荷 */
 export interface SsePayload {
+  /** SESSION_BUSY 且挡路的是用户叫停后的余热锁：前端自动排队等收尾后重发 */
+  blockedByStopped?: boolean
   content?: string
   id?: string
   name?: string

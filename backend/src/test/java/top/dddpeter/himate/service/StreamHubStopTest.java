@@ -44,8 +44,29 @@ class StreamHubStopTest {
         Map<String, StreamHub> hubs = new LinkedHashMap<>();
         hubs.put("sess-live", live);
         hubs.put("sess-stopped", stopped);
-        List<Map<String, Object>> payloads = HiMateService.activeStreamPayloads(hubs);
+        List<Map<String, Object>> payloads = HiMateService.activeStreamPayloads(hubs, false);
         assertEquals(1, payloads.size(), "已停止的流必须从活跃列表摘除");
         assertEquals("sess-live", payloads.get(0).get("sessionId"));
+    }
+
+    @Test
+    void includeStopped时已停止的流带标记列出() {
+        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null);
+        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null);
+        stopped.markUserStopped();
+        stopped.completeAll();
+        Map<String, StreamHub> hubs = new LinkedHashMap<>();
+        hubs.put("sess-live", live);
+        hubs.put("sess-stopped", stopped);
+        List<Map<String, Object>> payloads = HiMateService.activeStreamPayloads(hubs, true);
+        assertEquals(2, payloads.size(), "排队重发轮询需要看到余热流还在收尾");
+        Map<String, Object> stoppedItem = payloads.stream()
+                .filter(p -> "sess-stopped".equals(p.get("sessionId")))
+                .findFirst().orElseThrow();
+        assertEquals(Boolean.TRUE, stoppedItem.get("stopped"), "余热条目必须带 stopped 标记");
+        Map<String, Object> liveItem = payloads.stream()
+                .filter(p -> "sess-live".equals(p.get("sessionId")))
+                .findFirst().orElseThrow();
+        assertFalse(liveItem.containsKey("stopped"), "正常流不带 stopped 标记");
     }
 }

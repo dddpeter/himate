@@ -186,10 +186,15 @@ public class HiMateController {
         return Map.of("status", "ok");
     }
 
-    /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）。 */
+    /**
+     * 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）。
+     * includeStopped=true 时用户已叫停的余热流也列出（带 stopped 标记）——前端
+     * 「停止后发消息」的排队重发轮询用；展示/自动接入一律默认不含。
+     */
     @GetMapping("/chat/streams/active")
-    public List<Map<String, Object>> activeStreams() {
-        return service.activeStreams();
+    public List<Map<String, Object>> activeStreams(
+            @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean includeStopped) {
+        return service.activeStreams(includeStopped);
     }
 
     /**

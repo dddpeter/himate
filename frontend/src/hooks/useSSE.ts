@@ -47,6 +47,8 @@ export function useSSE() {
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
+  // 停止后排队重发的令牌：同会话新一轮排队取代旧轮，旧循环自检令牌不符即退出，绝不双发
+  const busyRetryTokens = useRef<Map<string, number>>(new Map())
   // 观看模式排队重发次数：同会话已有流时，等它结束后重发；超过上限则提示用户，避免无限重连
   const watchRetries = useRef<Map<string, number>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
@@ -80,6 +82,7 @@ export function useSSE() {
     ids: { assistantId: string },
     onWatching?: (payload: SsePayload) => void,
     isAborted?: () => boolean,
+    onBusyStopped?: () => void,
   ): Promise<boolean> => {
     if (!resp.body) return false
     const reader = resp.body.getReader()
@@ -149,7 +152,7 @@ export function useSSE() {
               const args = JSON.parse(payload.input) as { name?: string }
               if (args.name) mergeSkillsLoaded(ids.assistantId, [args.name], sid)
             } catch {
-              // input 非 JSON 时忽略，工具细节仍在思考过程里可见
+              // input 非 JSON 时忽略，工具细节仍在工具调用轨迹里可见
             }
           }
           break
@@ -321,6 +324,11 @@ export function useSSE() {
               }, 800)
             }
           }
+          // 停止后的余热锁：挡路的是用户叫停的流（后台收尾中）——交给排队重发回调，
+          // 自动等收尾后重发，而不是留一张要手动点的错误卡
+          if (payload.code === 'SESSION_BUSY' && payload.blockedByStopped) {
+            onBusyStopped?.()
+          }
           break
         default:
           break
@@ -428,6 +436,60 @@ export function useSSE() {
     [addMessage, updateMessage, addToolCall, updateToolCall],
   )
 
+  /** 停止后的余热锁排队（SESSION_BUSY + blockedByStopped）：撤错误占位气泡，轮询后台
+   *  收尾（带 stopped 的余热条目消失即收尾完，上限 90s），完成后自动重发本条消息。
+   *  三条退出路径保证绝不双发：新一轮排队取代（令牌不符）/ 用户手动发送（abortRefs 命中）/
+   *  等待期间再次叫停（dismissedStreams 晚于进队时刻）。 */
+  const queueRetryAfterStop = (sid: string, req: ChatRequest, assistantId: string) => {
+    dropMessage(assistantId, sid)
+    const enqueuedAt = Date.now()
+    const token = Date.now()
+    busyRetryTokens.current.set(sid, token)
+    void (async () => {
+      let timedOut = true
+      for (let i = 0; i < 90; i++) {
+        await new Promise((r) => setTimeout(r, 1000))
+        if (busyRetryTokens.current.get(sid) !== token) return
+        const dismissedAt = useChatStore.getState().dismissedStreams[sid]
+        if (dismissedAt !== undefined && dismissedAt > enqueuedAt) {
+          busyRetryTokens.current.delete(sid)
+          useChatStore.getState().addMessage({
+            id: uid(),
+            role: 'assistant',
+            type: 'text',
+            content: '',
+            isStreaming: false,
+            error: '该消息已因停止操作取消，不再排队发送。如仍需要请重新发送。',
+            errorCode: 'SESSION_BUSY',
+          }, sid)
+          return
+        }
+        if (abortRefs.current.has(sid)) return
+        const active = await fetchActiveStreams(true)
+        if (!active.some((a) => a.sessionId === sid)) {
+          timedOut = false
+          break
+        }
+      }
+      if (busyRetryTokens.current.get(sid) !== token) return
+      busyRetryTokens.current.delete(sid)
+      if (timedOut) {
+        useChatStore.getState().addMessage({
+          id: uid(),
+          role: 'assistant',
+          type: 'text',
+          content: '',
+          isStreaming: false,
+          error: '上一条回复后台收尾超时，自动重试已停止，请重新发送。',
+          errorCode: 'SESSION_BUSY',
+        }, sid)
+        return
+      }
+      if (abortRefs.current.has(sid)) return
+      void streamChatRef.current?.(req, sid)
+    })()
+  }
+
   const streamChat = useCallback(
     async (req: ChatRequest, targetSid?: string) => {
       // 发起时刻的会话固化：排队重发时仍归属原会话，不受用户切走影响
@@ -471,7 +533,8 @@ export function useSSE() {
           throw new Error(`SSE 连接失败: ${resp.status}`)
         }
 
-        watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted)
+        watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted,
+          () => queueRetryAfterStop(sid, req, assistantId))
         // 观看模式结束：本次消息没有真正发出（服务端仍在跑别的流），先退掉本地占位气泡，
         // 等当前流真正结束后再重发（有限排队）。绝不立即递归重发——否则会在流未结束时反复重连。
         if (watching) {
