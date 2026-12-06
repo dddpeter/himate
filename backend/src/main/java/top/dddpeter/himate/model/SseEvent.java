@@ -20,7 +20,7 @@ import java.util.Map;
  * <p>事件类型（name）：
  * <ul>
  *   <li>{@code text}        — 文本片段 {@code {content:"..."}}</li>
- *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input,round}}</li>
+ *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input,round?}}（媒体等单步链路无 round）</li>
  *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output,durationMs?}}</li>
  *   <li>{@code thinking}    — 原生思考流片段 {@code {content}}（onPartialThinking 转发）</li>
  *   <li>{@code round_stat}  — 一轮 LLM 调用完成的小计 {@code {round,inputTokens?,outputTokens?,durationMs?}}</li>
@@ -59,6 +59,11 @@ public final class SseEvent {
     /** tool_call：{@code round} = 发生时的 agent 轮次（前端按轮分组展示轨迹）。 */
     public static SseEmitter.SseEventBuilder toolCall(String id, String name, String input, int round) {
         return of("tool_call", Map.of("id", id, "name", name, "input", input == null ? "" : input, "round", round));
+    }
+
+    /** tool_call（无轮次标注）：单步链路（媒体生成）用，前端不渲染轮组头。 */
+    public static SseEmitter.SseEventBuilder toolCall(String id, String name, String input) {
+        return of("tool_call", Map.of("id", id, "name", name, "input", input == null ? "" : input));
     }
 
     /** tool_result：{@code durationMs} = 工具执行耗时（毫秒；起点缺失时为 null）。 */

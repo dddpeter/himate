@@ -14,6 +14,7 @@ const VERBS: Record<string, string> = {
   grep: '检索文件',
   parseDocument: '解析文档',
   generateImage: '生成图片',
+  polishPrompt: '润色提示词',
   generatePpt: '生成 PPT',
   textToSpeech: '文本转语音',
   loadSkill: '加载技能',
@@ -37,6 +38,7 @@ const KEY_KEYS: Record<string, string[]> = {
   runCommand: ['command', 'cmd'],
   shell: ['command', 'cmd'],
   generateImage: ['prompt', 'description'],
+  polishPrompt: ['request', 'prompt'],
   generatePpt: ['topic', 'title', 'prompt'],
   textToSpeech: ['text'],
 }

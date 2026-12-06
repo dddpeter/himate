@@ -158,7 +158,7 @@ public class HiMateService {
             return switch (intent) {
                 case FILE_QA -> handleFileQa(request, sessionId);
                 case RESEARCH -> handleResearch(request, sessionId);
-                case MEDIA_GENERATION -> handleMedia(request, sessionId);
+                case MEDIA_GENERATION -> handleMedia(request, sessionId, MediaTrace.NOOP);
                 case SIMPLE_CHAT -> handleSimpleChat(request, sessionId);
                 // 领券场景走 chat 链路（CouponTools 承接），意图仅遥测口径区分
                 case COUPON_CLAIM, COUPON_QUERY -> handleSimpleChat(request, sessionId);
@@ -331,7 +331,103 @@ public class HiMateService {
         return ChatResponse.text(answer, sessionId);
     }
 
-    private ChatResponse handleMedia(ChatRequest request, String sessionId) {
+    /**
+     * 媒体生成过程透出：把「润色提示词 / 生成媒体」步骤以 tool_call/tool_result 事件发给前端，
+     * 复用思考过程（ToolTrace）UI 展示实际采用的提示词、输出与耗时。同步链路传 {@link MediaTrace.NOOP}。
+     */
+    interface MediaTrace {
+        /** 步骤开始：inputJson 为工具入参 JSON（前端按 key 提取人话摘要）。 */
+        void start(String tool, String inputJson);
+
+        /** 步骤结束：output 为结果（润色后提示词/资源 URL/失败文案），durationMs 为执行耗时。 */
+        void end(String tool, String output, Long durationMs);
+
+        /** 同步链路空实现。 */
+        MediaTrace NOOP = new MediaTrace() {
+            @Override
+            public void start(String tool, String inputJson) {
+            }
+
+            @Override
+            public void end(String tool, String output, Long durationMs) {
+            }
+        };
+    }
+
+    /** SSE 媒体过程透出：每步生成独立 tool id，end 按工具名配对回填（媒体链路步骤串行，同名不嵌套）。 */
+    private MediaTrace sseMediaTrace(SseEmitter emitter) {
+        return new MediaTrace() {
+            private final Map<String, String> ids = new java.util.HashMap<>();
+
+            @Override
+            public void start(String tool, String inputJson) {
+                String id = UUID.randomUUID().toString();
+                ids.put(tool, id);
+                try {
+                    emitter.send(SseEvent.toolCall(id, tool, inputJson));
+                } catch (Exception ignored) {
+                }
+            }
+
+            @Override
+            public void end(String tool, String output, Long durationMs) {
+                String id = ids.get(tool);
+                if (id == null) {
+                    return;
+                }
+                try {
+                    emitter.send(SseEvent.toolResult(id, tool, output, durationMs));
+                } catch (Exception ignored) {
+                }
+            }
+        };
+    }
+
+    /** 工具入参 JSON（fastjson2 序列化，与 SSE 载荷同一套）。 */
+    private static String toolInput(Object input) {
+        return com.alibaba.fastjson2.JSON.toJSONString(input);
+    }
+
+    /** 带透出的媒体生成：start → 执行 → end（输出=资源 URL 或失败文案，耗时如实回填）。 */
+    private MediaResult tracedGenerate(MediaTrace trace, String tool, Map<String, Object> input,
+            java.util.function.Supplier<MediaResult> action) {
+        long start = System.currentTimeMillis();
+        trace.start(tool, toolInput(input));
+        MediaResult r = action.get();
+        String out = r.success() && r.location() != null
+                ? r.location()
+                : "【失败】" + (r.errorMessage() == null ? tool : r.errorMessage());
+        trace.end(tool, out, System.currentTimeMillis() - start);
+        return r;
+    }
+
+    /**
+     * 生图提示词润色：规则路径的原话描述太干瘪，先经 LLM 补全细节（≤500 字钳制，
+     * 围栏输出视为不合规）。失败/空输出降级原描述；trace 如实透出实际采用的描述。
+     */
+    private String polishImagePrompt(MediaTrace trace, String desc) {
+        long start = System.currentTimeMillis();
+        trace.start("polishPrompt", toolInput(Map.of("request", desc)));
+        String polished;
+        try {
+            polished = getClassifier().polishPrompt(desc);
+            polished = polished == null ? "" : polished.trim();
+            if (polished.startsWith("```")) {
+                polished = "";
+            }
+            if (polished.length() > 500) {
+                polished = polished.substring(0, 500);
+            }
+        } catch (Exception e) {
+            log.warn("生图提示词润色失败，使用原始描述: {}", e.getMessage());
+            polished = "";
+        }
+        String adopted = polished.isBlank() ? desc : polished;
+        trace.end("polishPrompt", adopted, System.currentTimeMillis() - start);
+        return adopted;
+    }
+
+    private ChatResponse handleMedia(ChatRequest request, String sessionId, MediaTrace trace) {
         String msg = request.getMessage();
         String desc = msg == null ? "" : msg;
         if (containsAny(msg, IMAGE_KEYS) || imageSticky.containsKey(sessionId)
@@ -343,27 +439,44 @@ public class HiMateService {
                 imageSticky.remove(sessionId);
                 sticky = null;
             }
-            // 优先级：LLM 融合描述 > 粘滞拼接 > 原始消息
+            // 优先级：LLM 融合描述 > 粘滞拼接 > 原始消息；前两级已是完整描述则跳过润色，
+            // 只有原话直通时补一次 LLM 润色（短句生图模型吃不到细节，前端也才有"生成的提示词"可展示）
             String pending = pendingImagePrompts.remove(sessionId);
+            boolean fused = sticky != null && !containsAny(msg, IMAGE_KEYS);
             String fullDesc = pending != null ? pending
-                    : (sticky != null && !containsAny(msg, IMAGE_KEYS)
-                            ? sticky.prompt() + "，" + desc : desc);
+                    : (fused ? sticky.prompt() + "，" + desc : desc);
             if (desc.isBlank() && fullDesc.isBlank()) {
                 return ChatResponse.text("请描述你想生成的图片内容。", sessionId);
             }
-            MediaResult r = mediaTools.generateImageFile(fullDesc, "realistic", MediaTools.resolveSize(fullDesc));
-            log.info("[trace] media=image sessionId={} descLen={} success={} providerErr={}",
-                    sessionId, fullDesc.length(), r.success(), r.errorMessage());
+            boolean polished = pending == null && !fused;
+            if (polished) {
+                fullDesc = polishImagePrompt(trace, fullDesc);
+            }
+            Map<String, Object> genInput = new java.util.LinkedHashMap<>();
+            genInput.put("description", fullDesc);
+            genInput.put("style", "realistic");
+            String size = MediaTools.resolveSize(fullDesc);
+            if (size != null) {
+                genInput.put("size", size);
+            }
+            MediaResult r = tracedGenerate(trace, "generateImage", genInput,
+                    () -> mediaTools.generateImageFile(fullDesc, "realistic", size));
+            log.info("[trace] media=image sessionId={} descLen={} polished={} success={} providerErr={}",
+                    sessionId, fullDesc.length(), polished, r.success(), r.errorMessage());
             if (r.success()) {
                 imageSticky.put(sessionId, new ImageSticky(fullDesc, System.currentTimeMillis()));
             }
             return mediaResponse(sessionId, r, "已为你生成图片", "图片生成失败");
         }
         if (containsAny(msg, SPEECH_KEYS)) {
-            return mediaResponse(sessionId, mediaTools.generateSpeechFile(desc, "female"), "已为你生成语音", "语音生成失败");
+            return mediaResponse(sessionId, tracedGenerate(trace, "textToSpeech",
+                    Map.of("text", desc, "voiceType", "female"),
+                    () -> mediaTools.generateSpeechFile(desc, "female")), "已为你生成语音", "语音生成失败");
         }
         if (containsAny(msg, PPT_KEYS)) {
-            return mediaResponse(sessionId, mediaTools.generatePptFile(desc), "已为你生成 PPT", "PPT 生成失败");
+            return mediaResponse(sessionId, tracedGenerate(trace, "generatePpt",
+                    Map.of("topic", desc),
+                    () -> mediaTools.generatePptFile(desc)), "已为你生成 PPT", "PPT 生成失败");
         }
         return ChatResponse.text("请明确你要生成的媒体类型：图片、语音或 PPT。", sessionId);
     }
@@ -457,11 +570,12 @@ public class HiMateService {
 
         try {
             if (intent == Intent.MEDIA_GENERATION) {
-                // 媒体生成不走 LLM 流式，先推状态再执行，最后推 media 事件
+                // 媒体生成不走 LLM 流式，先推状态再执行，最后推 media 事件；
+                // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见
                 try {
                     emitter.send(SseEvent.text("正在生成，请稍候…"));
                 } catch (Exception ignored) {}
-                ChatResponse r = handleMedia(request, sessionId);
+                ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(emitter));
                 emitter.send(SseEvent.text(r.getContent()));
                 if (r.getFileUrl() != null) {
                     emitter.send(SseEvent.media(r.getMediaType(), r.getFileUrl()));

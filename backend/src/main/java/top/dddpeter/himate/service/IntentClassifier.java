@@ -35,4 +35,18 @@ public interface IntentClassifier {
             imagePrompt 仅 intent=image 时填写：必须融合上下文写出完整可独立的生图描述（不超过 500 字），其余情况填空字符串。
             """)
     String classify(@UserMessage String message);
+
+    /**
+     * 生图提示词润色（无记忆、无工具的单轮调用）：把规则路径直接拿用户原话当描述的
+     * 粗粒度请求改写成完整、细节丰富的生图描述（LLM 兜底路径的 imagePrompt 已融合
+     * 上下文，不走本方法）。失败/空输出由调用方降级原描述。
+     */
+    @SystemMessage("""
+            【角色与背景】你是生图提示词润色器，把用户的画图请求改写成完整、可独立使用的生图描述。
+            【要求】
+            - 保留用户明确指定的主体、场景、文字、风格、比例要求，不增删用户意图
+            - 适度补全构图、环境、光影、质感等画面细节，让描述可直接交给文生图模型
+            - 输出纯文本描述（不超过 500 字），禁止解释、前缀、引号或任何额外文字
+            """)
+    String polishPrompt(@UserMessage String request);
 }
