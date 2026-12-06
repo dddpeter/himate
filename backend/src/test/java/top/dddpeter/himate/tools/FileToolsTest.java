@@ -201,6 +201,24 @@ class FileToolsTest {
     }
 
     @Test
+    void 不传maxLines时默认只读600行并提示剩余() throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 650; i++) {
+            sb.append("L").append(i).append('\n');
+        }
+        Path f = file("sixfifty.txt", sb.toString());
+        String out = tools.readFile(f.toString(), null, null, "s");
+        assertTrue(out.contains("共 650 行"), out);
+        assertTrue(out.contains("显示第 1–600 行"), out);
+        assertTrue(out.contains("600│ L600"), out);
+        assertFalse(out.contains("650│ L650"), "默认分段不应读到 650 行: " + out.substring(out.length() - 300));
+        assertTrue(out.contains("start_line=601"), "应提示如何继续读: " + out);
+        // 显式传更大的 max_lines 仍然放行
+        String full = tools.readFile(f.toString(), null, 650, "s");
+        assertTrue(full.contains("650│ L650"), full);
+    }
+
+    @Test
     void 二进制文件不按文本读取也不可编辑() throws Exception {
         byte[] bytes = new byte[]{'P', 'K', 3, 4, 0, 0, 0, 0, 'a', 'b'};
         Path f = inside.resolve("blob.bin");
@@ -381,11 +399,20 @@ class FileToolsTest {
     @Test
     void 敏感文件名判定() {
         for (String name : List.of(".env", ".env.local", "id_rsa", "server.pem", "package.json",
-                "run.bat", "deploy.sh", "app.exe", "api-keys.json", "credentials.txt", "gradlew")) {
+                "run.bat", "deploy.sh", "app.exe", "api-keys.json", "credentials.txt", "gradlew",
+                // 大小写变体：Windows 文件系统大小写不敏感，.ENV 实际命中的就是 .env
+                ".ENV", ".Env.local")) {
+            assertTrue(FileTools.isSensitiveName(name), "应判定为敏感: " + name);
             assertTrue(FileTools.isSensitive(Path.of(name)), "应判定为敏感: " + name);
+        }
+        // 尾随空格/点变体：Windows 落盘时会剥掉，实际文件就是 evil.bat
+        // （Windows 的 Path.of 直接拒绝这类名字，所以只能打 String 口）
+        for (String name : List.of("evil.bat ", "evil.bat.", ".env ", "script.sh. .")) {
+            assertTrue(FileTools.isSensitiveName(name), "尾随空格/点变体应判定为敏感: [" + name + "]");
         }
         for (String name : List.of("README.md", "Main.java", "notes.txt", "app.tsx", "data.csv",
                 "settings.yaml", "package-notes.md")) {
+            assertFalse(FileTools.isSensitiveName(name), "不应判定为敏感: " + name);
             assertFalse(FileTools.isSensitive(Path.of(name)), "不应判定为敏感: " + name);
         }
     }

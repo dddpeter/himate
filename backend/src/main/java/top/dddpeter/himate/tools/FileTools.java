@@ -77,7 +77,7 @@ public class FileTools {
      * 只看路径不看内容——新建一个叫 {@code .env} 的文件也要确认。
      */
     static final List<Pattern> SENSITIVE = List.of(
-            Pattern.compile("^\\.env($|\\..*$)"),                                   // .env / .env.local / .env.production
+            Pattern.compile("^\\.env($|\\..*$)", Pattern.CASE_INSENSITIVE),          // .env / .ENV.local / .Env.production——Windows 文件系统大小写不敏感，不忽略大小写等于没防
             Pattern.compile(".*(credentials|secrets?|tokens?|password|api[-_]?keys?).*",
                     Pattern.CASE_INSENSITIVE),                                     // api-keys.json / secrets.yaml …
             Pattern.compile("^(id_(rsa|dsa|ecdsa|ed25519)|authorized_keys)$", Pattern.CASE_INSENSITIVE),
@@ -305,6 +305,10 @@ public class FileTools {
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
                     if (hits.size() >= MAX_MATCHES || Thread.currentThread().isInterrupted()) {
                         return FileVisitResult.TERMINATE;
+                    }
+                    // 符号链接文件不读：链接目标可能在允许目录外，isAllowedAny 只看路径字符串看不到目标
+                    if (attrs.isSymbolicLink()) {
+                        return FileVisitResult.CONTINUE;
                     }
                     if (attrs.size() > GREP_MAX_FILE_BYTES || attrs.size() == 0) {
                         return FileVisitResult.CONTINUE;
@@ -566,7 +570,23 @@ public class FileTools {
 
     /** 敏感文件判定：文件名命中名单。 */
     static boolean isSensitive(Path file) {
-        String name = file.getFileName() == null ? "" : file.getFileName().toString();
+        return isSensitiveName(file.getFileName() == null ? "" : file.getFileName().toString());
+    }
+
+    /**
+     * 按文件名判定敏感。Windows 允许文件名带尾随空格/点但文件系统会剥掉：
+     * 新建 "evil.bat " 实际落盘 evil.bat——按剥掉后的名字再判一次
+     * （Windows 上 Path.of 会直接拒绝这类名字，此变体主要防 Unix 侧绕过）。
+     */
+    static boolean isSensitiveName(String name) {
+        if (matchesSensitive(name)) {
+            return true;
+        }
+        String stripped = name.replaceAll("[. ]+$", "");
+        return !stripped.equals(name) && matchesSensitive(stripped);
+    }
+
+    private static boolean matchesSensitive(String name) {
         for (Pattern p : SENSITIVE) {
             if (p.matcher(name).matches()) {
                 return true;

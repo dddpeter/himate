@@ -1234,8 +1234,16 @@ public class HiMateService {
 
     // ======================== 工具方法 ========================
 
-    private String ensureSession(String sessionId) {
-        return (sessionId == null || sessionId.isBlank()) ? UUID.randomUUID().toString() : sessionId;
+    static String ensureSession(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return UUID.randomUUID().toString();
+        }
+        // sessionId 会成为记忆文件名/目录键直通落盘：白名单校验挡住路径分隔符、
+        // 大小写碰撞（Windows 文件系统大小写不敏感，"A" 与 "a" 同文件）与含空格的串话面
+        if (!top.dddpeter.himate.db.SessionMetaStore.SAFE_ID.matcher(sessionId).matches()) {
+            throw new IllegalArgumentException("非法 sessionId（只允许字母数字._-，≤120 字符）");
+        }
+        return sessionId;
     }
 
     /** 删除会话：清内存缓存 + 删持久化文件 + 清理预算计数。 */

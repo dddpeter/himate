@@ -142,6 +142,25 @@ class ShellToolsTest {
     }
 
     @Test
+    void 总闸关闭与off拒绝也要留痕history() throws Exception {
+        // 审计视角：拒绝只有命令没有结果条目，会被误读成"执行过但丢了输出"
+        ShellHistoryStore history = new ShellHistoryStore(jdbc(), props(false, "auto"));
+        ShellTools closed = new ShellTools(props(false, "auto"), new ShellGuard(props(false, "auto")),
+                new ShellConfirmService(null), settings(props(false, "auto")), history, new SubprocessEnv());
+        ShellProperties offProps = props(true, "off");
+        ShellTools off = new ShellTools(offProps, new ShellGuard(offProps),
+                new ShellConfirmService(null), settings(offProps), history, new SubprocessEnv());
+
+        assertTrue(closed.executeCommand("echo hi", 1).contains("未开启"));
+        assertTrue(off.executeCommand("echo hi", 1).contains("关闭状态"));
+
+        var items = history.recent(10);
+        assertEquals(2, items.size(), "两次拒绝都应留痕: " + items);
+        assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("未开启")));
+        assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("总闸关闭")));
+    }
+
+    @Test
     void 黑名单命令被拒绝且不执行() throws Exception {
         ShellTools t = tools(props(true, "auto"));
         String out = t.executeCommand("rm -rf /", 1);

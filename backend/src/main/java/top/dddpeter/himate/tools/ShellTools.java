@@ -113,10 +113,13 @@ public class ShellTools {
                                  @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
                                  @ToolMemoryId Object memoryId) {
         if (!settings.enabled()) {
+            // 拒绝也要留痕：审计里只有命令没有结果会误读成"执行过但丢了输出"
+            history.append(command, settings.mode(), -1, 0, false, "能力未开启");
             return "本地命令能力未开启（可在 设置 → 本地工具 打开开关）。";
         }
         String mode = settings.mode();
         if ("off".equals(mode)) {
+            history.append(command, mode, -1, 0, false, "总闸关闭");
             return "本地命令当前为关闭状态（设置 → 本地工具 可切换为「需确认」或「自动」）。";
         }
         String sessionId = memoryId == null ? null : memoryId.toString();
