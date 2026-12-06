@@ -462,6 +462,18 @@ export interface ShellHistoryItem {
   createdAt: number
 }
 
+/** 被中断的 Agent 回合（进程重启/崩溃后由服务端启动对账标记），会话中断横幅用 */
+export interface InterruptedTurn {
+  id: string
+  status: 'INTERRUPTED'
+  /** 中断前已进行的 agent 轮数 */
+  rounds: number
+  /** 当时用户的原始消息（一键重发用） */
+  userMessage: string
+  createdAt: number
+  updatedAt: number
+}
+
 /** 本地命令通用响应 */
 export interface ShellResult {
   ok?: boolean

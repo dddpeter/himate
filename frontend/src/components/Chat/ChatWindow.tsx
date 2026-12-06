@@ -4,6 +4,7 @@ import { useUiStore } from '../../stores/uiStore'
 import Sidebar from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
+import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 
 import SettingsDrawer from '../Settings/SettingsDrawer'
@@ -201,6 +202,9 @@ export default function ChatWindow() {
             <div className="chat-body">
               <MessageList />
             </div>
+
+            {/* 中断横幅：上次回复因重启被打断时提示一键重发（生成中不显示） */}
+            {!busy && <InterruptedTurnBanner sessionId={sessionId} />}
 
             {/* 输入区(含快捷工具栏) */}
             <InputArea />
