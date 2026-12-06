@@ -65,6 +65,9 @@ export function useSSE() {
     // 服务端同步取消：脱离 hub 订阅（幂等，无流时空操作）。底层生成继续至自然结束、
     // 锁保留到收尾器释放——取消期间的新请求撞锁会接入观看、流结束后由前端排队重发
     void cancelSessionStream(current)
+    // 记录「用户已叫停」：该会话旧活跃流不再驱动侧栏 spinner / 顶栏「正在思考」
+    // （后端余热生成是设计内行为，但 UI 不该跟着转）；新起的流 startedAt 更晚，自动恢复显示
+    useChatStore.getState().dismissStream(current)
   }, [])
 
   /**
@@ -76,6 +79,7 @@ export function useSSE() {
     sid: string,
     ids: { assistantId: string },
     onWatching?: (payload: SsePayload) => void,
+    isAborted?: () => boolean,
   ): Promise<boolean> => {
     if (!resp.body) return false
     const reader = resp.body.getReader()
@@ -316,10 +320,14 @@ export function useSSE() {
     // 兜底：流结束时若仍在 streaming，关闭标记并做最终拆分
     applySplit(true)
     if (ids.assistantId) {
-      // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案；
-      // 观看模式不显示占位（真正的内容属于被观看的那条消息）
       updateMessage(ids.assistantId, { isStreaming: false }, sid)
-      if (!watching && !raw.trim() && !errored && !hasMedia && !hasScene) {
+      const cancelled = isAborted?.() ?? false
+      if (!watching && cancelled && !raw.trim()) {
+        // 用户叫停且零产出：占位气泡直接撤掉，不留「回复为空」噪音
+        dropMessage(ids.assistantId, sid)
+      } else if (!watching && !raw.trim() && !errored && !hasMedia && !hasScene) {
+        // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案；
+        // 观看模式不显示占位（真正的内容属于被观看的那条消息）
         updateMessage(ids.assistantId, { content: EMPTY_REPLY }, sid)
       }
     }
@@ -370,7 +378,7 @@ export function useSSE() {
             isStreaming: true,
             toolCalls: [],
           }, targetSessionId)
-        })
+        }, () => controller.signal.aborted)
       } catch (err) {
         if (!(err instanceof DOMException && err.name === 'AbortError') && ids.assistantId) {
           updateMessage(ids.assistantId, { isStreaming: false }, targetSessionId)
@@ -428,7 +436,7 @@ export function useSSE() {
           throw new Error(`SSE 连接失败: ${resp.status}`)
         }
 
-        watching = await consumeSSE(resp, sid, { assistantId })
+        watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted)
         // 观看模式结束：本次消息没有真正发出（服务端仍在跑别的流），先退掉本地占位气泡，
         // 等当前流真正结束后再重发（有限排队）。绝不立即递归重发——否则会在流未结束时反复重连。
         if (watching) {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { COMPACTION_TTL_MS, useChatStore } from '../../stores/chatStore'
+import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import Sidebar from './Sidebar'
 import MessageList from './MessageList'
@@ -19,7 +19,7 @@ import './ChatWindow.css'
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
 export default function ChatWindow() {
-  const { isProcessing, busySessions, streamingSessions, activeStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
+  const { isProcessing, busySessions, streamingSessions, activeStreams, dismissedStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
@@ -102,10 +102,11 @@ export default function ChatWindow() {
     return () => clearInterval(timer)
   }, [refreshActiveStreams])
 
-  // 当前会话是否在生成中（本窗口 / 本浏览器其他窗口 / 其他浏览器）
+  // 当前会话是否在生成中（本窗口 / 本浏览器其他窗口 / 其他浏览器）；
+  // 用户已叫停的旧流不计入（停止按钮语义）
   const busy = (isProcessing && !!busySessions[sessionId])
     || !!streamingSessions[sessionId]
-    || activeStreams.some((s) => s.sessionId === sessionId)
+    || visibleActiveStreams({ activeStreams, dismissedStreams }).some((s) => s.sessionId === sessionId)
 
   // 上下文自动压缩提示：优先级高于「正在思考」——压缩本来就发生在下一轮请求之前，
   // 这段时间界面看着没动，必须告诉用户在干什么

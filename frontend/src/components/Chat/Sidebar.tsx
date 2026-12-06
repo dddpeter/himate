@@ -1,5 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
-import { useChatStore, getSessionMessageStats, type SessionMeta } from '../../stores/chatStore'
+import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, type ProjectDto } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
@@ -279,7 +279,7 @@ function readCollapsedProjects(): Set<string> {
 /** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 场景中心 + 底部；rail 态收成 64px icon 栏。 */
 export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const {
-    newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams,
+    newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams, dismissedStreams,
     projects, loadProjects, removeProject, assignSession, draft,
   } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
@@ -314,10 +314,11 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   }
   const sessionListRef = useRef<HTMLDivElement>(null)
 
-  // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）
+  // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）；
+  // 用户已叫停的旧流不计入（停止按钮语义：UI 不再转，后端余热生成不算）
   const liveSessionIds = new Set<string>([
     ...Object.keys(streamingSessions),
-    ...activeStreams.map((s) => s.sessionId),
+    ...visibleActiveStreams({ activeStreams, dismissedStreams }).map((s) => s.sessionId),
   ])
 
   // 项目清单：挂载时拉取一次（创建/编辑/删除后由 store 同步更新）

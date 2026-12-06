@@ -56,6 +56,22 @@ const STREAMING_TTL_MS = 10 * 60 * 1000
 /** 压缩提示的兜底过期时间：流被掐断导致收不到 compacted/compaction_failed 时自动清除 */
 export const COMPACTION_TTL_MS = 2 * 60 * 1000
 
+/**
+ * 过滤「用户已叫停」的旧活跃流：停止按钮只断开观看、后端生成继续到自然结束，
+ * 服务端 activeStreams 会一直列着该会话——不经此过滤，侧栏 spinner 与顶栏
+ * 「正在思考」会在用户叫停后仍然转动。新起的流 startedAt 晚于叫停时刻，自然恢复显示。
+ */
+export function visibleActiveStreams(s: {
+  activeStreams: ActiveStream[]
+  dismissedStreams: Record<string, number>
+}): ActiveStream[] {
+  const d = s.dismissedStreams
+  if (!d) return s.activeStreams
+  const ids = Object.keys(d)
+  if (ids.length === 0) return s.activeStreams
+  return s.activeStreams.filter((a) => d[a.sessionId] === undefined || a.startedAt > d[a.sessionId])
+}
+
 export interface SessionMeta {
   id: string
   title: string
@@ -144,6 +160,11 @@ interface ChatState {
   streamingSessions: Record<string, number>
   /** 服务端活跃流列表（跨浏览器"聊天中"动效与自动接入），轮询刷新 */
   activeStreams: ActiveStream[]
+  /** 用户已叫停的会话（sessionId → 叫停时刻毫秒）：旧活跃流不再驱动 spinner/「正在思考」，
+   *  之后新起的流（startedAt 更晚）自然恢复显示。内存态，整页刷新即复位。 */
+  dismissedStreams: Record<string, number>
+  /** 记录「用户已叫停该会话」（停止按钮路径调用）；顺手清理超过一天的旧记录 */
+  dismissStream: (sessionId: string) => void
   /** 项目清单（会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
   loadProjects: () => Promise<void>
@@ -372,6 +393,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
+    dismissedStreams: {},
     projects: [],
     sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
     sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
@@ -489,6 +511,18 @@ export const useChatStore = create<ChatState>((set, get) => {
     refreshActiveStreams: async () => {
       const streams = await fetchActiveStreams()
       set({ activeStreams: streams })
+    },
+
+    dismissStream: (sessionId) => {
+      if (!sessionId) return
+      const now = Date.now()
+      // 顺手清理超过一天的旧记录，防长驻会话把 map 无限撑大
+      const next: Record<string, number> = {}
+      for (const [id, t] of Object.entries(get().dismissedStreams)) {
+        if (now - t < 24 * 3600_000) next[id] = t
+      }
+      next[sessionId] = now
+      set({ dismissedStreams: next })
     },
 
     /**
