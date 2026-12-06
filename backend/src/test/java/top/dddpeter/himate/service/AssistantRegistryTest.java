@@ -1,6 +1,13 @@
 package top.dddpeter.himate.service;
 
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.mcp.McpToolProvider;
+import dev.langchain4j.model.chat.request.ChatRequest;
+import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.service.tool.ToolProviderRequest;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.mock.env.MockEnvironment;
@@ -11,10 +18,15 @@ import top.dddpeter.himate.skills.SkillRegistry;
 import top.dddpeter.himate.skills.SkillTools;
 
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -25,13 +37,22 @@ class AssistantRegistryTest {
 
     @SuppressWarnings("unchecked")
     private AssistantRegistry newRegistry() {
+        return newRegistry(mock(dev.langchain4j.model.chat.ChatModel.class),
+                mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class));
+    }
+
+    @SuppressWarnings("unchecked")
+    private AssistantRegistry newRegistry(dev.langchain4j.model.chat.ChatModel chatModel,
+                                          dev.langchain4j.model.chat.StreamingChatModel streamingModel,
+                                          top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider) {
         AiConfig aiConfig = mock(AiConfig.class);
         when(aiConfig.defaultProfile()).thenReturn(null);
-        when(aiConfig.demoChatModel()).thenReturn(mock(dev.langchain4j.model.chat.ChatModel.class));
-        when(aiConfig.demoStreamingChatModel()).thenReturn(mock(dev.langchain4j.model.chat.StreamingChatModel.class));
+        when(aiConfig.demoChatModel()).thenReturn(chatModel);
+        when(aiConfig.demoStreamingChatModel()).thenReturn(streamingModel);
         ModelFactory modelFactory = new ModelFactory(aiConfig, "http://hqai.example/passthrough", "", "");
-        top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider =
-                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class);
+        FileChatMemoryStore memoryStore = mock(FileChatMemoryStore.class);
+        when(memoryStore.getMessages(any())).thenReturn(List.of());
 
         org.springframework.beans.factory.ObjectProvider<dev.langchain4j.web.search.WebSearchTool> searchProvider =
                 mock(org.springframework.beans.factory.ObjectProvider.class);
@@ -69,10 +90,59 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.tools.FileTools.class),
                 mock(top.dddpeter.himate.web.WebFetchTools.class),
                 mock(top.dddpeter.himate.coupon.CouponTools.class),
-                mock(FileChatMemoryStore.class),
+                memoryStore,
                 mock(top.dddpeter.himate.memory.MemoryCheckpointStore.class),
                 mock(top.dddpeter.himate.memory.HistoryRecallTools.class),
                 new MockEnvironment());
+    }
+
+    /**
+     * MCP 工具链路回归：CHAT 家族（同步 + 流式）发出的 ChatRequest 必须包含 MCP 工具。
+     * 之前 CHAT 链路没挂 toolProvider，用户加了 MCP server 也无法被模型调用。
+     */
+    @Test
+    void chatFamilyIncludesMcpToolsInRequest() {
+        ToolProviderResult mcpResult = ToolProviderResult.builder()
+                .add(ToolSpecification.builder().name("mcp__probe").description("mcp 探针").build(),
+                        (req, mem) -> "ok")
+                .build();
+        top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider =
+                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class);
+        when(mcpProvider.provideTools(any(ToolProviderRequest.class))).thenReturn(mcpResult);
+
+        List<ChatRequest> syncRequests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv -> {
+            syncRequests.add(inv.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+        });
+        List<ChatRequest> streamRequests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.StreamingChatModel streamingModel =
+                mock(dev.langchain4j.model.chat.StreamingChatModel.class);
+        doAnswer(inv -> {
+            streamRequests.add(inv.getArgument(0));
+            StreamingChatResponseHandler handler = inv.getArgument(1);
+            handler.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+            return null;
+        }).when(streamingModel).chat(any(ChatRequest.class), any(StreamingChatResponseHandler.class));
+
+        AssistantRegistry registry = newRegistry(chatModel, streamingModel, mcpProvider);
+
+        registry.streamAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("hi", "s-stream")
+                .onPartialResponse(s -> { })
+                .onCompleteResponse(r -> { })
+                .onError(e -> { })
+                .start();
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("hi", "s-sync");
+
+        assertFalse(syncRequests.isEmpty(), "同步 CHAT 应发起模型请求");
+        assertTrue(syncRequests.get(0).parameters().toolSpecifications().stream().anyMatch(t -> t.name().equals("mcp__probe")),
+                "同步 CHAT 请求应包含 MCP 工具");
+        assertFalse(streamRequests.isEmpty(), "流式 CHAT 应发起模型请求");
+        assertTrue(streamRequests.get(0).parameters().toolSpecifications().stream().anyMatch(t -> t.name().equals("mcp__probe")),
+                "流式 CHAT 请求应包含 MCP 工具");
     }
 
     private top.dddpeter.himate.model.ModelProfile profile(String id) {

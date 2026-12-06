@@ -300,6 +300,10 @@ public class AssistantRegistry {
         switch (family) {
             case CHAT -> {
                 builder.chatRequestTransformer(baseTransformers());
+                // MCP 工具挂 CHAT 链路：日常聊天也要能调 MCP server 的工具（DelegatingMcpToolProvider
+                // 每次取当前 provider，重载即时生效）；与 tools(...) 并存，合并进同一工具列表。
+                builder.toolProvider(mcpToolProvider)
+                        .maxToolCallingRoundTrips(12);
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
@@ -345,6 +349,9 @@ public class AssistantRegistry {
             registerWebFetchTools(builder);
         } else {
             builder.chatRequestTransformer(baseTransformers());
+            // MCP 工具挂 CHAT 流式链路（同 buildSync：与 tools(...) 并存）
+            builder.toolProvider(mcpToolProvider)
+                    .maxToolCallingRoundTrips(12);
             registerMemoryTools(builder);
             registerSkillTools(builder);
             registerUserMemoryTools(builder);
