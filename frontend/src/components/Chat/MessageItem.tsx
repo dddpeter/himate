@@ -1,10 +1,11 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
 import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
 import type { Message } from '../../types'
+import { summarizeToolCall } from '../../utils/toolSummary'
 import ToolTrace from './ToolTrace'
 import Lightbox from './Lightbox'
 import SceneCard from '../../scenes/SceneCard'
@@ -85,15 +86,20 @@ function fmtTokens(n?: number): string {
   return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
 }
 
-/** assistant 气泡头部行尾的 token 用量徽章：模型 · 输入/输出 · 缓存占比。 */
+/** assistant 气泡头部行尾的 token 用量徽章：模型 · 输入/输出 · 缓存占比 · 总耗时。 */
 function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
   const cachePct = usage.inputTokens && usage.cachedTokens != null && usage.cachedTokens > 0
     ? Math.round((usage.cachedTokens / usage.inputTokens) * 100)
     : null
+  const duration = usage.durationMs != null && usage.durationMs > 0
+    ? usage.durationMs >= 1000
+      ? `${(usage.durationMs / 1000).toFixed(1)}s`
+      : `${usage.durationMs}ms`
+    : null
   return (
     <span
       className="message-usage"
-      title={`输入 ${usage.inputTokens ?? '-'} · 输出 ${usage.outputTokens ?? '-'} · 缓存 ${usage.cachedTokens ?? '-'} tokens`}
+      title={`输入 ${usage.inputTokens ?? '-'} · 输出 ${usage.outputTokens ?? '-'} · 缓存 ${usage.cachedTokens ?? '-'} tokens${duration ? ` · 总耗时 ${duration}` : ''}`}
     >
       <span className="message-usage__model">{usage.model}</span>
       <span className="message-usage__sep">·</span>
@@ -103,6 +109,7 @@ function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
           {cachePct}%
         </span>
       )}
+      {duration && <span className="message-usage__duration">{duration}</span>}
     </span>
   )
 }
@@ -110,7 +117,8 @@ function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
 /**
  * assistant 气泡头部行尾的 agent 轮次徽章：流式中显示实时"第 N 轮"，完成后
  * "N 轮 · M 工具"。轮数≤1（无工具的普通回复）不渲染，避免噪音；rounds≤0 时
- * 在流式态也不渲染（数值未知）。live 态圆点呼吸提示与侧栏 LiveIndicator 同语汇。
+ * 在流式态也不渲染（数值未知）。live 态圆点呼吸提示与侧栏 LiveIndicator 同语汇；
+ * 数值变化时淡入上滑（key 置换触发）。
  */
 function RoundsBadge({ rounds, toolCount, streaming }: { rounds: number; toolCount: number; streaming: boolean }) {
   if (rounds <= 1) return null
@@ -125,8 +133,44 @@ function RoundsBadge({ rounds, toolCount, streaming }: { rounds: number; toolCou
         : `本次回复共 ${rounds} 轮模型调用${toolCount > 0 ? `、${toolCount} 次工具调用` : ''}`}
     >
       <span className="message-rounds__icon" aria-hidden>⟳</span>
-      <span>{label}</span>
+      <span key={label} className="message-rounds__value">{label}</span>
     </span>
+  )
+}
+
+/**
+ * 实时活动行（仅流式态渲染）：优先显示正在执行的工具（人话摘要 + 已进行秒数），
+ * 无运行中工具时显示"思考中"。进度预算（搜索/抓取）以 chips 并列。
+ * 每秒重渲染刷新计时；结束（isStreaming=false）整体淡出。
+ */
+function ActivityRow({ message }: { message: Message }) {
+  const [, setTick] = useState(0)
+  const streaming = !!message.isStreaming
+  useEffect(() => {
+    if (!streaming) return
+    const timer = setInterval(() => setTick((v) => v + 1), 1000)
+    return () => clearInterval(timer)
+  }, [streaming])
+  if (!streaming) return null
+  const running = [...(message.toolCalls ?? [])].reverse().find((t) => t.status === 'running')
+  const seconds = Math.max(0, Math.round((Date.now() - message.timestamp) / 1000))
+  const elapsed = seconds >= 90
+    ? `${Math.floor(seconds / 60)}m${String(seconds % 60).padStart(2, '0')}s`
+    : `${seconds}s`
+  const text = running
+    ? `${summarizeToolCall(running.name, running.input, 48)} · ${elapsed}`
+    : `思考中 · ${elapsed}`
+  return (
+    <div className="message-activity" role="status">
+      <span className="message-activity__dot" aria-hidden />
+      <span className="message-activity__text">{text}</span>
+      {message.progress?.searchUsed != null && message.progress.searchUsed >= 0 && message.progress.searchMax > 0 && (
+        <span className="message-activity__progress">搜索 {message.progress.searchUsed}/{message.progress.searchMax}</span>
+      )}
+      {message.progress?.fetchUsed != null && message.progress.fetchUsed >= 0 && message.progress.fetchMax > 0 && (
+        <span className="message-activity__progress">抓取 {message.progress.fetchUsed}/{message.progress.fetchMax}</span>
+      )}
+    </div>
   )
 }
 
@@ -250,6 +294,13 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
+          {!isUser && message.interjected && (
+            <span className="message-item__meta-end">
+              <span className="message-item__interjected" title="生成中插话：已注入模型（不打断原回复），模型从下一轮起看到本条">
+                已插话
+              </span>
+            </span>
+          )}
           {!isUser && (message.usage || (message.agentRounds != null && message.agentRounds > 1)) && (
             <span className="message-item__meta-end">
               <RoundsBadge
@@ -261,6 +312,9 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             </span>
           )}
         </div>
+
+        {/* 实时活动行：正在执行的工具/思考中 + 轮次 + 已进行时长（"看起来在积极工作"的主视觉） */}
+        {!isUser && <ActivityRow message={message} />}
 
         {message.fileName && (
           <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
@@ -295,9 +349,14 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           <ThinkingBlock steps={message.thinking} streaming={message.isStreaming && !message.content} />
         )}
 
-        {/* 工具调用追踪（仅 assistant 渲染一次） */}
+        {/* 工具调用追踪（仅 assistant 渲染一次；按轮分组 + 预算进度 + 轮小计） */}
         {!isUser && message.toolCalls && message.toolCalls.length > 0 && (
-          <ToolTrace messageId={message.id} toolCalls={message.toolCalls} />
+          <ToolTrace
+            messageId={message.id}
+            toolCalls={message.toolCalls}
+            progress={message.progress}
+            roundStats={message.roundStats}
+          />
         )}
 
         {/* 场景卡（scene 信封事件写入，随消息持久化；PptCard 同位渲染） */}

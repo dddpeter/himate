@@ -191,3 +191,90 @@
   font-size: 12.5px;
   max-height: 320px;
 }
+
+/* ---- 按轮分组（round_stat / tool_call.round）---- */
+.tool-trace__group {
+  list-style: none;
+}
+
+.tool-trace__round {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 2px 2px;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--color-faint);
+}
+
+.tool-trace__round-stat {
+  color: var(--color-text-secondary);
+}
+
+/* ---- 单步增强：运行中呼吸 + 耗时 + 一行摘要 ---- */
+.tool-trace__item--running {
+  border-left: 2px solid var(--color-primary);
+  padding-left: 8px;
+  margin-left: -10px;
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  border-radius: 6px;
+}
+
+.tool-trace__item--running .tool-trace__status--running {
+  animation: tool-pulse 1.6s ease-in-out infinite;
+}
+
+@keyframes tool-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.45; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tool-trace__item--running .tool-trace__status--running {
+    animation: none;
+  }
+}
+
+.tool-trace__duration {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--color-faint);
+}
+
+.tool-trace__summary {
+  font-size: 11.5px;
+  color: var(--color-text-secondary);
+  padding: 2px 0 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---- 原始 IO 折叠开关 ---- */
+.tool-trace__io-toggle {
+  display: inline-block;
+  margin-top: 3px;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--color-faint);
+  cursor: pointer;
+}
+
+.tool-trace__io-toggle:hover {
+  color: var(--color-primary);
+}
+
+/* ---- 预算进度 chip（搜索 x/8 / 抓取 y/12）---- */
+.tool-trace__progress {
+  font-size: 10px;
+  font-family: var(--font-mono);
+  color: var(--color-faint);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 1px 5px;
+  margin-left: 6px;
+  white-space: nowrap;
+}

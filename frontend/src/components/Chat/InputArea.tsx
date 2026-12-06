@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
 import { useSSE } from '../../hooks/useSSE'
-import { uploadFile, fetchSkills } from '../../api/client'
+import { interjectSession, uploadFile, fetchSkills } from '../../api/client'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
@@ -207,6 +207,19 @@ export default function InputArea() {
     const message = (override ?? text).trim()
     if (!message && !attached) return
 
+    // 生成中发送 = 插话（不打断）：注入活跃流，模型从下一轮看到；气泡带「已插话」标记。
+    // 服务端无活跃流（已收尾）或请求失败 → 落到下方普通发送（等价排队语义）。
+    // 插话仅支持纯文本（附件会丢上下文），带附件时仍走打断重发（steer）。
+    if (currentBusy && !attached) {
+      const res = await interjectSession(sessionId, message)
+      if (res.ok) {
+        addMessage({ id: uid(), role: 'user', content: message, type: 'text', interjected: true })
+        touchSession(message)
+        setText('')
+        return
+      }
+    }
+
     // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重
     const userMsgId = uid()
     const isImage = attached?.type === 'image'
@@ -240,7 +253,7 @@ export default function InputArea() {
     })
   }
 
-  /** steer 模式：处理中有输入→打断当前流并发送新消息；无输入→按钮即停止。 */
+  /** 发送语义：空闲=新回复；生成中且有输入=插话（不打断，send 内部分流）；生成中无输入=停止。 */
   const handleSendClick = () => {
     if (currentBusy && !text.trim() && !attached) {
       abort()

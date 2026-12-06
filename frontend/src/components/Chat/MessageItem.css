@@ -560,3 +560,80 @@
   border: 1px solid rgba(224, 138, 30, 0.3);
   font-weight: 500;
 }
+
+/* ---- 实时活动行：流式态常驻，呼吸圆点 + 当前动作 + 计时 ---- */
+.message-activity {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 0 6px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+  color: var(--color-primary);
+}
+
+.message-activity__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  animation: activity-breathe 1.6s ease-in-out infinite;
+}
+
+.message-activity__text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.message-activity__progress {
+  font-size: 10px;
+  color: var(--color-faint);
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 1px 5px;
+  white-space: nowrap;
+}
+
+@keyframes activity-breathe {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.4; transform: scale(0.82); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-activity__dot {
+    animation: none;
+  }
+}
+
+/* ---- 轮次徽章数值变化：淡入上滑（key 置换触发）---- */
+.message-rounds__value {
+  animation: rounds-roll 0.28s ease;
+}
+
+@keyframes rounds-roll {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-rounds__value {
+    animation: none;
+  }
+}
+
+/* ---- usage 徽章尾部的总耗时 ---- */
+.message-usage__duration {
+  color: var(--color-faint);
+}
+
+/* ---- 用户气泡「已插话」标记 ---- */
+.message-item__interjected {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--color-primary);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 40%, transparent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}

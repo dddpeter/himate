@@ -85,6 +85,8 @@ export function useSSE() {
     let watching = false
     // 累积的原始文本（含 think 标签），每次事件全量重拆出思考与正文
     let raw = ''
+    // 原生思考流（thinking SSE 事件，推理模型 reasoning 通道）：与 <think> 内联拆分并列展示
+    let nativeThinking = ''
     // 空回复兜底的排除条件：出过错或产出过媒体附件时不算"回复为空"
     let errored = false
     let hasMedia = false
@@ -92,10 +94,24 @@ export function useSSE() {
     const applySplit = (final: boolean) => {
       if (!ids.assistantId) return
       const { thinking, content } = splitThink(raw, final)
-      updateMessage(ids.assistantId, {
-        content,
-        thinking: thinking ? [{ id: `${ids.assistantId}-think`, text: thinking }] : [],
-      }, sid)
+      const steps: { id: string; text: string }[] = []
+      if (thinking) steps.push({ id: `${ids.assistantId}-think`, text: thinking })
+      if (nativeThinking) steps.push({ id: `${ids.assistantId}-native`, text: nativeThinking })
+      updateMessage(ids.assistantId, { content, thinking: steps }, sid)
+    }
+    // 轮次小计按轮 upsert（同一轮只保留最新一条，流式重放不堆积）
+    const appendRoundStat = (assistantId: string, stat: NonNullable<Message['roundStats']>[number]) => {
+      const msg = useChatStore.getState().messagesBySession[sid]
+        ?.find((m) => m.id === assistantId)
+        ?? (sid === useChatStore.getState().sessionId
+          ? useChatStore.getState().messages.find((m) => m.id === assistantId)
+          : undefined)
+      const existing = msg?.roundStats ?? []
+      const idx = existing.findIndex((s) => s.round === stat.round)
+      const next = idx >= 0
+        ? existing.map((s, i) => (i === idx ? stat : s))
+        : [...existing, stat]
+      return next
     }
 
     // 完整事件可能跨 chunk，按 \n\n 分割
@@ -121,6 +137,7 @@ export function useSSE() {
             name: payload.name ?? 'unknown',
             input: payload.input ?? '',
             status: 'running',
+            round: typeof payload.round === 'number' ? payload.round : undefined,
           }, sid)
           // 技能加载在气泡上显性展示：模型自主调 loadSkill 时解析参数里的技能名
           if (payload.name === 'loadSkill' && payload.input) {
@@ -138,7 +155,37 @@ export function useSSE() {
             updateToolCall(ids.assistantId, payload.id, {
               output: payload.output,
               status: 'completed',
+              durationMs: typeof payload.durationMs === 'number' ? payload.durationMs : undefined,
             }, sid)
+          }
+          break
+        case 'thinking':
+          // 原生思考流（推理模型 reasoning 通道）：累积后与 <think> 内联拆分并列展示
+          if (payload.content) {
+            nativeThinking += payload.content
+            applySplit(false)
+          }
+          break
+        case 'round_stat':
+          // 一轮 LLM 调用完成的小计（耗时/token），ToolTrace 按轮分组的小计展示用
+          if (typeof payload.round === 'number') {
+            updateMessage(ids.assistantId, { roundStats: appendRoundStat(ids.assistantId, {
+              round: payload.round,
+              inputTokens: typeof payload.inputTokens === 'number' ? payload.inputTokens : undefined,
+              outputTokens: typeof payload.outputTokens === 'number' ? payload.outputTokens : undefined,
+              durationMs: typeof payload.durationMs === 'number' ? payload.durationMs : undefined,
+            }) }, sid)
+          }
+          break
+        case 'progress':
+          // 搜索/抓取预算进度（-1 = 该预算不在本链路生效，不展示对应进度）
+          if ((payload.searchUsed ?? -1) >= 0 || (payload.fetchUsed ?? -1) >= 0) {
+            updateMessage(ids.assistantId, { progress: {
+              searchUsed: payload.searchUsed ?? -1,
+              searchMax: payload.searchMax ?? -1,
+              fetchUsed: payload.fetchUsed ?? -1,
+              fetchMax: payload.fetchMax ?? -1,
+            } }, sid)
           }
           break
         case 'skill': {
@@ -186,6 +233,7 @@ export function useSSE() {
             cachedTokens: payload.cachedTokens,
             contextWindow: payload.contextWindow,
             contextTokens: payload.contextTokens,
+            durationMs: typeof payload.durationMs === 'number' ? payload.durationMs : undefined,
           } }
           // 权威终值：仅在有值时覆盖，避免把 round 事件写入的实时轮数抹成 undefined
           if (typeof payload.rounds === 'number' && payload.rounds > 0) {
