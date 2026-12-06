@@ -284,17 +284,16 @@
   font-weight: 600;
   color: var(--color-text);
 }
-/* 记录墙：定宽小卡，自动换行成多列 */
+/* 记录墙：auto-fill 网格——列数按宽度自动取整、每列 1fr 均分拉满，
+   不留「装不下下一列」的右侧空隙（定宽 flex 在滚动条吃掉十余px后会剩一整列空位） */
 .scene-panel__records {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(158px, 1fr));
   align-content: flex-start;
   gap: 8px;
 }
 .scene-panel__record {
   position: relative;
-  flex: 0 0 158px;
-  max-width: 100%;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -723,9 +722,9 @@
   to { opacity: 1; transform: none; }
 }
 
-/* 领券场景弹窗加宽：记录墙是 158px 定宽小卡自动换行，640px 只铺 3 列，放宽到 5 列 */
+/* 领券场景弹窗加宽：880px 让记录墙稳定铺 5 列（滚动条吃宽后 5×158+4×8+10 也能装下） */
 .scene-modal--coupon {
-  width: min(860px, calc(100vw - 48px));
+  width: min(880px, calc(100vw - 48px));
 }
 
 .scene-modal__head {

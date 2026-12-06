@@ -1,6 +1,6 @@
 # HiMate 架构设计文档
 
-> 版本：v2.1（2026-12-04） · 适用代码：backend `0.0.1-SNAPSHOT`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
+> 版本：v2.1（2026-12-04） · 适用代码：backend `0.2.17`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
 >
 > 旧名 CoMate（v1.0，2026-12-03）已随平台化演进更名 HiMate；本文档已按 v3 现状全面修订。
 >

@@ -13,7 +13,7 @@
 
     <groupId>top.dddpeter</groupId>
     <artifactId>himate</artifactId>
-    <version>0.0.1-SNAPSHOT</version>
+    <version>0.2.17</version>
     <name>himate</name>
     <description>HiMate - LangChain4j + MCP Personal Agent</description>
 
@@ -23,9 +23,10 @@
         <langchain4j-mcp.version>1.18.0-beta28</langchain4j-mcp.version>
         <langchain4j-websearch.version>1.18.0-beta28</langchain4j-websearch.version>
         <flexmark.version>0.64.8</flexmark.version>
-        <!-- 应用展示版本：桌面发布由构建命令注入 -Dhimate.version=<tauri.conf.json version>，
-             未注入时（IDE/单测）显示 dev。构建时间由 Maven 过滤填入 himate-version.properties。 -->
-        <himate.version>dev</himate.version>
+        <!-- 应用展示版本：默认取 project.version（与本文件顶部版本号、桌面 tauri.conf.json 保持一致），
+             桌面发布可由构建命令 -Dhimate.version=<tauri.conf.json version> 覆盖。
+             侧栏底栏/关于弹窗/运行环境面板都读它。构建时间由 Maven 过滤填入 himate-version.properties。 -->
+        <himate.version>${project.version}</himate.version>
     </properties>
 
     <dependencies>
