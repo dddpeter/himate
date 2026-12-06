@@ -95,9 +95,13 @@ export default function InputArea() {
     clearPendingRetry()
     const idx = messages.findIndex((m) => m.id === messageId)
     let userText: string | undefined
+    let userSkills: string[] | undefined
     for (let i = idx - 1; idx >= 0 && i >= 0; i--) {
       if (messages[i].role === 'user') {
         userText = messages[i].content?.trim() || undefined
+        // 原消息指定的技能随重试保留（悄悄丢掉技能卡等于改写了用户意图）
+        const skillsArr = messages[i].skills
+        userSkills = skillsArr?.length ? [...skillsArr] : undefined
         break
       }
     }
@@ -106,6 +110,7 @@ export default function InputArea() {
     void streamChat({
       message: userText,
       sessionId,
+      skills: userSkills,
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
     })
@@ -208,19 +213,33 @@ export default function InputArea() {
     textareaRef.current?.focus()
   }
 
-  const send = async (override?: string) => {
+  const send = async (override?: string, opts?: { autoResumeSegment?: number }) => {
     const message = (override ?? text).trim()
     if (!message && !attached) return
 
+    // 自动续跑段（BUDGET_EXHAUSTED 通道）：标记段号，不重置计数；手动发送重置计数
+    const isAutoResume = opts?.autoResumeSegment != null
+    if (!isAutoResume) {
+      useChatStore.getState().resetAutoResume(sessionId)
+    }
+
     // 生成中发送 = 插话（不打断）：注入活跃流，模型从下一轮看到；气泡带「已插话」标记。
-    // 服务端无活跃流（已收尾）或请求失败 → 落到下方普通发送（等价排队语义）。
+    // 服务端无活跃流（刚收尾）→ 落到下方普通发送（等价排队语义）；
+    // 其余失败（网络抖动/请求错误）→ 原地提示并终止，绝不静默落进打断重发路径
+    // （旧口径会把"以为插上了话"的用户变成打断正在跑的任务）。
     // 插话仅支持纯文本（附件会丢上下文），带附件时仍走打断重发（steer）。
     if (currentBusy && !attached) {
       const res = await interjectSession(sessionId, message)
       if (res.ok) {
-        addMessage({ id: uid(), role: 'user', content: message, type: 'text', interjected: true })
+        const msgId = uid()
+        addMessage({ id: msgId, role: 'user', content: message, type: 'text', interjected: true, interjectedRound: res.round })
+        useChatStore.getState().markInterjected(sessionId, msgId, res.round)
         touchSession(message)
         setText('')
+        return
+      }
+      if (res.error !== 'NO_ACTIVE_STREAM') {
+        setSteerNotice('插话发送失败（' + (res.error ?? '请求错误') + '），消息未发出；请重试或等当前回复结束后再发送。')
         return
       }
     }
@@ -234,6 +253,7 @@ export default function InputArea() {
       role: 'user',
       content: message,
       skills,
+      autoResumeSegment: opts?.autoResumeSegment,
       fileName: attached?.name,
       // 图片单独用 image 类型展示缩略图（/files/** 静态映射），文档仍走文件卡片
       fileUrl: isImage ? `/files/${attached!.path}` : undefined,
@@ -267,7 +287,7 @@ export default function InputArea() {
     send()
   }
 
-  // 监听 quick-send 事件（提示词模板「直接发送」）：填入并立即发出；生成中忽略。
+  // 监听 quick-send 事件（提示词模板「直接发送」/预算耗尽的「继续」按钮）：填入并立即发出；生成中忽略。
   // send/currentBusy 每渲染重建，经 ref 中转让监听只注册一次
   const sendRef = useRef(send)
   sendRef.current = send
@@ -281,9 +301,26 @@ export default function InputArea() {
       textareaRef.current?.focus()
       void sendRef.current(prompt)
     }
+    const autoResumeHandler = (e: Event) => {
+      // 自动续跑（PLAN-LONG-TASK）：带段号标记发送「继续」，与手动发送区分展示
+      const seg = (e as CustomEvent<number>).detail
+      void sendRef.current('继续', { autoResumeSegment: seg })
+    }
     window.addEventListener('quick-send', handler)
-    return () => window.removeEventListener('quick-send', handler)
+    window.addEventListener('auto-resume', autoResumeHandler)
+    return () => {
+      window.removeEventListener('quick-send', handler)
+      window.removeEventListener('auto-resume', autoResumeHandler)
+    }
   }, [])
+
+  // 插话失败的原地提示（几秒后自动消失；不打断当前任务）
+  const [steerNotice, setSteerNotice] = useState<string | null>(null)
+  useEffect(() => {
+    if (!steerNotice) return
+    const t = setTimeout(() => setSteerNotice(null), 6000)
+    return () => clearTimeout(t)
+  }, [steerNotice])
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // IME 组合期不抢键：Tab/Esc 让输入法自己处理
@@ -367,6 +404,13 @@ export default function InputArea() {
         ))}
       </div>
 
+      {/* 插话失败原地提示：不打断当前任务，几秒后自动消失 */}
+      {steerNotice && (
+        <div className="input-area__steer-notice" role="status">
+          {steerNotice}
+        </div>
+      )}
+
       {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下——左上传，右模型选择 + 发送/停止 */}
       <div className="input-area__box">
         {/* 行内补全层：幽灵文字垫在透明正文下面，Tab 接受（对齐依赖同字体/内边距/换行规则） */}
@@ -382,7 +426,7 @@ export default function InputArea() {
           <textarea
             ref={textareaRef}
             className="input-area__textarea"
-            placeholder="给 HiMate 发送消息…"
+            placeholder={currentBusy ? '生成中——发送即插话（不打断当前任务）…' : '给 HiMate 发送消息…'}
             value={text}
             onSelect={syncCaretAtEnd}
             onScroll={(e) => { if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop }}
@@ -500,7 +544,14 @@ export default function InputArea() {
             <ModelPicker />
             <button
               type="button"
-              className={`input-area__send ${currentBusy && !text.trim() && !attached ? 'input-area__send--stop' : ''}`}
+              className={`input-area__send ${
+                currentBusy && !text.trim() && !attached
+                  ? 'input-area__send--stop'
+                  : currentBusy && (text.trim() || attached)
+                    ? 'input-area__send--steer'
+                    : ''
+              }`}
+              title={currentBusy && (text.trim() || attached) ? '发送即插话（不打断当前任务）' : undefined}
               onClick={handleSendClick}
               disabled={!currentBusy && !text.trim() && !attached}
               aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}

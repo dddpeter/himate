@@ -167,8 +167,18 @@ interface ChatState {
   /** 用户已叫停的会话（sessionId → 叫停时刻毫秒）：旧活跃流不再驱动 spinner/「正在思考」，
    *  之后新起的流（startedAt 更晚）自然恢复显示。内存态，整页刷新即复位。 */
   dismissedStreams: Record<string, number>
+  /** 每会话自动续跑已用段数（内存态，刷新即清——保守重新计数） */
+  autoResumeCounts: Record<string, number>
+  /** 每会话最近一次插话的 (messageId, round)，round 事件到达后消费标记 */
+  lastInterjection: Record<string, { messageId: string; round: number }>
   /** 记录「用户已叫停该会话」（停止按钮路径调用）；顺手清理超过一天的旧记录 */
   dismissStream: (sessionId: string) => void
+  /** 自动续跑计数（PLAN-LONG-TASK）：BUDGET_EXHAUSTED 时 +1，达上限停止；手动发送重置 */
+  bumpAutoResume: (sessionId: string) => number
+  resetAutoResume: (sessionId: string) => void
+  /** 插话追踪：发出时记 (messageId, round)；round 事件到达该轮后把消息标记为已注入 */
+  markInterjected: (sessionId: string, messageId: string, round?: number) => void
+  consumeInterjection: (sessionId: string, round: number) => void
   /** 项目清单（会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
   loadProjects: () => Promise<void>
@@ -292,6 +302,21 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       agentRounds: better.agentRounds ?? other.agentRounds,
       thinking: better.thinking ?? other.thinking,
       skillsLoaded: better.skillsLoaded ?? other.skillsLoaded,
+      // C5 空侧补非空侧：toolCalls/场景/错误/进度/每轮小计在另一副本可能更完整
+      toolCalls: better.toolCalls?.length ? better.toolCalls : other.toolCalls,
+      roundStats: better.roundStats?.length ? better.roundStats : other.roundStats,
+      scene: better.scene ?? other.scene,
+      fileUrl: better.fileUrl ?? other.fileUrl,
+      type: better.type !== 'text' ? better.type : (other.type !== 'text' ? other.type : better.type),
+      error: better.error ?? other.error,
+      errorCode: better.errorCode ?? other.errorCode,
+      errorDetail: better.errorDetail ?? other.errorDetail,
+      progress: better.progress ?? other.progress,
+      // 插话/自动续跑标记（PLAN-LONG-TASK）
+      interjected: better.interjected ?? other.interjected,
+      interjectedRound: better.interjectedRound ?? other.interjectedRound,
+      interjectedConsumed: better.interjectedConsumed ?? other.interjectedConsumed,
+      autoResumeSegment: better.autoResumeSegment ?? other.autoResumeSegment,
     })
   }
   return [...map.values()].sort((x, y) => x.timestamp - y.timestamp)
@@ -409,6 +434,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
+    autoResumeCounts: {},
+    lastInterjection: {},
     dismissedStreams: dismissedInit,
     projects: [],
     sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
@@ -542,6 +569,33 @@ export const useChatStore = create<ChatState>((set, get) => {
       set({ dismissedStreams: next })
     },
 
+    bumpAutoResume: (sessionId) => {
+      const next = { ...get().autoResumeCounts }
+      const n = (next[sessionId] ?? 0) + 1
+      next[sessionId] = n
+      set({ autoResumeCounts: next })
+      return n
+    },
+
+    resetAutoResume: (sessionId) => {
+      if (get().autoResumeCounts[sessionId] === undefined) return
+      const next = { ...get().autoResumeCounts }
+      delete next[sessionId]
+      set({ autoResumeCounts: next })
+    },
+
+    markInterjected: (sessionId, messageId, round) => {
+      set({ lastInterjection: { ...get().lastInterjection, [sessionId]: { messageId, round: round ?? 0 } } })
+    },
+
+    consumeInterjection: (sessionId, round) => {
+      const hit = get().lastInterjection[sessionId]
+      if (!hit || round < hit.round) return
+      set({ lastInterjection: { ...get().lastInterjection, [sessionId]: { ...hit, round } } })
+      // 标记消息为已注入（走 updateMessage 既有通道，含跨窗口同步）
+      get().updateMessage(hit.messageId, { interjectedConsumed: true }, sessionId)
+    },
+
     /**
      * 消息路由写入：targetSessionId 缺省=当前会话（同步 UI）；
      * 指定其他会话时只更新后台缓存，切回该会话时由 switchSession 恢复。
@@ -561,6 +615,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         skillsLoaded: msg.skillsLoaded,
         isStreaming: msg.isStreaming,
         error: msg.error,
+        // 插话/自动续跑标记：不进字面量就会在 store 层静默丢失（「已插话」徽章曾死于此）
+        interjected: msg.interjected,
+        interjectedRound: msg.interjectedRound,
+        autoResumeSegment: msg.autoResumeSegment,
       }
       const sid = targetSessionId ?? get().sessionId
       if (sid === get().sessionId) {
@@ -819,8 +877,9 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     /** 归档 = 「删除」按钮的新语义：隐藏不删，服务端打标可恢复；生成中的会话不允许归档 */
     archiveSession: (id) => {
-      const { sessions, sessionId, busySessions, streamingSessions } = get()
-      if (busySessions[id] || streamingSessions[id]) return
+      const { sessions, sessionId, busySessions, streamingSessions, activeStreams } = get()
+      // 服务端仍在跑的流（跨窗口语义）：归档会让观看窗口与回合落盘失配
+      if (busySessions[id] || streamingSessions[id] || activeStreams.some((a) => a.sessionId === id)) return
       const list = sessions.map((s) => (s.id === id ? { ...s, archived: true } : s))
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: sessionId })

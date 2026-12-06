@@ -42,6 +42,7 @@ export function useSSE() {
     setCompaction,
     attachConfirm,
     dropMessage,
+    consumeInterjection,
   } = useChatStore()
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
@@ -57,10 +58,9 @@ export function useSSE() {
   const abort = useCallback(() => {
     const current = useChatStore.getState().sessionId
     const c = abortRefs.current.get(current)
+    // 只取消当前会话：无 controller 时的全量兜底会在场景页卸载重建后误杀后台会话流
     if (c) {
       c.abort()
-    } else {
-      for (const c of abortRefs.current.values()) c.abort()
     }
     // 服务端同步取消：脱离 hub 订阅（幂等，无流时空操作）。底层生成继续至自然结束、
     // 锁保留到收尾器释放——取消期间的新请求撞锁会接入观看、流结束后由前端排队重发
@@ -182,14 +182,21 @@ export function useSSE() {
           }
           break
         case 'progress':
-          // 搜索/抓取预算进度（-1 = 该预算不在本链路生效，不展示对应进度）
-          if ((payload.searchUsed ?? -1) >= 0 || (payload.fetchUsed ?? -1) >= 0) {
-            updateMessage(ids.assistantId, { progress: {
-              searchUsed: payload.searchUsed ?? -1,
-              searchMax: payload.searchMax ?? -1,
-              fetchUsed: payload.fetchUsed ?? -1,
-              fetchMax: payload.fetchMax ?? -1,
-            } }, sid)
+          // 搜索/抓取/轮数预算进度（-1 = 该预算不在本链路生效，不展示对应进度）
+          {
+            const su = payload.searchUsed ?? -1
+            const fu = payload.fetchUsed ?? -1
+            const ru = payload.roundsUsed ?? -1
+            if (su >= 0 || fu >= 0 || ru >= 0) {
+              updateMessage(ids.assistantId, { progress: {
+                searchUsed: su,
+                searchMax: payload.searchMax ?? -1,
+                fetchUsed: fu,
+                fetchMax: payload.fetchMax ?? -1,
+                roundsUsed: ru,
+                roundsMax: payload.roundsMax ?? -1,
+              } }, sid)
+            }
           }
           break
         case 'skill': {
@@ -227,6 +234,8 @@ export function useSSE() {
           // agent 循环进入第 N 轮 LLM 调用（每轮"思考→工具"算一轮）：实时写入，气泡展示"第 N 轮"
           if (typeof payload.round === 'number' && payload.round > 0) {
             updateMessage(ids.assistantId, { agentRounds: payload.round }, sid)
+            // 注入时机透明：插话发出时记了所在轮，模型看到该轮（round ≥ 发出轮）即标记已注入
+            consumeInterjection(sid, payload.round)
           }
           break
         case 'usage': {
@@ -286,6 +295,18 @@ export function useSSE() {
             errorCode: payload.code ?? 'INTERNAL',
             errorDetail: payload.detail,
           }, sid)
+          // 长任务自动续跑（PLAN-LONG-TASK）：预算耗尽且开关开启时自动补发「继续」，
+          // 记忆里进度全在（超限检查在循环顶部），等效分段执行。段数上限 5，防跑飞；
+          // 延迟 800ms 等本条流的 busy 状态落定，走 InputArea 的 auto-resume 事件通道
+          // （带段号标记，区别于手动「继续」）
+          if (payload.code === 'BUDGET_EXHAUSTED' && payload.autoResume) {
+            const seg = useChatStore.getState().bumpAutoResume(sid)
+            if (seg <= 5) {
+              setTimeout(() => {
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: seg }))
+              }, 800)
+            }
+          }
           break
         default:
           break
@@ -453,12 +474,34 @@ export function useSSE() {
           // 占位气泡退掉：本次没有真正发出，真正的内容属于被观看的那条消息
           dropMessage(assistantId, sid)
           watchRetries.current.set(sid, retried + 1)
-          // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）
+          // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）。
+          // 等待期间用户点了停止（dismissedStreams 有记录）→ 放弃重发（旧口径无条件重发
+          // 会把用户已叫停的消息重新发出去）；同会话又起了新流（本窗口 abortRefs 命中）→
+          // 顺延等待，避免双排队互踩
           void (async () => {
             for (let i = 0; i < 90; i++) {
               await new Promise((r) => setTimeout(r, 1000))
+              if (useChatStore.getState().dismissedStreams[sid] !== undefined) {
+                // 占位气泡已在进队时退掉：补一条独立的取消提示气泡
+                useChatStore.getState().addMessage({
+                  id: uid(),
+                  role: 'assistant',
+                  type: 'text',
+                  content: '',
+                  isStreaming: false,
+                  error: '该消息已因停止操作取消，不再排队发送。如仍需要请重新发送。',
+                  errorCode: 'SESSION_BUSY',
+                }, sid)
+                watchRetries.current.delete(sid)
+                return
+              }
+              if (abortRefs.current.has(sid)) continue
               const active = await fetchActiveStreams()
               if (!active.some((a) => a.sessionId === sid)) break
+            }
+            if (useChatStore.getState().dismissedStreams[sid] !== undefined) {
+              watchRetries.current.delete(sid)
+              return
             }
             void streamChatRef.current?.(req, sid)
           })()

@@ -249,6 +249,27 @@
   box-shadow: 0 3px 18px color-mix(in srgb, var(--color-success) 40%, transparent);
 }
 
+/* 插话模式（生成中且有输入）：琥珀色提示"发送即插话不打断"，与发送/停止区分 */
+.input-area__send--steer {
+  background: color-mix(in oklab, var(--color-warning) 85%, #000);
+  box-shadow: 0 2px 14px color-mix(in srgb, var(--color-warning) 28%, transparent);
+}
+
+.input-area__send--steer:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* 插话失败原地提示（不打断当前任务，几秒后自动消失） */
+.input-area__steer-notice {
+  margin: 0 var(--space-4) var(--space-2);
+  padding: 7px 12px;
+  font-size: 12px;
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+  border-radius: var(--radius-md);
+}
+
 .input-area__stop-square {
   width: 10px;
   height: 10px;

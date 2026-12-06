@@ -195,6 +195,7 @@ function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string })
 /** 错误码 → 用户可读的分级提示（SESSION_BUSY/UPSTREAM_* 可重试，其余建议稍后再试）。 */
 const ERROR_HINTS: Record<string, string> = {
   SESSION_BUSY: '上一条还在处理中，稍候重新发送即可',
+  BUDGET_EXHAUSTED: '本轮工具轮数预算用完了。进度都在，接着做即可——不要从头重来。',
   FILE_PARSE: '文件解析失败，请确认文件格式后重新上传',
   IMAGE_INVALID: '图片读取失败，请重新选择图片发送',
   UPSTREAM_PARAM_ERROR: '模型拒绝了本条请求的消息序列（服务端已自动修复重试）',
@@ -227,6 +228,16 @@ function ErrorBlock({
         {retryable && (
           <button type="button" className="message-item__error-retry" onClick={onRetry}>
             重试
+          </button>
+        )}
+        {code === 'BUDGET_EXHAUSTED' && (
+          <button
+            type="button"
+            className="message-item__error-retry"
+            title="在已有进度上接着做（进度已保留，不从头重来）"
+            onClick={() => window.dispatchEvent(new CustomEvent('quick-send', { detail: '继续' }))}
+          >
+            继续
           </button>
         )}
       </div>
@@ -294,10 +305,24 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
-          {!isUser && message.interjected && (
+          {isUser && message.interjected && (
             <span className="message-item__meta-end">
-              <span className="message-item__interjected" title="生成中插话：已注入模型（不打断原回复），模型从下一轮起看到本条">
-                已插话
+              <span
+                className={`message-item__interjected ${message.interjectedConsumed ? 'message-item__interjected--consumed' : ''}`}
+                title={message.interjectedConsumed
+                  ? '插话已被模型看到（不打断原回复）'
+                  : '生成中插话：排队等待注入，模型从下一轮起看到本条'}
+              >
+                {message.interjectedConsumed
+                  ? (message.interjectedRound != null && message.interjectedRound > 0 ? `已注入 · 第 ${message.interjectedRound} 轮` : '已注入')
+                  : '已插话'}
+              </span>
+            </span>
+          )}
+          {isUser && message.autoResumeSegment != null && (
+            <span className="message-item__meta-end">
+              <span className="message-item__autoresume" title="长任务自动续跑：上一段预算耗尽，已自动接着做（进度都在）">
+                自动续跑 · 第 {message.autoResumeSegment} 段
               </span>
             </span>
           )}

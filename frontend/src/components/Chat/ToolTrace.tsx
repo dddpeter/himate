@@ -154,6 +154,14 @@ export default function ToolTrace({ messageId, toolCalls, progress, roundStats }
             抓取 {progress.fetchUsed}/{progress.fetchMax}
           </span>
         )}
+        {progress?.roundsUsed != null && progress.roundsUsed >= 0 && progress.roundsMax > 0 && (
+          <span
+            className={`tool-trace__progress ${progress.roundsUsed >= progress.roundsMax ? 'tool-trace__progress--hit' : ''}`}
+            title={`工具轮数预算 ${progress.roundsUsed}/${progress.roundsMax}——耗尽后可发「继续」接着做，进度不会丢`}
+          >
+            轮 {progress.roundsUsed}/{progress.roundsMax}
+          </span>
+        )}
         <span className={`tool-trace__arrow ${open ? 'open' : ''}`}>▾</span>
       </button>
 

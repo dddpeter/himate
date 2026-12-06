@@ -637,3 +637,20 @@
   padding: 1px 6px;
   white-space: nowrap;
 }
+
+/* 插话已被模型看到：转正为成功色弱样式 */
+.message-item__interjected--consumed {
+  color: var(--color-success);
+  border-color: color-mix(in srgb, var(--color-success) 40%, transparent);
+}
+
+/* 自动续跑段号标签：弱样式中性色，与手动消息区分 */
+.message-item__autoresume {
+  font-size: 10.5px;
+  font-family: var(--font-mono);
+  color: var(--color-faint);
+  border: 1px dashed color-mix(in srgb, var(--color-faint) 45%, transparent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}

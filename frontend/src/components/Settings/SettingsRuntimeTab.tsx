@@ -87,6 +87,10 @@ export default function SettingsRuntimeTab() {
   const [tuning, setTuning] = useState<AgentTuningDto | null>(null)
   const [tempDraft, setTempDraft] = useState<Record<string, string>>({})
   const [maxSearchesDraft, setMaxSearchesDraft] = useState('')
+  /** 工具轮数预算草稿（PLAN-LONG-TASK）+ 自动续跑开关草稿 */
+  const [chatRoundTripsDraft, setChatRoundTripsDraft] = useState('')
+  const [researchRoundTripsDraft, setResearchRoundTripsDraft] = useState('')
+  const [autoResumeDraft, setAutoResumeDraft] = useState(false)
   const [tuningBusy, setTuningBusy] = useState(false)
   const [tuningMsg, setTuningMsg] = useState<string | null>(null)
   const [tuningError, setTuningError] = useState<string | null>(null)
@@ -108,6 +112,9 @@ export default function SettingsRuntimeTab() {
     if (t) {
       setTuning(t)
       setMaxSearchesDraft(String(t.researchMaxSearches))
+      setChatRoundTripsDraft(String(t.chatRoundTrips))
+      setResearchRoundTripsDraft(String(t.researchRoundTrips))
+      setAutoResumeDraft(t.autoResume)
       setTempDraft((prev) => {
         const next = { ...prev }
         for (const k of Object.keys(t.temperatures)) {
@@ -139,12 +146,22 @@ export default function SettingsRuntimeTab() {
       if (maxSearchesDraft.trim() !== '') {
         body.researchMaxSearches = Number(maxSearchesDraft)
       }
+      if (chatRoundTripsDraft.trim() !== '') {
+        body.chatRoundTrips = Number(chatRoundTripsDraft)
+      }
+      if (researchRoundTripsDraft.trim() !== '') {
+        body.researchRoundTrips = Number(researchRoundTripsDraft)
+      }
+      body.autoResume = autoResumeDraft
       const next = await putAgentTuning(body)
       setTuning(next)
       const d: Record<string, string> = {}
       for (const k of Object.keys(next.temperatures)) d[k] = String(next.temperatures[k].value)
       setTempDraft(d)
       setMaxSearchesDraft(String(next.researchMaxSearches))
+      setChatRoundTripsDraft(String(next.chatRoundTrips))
+      setResearchRoundTripsDraft(String(next.researchRoundTrips))
+      setAutoResumeDraft(next.autoResume)
       setTuningMsg('Agent 参数已保存，下一轮对话/研究生效')
     } catch (e) {
       setTuningError(e instanceof Error ? e.message : '保存失败')
@@ -478,6 +495,53 @@ export default function SettingsRuntimeTab() {
               disabled={tuningBusy}
             />
           </label>
+          <label className="settings-field">
+            <span>
+              工具轮数预算 · 聊天链路（模型↔工具往返上限，耗尽后可发「继续」接着做）
+              {tuning.chatRoundTripsSource === 'db' ? '' : '（出厂默认）'}
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={chatRoundTripsDraft}
+              onChange={(e) => setChatRoundTripsDraft(e.target.value)}
+              disabled={tuningBusy}
+            />
+          </label>
+          <label className="settings-field">
+            <span>
+              工具轮数预算 · 研究链路（多步调研轮数需求更大）
+              {tuning.researchRoundTripsSource === 'db' ? '' : '（出厂默认）'}
+            </span>
+            <input
+              type="number"
+              min={1}
+              max={100}
+              value={researchRoundTripsDraft}
+              onChange={(e) => setResearchRoundTripsDraft(e.target.value)}
+              disabled={tuningBusy}
+            />
+          </label>
+          <div className="settings-shell__switch-row">
+            <div>
+              <div>长任务自动续跑</div>
+              <span className="settings-memory__meta">
+                预算耗尽后自动补发「继续」接着做（最多 5 段）；关闭时提示手动继续。保存后下次预算耗尽生效
+              </span>
+            </div>
+            <button
+              type="button"
+              className={`settings-switch ${autoResumeDraft ? 'settings-switch--on' : ''}`}
+              aria-pressed={autoResumeDraft}
+              disabled={tuningBusy}
+              onClick={() => setAutoResumeDraft(!autoResumeDraft)}
+            >
+              <span className="settings-switch__track">
+                <span className="settings-switch__thumb" />
+              </span>
+            </button>
+          </div>
           <div className="settings-shell__switch-row">
             <button
               type="button"

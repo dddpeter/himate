@@ -57,6 +57,9 @@ export interface ToolProgress {
   searchMax: number
   fetchUsed: number
   fetchMax: number
+  /** 工具轮数预算进度（-1 = 不生效；PLAN-LONG-TASK 轮 X/Y chip） */
+  roundsUsed: number
+  roundsMax: number
 }
 
 /** 模型思考片段（reasoning 模型 think 标签内内容） */
@@ -134,8 +137,14 @@ export interface Message {
   roundStats?: RoundStat[]
   /** 搜索/抓取预算进度（progress 事件；ToolTrace 头部进度条） */
   progress?: ToolProgress
-  /** 生成中插话的用户消息（不打断注入下一轮；气泡带「已插话」标记） */
+  /** 生成中插话的用户消息（不打断注入下一轮；气泡带「已插话」→「已注入」标记） */
   interjected?: boolean
+  /** 插话发出时服务端所在轮（round 事件到达该轮后标记为「已注入 · 第 N 轮」） */
+  interjectedRound?: number
+  /** 该插话是否已被模型看到（round 事件到达 interjectedRound 后置位） */
+  interjectedConsumed?: boolean
+  /** 自动续跑段号（BUDGET_EXHAUSTED 后自动补发「继续」的消息；用户气泡带弱样式段号标签） */
+  autoResumeSegment?: number
 }
 
 /** 模型档案协议 */
@@ -286,6 +295,11 @@ export interface SsePayload {
   searchMax?: number
   fetchUsed?: number
   fetchMax?: number
+  /** progress 事件：工具轮数预算进度（-1 = 不生效） */
+  roundsUsed?: number
+  roundsMax?: number
+  /** error(BUDGET_EXHAUSTED)：该会话开启了长任务自动续跑（前端据此自动补发「继续」） */
+  autoResume?: boolean
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number
   keptCount?: number
@@ -824,4 +838,12 @@ export interface AgentTuningDto {
   temperatures: Record<string, { value: number; source: string }>
   researchMaxSearches: number
   researchMaxSearchesSource?: string
+  /** 工具轮数预算（PLAN-LONG-TASK）：chat/research 链路的模型↔工具往返上限 */
+  chatRoundTrips: number
+  chatRoundTripsSource?: string
+  researchRoundTrips: number
+  researchRoundTripsSource?: string
+  /** 预算耗尽后前端自动补发「继续」分段续跑（默认关） */
+  autoResume: boolean
+  autoResumeSource?: string
 }
