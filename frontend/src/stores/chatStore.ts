@@ -47,6 +47,10 @@ const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
 /** 正在生成的会话表：sessionId → 开始时间戳（跨标签页共享，驱动侧边栏"聊天中"动效） */
 const STREAMING_KEY = 'chat-demo-streaming'
+/** 用户已叫停的会话表：sessionId → 叫停时间戳（跨标签页+跨刷新共享）；
+ *  后端余热生成期间，旧活跃流不得驱动 spinner/「正在思考」/自动接入 */
+const DISMISSED_KEY = 'chat-demo-dismissed-streams'
+const DISMISSED_TTL_MS = 24 * 3600_000
 /** 每会话选用的模型档案 id（sessionId → 档案 id；空串=服务端默认模型） */
 const ACTIVE_MODELS_KEY = 'himate-active-models'
 /** 每会话选用的推理强度（sessionId → 档位；空串=模型默认） */
@@ -302,6 +306,10 @@ export const useChatStore = create<ChatState>((set, get) => {
     Object.entries(lsGet<Record<string, number>>(STREAMING_KEY, {}))
       .filter(([, ts]) => Date.now() - ts < STREAMING_TTL_MS),
   )
+  const dismissedInit = Object.fromEntries(
+    Object.entries(lsGet<Record<string, number>>(DISMISSED_KEY, {}))
+      .filter(([, ts]) => Date.now() - ts < DISMISSED_TTL_MS),
+  )
 
   // 跨标签页同步：storage 事件只在"非写入方"标签页触发
   if (typeof window !== 'undefined') {
@@ -311,6 +319,14 @@ export const useChatStore = create<ChatState>((set, get) => {
         set({ sessions: saved.list })
       } else if (e.key === STREAMING_KEY) {
         set({ streamingSessions: streamingInitClean() })
+      } else if (e.key === DISMISSED_KEY) {
+        // 其他标签页叫停了某会话：本页同样不再为旧余热流转/自动接入
+        set({
+          dismissedStreams: Object.fromEntries(
+            Object.entries(lsGet<Record<string, number>>(DISMISSED_KEY, {}))
+              .filter(([, ts]) => Date.now() - ts < DISMISSED_TTL_MS),
+          ),
+        })
       } else if (e.key === MSGS_KEY_PREFIX + get().sessionId) {
         if (msgSyncTimer) return
         msgSyncTimer = setTimeout(() => {
@@ -393,7 +409,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
-    dismissedStreams: {},
+    dismissedStreams: dismissedInit,
     projects: [],
     sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
     sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
@@ -519,9 +535,10 @@ export const useChatStore = create<ChatState>((set, get) => {
       // 顺手清理超过一天的旧记录，防长驻会话把 map 无限撑大
       const next: Record<string, number> = {}
       for (const [id, t] of Object.entries(get().dismissedStreams)) {
-        if (now - t < 24 * 3600_000) next[id] = t
+        if (now - t < DISMISSED_TTL_MS) next[id] = t
       }
       next[sessionId] = now
+      lsSet(DISMISSED_KEY, next)
       set({ dismissedStreams: next })
     },
 
