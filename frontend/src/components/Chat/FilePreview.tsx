@@ -1,16 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import SyntaxHighlighter from 'react-syntax-highlighter'
 import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
-import { usePreviewStore } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
 import { sanitizeSvg } from '../../utils/svgSanitize'
 import './FilePreview.css'
 
 /**
- * 通用文件预览模态：md / html / svg / docx / 文本·代码 / 图片 / 二进制下载卡。
+ * 文件预览共享渲染件：md / html / svg / docx / 文本·代码 / 图片 / 二进制下载卡。
+ * 原居中模态已退役，现在由 FileDock（聊天右侧 dock 面板）挂这些渲染件。
  *
  * <p>内容来自后端预览端点（原始字节 + X-File-Kind 分类头，路径白名单与读类文件工具
  * 同一套安全口径）。前端不预判格式，kind 头是唯一分发依据。
@@ -21,11 +20,11 @@ import './FilePreview.css'
  */
 
 /** 1MB 文本展示上限：超出截断（语法高亮大文件会卡） */
-const TEXT_DISPLAY_LIMIT = 1024 * 1024
+export const TEXT_DISPLAY_LIMIT = 1024 * 1024
 
-type Kind = 'markdown' | 'html' | 'svg' | 'image' | 'docx' | 'text' | 'binary'
+export type Kind = 'markdown' | 'html' | 'svg' | 'image' | 'docx' | 'text' | 'binary'
 
-interface PreviewFetch {
+export interface PreviewFetch {
   kind: Kind
   filename: string
   /** text/markdown/html/svg 的文本内容（超限已截断） */
@@ -56,7 +55,7 @@ function isolateHtmlPreview(content: string): string {
   return '<!DOCTYPE html><html><head>' + guard + '</head><body>' + content + '</body></html>'
 }
 
-async function fetchPreview(path: string, filename: string): Promise<PreviewFetch> {
+export async function fetchPreview(path: string, filename: string): Promise<PreviewFetch> {
   const res = await fetch(`/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`)
   if (!res.ok) {
     let detail = `HTTP ${res.status}`
@@ -139,7 +138,8 @@ function DocxView({ url }: { url: string }) {
   return <div ref={ref} className="file-preview__docx" />
 }
 
-function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloadUrl: string }) {
+/** 预览主体（FileDock 各 tab 复用）：错误态 / 渲染·源码切换 / 按格式分发 */
+export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloadUrl: string }) {
   const [showSource, setShowSource] = useState(false)
 
   if (data.error) {
@@ -212,80 +212,12 @@ function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloadUrl: s
   )
 }
 
-function extOf(filename: string): string {
+export function extOf(filename: string): string {
   const dot = filename.lastIndexOf('.')
   return dot < 0 || dot === filename.length - 1 ? '' : filename.slice(dot + 1).toLowerCase()
 }
 
-/** 通用文件预览模态（居中大模态，骨架沿用 Lightbox：ESC/遮罩关闭 + 锁滚动） */
-export default function FilePreview() {
-  const open = usePreviewStore((s) => s.open)
-  const path = usePreviewStore((s) => s.path)
-  const filename = usePreviewStore((s) => s.filename)
-  const closePreview = usePreviewStore((s) => s.closePreview)
-  const [data, setData] = useState<PreviewFetch | null>(null)
-  const [downloadUrl, setDownloadUrl] = useState('')
-  const blobUrlRef = useRef<string | null>(null)
-
-  useEffect(() => {
-    if (!open) return
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') closePreview()
-    }
-    document.addEventListener('keydown', onKey)
-    document.body.style.overflow = 'hidden'
-    return () => {
-      document.removeEventListener('keydown', onKey)
-      document.body.style.overflow = ''
-    }
-  }, [open, closePreview])
-
-  useEffect(() => {
-    if (!open || !path) return
-    let cancelled = false
-    setData(null)
-    setDownloadUrl('')
-    fetchPreview(path, filename).then((d) => {
-      if (cancelled) {
-        if (d.objectUrl) URL.revokeObjectURL(d.objectUrl)
-        return
-      }
-      if (d.objectUrl) blobUrlRef.current = d.objectUrl
-      // 下载与 docx/image 取字节统一走对象 URL（有），否则直连预览端点（文本类下载用）
-      setDownloadUrl(d.objectUrl ?? `/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`)
-      setData(d)
-    })
-    return () => {
-      cancelled = true
-      if (blobUrlRef.current) {
-        URL.revokeObjectURL(blobUrlRef.current)
-        blobUrlRef.current = null
-      }
-    }
-  }, [open, path, filename])
-
-  if (!open) return null
-  const displayName = data?.filename || filename
-
-  return createPortal(
-    <div className="file-preview" role="dialog" aria-modal="true" onClick={closePreview}>
-      <div className="file-preview__panel" onClick={(e) => e.stopPropagation()}>
-        <div className="file-preview__head">
-          <span className="file-preview__name" title={path}>{displayName}</span>
-          <div className="file-preview__actions">
-            <a href={downloadUrl} download={displayName} className="file-preview__icon-btn" title="下载" aria-label="下载文件">
-              ⤓
-            </a>
-            <button type="button" className="file-preview__icon-btn" onClick={closePreview} aria-label="关闭预览">✕</button>
-          </div>
-        </div>
-        {data ? (
-          <PreviewBody data={data} downloadUrl={downloadUrl} />
-        ) : (
-          <div className="file-preview__loading">加载中…</div>
-        )}
-      </div>
-    </div>,
-    document.body,
-  )
+/** 预览端点直连 URL（文本类下载与 docx/image 兜底取字节用） */
+export function previewEndpointUrl(path: string): string {
+  return `/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`
 }

@@ -1,0 +1,186 @@
+import { useEffect, useRef, useState } from 'react'
+import { usePreviewStore } from '../../stores/previewStore'
+import { useChatStore } from '../../stores/chatStore'
+import { fetchPreview, PreviewBody, previewEndpointUrl } from './FilePreview'
+import type { PreviewFetch } from './FilePreview'
+import './FileDock.css'
+
+/**
+ * 聊天侧边文件预览 dock（复刻 Octop 的 ChatDockPanel，单 agent 简化版）：
+ * 多 tab（按路径去重）+ keep-alive body（切 tab 不丢滚动与加载态）+
+ * right/bottom 两态 + 右侧可拖宽（拖拽直写 DOM，pointerup 才落 store/localStorage，
+ * 不重渲染聊天树）。窄屏（≤768px）降级为覆盖层。
+ *
+ * tab 内容的获取与渲染复用 FilePreview 的共享件（同一后端预览端点 + kind 分发）。
+ */
+
+/** 单个文件 tab 的内容视图：拉取 + 下载 URL，挂载期与 store 解耦（keep-alive 不重拉） */
+function DockFileView({ path, filename }: { path: string; filename: string }) {
+  const [data, setData] = useState<PreviewFetch | null>(null)
+  const [downloadUrl, setDownloadUrl] = useState('')
+  const blobUrlRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    setData(null)
+    setDownloadUrl('')
+    fetchPreview(path, filename).then((d) => {
+      if (cancelled) {
+        if (d.objectUrl) URL.revokeObjectURL(d.objectUrl)
+        return
+      }
+      if (d.objectUrl) blobUrlRef.current = d.objectUrl
+      // 下载与 docx/image 取字节统一走对象 URL（有），否则直连预览端点（文本类下载用）
+      setDownloadUrl(d.objectUrl ?? previewEndpointUrl(path))
+      setData(d)
+    })
+    return () => {
+      cancelled = true
+      if (blobUrlRef.current) {
+        URL.revokeObjectURL(blobUrlRef.current)
+        blobUrlRef.current = null
+      }
+    }
+  }, [path, filename])
+
+  if (!data) return <div className="file-preview__loading">加载中…</div>
+  return <PreviewBody data={data} downloadUrl={downloadUrl} />
+}
+
+/** dock 工具栏：tab 条 + 模式切换 / 收起 */
+function DockChrome() {
+  const tabs = usePreviewStore((s) => s.tabs)
+  const activeTabId = usePreviewStore((s) => s.activeTabId)
+  const dockMode = usePreviewStore((s) => s.dockMode)
+  const setActiveTab = usePreviewStore((s) => s.setActiveTab)
+  const closeTab = usePreviewStore((s) => s.closeTab)
+  const closeDock = usePreviewStore((s) => s.closeDock)
+  const setDockMode = usePreviewStore((s) => s.setDockMode)
+
+  return (
+    <div className="file-dock__chrome">
+      <div className="file-dock__tabs" role="tablist">
+        {tabs.map((t) => (
+          <div
+            key={t.id}
+            role="tab"
+            aria-selected={t.id === activeTabId}
+            className={`file-dock__tab ${t.id === activeTabId ? 'file-dock__tab--active' : ''}`}
+            title={t.path}
+            onClick={() => setActiveTab(t.id)}
+          >
+            <span className="file-dock__tab-name">{t.filename}</span>
+            <button
+              type="button"
+              className="file-dock__tab-close"
+              aria-label={`关闭 ${t.filename}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                closeTab(t.id)
+              }}
+            >
+              ✕
+            </button>
+          </div>
+        ))}
+      </div>
+      <div className="file-dock__actions">
+        <button
+          type="button"
+          className="file-dock__icon-btn"
+          title={dockMode === 'right' ? '切到底部（横向面板）' : '切到右侧'}
+          onClick={() => setDockMode(dockMode === 'right' ? 'bottom' : 'right')}
+        >
+          {dockMode === 'right' ? '⬓' : '⊞'}
+        </button>
+        <button type="button" className="file-dock__icon-btn" title="收起面板（文件页保留）" aria-label="收起面板" onClick={closeDock}>
+          ✕
+        </button>
+      </div>
+    </div>
+  )
+}
+
+export default function FileDock() {
+  const open = usePreviewStore((s) => s.open)
+  const tabs = usePreviewStore((s) => s.tabs)
+  const activeTabId = usePreviewStore((s) => s.activeTabId)
+  const dockMode = usePreviewStore((s) => s.dockMode)
+  const sessionId = useChatStore((s) => s.sessionId)
+
+  // 切会话清空 tab（Octop 同款语义）；open 变化不触发重跑
+  const prevSessionRef = useRef(sessionId)
+  useEffect(() => {
+    if (prevSessionRef.current !== sessionId) {
+      prevSessionRef.current = sessionId
+      usePreviewStore.getState().clearTabs()
+    }
+  }, [sessionId])
+
+  // ESC 收起面板
+  useEffect(() => {
+    if (!open) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') usePreviewStore.getState().closeDock()
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [open])
+
+  // ===== 拖拽调宽（right 模式）：move 直写 DOM 不重渲染聊天树，up 才落 store =====
+  const asideRef = useRef<HTMLElement | null>(null)
+  const draggingRef = useRef(false)
+
+  const onResizeStart = (e: React.PointerEvent) => {
+    if (dockMode !== 'right') return
+    e.preventDefault()
+    draggingRef.current = true
+    asideRef.current?.setAttribute('data-dock-resizing', 'true')
+    const startX = e.clientX
+    const startW = asideRef.current?.getBoundingClientRect().width ?? 0
+    const onMove = (ev: PointerEvent) => {
+      if (!draggingRef.current || !asideRef.current) return
+      asideRef.current.style.width = `${startW + (startX - ev.clientX)}px`
+    }
+    const onUp = () => {
+      draggingRef.current = false
+      asideRef.current?.removeAttribute('data-dock-resizing')
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      const w = asideRef.current?.getBoundingClientRect().width
+      if (w) usePreviewStore.getState().setDockWidth(w)
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+  }
+
+  if (!open) return null
+
+  return (
+    <aside
+      ref={asideRef}
+      className={`file-dock file-dock--${dockMode}`}
+      style={dockMode === 'right' ? { width: usePreviewStore.getState().dockWidth } : undefined}
+      aria-label="文件预览面板"
+    >
+      {dockMode === 'right' && (
+        <div className="file-dock__resizer" onPointerDown={onResizeStart} aria-hidden />
+      )}
+      <div className="file-dock__inner">
+        <DockChrome />
+        <div className="file-dock__body">
+          {/* keep-alive：所有 tab 的 body 都保持挂载，非激活的 display:none（Octop 同款，
+              切 tab 不丢加载态/滚动位置；OctopChatDockPanels 的 mountedTabs 简化为直接渲染 tabs） */}
+          {tabs.map((t) => (
+            <div key={t.id} className="file-dock__page" style={{ display: t.id === activeTabId ? undefined : 'none' }}>
+              <DockFileView path={t.path} filename={t.filename} />
+            </div>
+          ))}
+          {tabs.length === 0 && (
+            <div className="file-preview__empty"><p>没有打开的文件。</p></div>
+          )}
+        </div>
+      </div>
+    </aside>
+  )
+}

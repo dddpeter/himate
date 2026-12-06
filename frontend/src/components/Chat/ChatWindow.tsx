@@ -11,7 +11,8 @@ import SettingsDrawer from '../Settings/SettingsDrawer'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
 import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
-import FilePreview from './FilePreview'
+import FileDock from './FileDock'
+import { usePreviewStore } from '../../stores/previewStore'
 import './ChatWindow.css'
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
@@ -149,6 +150,8 @@ export default function ChatWindow() {
   }, [compactions, sessionId])
 
   const sessionTitle = useChatStore((s) => s.sessions.find((x) => x.id === sessionId)?.title) ?? '新会话'
+  // dock 模式（right/bottom）决定布局容器方向；切模式 FileDock 内部订阅即可，这里只跟 class
+  const dockMode = usePreviewStore((s) => s.dockMode)
 
   return (
     <div className="app-layout">
@@ -209,22 +212,25 @@ export default function ChatWindow() {
           </button>
         </header>
 
-            {/* 消息列表 */}
-            <div className="chat-body">
-              <MessageList />
+            {/* header 下方：聊天流 + 文件 dock 并排（bottom 模式切纵向堆叠） */}
+            <div className={`chat-dock-layout ${dockMode === 'bottom' ? 'chat-dock-layout--bottom' : ''}`}>
+              <div className="chat-flow">
+                {/* 消息列表 */}
+                <div className="chat-body">
+                  <MessageList />
+                </div>
+
+                {/* 中断横幅：上次回复因重启被打断时提示一键重发（生成中不显示） */}
+                {!busy && <InterruptedTurnBanner sessionId={sessionId} />}
+
+                {/* 输入区(含快捷工具栏) */}
+                <InputArea />
+              </div>
+              <FileDock />
             </div>
-
-            {/* 中断横幅：上次回复因重启被打断时提示一键重发（生成中不显示） */}
-            {!busy && <InterruptedTurnBanner sessionId={sessionId} />}
-
-            {/* 输入区(含快捷工具栏) */}
-            <InputArea />
           </>
         )}
       </main>
-
-      {/* 通用文件预览模态（portal 全局单例：工具卡 👁 / 附件行触发） */}
-      <FilePreview />
     </div>
   )
 }
