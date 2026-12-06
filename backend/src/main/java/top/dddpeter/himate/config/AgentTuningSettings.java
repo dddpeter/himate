@@ -52,8 +52,8 @@ public class AgentTuningSettings {
                                @Value("${agent.profiles.docqa.temperature:0.2}") double envDocqa,
                                @Value("${agent.profiles.classify.temperature:0.0}") double envClassify,
                                @Value("${agent.research.max-searches:8}") int envMaxSearches,
-                               @Value("${agent.tool.chat-round-trips:80}") int envChatRoundTrips,
-                               @Value("${agent.tool.research-round-trips:90}") int envResearchRoundTrips,
+                               @Value("${agent.tool.chat-round-trips:200}") int envChatRoundTrips,
+                               @Value("${agent.tool.research-round-trips:300}") int envResearchRoundTrips,
                                @Value("${agent.tool.auto-resume:true}") boolean envAutoResume) {
         this.store = store;
         this.envTemperatures.put("chat", envChat);
@@ -69,8 +69,8 @@ public class AgentTuningSettings {
         this.tempDocqa = parseDouble(store.getConfig(KEY_TEMP_DOCQA), 0.0, 2.0);
         this.tempClassify = parseDouble(store.getConfig(KEY_TEMP_CLASSIFY), 0.0, 2.0);
         this.researchMaxSearches = parseInt(store.getConfig(KEY_RESEARCH_MAX_SEARCHES), 1, 50);
-        this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS), 1, 100);
-        this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS), 1, 100);
+        this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS), 1, 999);
+        this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS), 1, 999);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null : Boolean.parseBoolean(rawAutoResume.strip());
         log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={} 自动续跑={}（db 优先，env 兜底）",
@@ -176,10 +176,10 @@ public class AgentTuningSettings {
         return autoResume != null;
     }
 
-    /** 保存某链路的工具轮数预算（1-100）。先落库后改内存。改后调用方需 invalidateAllProfiles。 */
+    /** 保存某链路的工具轮数预算（1-999，配合自动续跑分段=实质不设限，仍留兜底防无限循环）。先落库后改内存。改后调用方需 invalidateAllProfiles。 */
     public void saveRoundTrips(String family, int value) {
-        if (value < 1 || value > 100) {
-            throw new IllegalArgumentException("工具轮数预算须为 1-100 的整数");
+        if (value < 1 || value > 999) {
+            throw new IllegalArgumentException("工具轮数预算须为 1-999 的整数");
         }
         if ("research".equalsIgnoreCase(family)) {
             persist(KEY_TOOL_RESEARCH_ROUND_TRIPS, String.valueOf(value));

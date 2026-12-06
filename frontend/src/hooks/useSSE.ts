@@ -321,7 +321,9 @@ export function useSSE() {
           // （带段号标记，区别于手动「继续」）
           if (payload.code === 'BUDGET_EXHAUSTED' && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
-            if (seg <= 5) {
+            // 分段上限 20（×单段预算 200 轮=4000 轮，实质不设限仍留兜底）；防跑飞靠
+            // GuardedSearchTool/WebFetchTools 的会话级硬约束兜底
+            if (seg <= 20) {
               setTimeout(() => {
                 window.dispatchEvent(new CustomEvent('auto-resume', { detail: seg }))
               }, 800)

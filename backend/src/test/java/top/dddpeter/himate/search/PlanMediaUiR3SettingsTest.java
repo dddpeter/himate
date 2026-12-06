@@ -203,9 +203,9 @@ class PlanMediaUiR3SettingsTest {
         assertEquals(18, again.roundTripsFor("chat"));
         assertTrue(again.autoResumeEnabled());
 
-        // 范围校验
+        // 范围校验（1-999：上限放宽后 999 合法、1000 拒绝）
         assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("chat", 0));
-        assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("chat", 101));
+        assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("chat", 1000));
         assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("nope", 10));
     }
 

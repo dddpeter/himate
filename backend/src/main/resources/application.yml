@@ -30,8 +30,8 @@ agent:
   # 而非小上限（doom loop 根因已修，langchain4j 框架默认 100），故默认给足；
   # 设置页可按链路覆盖（SQLite app_config 优先，本处仅首次默认值）
   tool:
-    chat-round-trips: ${AGENT_TOOL_CHAT_ROUND_TRIPS:80}
-    research-round-trips: ${AGENT_TOOL_RESEARCH_ROUND_TRIPS:90}
+    chat-round-trips: ${AGENT_TOOL_CHAT_ROUND_TRIPS:200}
+    research-round-trips: ${AGENT_TOOL_RESEARCH_ROUND_TRIPS:300}
     # 预算耗尽自动补发「继续」（前端最多续 5 段）；关闭则提示手动继续
     auto-resume: ${AGENT_TOOL_AUTO_RESUME:true}
   research:

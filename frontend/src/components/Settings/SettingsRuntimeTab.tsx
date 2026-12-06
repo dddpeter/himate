@@ -503,7 +503,7 @@ export default function SettingsRuntimeTab() {
             <input
               type="number"
               min={1}
-              max={100}
+              max={999}
               value={chatRoundTripsDraft}
               onChange={(e) => setChatRoundTripsDraft(e.target.value)}
               disabled={tuningBusy}
@@ -517,7 +517,7 @@ export default function SettingsRuntimeTab() {
             <input
               type="number"
               min={1}
-              max={100}
+              max={999}
               value={researchRoundTripsDraft}
               onChange={(e) => setResearchRoundTripsDraft(e.target.value)}
               disabled={tuningBusy}
