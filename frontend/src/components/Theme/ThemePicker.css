@@ -14,11 +14,11 @@
   border: none;
   border-radius: 8px;
   background: transparent;
-  color: var(--color-muted);
+  color: var(--color-icon);
   transition: color 0.15s, background 0.15s;
 }
 .theme-picker__trigger:hover {
-  color: var(--color-primary);
+  color: var(--color-icon-hover);
   background: var(--color-primary-lighter);
 }
 

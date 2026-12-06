@@ -269,7 +269,7 @@
 
 .sidebar__flyout-icon {
   display: inline-flex;
-  color: var(--color-muted);
+  color: var(--color-icon);
   flex-shrink: 0;
 }
 
@@ -443,12 +443,12 @@
 
 .sidebar__nav-icon {
   display: inline-flex;
-  color: var(--color-muted);
+  color: var(--color-icon);
   flex-shrink: 0;
 }
 
 .sidebar__nav-item:hover:not(:disabled) .sidebar__nav-icon {
-  color: var(--color-primary);
+  color: var(--color-icon-hover);
 }
 
 /* 底部 */
@@ -750,7 +750,7 @@
 }
 .sidebar__project-toggle > svg {
   flex-shrink: 0;
-  color: var(--color-muted);
+  color: var(--color-icon);
 }
 .sidebar__project-name {
   flex: 1;

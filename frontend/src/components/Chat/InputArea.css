@@ -36,11 +36,11 @@
 
 .input-area__quick-icon {
   display: inline-flex;
-  color: var(--color-muted);
+  color: var(--color-icon);
 }
 
 .input-area__quick-chip:hover .input-area__quick-icon {
-  color: var(--color-primary);
+  color: var(--color-icon-hover);
 }
 
 /* 附件预览 */
@@ -193,14 +193,14 @@
   border: 1px solid var(--color-border);
   border-radius: 10px;
   background: var(--color-surface-2);
-  color: var(--color-text-secondary);
+  color: var(--color-icon);
   transition: background 0.15s, color 0.15s, border-color 0.15s;
 }
 
 .input-area__tool-btn:hover:not(:disabled) {
   background: var(--color-primary-lighter);
   border-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
-  color: var(--color-primary);
+  color: var(--color-icon-hover);
 }
 
 .input-area__tool-btn:disabled {

@@ -33,6 +33,10 @@
   --color-cyan-soft: rgba(34, 211, 238, 0.16); /* 青蓝弱化（底轨/辅助） */
   --color-assistant-bubble: rgba(148, 163, 184, 0.08); /* AI 气泡底 */
 
+  /* ---- 图标色（UI 线性图标统一带主题色；暗底用提亮档，亮底即主题色）---- */
+  --color-icon: oklch(0.72 0.17 262);
+  --color-icon-hover: oklch(0.78 0.15 262);
+
   /* ---- 渐变与辉光（霓虹特效专用）---- */
   --grad-accent: linear-gradient(135deg,
     oklch(0.63 0.205 262), oklch(0.72 0.15 215) 52%, oklch(0.66 0.19 300));
@@ -130,6 +134,10 @@
   --color-cyan-soft: oklch(0.8 0.14 75 / 0.16);
   --color-assistant-bubble: rgba(190, 160, 140, 0.08);
 
+  /* 图标色：主题橙提亮档 */
+  --color-icon: oklch(0.74 0.16 45);
+  --color-icon-hover: oklch(0.8 0.14 45);
+
   --grad-accent: linear-gradient(135deg,
     oklch(0.67 0.19 45), oklch(0.75 0.15 70) 52%, oklch(0.63 0.19 12));
   --glow-primary: 0 0 22px oklch(0.67 0.19 45 / 0.35);
@@ -192,6 +200,10 @@
   --color-cyan: oklch(0.8 0.12 195);           /* 绿档动效主色 → 青绿 */
   --color-cyan-soft: oklch(0.8 0.12 195 / 0.16);
   --color-assistant-bubble: rgba(140, 190, 165, 0.08);
+
+  /* 图标色：翡翠绿提亮档 */
+  --color-icon: oklch(0.77 0.14 162);
+  --color-icon-hover: oklch(0.82 0.12 162);
 
   --grad-accent: linear-gradient(135deg,
     oklch(0.7 0.17 162), oklch(0.78 0.12 195) 52%, oklch(0.68 0.15 130));
@@ -258,6 +270,10 @@
   --color-cyan-soft: oklch(0.6 0.1 195 / 0.12);
   --color-assistant-bubble: rgba(100, 140, 120, 0.07);
 
+  /* 图标色：亮底即主题色，hover 走深 */
+  --color-icon: var(--color-primary);
+  --color-icon-hover: var(--color-primary-dark);
+
   --grad-accent: linear-gradient(135deg,
     oklch(0.55 0.14 162), oklch(0.6 0.1 195) 52%, oklch(0.58 0.13 130));
   --glow-primary: 0 0 18px oklch(0.55 0.14 162 / 0.22);
@@ -323,6 +339,10 @@
   --color-cyan-soft: oklch(0.6 0.11 210 / 0.12);
   --color-assistant-bubble: rgba(100, 116, 139, 0.07);
 
+  /* 图标色：亮底即主题色，hover 走深 */
+  --color-icon: var(--color-primary);
+  --color-icon-hover: var(--color-primary-dark);
+
   --grad-accent: linear-gradient(135deg,
     oklch(0.55 0.2 262), oklch(0.6 0.15 215) 52%, oklch(0.55 0.18 300));
   --glow-primary: 0 0 18px oklch(0.55 0.2 262 / 0.22);
@@ -387,6 +407,10 @@
   --color-cyan: oklch(0.6 0.12 70);
   --color-cyan-soft: oklch(0.6 0.12 70 / 0.12);
   --color-assistant-bubble: rgba(139, 110, 90, 0.07);
+
+  /* 图标色：亮底即主题色，hover 走深 */
+  --color-icon: var(--color-primary);
+  --color-icon-hover: var(--color-primary-dark);
 
   --grad-accent: linear-gradient(135deg,
     oklch(0.6 0.19 45), oklch(0.68 0.15 70) 52%, oklch(0.58 0.18 12));
