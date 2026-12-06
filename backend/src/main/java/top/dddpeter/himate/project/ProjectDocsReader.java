@@ -62,7 +62,8 @@ public class ProjectDocsReader {
 
     /**
      * 会话所属项目的上下文段落；未归属项目 / 纯分组项目 / 目录已不存在 / 无候选文件时返回空串。
-     * 会话 ID 来自请求期 ThreadLocal（AssistantRegistry.CURRENT_SESSION_ID），缺席时同样返回空串。
+     * 会话 ID 由 chatRequestTransformer 从 memoryId（= sessionId，线程无关）取得后传入，
+     * 缺席时同样返回空串。
      */
     public String sectionFor(String sessionId) {
         if (sessionId == null) {

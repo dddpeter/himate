@@ -52,14 +52,11 @@ public class AssistantRegistry {
     /** assistant 链路家族。 */
     public enum Family { CHAT, RESEARCH, DOCQA }
 
-    /** 当前请求会话 ID 的线程绑定（供工具层读取，如搜索预算守卫）。 */
+    /** 当前请求会话 ID 的线程绑定（供工具层读取，如搜索预算守卫的同步兜底）。 */
     public static final ThreadLocal<String> CURRENT_SESSION_ID = new ThreadLocal<>();
 
-    /** 当前请求的推理强度线程绑定（transformer 在请求构建线程上读取，chat/chatStream 已绑定）。 */
-    public static final ThreadLocal<String> CURRENT_REASONING_EFFORT = new ThreadLocal<>();
-
     /**
-     * 当前请求用户指定技能的线程绑定（chat/chatStream 已绑定，模式同 CURRENT_REASONING_EFFORT）。
+     * 当前请求用户指定技能的线程绑定（chat/chatStream 已绑定，模式同 CURRENT_SESSION_ID）。
      * transformer 每次请求读取并把技能全文注入 system prompt；流式后续工具轮次在异步线程上
      * 不重复注入，首轮注入的指令已在对话上下文中，模型凭上下文继续（与 reasoning_effort 同口径）。
      */
@@ -325,8 +322,7 @@ public class AssistantRegistry {
             case RESEARCH -> {
                 builder.toolProvider(mcpToolProvider)
                         .maxToolCallingRoundTrips(12)
-                        .chatRequestTransformer(roundCounting(composeTransformers(
-                                temperatureTransformer("research"), baseTransformers())));
+                        .chatRequestTransformer(roundCounting(researchTransformers()));
                 registerSearchToolWithBudget(builder);
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
@@ -348,8 +344,7 @@ public class AssistantRegistry {
         if (family == Family.RESEARCH) {
             builder.toolProvider(mcpToolProvider)
                     .maxToolCallingRoundTrips(12)
-                    .chatRequestTransformer(roundCounting(composeTransformers(
-                            temperatureTransformer("research"), baseTransformers())));
+                    .chatRequestTransformer(roundCounting(researchTransformers()));
             registerSearchToolWithBudget(builder);
             registerMemoryTools(builder);
             registerSkillTools(builder);
@@ -373,27 +368,49 @@ public class AssistantRegistry {
         return builder.build();
     }
 
-    /** chat 链路基础 transformer：技能清单 + 用户记忆 + 项目上下文 + 推理强度追加。 */
-    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
-        return composeTransformers(
+    /**
+     * chat 链路基础 transformer（会话感知 BiFunction）：技能清单/用户记忆/指定技能每轮应用；
+     * 项目上下文与推理强度按 memoryId（= sessionId）取值——langchain4j 流式多轮的第 2+ 轮
+     * 请求构建跑在 HTTP 客户端回调线程上，ThreadLocal 会话态在那里不可见（曾导致多轮
+     * 对话从第 2 轮起丢失项目文档注入与推理强度），会话键表/memoryId 是唯一可靠通道。
+     */
+    private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
+        UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> shared = composeTransformers(
                 skillAppendingTransformer(),
                 forcedSkillsAppendingTransformer(),
-                userMemoryAppendingTransformer(),
-                projectDocsAppendingTransformer(),
-                reasoningEffortTransformer());
+                userMemoryAppendingTransformer());
+        return (request, memoryId) -> {
+            String sessionId = memoryId == null ? null : memoryId.toString();
+            var next = shared.apply(request);
+            String docs = sessionId == null ? "" : projectDocs.sectionFor(sessionId);
+            if (!docs.isEmpty()) {
+                next = appendSystemSection(next, docs);
+            }
+            String effort = sessionId == null ? null : effortBySession.get(sessionId);
+            if (effort != null) {
+                next = withReasoningEffort(next, effort);
+            }
+            return next;
+        };
+    }
+
+    /** 调研链路：温度档位 transformer 先行，再走会话感知基础链。 */
+    private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> researchTransformers() {
+        UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> temperature = temperatureTransformer("research");
+        var base = baseTransformers();
+        return (request, memoryId) -> base.apply(temperature.apply(request), memoryId);
     }
 
     /**
      * 轮次计数包装：langchain4j 对 agent 循环**每一轮**都重新应用 BiFunction 形式的
-     * transformer，第二参数 memoryId 即 sessionId（线程无关——流式第 2+ 轮跑在 HTTP 客户端
-     * 回调线程上）。每轮请求构建前经 {@link AgentRoundTracker#bump} 自增并向流推送 round
+     * transformer，每轮请求构建前经 {@link AgentRoundTracker#bump} 自增并向流推送 round
      * 事件（先于该轮任何 token）；未注册会话（同步路径/未接入链路）静默放行。
      */
     private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest>
-            roundCounting(UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> chain) {
+            roundCounting(java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> chain) {
         return (request, memoryId) -> {
             roundTracker.bump(memoryId);
-            return chain.apply(request);
+            return chain.apply(request, memoryId);
         };
     }
 
@@ -430,25 +447,42 @@ public class AssistantRegistry {
     }
 
     /**
-     * 会话级推理强度：请求构建时从 {@link #CURRENT_REASONING_EFFORT} 读当前请求的档位，
-     * 覆盖进 OpenAI 参数（reasoning_effort 随请求发出）；未设置时原样放行（走模型默认）。
-     * Anthropic 协议忽略该 OpenAI 专有参数，行为与未设置一致。
+     * 推理强度覆盖（纯函数）：档位写入 OpenAI 参数（reasoning_effort 随请求发出）。
+     * Anthropic 协议忽略该 OpenAI 专有参数，行为与未设置一致。档位来源是会话键表
+     * （{@link #bindEffort}），不用 ThreadLocal——流式多轮第 2+ 轮在回调线程上读不到。
      */
-    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> reasoningEffortTransformer() {
-        return request -> {
-            String effort = CURRENT_REASONING_EFFORT.get();
-            if (effort == null) {
-                return request;
-            }
-            var params = dev.langchain4j.model.openai.OpenAiChatRequestParameters.builder()
-                    .overrideWith(request.parameters())
-                    .reasoningEffort(effort)
-                    .build();
-            return dev.langchain4j.model.chat.request.ChatRequest.builder()
-                    .messages(request.messages())
-                    .parameters(params)
-                    .build();
-        };
+    private static dev.langchain4j.model.chat.request.ChatRequest withReasoningEffort(
+            dev.langchain4j.model.chat.request.ChatRequest request, String effort) {
+        var params = dev.langchain4j.model.openai.OpenAiChatRequestParameters.builder()
+                .overrideWith(request.parameters())
+                .reasoningEffort(effort)
+                .build();
+        return dev.langchain4j.model.chat.request.ChatRequest.builder()
+                .messages(request.messages())
+                .parameters(params)
+                .build();
+    }
+
+    // ==================== 会话级请求绑定（线程无关） ====================
+
+    /** 每会话推理强度档位（请求期绑定，流收尾解除；key=sessionId）。 */
+    private final ConcurrentHashMap<String, String> effortBySession = new ConcurrentHashMap<>();
+
+    /**
+     * 绑定某会话本次请求的推理强度（chat/chatStream 入口调用；effort 为空=清除绑定）。
+     * 替代原 ThreadLocal 绑定：transformer 每轮（含 HTTP 回调线程上的第 2+ 轮）都能取到。
+     */
+    public void bindEffort(String sessionId, String effort) {
+        if (effort == null || effort.isBlank()) {
+            effortBySession.remove(sessionId);
+        } else {
+            effortBySession.put(sessionId, effort);
+        }
+    }
+
+    /** 解除某会话的推理强度绑定（流收尾器/同步 finally 调用；幂等）。 */
+    public void unbindEffort(String sessionId) {
+        effortBySession.remove(sessionId);
     }
 
     /**
@@ -610,20 +644,6 @@ public class AssistantRegistry {
      */
     private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> userMemoryAppendingTransformer() {
         return request -> appendSystemSection(request, userMemorySection());
-    }
-
-    /**
-     * 项目上下文段落：会话归属带工作目录的项目时，把主目录下的 AGENTS.md / CLAUDE.md / README.md 等
-     * 约定文档追加进 system message（{@link top.dddpeter.himate.project.ProjectDocsReader}）。与技能清单同理：每次请求实时解析
-     * 会话→项目→主目录并读文件，会话移动项目 / 项目改目录 / 文件改动下一轮即生效；未归属项目或无
-     * 候选文件时返回空串原样放行。会话 ID 从 ThreadLocal 取——transformer 在请求构建线程上执行，
-     * chat/chatStream 已绑定 CURRENT_SESSION_ID；缺席时返回空串。
-     */
-    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> projectDocsAppendingTransformer() {
-        return request -> {
-            String section = projectDocs.sectionFor(CURRENT_SESSION_ID.get());
-            return section.isEmpty() ? request : appendSystemSection(request, section);
-        };
     }
 
     private String userMemorySection() {

@@ -144,7 +144,7 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
-        AssistantRegistry.CURRENT_REASONING_EFFORT.set(top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         AssistantRegistry.CURRENT_FORCED_SKILLS.set(sanitizeSkills(request.getSkills()));
         try {
             if (isImageRequest(request)) {
@@ -162,7 +162,7 @@ public class HiMateService {
         } finally {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
-            AssistantRegistry.CURRENT_REASONING_EFFORT.remove();
+            registry.unbindEffort(sessionId);
             AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
         }
     }
@@ -396,7 +396,9 @@ public class HiMateService {
             return;
         }
         boolean lockDelegatedToStream = false;
-        AssistantRegistry.CURRENT_REASONING_EFFORT.set(top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
+        // 推理强度走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
+        // ThreadLocal 在那里不可见（曾导致多轮对话强度静默失效）；流收尾器解除绑定
+        registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         var forcedSkills = sanitizeSkills(request.getSkills());
         AssistantRegistry.CURRENT_FORCED_SKILLS.set(forcedSkills);
         try {
@@ -413,7 +415,7 @@ public class HiMateService {
             if (!lockDelegatedToStream) {
                 unlockSession(sessionId);
                 AssistantRegistry.CURRENT_SESSION_ID.remove();
-                AssistantRegistry.CURRENT_REASONING_EFFORT.remove();
+                registry.unbindEffort(sessionId);
                 AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
             }
         }
@@ -675,6 +677,7 @@ public class HiMateService {
             hub.completeAll();
             streamHubs.remove(sessionId);
             roundTracker.remove(sessionId);
+            registry.unbindEffort(sessionId);
             registry.setCompactionListener(sessionId, null);
             registry.setFileConfirmNotifier(sessionId, null);
             unlockSession(sessionId);
