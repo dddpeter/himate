@@ -512,3 +512,15 @@ a:hover {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* 聊天正文里的本地文件路径链接（点击直开预览模态） */
+.local-file-link {
+  color: var(--color-primary, #4a7dff);
+  text-decoration: none;
+  border-bottom: 1px dashed currentColor;
+  cursor: pointer;
+  word-break: break-all;
+}
+.local-file-link:hover {
+  text-decoration: underline;
+}

@@ -401,8 +401,9 @@ export function useSSE() {
     if (ids.assistantId) {
       updateMessage(ids.assistantId, { isStreaming: false }, sid)
       const cancelled = isAborted?.() ?? false
-      if (!watching && cancelled && !raw.trim()) {
-        // 用户叫停且零产出：占位气泡直接撤掉，不留「回复为空」噪音
+      if (!watching && cancelled) {
+        // 用户叫停：占位气泡无条件撤掉——不管底层产出多少（停止的余热产出不归本次气泡），
+        // 也不落「回复为空」噪音（2026-12-06 用户反馈：停止不该显示为空回复）
         dropMessage(ids.assistantId, sid)
       } else if (!watching && !raw.trim() && !errored && !hasMedia && !hasScene) {
         // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案；
