@@ -149,7 +149,8 @@ public class CronTools {
                 taskType.trim().toUpperCase(), modelId);
     }
 
-    private void validateCommon(String name, String scheduleSpec, String taskType, String prompt) {
+    /** 字段校验（工具面与 REST 面共用，评审 C1：controller 不得绕过）。包私有供同包 controller 调用。 */
+    static void validateCommon(String name, String scheduleSpec, String taskType, String prompt) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException("任务名不能为空");
         }
