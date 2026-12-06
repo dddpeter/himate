@@ -723,6 +723,11 @@
   to { opacity: 1; transform: none; }
 }
 
+/* 领券场景弹窗加宽：记录墙是 158px 定宽小卡自动换行，640px 只铺 3 列，放宽到 5 列 */
+.scene-modal--coupon {
+  width: min(860px, calc(100vw - 48px));
+}
+
 .scene-modal__head {
   display: flex;
   align-items: flex-start;

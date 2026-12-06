@@ -140,7 +140,7 @@ export default function SceneCenterPage({
       {active && (
         <div className="scene-modal-backdrop">
           <div
-            className="scene-modal"
+            className={`scene-modal scene-modal--${active.id}`}
             role="dialog"
             aria-label={active.name}
             onClick={(e) => e.stopPropagation()}
