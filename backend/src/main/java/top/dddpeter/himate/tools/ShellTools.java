@@ -41,6 +41,15 @@ public class ShellTools {
     private final ShellSettings settings;
     private final ShellHistoryStore history;
     private final SubprocessEnv subprocessEnv;
+    /** 确认请求的监听（流式链路据此往聊天窗口推确认卡），按会话持有（对齐 FileTools 同款机制）。 */
+    private final java.util.concurrent.ConcurrentHashMap<String, ConfirmNotifier> notifiers =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** 确认请求登记通知：id 已入表，界面可以立即回执。 */
+    @FunctionalInterface
+    public interface ConfirmNotifier {
+        void onRequested(String confirmId, String description, String kind);
+    }
 
     public ShellTools(ShellProperties properties,
                       ShellGuard guard,
@@ -54,6 +63,33 @@ public class ShellTools {
         this.settings = settings;
         this.history = history;
         this.subprocessEnv = subprocessEnv;
+    }
+
+    /** 挂/摘某会话的确认通知（流式链路进 hub 前挂上，流结束摘除）；传 null 即摘除。 */
+    public void setConfirmNotifier(String sessionId, ConfirmNotifier notifier) {
+        if (sessionId == null) {
+            return;
+        }
+        if (notifier == null) {
+            notifiers.remove(sessionId);
+        } else {
+            notifiers.put(sessionId, notifier);
+        }
+    }
+
+    /** 登记后推确认卡（多窗口经 hub 同步看到）；无会话或无监听时静默。 */
+    private void notifyConfirm(String sessionId, String confirmId, String description, String kind) {
+        if (sessionId == null) {
+            return;
+        }
+        ConfirmNotifier n = notifiers.get(sessionId);
+        if (n != null) {
+            try {
+                n.onRequested(confirmId, description, kind);
+            } catch (Exception e) {
+                log.debug("确认卡推送失败: {}", e.getMessage());
+            }
+        }
     }
 
     /** 总闸是否打开（关闭时工具调用直接返回未开启提示，无需重建 assistant 缓存）。 */
@@ -98,7 +134,9 @@ public class ShellTools {
             return "命令已被安全策略拒绝：" + verdict.reason() + "。请换一种不涉及破坏性操作的方案。";
         }
         if ("confirm".equals(mode)) {
-            String id = confirmService.request(command);
+            // 带会话登记：审批写活跃回合（审计）；同时推确认卡到聊天窗口（此前只有管理界面能确认）
+            String id = confirmService.request(sessionId, command, null, "shell");
+            notifyConfirm(sessionId, id, command, "shell");
             boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
             if (!approved) {
                 history.append(command, mode, -1, 0, false, "用户未确认（拒绝或超时）");

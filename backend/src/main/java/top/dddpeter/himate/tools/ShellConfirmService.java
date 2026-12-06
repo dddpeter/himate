@@ -3,6 +3,7 @@ package top.dddpeter.himate.tools;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.AgentTurnStore;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -21,6 +22,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * 超时（默认 120s）自动拒绝，避免永久挂住对话线程。
  *
  * <p>状态机：pending → approved / rejected / expired。每次确认只对一条命令生效（一次性）。
+ *
+ * <p><b>审批落盘（审计性质）</b>：调用方带 sessionId 时，审批记录写入活跃回合
+ * （{@code agent_turns.approvals_json}），回合状态随之 AWAITING_APPROVAL ↔ RUNNING 流转。
+ * 只是记录，不改变授权语义：不做任何自动放行，重启后未决审批一律由启动对账置 EXPIRED，
+ * 不跨进程携带授权（默认拒绝姿态不变）。落盘失败静默，绝不影响工具执行主链路。
  */
 @Component
 public class ShellConfirmService {
@@ -35,16 +41,19 @@ public class ShellConfirmService {
         private final String description;
         /** 操作类别：shell / write_file / edit_file（界面据此选择图标与文案）。 */
         private final String kind;
+        /** 发起确认的会话（审批落盘用）；null = 同步路径等无会话上下文，不落盘。 */
+        private final String sessionId;
         private final long createdAt;
         private final CountDownLatch latch = new CountDownLatch(1);
         private volatile Boolean approved; // true=放行 false=拒绝 null=待定
         private volatile boolean expired;
 
-        Pending(String id, String command, String description, String kind) {
+        Pending(String id, String command, String description, String kind, String sessionId) {
             this.id = id;
             this.command = command;
             this.description = description == null || description.isBlank() ? command : description;
             this.kind = kind == null || kind.isBlank() ? "shell" : kind;
+            this.sessionId = sessionId;
             this.createdAt = System.currentTimeMillis();
         }
 
@@ -64,6 +73,10 @@ public class ShellConfirmService {
             return kind;
         }
 
+        public String sessionId() {
+            return sessionId;
+        }
+
         public long createdAt() {
             return createdAt;
         }
@@ -78,22 +91,34 @@ public class ShellConfirmService {
 
     private final AtomicInteger seq = new AtomicInteger();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    /** 回合持久化（null = 不落盘：纯内存模式的单测/特殊装配）。 */
+    private final AgentTurnStore turnStore;
 
-    /** 登记一条待确认命令，返回确认 id。 */
+    public ShellConfirmService(AgentTurnStore turnStore) {
+        this.turnStore = turnStore;
+    }
+
+    /** 登记一条待确认命令，返回确认 id（无会话上下文，不落盘）。 */
     public String request(String command) {
-        return request(command, null, "shell");
+        return request(null, command, null, "shell");
+    }
+
+    /** 登记一条待确认操作（文件写入等非命令类），无会话上下文不落盘。 */
+    public String request(String command, String description, String kind) {
+        return request(null, command, description, kind);
     }
 
     /**
-     * 登记一条待确认操作（文件写入等非命令类操作也走这里）。
-     * 返回的 id 用于 {@link #await} 阻塞等待，以及界面回执 {@link #settle}。
+     * 登记一条待确认操作（带会话上下文）。返回的 id 用于 {@link #await} 阻塞等待，
+     * 以及界面回执 {@link #settle}。有活跃回合时同步写审批记录并置 AWAITING_APPROVAL。
      */
-    public String request(String command, String description, String kind) {
+    public String request(String sessionId, String command, String description, String kind) {
         String id = "sh-" + System.currentTimeMillis() + "-" + seq.incrementAndGet();
-        Pending p = new Pending(id, command, description, kind);
+        Pending p = new Pending(id, command, description, kind, sessionId);
         // 先入表再通知：界面拿到 id 时一定能查到，不会出现「确认项不存在」
         pending.put(id, p);
         log.info("本地操作待确认: id={} kind={} description={}", id, p.kind(), p.description());
+        persistRequest(p);
         return id;
     }
 
@@ -112,6 +137,7 @@ public class ShellConfirmService {
             boolean ok = p.latch.await(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
             if (!ok) {
                 p.expired = true;
+                persistSettle(p, AgentTurnStore.APPROVAL_EXPIRED);
                 log.info("本地命令确认超时自动拒绝: id={}", id);
             }
             return ok && Boolean.TRUE.equals(p.approved);
@@ -132,6 +158,7 @@ public class ShellConfirmService {
         p.approved = approve;
         p.latch.countDown();
         log.info("本地命令确认回执: id={} approve={}", id, approve);
+        persistSettle(p, approve ? AgentTurnStore.APPROVAL_APPROVED : AgentTurnStore.APPROVAL_REJECTED);
         return true;
     }
 
@@ -151,12 +178,47 @@ public class ShellConfirmService {
         return out;
     }
 
-    /** 测试/停止时清理所有待确认项（拒绝放行，避免线程悬挂）。 */
+    /** 测试/停止时清理所有待确认项（拒绝放行，避免线程悬挂；不落盘——对账统一置 EXPIRED）。 */
     public void cancelAll() {
         pending.values().forEach(p -> {
             p.approved = false;
             p.latch.countDown();
         });
         pending.clear();
+    }
+
+    // ==================== 审批落盘（静默降级） ====================
+
+    /** 登记即落盘：找到活跃回合 → 追加 PENDING 审批 + 回合置 AWAITING_APPROVAL。 */
+    private void persistRequest(Pending p) {
+        if (p.sessionId() == null || turnStore == null) {
+            return;
+        }
+        try {
+            AgentTurnStore.AgentTurn turn = turnStore.findActiveBySession(p.sessionId());
+            if (turn == null) {
+                return; // 同步路径 / 无回合链路：零成本放行
+            }
+            turnStore.appendApproval(turn.id(), p.id(), p.kind(), p.description());
+            turnStore.markAwaitingApproval(turn.id());
+        } catch (Exception e) {
+            log.debug("审批登记落盘失败（忽略）: id={} error={}", p.id(), e.getMessage());
+        }
+    }
+
+    /** 尘埃落定即落盘：改审批状态 + 回合回 RUNNING（找不到活跃回合则空转，对账兜底）。 */
+    private void persistSettle(Pending p, String approvalState) {
+        if (p.sessionId() == null || turnStore == null) {
+            return;
+        }
+        try {
+            turnStore.settleApproval(p.sessionId(), p.id(), approvalState);
+            AgentTurnStore.AgentTurn turn = turnStore.findActiveBySession(p.sessionId());
+            if (turn != null) {
+                turnStore.markRunning(turn.id());
+            }
+        } catch (Exception e) {
+            log.debug("审批回执落盘失败（忽略）: id={} state={} error={}", p.id(), approvalState, e.getMessage());
+        }
     }
 }

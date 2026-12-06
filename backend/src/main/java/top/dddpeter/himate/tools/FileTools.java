@@ -583,8 +583,9 @@ public class FileTools {
         if (!dangerous) {
             return null;
         }
-        String id = confirmService.request(description, description, kind);
+        // 先取会话再登记：审批随活跃回合落盘（审计）；登记先于通知，界面拿到 id 时已入表
         String sid = sessionIdOf(memoryId);
+        String id = confirmService.request(sid, description, description, kind);
         ConfirmNotifier n = sid == null ? null : notifiers.get(sid);
         if (n != null) {
             try {

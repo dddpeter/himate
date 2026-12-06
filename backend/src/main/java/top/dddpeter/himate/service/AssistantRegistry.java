@@ -573,6 +573,14 @@ public class AssistantRegistry {
     }
 
     /**
+     * 挂/摘某会话本地命令的确认通知（流式链路进 hub 前挂上，流结束摘除；按会话持有，互不覆盖）。
+     * shell 确认登记后经此把 id 交给流式链路推成聊天窗口里的确认卡（此前只有管理界面能确认）。
+     */
+    public void setShellConfirmNotifier(String sessionId, ShellTools.ConfirmNotifier notifier) {
+        shellTools.setConfirmNotifier(sessionId, notifier);
+    }
+
+    /**
      * 领券工具（PLAN-MEITUAN-COUPON）：仅挂 CHAT 家族（同 ShellTools「始终注册 + 调用时读
      * 总闸」模式，场景中心开关即时生效，不重建 assistant）。
      */

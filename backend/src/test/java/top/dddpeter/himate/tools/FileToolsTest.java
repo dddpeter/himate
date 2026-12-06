@@ -60,7 +60,7 @@ class FileToolsTest {
         };
         settings = new ShellSettings(store, emptyProjects, props, new MockEnvironment());
         settings.setDirs(List.of(inside.toString()));
-        confirm = new ShellConfirmService();
+        confirm = new ShellConfirmService(null);
         tools = new FileTools(settings, confirm, props);
     }
 

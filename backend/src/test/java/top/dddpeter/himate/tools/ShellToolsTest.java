@@ -84,7 +84,7 @@ class ShellToolsTest {
     }
 
     private ShellTools tools(ShellProperties p, ShellSettings s) throws Exception {
-        return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(), s,
+        return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(null), s,
                 new ShellHistoryStore(jdbc(), p), new SubprocessEnv());
     }
 

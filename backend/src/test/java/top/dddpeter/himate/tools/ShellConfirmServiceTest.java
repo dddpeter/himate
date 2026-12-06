@@ -1,23 +1,43 @@
 package top.dddpeter.himate.tools;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.SimpleDriverDataSource;
+import top.dddpeter.himate.db.AgentTurnStore;
+import top.dddpeter.himate.db.DbConfig;
 
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ShellConfirmService 单测：放行、拒绝、超时自动拒绝、未知 id、待确认列表。
+ * ShellConfirmService 单测：放行、拒绝、超时自动拒绝、未知 id、待确认列表，
+ * 以及审批落盘（写活跃回合 / 回执状态 / 超时 EXPIRED / 无回合零落盘）。
  */
 class ShellConfirmServiceTest {
 
+    @TempDir
+    Path tempDir;
+
+    private AgentTurnStore newStore() {
+        var ds = new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
+        var jdbc = new JdbcTemplate(ds);
+        DbConfig.initSchema(jdbc);
+        return new AgentTurnStore(jdbc, new com.fasterxml.jackson.databind.ObjectMapper());
+    }
+
     @Test
     void 放行后await返回true() {
-        ShellConfirmService service = new ShellConfirmService();
+        ShellConfirmService service = new ShellConfirmService(null);
         String id = service.request("ls -la");
         service.settle(id, true);
         assertTrue(service.await(id, 5));
@@ -25,7 +45,7 @@ class ShellConfirmServiceTest {
 
     @Test
     void 拒绝后await返回false() {
-        ShellConfirmService service = new ShellConfirmService();
+        ShellConfirmService service = new ShellConfirmService(null);
         String id = service.request("rm -rf ./build");
         service.settle(id, false);
         assertFalse(service.await(id, 5));
@@ -33,7 +53,7 @@ class ShellConfirmServiceTest {
 
     @Test
     void 超时自动拒绝() {
-        ShellConfirmService service = new ShellConfirmService();
+        ShellConfirmService service = new ShellConfirmService(null);
         String id = service.request("ping -n 9 127.0.0.1");
         long started = System.currentTimeMillis();
         assertFalse(service.await(id, 1), "未确认超时应拒绝");
@@ -43,13 +63,13 @@ class ShellConfirmServiceTest {
 
     @Test
     void 未知id返回false() {
-        assertFalse(new ShellConfirmService().await("sh-nope", 1));
-        assertFalse(new ShellConfirmService().settle("sh-nope", true));
+        assertFalse(new ShellConfirmService(null).await("sh-nope", 1));
+        assertFalse(new ShellConfirmService(null).settle("sh-nope", true));
     }
 
     @Test
     void 待确认列表展示命令与状态() {
-        ShellConfirmService service = new ShellConfirmService();
+        ShellConfirmService service = new ShellConfirmService(null);
         service.request("git status");
         List<Map<String, Object>> pending = service.pending();
         assertEquals(1, pending.size());
@@ -60,12 +80,62 @@ class ShellConfirmServiceTest {
 
     @Test
     void 并发等待与回执正确配对() throws Exception {
-        ShellConfirmService service = new ShellConfirmService();
+        ShellConfirmService service = new ShellConfirmService(null);
         String id = service.request("echo hi");
         CompletableFuture<Boolean> waiter = CompletableFuture.supplyAsync(() -> service.await(id, 5));
         Thread.sleep(200);
         assertFalse(waiter.isDone(), "未回执时应阻塞");
         service.settle(id, true);
         assertTrue(waiter.get(), "回执后继续执行");
+    }
+
+    // ==================== 审批落盘 ====================
+
+    @Test
+    void 带会话的确认写入活跃回合并随回执流转() {
+        AgentTurnStore store = newStore();
+        store.startTurn("s-c1", "执行命令");
+        ShellConfirmService service = new ShellConfirmService(store);
+
+        String id = service.request("s-c1", "git status", null, "shell");
+        AgentTurnStore.AgentTurn turn = store.findActiveBySession("s-c1");
+        assertNotNull(turn);
+        assertEquals(AgentTurnStore.AWAITING_APPROVAL, turn.status(), "登记即置 AWAITING_APPROVAL");
+        assertEquals(1, turn.approvals().size());
+        assertEquals(AgentTurnStore.APPROVAL_PENDING, turn.approvals().get(0).state());
+        assertEquals("git status", turn.approvals().get(0).description());
+
+        service.settle(id, true);
+        turn = store.findActiveBySession("s-c1");
+        assertEquals(AgentTurnStore.APPROVAL_APPROVED, turn.approvals().get(0).state());
+        assertEquals(AgentTurnStore.RUNNING, turn.status(), "回执后回合回 RUNNING");
+    }
+
+    @Test
+    void 超时把审批置EXPIRED且回合回RUNNING() {
+        AgentTurnStore store = newStore();
+        store.startTurn("s-c2", "执行命令");
+        ShellConfirmService service = new ShellConfirmService(store);
+
+        String id = service.request("s-c2", "ping -n 9 127.0.0.1", null, "shell");
+        assertFalse(service.await(id, 1), "超时应拒绝");
+
+        AgentTurnStore.AgentTurn turn = store.findActiveBySession("s-c2");
+        assertEquals(AgentTurnStore.APPROVAL_EXPIRED, turn.approvals().get(0).state());
+        assertEquals(AgentTurnStore.RUNNING, turn.status());
+    }
+
+    @Test
+    void 无活跃回合或无会话时零落盘不抛() {
+        AgentTurnStore store = newStore();
+        ShellConfirmService service = new ShellConfirmService(store);
+        // 无活跃回合：登记/回执都不落盘也不抛
+        String id = service.request("s-none", "dir", null, "shell");
+        assertNull(store.findActiveBySession("s-none"));
+        service.settle(id, true);
+        // 旧签名（无会话上下文）：不落盘不抛
+        service.request("ls -la");
+        service.settle(service.request("ls"), false);
+        assertNull(store.findActiveBySession("s-none"));
     }
 }
