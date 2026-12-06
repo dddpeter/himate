@@ -49,6 +49,9 @@ export function useSSE() {
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
   // 停止后排队重发的令牌：同会话新一轮排队取代旧轮，旧循环自检令牌不符即退出，绝不双发
   const busyRetryTokens = useRef<Map<string, number>>(new Map())
+  // 排队中的待重发请求：同会话新一轮排队进来时**合并消息文本**（而非取代丢弃），
+  // 收尾完成后一次发出，旧消息不蒸发
+  const pendingRetryReqs = useRef<Map<string, ChatRequest>>(new Map())
   // 观看模式排队重发次数：同会话已有流时，等它结束后重发；超过上限则提示用户，避免无限重连
   const watchRetries = useRef<Map<string, number>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
@@ -438,10 +441,20 @@ export function useSSE() {
 
   /** 停止后的余热锁排队（SESSION_BUSY + blockedByStopped）：撤错误占位气泡，轮询后台
    *  收尾（带 stopped 的余热条目消失即收尾完，上限 90s），完成后自动重发本条消息。
+   *  同会话已有排队在等时**合并消息文本**（排队中的 req 上追加，附件字段以新消息为准）——
+   *  收尾完成后一次发出，先排的消息不蒸发。
    *  三条退出路径保证绝不双发：新一轮排队取代（令牌不符）/ 用户手动发送（abortRefs 命中）/
    *  等待期间再次叫停（dismissedStreams 晚于进队时刻）。 */
   const queueRetryAfterStop = (sid: string, req: ChatRequest, assistantId: string) => {
     dropMessage(assistantId, sid)
+    // 已有排队在等：合并文本进既有待发请求（保留原令牌与轮询循环，不重启）
+    const pending = pendingRetryReqs.current.get(sid)
+    if (pending && busyRetryTokens.current.has(sid)) {
+      const mergedMessage = [pending.message, req.message].filter((t) => t && t.trim()).join('\n\n')
+      pendingRetryReqs.current.set(sid, { ...req, message: mergedMessage })
+      return
+    }
+    pendingRetryReqs.current.set(sid, req)
     const enqueuedAt = Date.now()
     const token = Date.now()
     busyRetryTokens.current.set(sid, token)
@@ -453,6 +466,7 @@ export function useSSE() {
         const dismissedAt = useChatStore.getState().dismissedStreams[sid]
         if (dismissedAt !== undefined && dismissedAt > enqueuedAt) {
           busyRetryTokens.current.delete(sid)
+          pendingRetryReqs.current.delete(sid)
           useChatStore.getState().addMessage({
             id: uid(),
             role: 'assistant',
@@ -464,7 +478,10 @@ export function useSSE() {
           }, sid)
           return
         }
-        if (abortRefs.current.has(sid)) return
+        if (abortRefs.current.has(sid)) {
+          pendingRetryReqs.current.delete(sid)
+          return
+        }
         const active = await fetchActiveStreams(true)
         if (!active.some((a) => a.sessionId === sid)) {
           timedOut = false
@@ -473,6 +490,8 @@ export function useSSE() {
       }
       if (busyRetryTokens.current.get(sid) !== token) return
       busyRetryTokens.current.delete(sid)
+      const mergedReq = pendingRetryReqs.current.get(sid) ?? req
+      pendingRetryReqs.current.delete(sid)
       if (timedOut) {
         useChatStore.getState().addMessage({
           id: uid(),
@@ -486,7 +505,7 @@ export function useSSE() {
         return
       }
       if (abortRefs.current.has(sid)) return
-      void streamChatRef.current?.(req, sid)
+      void streamChatRef.current?.(mergedReq, sid)
     })()
   }
 

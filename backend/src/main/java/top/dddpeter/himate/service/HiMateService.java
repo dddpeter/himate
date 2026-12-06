@@ -594,7 +594,10 @@ public class HiMateService {
         if (text.length() > 2000) {
             text = text.substring(0, 2000);
         }
-        if (streamHubs.get(sid) == null) {
+        StreamHub hub = streamHubs.get(sid);
+        if (hub == null || hub.isUserStopped()) {
+            // 已叫停的余热流不接受插话（幽灵流不该再被牵引）——前端回退普通发送，
+            // 撞余热锁走 blockedByStopped 自动排队
             return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
         }
         registry.injectInterjection(sid,
@@ -872,6 +875,19 @@ public class HiMateService {
         StreamHub hub = streamHubs.get(sessionId);
         if (hub == null) {
             return;
+        }
+        // 叫停前先摘未消费插话并下发（订阅者还在场）：completeAll 之后通道关闭，收尾器的
+        // 常规兜底（幽灵流自然结束时）将无人可发，用户补充指示会静默蒸发。摘队列同时让
+        // 幽灵流后续轮次不再被插话牵引——停止就该连插话一起停。前端把未送达文本转正式
+        // 消息补发 → 撞余热锁 → blockedByStopped 自动排队 → 收尾完成后发出。
+        try {
+            var undelivered = registry.drainUnconsumedInterjections(sessionId);
+            if (!undelivered.isEmpty()) {
+                hub.send(SseEvent.interjectionUndelivered(undelivered));
+                log.info("叫停时下发未送达插话 {} 条: sessionId={}", undelivered.size(), sessionId);
+            }
+        } catch (Exception e) {
+            log.warn("叫停时下发未送达插话失败: sessionId={} error={}", sessionId, e.getMessage());
         }
         log.info("会话流取消（后端标记停止：activeStreams 摘除+join 拒绝，底层生成继续至自然结束）: sessionId={}", sessionId);
         hub.markUserStopped();
