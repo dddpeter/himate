@@ -235,8 +235,6 @@
   margin: 0 0 6px 13px;
   padding: 8px 10px;
   border-left: 1px dashed var(--color-border);
-  max-height: 320px;
-  overflow-y: auto;
 }
 
 /* ===== 原始输入/输出（原 tool-trace__io 迁入） ===== */
@@ -262,6 +260,13 @@
 .turn-process__io--out {
   background: rgba(128, 128, 128, 0.08);
   color: var(--color-muted);
+}
+
+/* 思考正文不封顶：随内容自动增高，不出现内部滚动条（工具输入输出仍保留折叠滚动）。
+   复合选择器抬高优先级，压过上面 .turn-process__io 的 280px 封顶 */
+.turn-process__io.turn-process__thinking {
+  max-height: none;
+  overflow-y: visible;
 }
 
 .turn-process__io-toggle {
