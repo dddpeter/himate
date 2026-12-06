@@ -54,13 +54,18 @@ public class FileTools {
 
     /** 单次读取/检索输出的字符上限：工具输出会进上下文，不能让一个大文件把窗口吃光。 */
     static final int MAX_OUTPUT_CHARS = 20_000;
+    /** readFile 专用输出预算：读文件是分页续读的高频动作，20K 会把中文/长行文件切成几十行的碎片，
+     *  模型被迫反复 start_line 续读（用户实测「还不如 shell 命令」）。100K 字符在 512K 窗口 +
+     *  压缩保护当前回合的前提下安全。grep 保持 20K（命中列表贵在精不在多）。 */
+    static final int READ_OUTPUT_CHARS = 100_000;
     /** grep 每个文件最多读取的字节数：超出直接跳过（多半是数据文件或产物）。 */
     static final long GREP_MAX_FILE_BYTES = 2L * 1024 * 1024;
     /** read_file / edit_file 的文件大小上限：整文件进内存前的保护。 */
     static final long MAX_EDIT_FILE_BYTES = 8L * 1024 * 1024;
 
-    /** readFile 未指定 max_lines 时的默认行数：够看清一个文件的骨架，又不至于把上下文一次灌满。 */
-    static final int DEFAULT_READ_LINES = 600;
+    /** readFile 未指定 max_lines 时的默认行数：4000 行 × READ_OUTPUT_CHARS 100K 兜底——
+     *  典型源码/文档一次读完，长行由字符预算兜住，不再逼模型反复 start_line 续读。 */
+    static final int DEFAULT_READ_LINES = 4000;
     /** grep / list_dir 的结果条数上限。 */
     static final int MAX_MATCHES = 200;
     /** 检索深度上限，防止在巨大的目录树里走太久。 */
@@ -142,8 +147,8 @@ public class FileTools {
 
     // ==================== 读 ====================
 
-    @Tool("读取本地文本文件的内容，带行号。大文件可分段读（start_line 从 1 起）；"
-            + "不传 max_lines 时默认最多读 600 行，返回末尾会提示剩余行数，可用 start_line 继续读。"
+    @Tool("读取本地文本文件的内容，带行号。典型源码/文档一次即可整读：默认最多 4000 行、"
+            + "单次输出上限 10 万字符，超限时返回末尾会提示剩余情况，可用 start_line 继续读。"
             + "路径必须在允许目录内；二进制文件不会被读取。需要了解或引用某个文件时优先用它，而不是用 shell 的 cat/type。")
     public String readFile(
             @P(value = "文件路径，绝对路径或 ~ 开头", name = "path", required = true) String path,
@@ -190,11 +195,11 @@ public class FileTools {
             boolean clippedLongLine = false;
             for (int i = from - 1; i < to; i++) {
                 String line = String.format(Locale.ROOT, "%" + width + "d│ %s", i + 1, lines.get(i)) + "\n";
-                if (sb.length() + line.length() > MAX_OUTPUT_CHARS) {
+                if (sb.length() + line.length() > READ_OUTPUT_CHARS) {
                     if (shown == 0 && i == from - 1) {
                         // 起始行本身就超限（如压缩后的前端 bundle 单行几万字符）：截断该行并前进。
                         // 不能提示"用 start_line 继续"——那个提示会让模型对同一行原地重试
-                        int budget = Math.max(200, MAX_OUTPUT_CHARS - sb.length() - 120);
+                        int budget = Math.max(200, READ_OUTPUT_CHARS - sb.length() - 120);
                         String clipped = lines.get(i).substring(0, Math.min(lines.get(i).length(), budget));
                         sb.append(String.format(Locale.ROOT, "%" + width + "d│ %s", i + 1, clipped)).append('\n')
                           .append("…【该行超长（").append(lines.get(i).length())

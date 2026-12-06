@@ -213,26 +213,35 @@ class FileToolsTest {
         }
         Path f = file("big.txt", sb.toString());
         String out = tools.readFile(f.toString(), null, null, "s");
-        assertTrue(out.length() < 21_000, "输出应被封顶: " + out.length());
+        assertTrue(out.length() < 101_000, "输出应被封顶: " + out.length());
         assertTrue(out.contains("已达单次读取上限"), out);
     }
 
     @Test
-    void 不传maxLines时默认只读600行并提示剩余() throws Exception {
+    void 不传maxLines时默认读4000行并提示剩余() throws Exception {
         StringBuilder sb = new StringBuilder();
-        for (int i = 1; i <= 650; i++) {
+        for (int i = 1; i <= 4500; i++) {
             sb.append("L").append(i).append('\n');
         }
-        Path f = file("sixfifty.txt", sb.toString());
+        Path f = file("fourfive.txt", sb.toString());
         String out = tools.readFile(f.toString(), null, null, "s");
-        assertTrue(out.contains("共 650 行"), out);
-        assertTrue(out.contains("显示第 1–600 行"), out);
-        assertTrue(out.contains("600│ L600"), out);
-        assertFalse(out.contains("650│ L650"), "默认分段不应读到 650 行: " + out.substring(out.length() - 300));
-        assertTrue(out.contains("start_line=601"), "应提示如何继续读: " + out);
+        assertTrue(out.contains("共 4500 行"), out);
+        assertTrue(out.contains("显示第 1–4000 行"), out);
+        assertTrue(out.contains("4000│ L4000"), out);
+        assertFalse(out.contains("4500│ L4500"), "默认分段不应读到 4500 行: " + out.substring(out.length() - 300));
+        assertTrue(out.contains("start_line=4001"), "应提示如何继续读: " + out);
+        // 650 行的典型文件默认一次整读（不再切片续读）
+        StringBuilder small = new StringBuilder();
+        for (int i = 1; i <= 650; i++) {
+            small.append("S").append(i).append('\n');
+        }
+        Path sf = file("sixfifty.txt", small.toString());
+        String whole = tools.readFile(sf.toString(), null, null, "s");
+        assertTrue(whole.contains("650│ S650"), "650 行文件应整读: " + whole.substring(whole.length() - 300));
+        assertFalse(whole.contains("start_line="), "整读不应提示续读: " + whole);
         // 显式传更大的 max_lines 仍然放行
-        String full = tools.readFile(f.toString(), null, 650, "s");
-        assertTrue(full.contains("650│ L650"), full);
+        String full = tools.readFile(f.toString(), null, 4500, "s");
+        assertTrue(full.contains("4500│ L4500"), full);
     }
 
     @Test
