@@ -76,6 +76,8 @@ public class HiMateService {
     private final int researchMaxSearches;
     /** Agent 参数（轮数预算/自动续跑）：BUDGET_EXHAUSTED 事件载荷与 progress 轮数上限读取。 */
     private final top.dddpeter.himate.config.AgentTuningSettings tuningSettings;
+    /** 会话级对话模式（ask/plan/craft，PLAN-CAPABILITY-UPGRADES 二）。 */
+    private final top.dddpeter.himate.chat.ChatModeService chatModeService;
 
     public HiMateService(AssistantRegistry registry,
                                   top.dddpeter.himate.config.ModelFactory modelFactory,
@@ -89,8 +91,10 @@ public class HiMateService {
                                   AgentRoundTracker roundTracker,
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
+                                  top.dddpeter.himate.chat.ChatModeService chatModeService,
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
+        this.chatModeService = chatModeService;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -148,6 +152,26 @@ public class HiMateService {
         }
     }
 
+    /**
+     * 应用请求显式对话模式（非空时写回会话粘滞）；非法值静默忽略（粘滞值不变）。
+     * chat/chatStream 两个入口都要调——粘滞值随后被工具门与 system 注入读取。
+     */
+    private void applyChatMode(ChatRequest request, String sessionId) {
+        if (request.getChatMode() != null && !request.getChatMode().isBlank()) {
+            try {
+                chatModeService.setMode(sessionId, request.getChatMode());
+            } catch (IllegalArgumentException e) {
+                log.debug("忽略非法对话模式: {}", request.getChatMode());
+            }
+        }
+    }
+
+    /** 只读档（ask/plan）下生图请求的统一降级回复。 */
+    private ChatResponse mediaDeniedInReadOnly(String sessionId) {
+        return ChatResponse.text("当前会话处于「" + chatModeService.modeOf(sessionId)
+                + "」模式（只答不干），不生成图片。把输入区的对话模式切回「自由执行」后再试。", sessionId);
+    }
+
     public ChatResponse chat(ChatRequest request) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
@@ -158,11 +182,15 @@ public class HiMateService {
         }
         registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
+        applyChatMode(request, sessionId);
         try {
             if (isImageRequest(request)) {
                 return handleImageChat(request, sessionId);
             }
             Intent intent = classifyIntent(request);
+            if (intent == Intent.MEDIA_GENERATION && chatModeService.readOnly(sessionId)) {
+                return mediaDeniedInReadOnly(sessionId);
+            }
             return switch (intent) {
                 case FILE_QA -> handleFileQa(request, sessionId);
                 case RESEARCH -> handleResearch(request, sessionId);
@@ -549,6 +577,7 @@ public class HiMateService {
         registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         var forcedSkills = sanitizeSkills(request.getSkills());
         registry.bindForcedSkills(sessionId, forcedSkills);
+        applyChatMode(request, sessionId);
         try {
             // 用户指定技能先推 skill 事件（发起端气泡渲染技能卡；观看端经用户消息的 skills 字段同步）
             if (!forcedSkills.isEmpty()) {
@@ -615,6 +644,15 @@ public class HiMateService {
 
         try {
             if (intent == Intent.MEDIA_GENERATION) {
+                // 只读档（ask/plan）：生图算「动手」，降级为提示文案（与 sync chat 同口径）
+                if (chatModeService.readOnly(sessionId)) {
+                    try {
+                        emitter.send(SseEvent.text(mediaDeniedInReadOnly(sessionId).getContent()));
+                        emitter.send(SseEvent.done(sessionId));
+                        emitter.complete();
+                    } catch (Exception ignored) {}
+                    return false;
+                }
                 // 媒体生成不走 LLM 流式，先推状态再执行，最后推 media 事件；
                 // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见。
                 // 登记 turn 类型：叫停放锁只认 media（sync 聊天写记忆不能早放锁）
@@ -1263,10 +1301,30 @@ public class HiMateService {
                             }
                             hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, extras));
                         } else {
-                            String msg = paramError
-                                    ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
-                                    : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
-                            hub.send(SseEvent.error(msg, paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL", raw));
+                            boolean transientFailure = isTransientStreamError(err);
+                            String msg;
+                            String code;
+                            java.util.Map<String, Object> extras = null;
+                            if (transientFailure) {
+                                // 超时/断连 ≠ 故障终局：进度已落记忆，走自动续跑链路（同 BUDGET_EXHAUSTED）——
+                                // 「不能让会话崩了」：模型端瞬态抖动不该把整个回合打成死错误卡
+                                keepInterjections.set(true);
+                                msg = "模型服务暂时无响应（超时/断连），已完成进度已保留。";
+                                code = "UPSTREAM_TRANSIENT";
+                                extras = new java.util.LinkedHashMap<>();
+                                extras.put("autoResume", tuningSettings.autoResumeEnabled());
+                                String resumeGoal = turnId == null ? null : turnStore.goalOfTurn(turnId);
+                                if (resumeGoal != null) {
+                                    extras.put("resumeGoal", resumeGoal.length() > 200
+                                            ? resumeGoal.substring(0, 200) + "…" : resumeGoal);
+                                }
+                            } else {
+                                msg = paramError
+                                        ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
+                                        : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
+                                code = paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL";
+                            }
+                            hub.send(SseEvent.error(msg, code, raw, extras));
                         }
                         // 先落 FAILED 再走收尾器（收尾的 COMPLETED 兜底被单向终态拦下，不会覆盖）
                         if (turnId != null) {
@@ -1289,6 +1347,36 @@ public class HiMateService {
             }
             self.run();
         }
+    }
+
+    /**
+     * 瞬态流式故障判定：超时/断连/上游 5xx-429 一类「重试有意义」的错误。这类错误不该把
+     * 回合打成死错误卡——进度已完整落记忆，走自动续跑链路接着做（UPSTREAM_TRANSIENT）。
+     * 参数类错误（isMessageParamError）与预算耗尽另有专路，不进本判定。
+     */
+    static boolean isTransientStreamError(Throwable err) {
+        for (Throwable t = err; t != null; t = t.getCause()) {
+            String name = t.getClass().getName();
+            if (name.endsWith("TimeoutException") || name.endsWith("ConnectException")
+                    || name.endsWith("HttpTimeoutException") || name.endsWith("ClosedChannelException")
+                    || name.endsWith("SocketException") || name.endsWith("EOFException")) {
+                return true;
+            }
+            String msg = t.getMessage();
+            if (msg != null) {
+                String m = msg.toLowerCase(java.util.Locale.ROOT);
+                if (m.contains("request timed out") || m.contains("connection reset")
+                        || m.contains("broken pipe") || m.contains("timed out")
+                        || m.contains("\"code\":429") || m.contains("\"code\":5")
+                        || m.contains("http 429") || m.contains("http 5")) {
+                    return true;
+                }
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
     }
 
     /** 静默开启回合落盘（autoResumeSegment 用于续跑目标继承，family 供断点续跑直派）；失败返回 null（本回合不落盘，不影响对话）。 */
@@ -1484,6 +1572,11 @@ public class HiMateService {
     }
 
     private Intent classifyIntent(ChatRequest request) {
+        // 定时任务 AGENT 型投递直派简单聊天：cron 提示词（如「提醒喝水」「总结昨天」）不该被
+        // 关键词表截胡到生图/研究链路——任务语义已经在建任务时由模型自己定过
+        if (request.isForceSimpleChat()) {
+            return Intent.SIMPLE_CHAT;
+        }
         if (request.getFilePath() != null && !request.getFilePath().isBlank()) {
             intentTelemetry.recordIntent("file_qa");
             log.info("[trace] intent=file_qa reason=带文件路径 sessionId={}", request.getSessionId());

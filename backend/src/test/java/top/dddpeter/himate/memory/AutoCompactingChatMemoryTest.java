@@ -823,4 +823,61 @@ class AutoCompactingChatMemoryTest {
         assertTrue(summaryText.contains("recallHistory"), "部分摘要应带检查点指引");
         assertEquals(2 + AutoCompactingChatMemory.KEEP_RECENT, m.messages().size(), "压缩正常写回");
     }
+
+    // ==================== 已读保护（readFile 效率治理） ====================
+
+    /** system + count 对 readFile 工具调用/结果。 */
+    private static List<ChatMessage> readFileRounds(int count, int resultChars) {
+        List<ChatMessage> msgs = new ArrayList<>();
+        msgs.add(SystemMessage.from("sys"));
+        for (int i = 0; i < count; i++) {
+            ToolExecutionRequest req = ToolExecutionRequest.builder().id("t" + i).name("readFile")
+                    .arguments("{\"path\":\"f" + i + ".java\"}").build();
+            msgs.add(AiMessage.from(List.of(req)));
+            msgs.add(ToolExecutionResultMessage.from("t" + i, "readFile",
+                    "MARKER-" + i + " " + "x".repeat(resultChars)));
+        }
+        return msgs;
+    }
+
+    @Test
+    void 窗口内读过文件时readFile结果不被占位降级() {
+        List<ChatMessage> seed = readFileRounds(30, 1_500);
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = windowedFixture("摘要", seed, store);
+        f.memory().setRecentReadProbe(() -> true);
+        f.memory().add(UserMessage.from("新任务"));
+
+        long placeholders = f.memory().messages().stream().filter(m -> m instanceof ToolExecutionResultMessage tr
+                && AutoCompactingChatMemory.isDegraded(tr)).count();
+        assertEquals(0, placeholders, "保护窗口内的 readFile 结果不被占位降级（降级会逼模型重读）。"
+                + "摘要式压缩按设计仍可能收走（有 recallHistory 归档兜底），此处只约束降级路径");
+    }
+
+    @Test
+    void 探针为假时readFile结果照常降级() {
+        List<ChatMessage> seed = readFileRounds(30, 1_500);
+        Db db = newDb(true);
+        MemoryCheckpointStore store = newStore(db);
+        Fixture f = windowedFixture("摘要", seed, store);
+        f.memory().setRecentReadProbe(() -> false);
+        f.memory().add(UserMessage.from("新任务"));
+
+        long placeholders = f.memory().messages().stream().filter(m -> m instanceof ToolExecutionResultMessage tr
+                && AutoCompactingChatMemory.isDegraded(tr)).count();
+        assertTrue(placeholders >= 10, "无保护时应正常占位降级: " + placeholders);
+    }
+
+    @Test
+    void 探针抛错按无保护处理不阻断降级() {
+        List<ChatMessage> seed = readFileRounds(30, 1_500);
+        Fixture f = windowedFixture("摘要", seed, newStore(newDb(true)));
+        f.memory().setRecentReadProbe(() -> { throw new IllegalStateException("boom"); });
+        f.memory().add(UserMessage.from("新任务"));
+
+        long placeholders = f.memory().messages().stream().filter(m -> m instanceof ToolExecutionResultMessage tr
+                && AutoCompactingChatMemory.isDegraded(tr)).count();
+        assertTrue(placeholders >= 10, "探针异常不得阻断降级: " + placeholders);
+    }
 }

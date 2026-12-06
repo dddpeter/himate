@@ -19,7 +19,9 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
@@ -54,9 +56,10 @@ public class FileTools {
     /** 单次读取/检索输出的字符上限：工具输出会进上下文，不能让一个大文件把窗口吃光。 */
     static final int MAX_OUTPUT_CHARS = 20_000;
     /** readFile 专用输出预算：读文件是分页续读的高频动作，20K 会把中文/长行文件切成几十行的碎片，
-     *  模型被迫反复 start_line 续读（用户实测「还不如 shell 命令」）。100K 字符在 512K 窗口 +
-     *  压缩保护当前回合的前提下安全。grep 保持 20K（命中列表贵在精不在多）。 */
-    static final int READ_OUTPUT_CHARS = 100_000;
+     *  模型被迫反复 start_line 续读（用户实测「还不如 shell 命令」）。140K 字符在 512K 窗口 +
+     *  压缩保护已读内容（recentReadProbe）的前提下安全；配合重复读取硬拦截兜住「读了又忘再读」。
+     *  grep 保持 20K（命中列表贵在精不在多）。 */
+    static final int READ_OUTPUT_CHARS = 140_000;
     /** grep 每个文件最多读取的字节数：超出直接跳过（多半是数据文件或产物）。 */
     static final long GREP_MAX_FILE_BYTES = 2L * 1024 * 1024;
     /** read_file / edit_file 的文件大小上限：整文件进内存前的保护。 */
@@ -129,12 +132,34 @@ public class FileTools {
         void onRequested(String confirmId, String description, String kind);
     }
 
+    /** 会话级对话模式（ask/plan 档拒绝写文件；null=单测等无装配场景不拦）。 */
+    private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+
     public FileTools(ShellSettings settings,
                      ShellConfirmService confirmService,
-                     ShellProperties properties) {
+                     ShellProperties properties,
+                     top.dddpeter.himate.chat.ChatModeService chatModeService) {
         this.settings = settings;
         this.confirmService = confirmService;
         this.properties = properties;
+        this.chatModeService = chatModeService;
+    }
+
+    /** 单测便利构造：无会话模式门（chatModeDenial 判空放行）。 */
+    public FileTools(ShellSettings settings, ShellConfirmService confirmService, ShellProperties properties) {
+        this(settings, confirmService, properties, null);
+    }
+
+    /**
+     * 只读档（ask/plan）写类工具统一入口门：拒绝即返回给模型的说明。
+     * 读类工具（read/list_dir/grep）不经过此门。无会话上下文（memoryId=null）放行。
+     */
+    private String chatModeDenial(Object memoryId, String toolBrief) {
+        String sid = memoryId == null ? null : memoryId.toString();
+        if (sid == null || chatModeService == null || !chatModeService.readOnly(sid)) {
+            return null;
+        }
+        return chatModeService.denial(sid, toolBrief);
     }
 
     /** 挂/摘某会话的确认通知（流式链路进 hub 前挂上，流结束摘除）；传 null 即摘除。 */
@@ -195,6 +220,13 @@ public class FileTools {
             // 默认分段：整文件灌给模型会撑上下文触发压缩，压缩又把刚读的吃掉，模型再读——死循环温床
             int count = maxLines == null ? DEFAULT_READ_LINES : Math.max(1, maxLines);
             int to = Math.min(lines.size(), from - 1 + count);
+            // 重复读取硬拦截（升级自提示级 repeatHint）：请求区间已全部读过且文件未变化 → 不再返回
+            // 内容。事故实证：一个回合内同批文件反复重读烧掉 120+ 轮预算（「readFile 效率太低」）。
+            // 内容仍在上下文（或被压缩归档可 recallHistory 找回）；要新内容请换未读区间或用 grep 定位。
+            String blocked = repeatBlock(memoryId, file, from, Math.max(from, to));
+            if (blocked != null) {
+                return blocked;
+            }
 
             StringBuilder sb = new StringBuilder();
             sb.append("【").append(file).append("｜共 ").append(lines.size()).append(" 行");
@@ -302,12 +334,23 @@ public class FileTools {
         }
     }
 
+    /** grep 上下文行钳制上限：0-5，超出按 5 处理（上下文行不数匹配配额，只吃输出预算）。 */
+    static final int GREP_MAX_CONTEXT_LINES = 5;
+
+    /** 兼容旧签名的无上下文检索（单测与既有调用）。 */
+    public String grep(String pattern, String path, String glob, Object memoryId) {
+        return grep(pattern, path, glob, null, memoryId);
+    }
+
     @Tool("在目录中按正则检索文本文件内容，返回 路径:行号: 内容。只在需要定位代码/配置里的某段文字时使用；"
-            + "知道文件路径时直接 read_file 更快。会跳过二进制文件、大文件与 .git/node_modules 等目录。")
+            + "知道文件路径时直接 read_file 更快。context_lines 可带匹配行前后各 N 行（0-5），"
+            + "一次看清命中处的结构，避免再整读文件。会跳过二进制文件、大文件与 .git/node_modules 等目录。")
     public String grep(
             @P(value = "正则表达式（Java 语法）", name = "pattern", required = true) String pattern,
             @P(value = "搜索目录，可省略（默认工作目录）", name = "path", required = false) String path,
             @P(value = "只搜索匹配此 glob 的文件名，如 *.java", name = "glob", required = false) String glob,
+            @P(value = "每个匹配行前后附带上下文行数，0-5，可省略（默认 0）", name = "context_lines",
+                    required = false) Integer contextLines,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
         if (gate != null) {
@@ -319,6 +362,7 @@ public class FileTools {
         } catch (PatternSyntaxException e) {
             return "正则表达式无效：" + e.getDescription();
         }
+        int ctx = contextLines == null ? 0 : Math.max(0, Math.min(GREP_MAX_CONTEXT_LINES, contextLines));
         Path root;
         try {
             root = (path == null || path.isBlank())
@@ -330,7 +374,8 @@ public class FileTools {
             return "目录不存在：" + root;
         }
         String nameGlob = glob == null || glob.isBlank() ? null : glob;
-        List<String> hits = new ArrayList<>();
+        // 文件 → 匹配行号（升序）。收集与格式化分离：带上下文时同一文件相邻命中合并成块，避免重复行
+        Map<Path, List<Integer>> fileHits = new LinkedHashMap<>();
         int[] scanned = {0};
         long deadline = System.nanoTime() + grepMatchBudgetMs * 1_000_000L;
         try {
@@ -350,7 +395,8 @@ public class FileTools {
 
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-                    if (hits.size() >= MAX_MATCHES || Thread.currentThread().isInterrupted()) {
+                    int totalMatches = fileHits.values().stream().mapToInt(List::size).sum();
+                    if (totalMatches >= MAX_MATCHES || Thread.currentThread().isInterrupted()) {
                         return FileVisitResult.TERMINATE;
                     }
                     // 符号链接文件不读：链接目标可能在允许目录外，isAllowedAny 只看路径字符串看不到目标
@@ -374,11 +420,11 @@ public class FileTools {
                             return FileVisitResult.CONTINUE;
                         }
                         List<String> lines = List.of(new String(bytes, StandardCharsets.UTF_8).split("\\r?\\n", -1));
-                        for (int i = 0; i < lines.size() && hits.size() < MAX_MATCHES; i++) {
+                        for (int i = 0; i < lines.size() && totalMatches < MAX_MATCHES; i++) {
                             String line = lines.get(i);
                             if (rx.matcher(new DeadlineCharSequence(line, deadline)).find()) {
-                                String text = line.length() > 300 ? line.substring(0, 300) + "…" : line;
-                                hits.add(root.relativize(file) + ":" + (i + 1) + ": " + text.strip());
+                                fileHits.computeIfAbsent(file, k -> new ArrayList<>()).add(i);
+                                totalMatches++;
                             }
                         }
                     } catch (SearchTimeout t) {
@@ -396,23 +442,78 @@ public class FileTools {
         } catch (IOException e) {
             return "检索失败：" + e.getMessage();
         }
-        if (hits.isEmpty()) {
+        if (fileHits.isEmpty()) {
             return "在 " + scanned[0] + " 个文件里没有找到匹配 \"" + pattern + "\"。";
         }
+        int totalMatches = fileHits.values().stream().mapToInt(List::size).sum();
         StringBuilder sb = new StringBuilder();
-        sb.append("【匹配 ").append(hits.size()).append(" 处");
-        if (hits.size() >= MAX_MATCHES) {
+        sb.append("【匹配 ").append(totalMatches).append(" 处 / ").append(fileHits.size()).append(" 个文件");
+        if (ctx > 0) {
+            sb.append("，含前后各 ").append(ctx).append(" 行上下文");
+        }
+        if (totalMatches >= MAX_MATCHES) {
             sb.append("，已达上限，可缩小目录或加 glob");
         }
         sb.append("】\n");
-        for (String hit : hits) {
-            if (sb.length() + hit.length() > MAX_OUTPUT_CHARS) {
-                sb.append("…【输出已达上限，请缩小范围】\n");
-                break;
-            }
-            sb.append(hit).append('\n');
+        if (appendGrepBlocks(root, fileHits, ctx, sb)) {
+            sb.append("…【输出已达上限，请缩小范围】\n");
         }
         return sb.toString();
+    }
+
+    /**
+     * 把命中按文件组装成块（相邻命中的上下文区间合并，不重复输出同一行）写入 sb。
+     * 匹配行前缀 {@code 行号: }、上下文行前缀 {@code 行号│ }；返回 true=因输出预算截断。
+     */
+    private static boolean appendGrepBlocks(Path root, Map<Path, List<Integer>> fileHits, int ctx,
+                                            StringBuilder sb) {
+        for (var e : fileHits.entrySet()) {
+            List<Integer> idxs = e.getValue();
+            List<String> lines;
+            try {
+                lines = Files.readAllLines(e.getKey(), StandardCharsets.UTF_8);
+            } catch (IOException ignored) {
+                lines = List.of();
+            }
+            int n = lines.size();
+            String rel = root.relativize(e.getKey()).toString();
+            int[] merged = mergeRanges(idxs, ctx, n);
+            for (int r = 0; r < merged.length; r += 2) {
+                for (int i = merged[r]; i <= merged[r + 1]; i++) {
+                    boolean isMatch = idxs.contains(i);
+                    String text = lines.isEmpty() ? "" : lines.get(i);
+                    if (text.length() > 300) {
+                        text = text.substring(0, 300) + "…";
+                    }
+                    String out = rel + ":" + (i + 1) + (isMatch ? ": " : "│ ") + text.strip() + "\n";
+                    if (sb.length() + out.length() > MAX_OUTPUT_CHARS) {
+                        return true;
+                    }
+                    sb.append(out);
+                }
+            }
+        }
+        return false;
+    }
+
+    /** 把命中行号扩上上下文后合并成若干 [from,to]（0 基、闭区间、互不重叠且升序）。 */
+    private static int[] mergeRanges(List<Integer> idxs, int ctx, int lineCount) {
+        List<int[]> rs = new ArrayList<>();
+        for (int i : idxs) {
+            int from = Math.max(0, i - ctx);
+            int to = Math.min(lineCount - 1, i + ctx);
+            if (!rs.isEmpty() && from <= rs.get(rs.size() - 1)[1] + 1) {
+                rs.get(rs.size() - 1)[1] = Math.max(rs.get(rs.size() - 1)[1], to);
+            } else {
+                rs.add(new int[]{from, to});
+            }
+        }
+        int[] out = new int[rs.size() * 2];
+        for (int i = 0; i < rs.size(); i++) {
+            out[i * 2] = rs.get(i)[0];
+            out[i * 2 + 1] = rs.get(i)[1];
+        }
+        return out;
     }
 
     // ==================== 写 ====================
@@ -427,6 +528,10 @@ public class FileTools {
         String gate = gate();
         if (gate != null) {
             return gate;
+        }
+        String modeDenial = chatModeDenial(memoryId, "写入文件 " + path);
+        if (modeDenial != null) {
+            return modeDenial;
         }
         if (content == null) {
             return "content 不能为空（要清空文件请传空字符串）。";
@@ -473,6 +578,10 @@ public class FileTools {
         String gate = gate();
         if (gate != null) {
             return gate;
+        }
+        String modeDenial = chatModeDenial(memoryId, "修改文件 " + path);
+        if (modeDenial != null) {
+            return modeDenial;
         }
         if (oldText == null || oldText.isEmpty()) {
             return "old_text 不能为空。";
@@ -534,6 +643,10 @@ public class FileTools {
         String gate = gate();
         if (gate != null) {
             return gate;
+        }
+        String modeDenial = chatModeDenial(memoryId, "批量修改文件 " + path);
+        if (modeDenial != null) {
+            return modeDenial;
         }
         List<String[]> edits;
         try {
@@ -851,6 +964,66 @@ public class FileTools {
         }
         return "⚠ 重复读取提醒：本会话此前已读取过该文件" + rangesText
                 + "，原文仍在上下文中且文件未变化。如无新变化请勿重复读取；确需重看请忽略本提示。";
+    }
+
+    /**
+     * 重复读取硬拦截：请求区间 [from,to] 被本会话已读区间完全覆盖、且文件此后未变化时返回
+     * 拦截文案（内容不重复返回）；否则返回 null 放行。区间空（写路径标记）不拦。
+     * 读取后文件被改过（mtime 与读取时刻不等）时上下文里的旧内容不可信，放行。
+     */
+    private String repeatBlock(Object memoryId, Path file, int from, int to) {
+        String sid = sessionIdOf(memoryId);
+        ConcurrentHashMap<Path, ReadMark> set = sid == null ? null : readBefore.get(sid);
+        ReadMark mark = set == null ? null : set.get(file);
+        if (mark == null || mark.ranges().isEmpty()
+                || System.currentTimeMillis() - mark.at() > READ_MARK_TTL_MS) {
+            return null;
+        }
+        try {
+            if (Files.getLastModifiedTime(file).toMillis() != mark.fileMtime()) {
+                return null;
+            }
+        } catch (Exception e) {
+            return null;
+        }
+        // 已读区间合并后判定覆盖（区间至多 16 段，直接线性扫描）
+        List<long[]> sorted = new ArrayList<>(mark.ranges());
+        sorted.sort(java.util.Comparator.comparingLong(r -> r[0]));
+        int reached = from;
+        for (long[] r : sorted) {
+            if (r[0] > reached) {
+                break;
+            }
+            reached = Math.max(reached, (int) Math.min(r[1], Integer.MAX_VALUE / 2 - 1));
+            if (reached >= to) {
+                break;
+            }
+        }
+        if (reached < to) {
+            return null;   // 只覆盖了部分：放行补读缺口（repeatHint 仍会提示）
+        }
+        return "⛔ 重复读取拦截：该文件第 " + from + "–" + to + " 行本会话已完整读取且内容未变化，"
+                + "原文仍在上下文中（若已被压缩归档，用 recallHistory 检索）。请直接使用已有内容；"
+                + "要定位具体片段用 grep（可带 context_lines）；确有新区间要读再用 start_line。";
+    }
+
+    /**
+     * 压缩保护探针（AutoCompactingChatMemory.planDegrade 用）：该会话窗口内是否有任何
+     * readFile 记录。窗口内的 readFile 工具结果不参与占位降级——读了又忘再读是烧轮预算
+     * 的大头。探针按会话粒度（不精确到文件），足够挡住主要损耗。
+     */
+    static final long READ_PROTECT_MS = 30 * 60 * 1000L;
+
+    public boolean wasReadRecently(String sessionId) {
+        if (sessionId == null) {
+            return false;
+        }
+        ConcurrentHashMap<Path, ReadMark> set = readBefore.get(sessionId);
+        if (set == null) {
+            return false;
+        }
+        long now = System.currentTimeMillis();
+        return set.values().stream().anyMatch(m -> now - m.at() <= READ_PROTECT_MS);
     }
 
     private static String sessionIdOf(Object memoryId) {

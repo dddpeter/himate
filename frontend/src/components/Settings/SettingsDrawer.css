@@ -1,0 +1,121 @@
+
+/* ==================== 定时任务 Tab ==================== */
+.settings-cron__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 16px;
+}
+.settings-cron__row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px;
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+}
+.settings-cron__row--off {
+  opacity: 0.55;
+}
+.settings-cron__row-main {
+  flex: 1;
+  min-width: 0;
+}
+.settings-cron__row-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.settings-cron__row-title code {
+  font-size: 12px;
+  color: var(--color-primary, #4a7dff);
+}
+.settings-cron__badge {
+  font-size: 11px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  color: var(--color-muted);
+}
+.settings-cron__badge--agent {
+  color: var(--color-warning, #d9a441);
+  border-color: var(--color-warning, #d9a441);
+}
+.settings-cron__row-sub {
+  font-size: 12px;
+  color: var(--color-muted);
+  margin-top: 4px;
+}
+.settings-cron__row-prompt {
+  font-size: 12px;
+  color: var(--color-text);
+  margin-top: 4px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.settings-cron__row-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.settings-cron__row-actions button {
+  font-size: 12px;
+  padding: 4px 10px;
+  border: 1px solid var(--color-border);
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--color-text);
+}
+.settings-cron__row-actions button:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.settings-cron__row-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.settings-cron__danger:hover:not(:disabled) {
+  color: #e5484d;
+  border-color: #e5484d;
+}
+.settings-cron__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.settings-cron__form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12.5px;
+  color: var(--color-muted);
+}
+.settings-cron__form input,
+.settings-cron__form select,
+.settings-cron__form textarea {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: 13px;
+  font-family: inherit;
+}
+.settings-cron__form textarea {
+  resize: vertical;
+}
+.settings-cron__form > button {
+  align-self: flex-start;
+  padding: 7px 16px;
+  border: none;
+  border-radius: 8px;
+  background: var(--color-primary, #4a7dff);
+  color: #fff;
+  cursor: pointer;
+}
+.settings-cron__form > button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}

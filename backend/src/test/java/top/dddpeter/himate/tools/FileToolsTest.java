@@ -61,7 +61,7 @@ class FileToolsTest {
         settings = new ShellSettings(store, emptyProjects, props, new MockEnvironment());
         settings.setDirs(List.of(inside.toString()));
         confirm = new ShellConfirmService(null);
-        tools = new FileTools(settings, confirm, props);
+        tools = new FileTools(settings, confirm, props, null);
     }
 
     private Path file(String name, String content) throws Exception {
@@ -197,7 +197,7 @@ class FileToolsTest {
         assertTrue(all.contains("共 50 行"), all);
         assertTrue(all.contains(" 1│ line1"), all);
 
-        String part = tools.readFile(f.toString(), 10, 3, "s");
+        String part = tools.readFile(f.toString(), 10, 3, "s-seg");
         assertTrue(part.contains("显示第 10–12 行"), part);
         assertTrue(part.contains("10│ line10"), part);
         assertTrue(part.contains("12│ line12"), part);
@@ -208,19 +208,15 @@ class FileToolsTest {
     @Test
     void 重复读取同文件时头部提示已读区间() throws Exception {
         // PLAN-CONTEXT-ANCHOR L5：事故实证一个回合内同批文件反复重读烧掉 120+ 轮预算——
-        // 已读区间提示（头部可见）让模型知道自己读过，提示级不阻断
+        // 已读区间完整覆盖时升级为硬拦截（不重复返回内容）；部分覆盖仍有头部提示
         Path f = file("repeat.txt", "a\nb\nc\n");
         String first = tools.readFile(f.toString(), null, null, "s-reread");
         assertFalse(first.contains("重复读取提醒"), "首次读取不应提示: " + first);
 
         String second = tools.readFile(f.toString(), null, null, "s-reread");
-        assertTrue(second.contains("重复读取提醒"), "同会话重读应提示: " + second);
-        assertTrue(second.contains("第 1–3 行"), "提示应带此前区间: " + second);
-
-        // 分段读另一个区间：提示累加已读区间
-        String third = tools.readFile(f.toString(), 2, 2, "s-reread");
-        assertTrue(third.contains("重复读取提醒"), third);
-        assertTrue(third.contains("第 2–3 行"), "提示应带最新区间: " + third);
+        assertTrue(second.contains("重复读取拦截"), "同区间重读应硬拦截: " + second);
+        assertTrue(second.contains("第 1–3 行"), "拦截应带此前区间: " + second);
+        assertFalse(second.contains("\nb\n"), "拦截时不得重复返回内容: " + second);
     }
 
     @Test
@@ -245,7 +241,7 @@ class FileToolsTest {
         }
         Path f = file("big.txt", sb.toString());
         String out = tools.readFile(f.toString(), null, null, "s");
-        assertTrue(out.length() < 101_000, "输出应被封顶: " + out.length());
+        assertTrue(out.length() < FileTools.READ_OUTPUT_CHARS + 2_000, "输出应被封顶: " + out.length());
         assertTrue(out.contains("已达单次读取上限"), out);
     }
 
@@ -813,5 +809,88 @@ class FileToolsTest {
                 "s");
         assertTrue(out.contains("2 处替换"), out);
         assertEquals("1\r\ntwo\r\n3\r\n", Files.readString(f));
+    }
+
+    // ==================== readFile 效率治理：上下文 grep / 重复拦截 / 预算 ====================
+
+    @Test
+    void grep带上下文行且相邻命中合并成块() throws Exception {
+        StringBuilder src = new StringBuilder();
+        for (int i = 1; i <= 10; i++) {
+            src.append("line").append(i).append('\n');
+        }
+        Path f = file("ctx.txt", src.toString());
+
+        String noCtx = tools.grep("line5", f.getParent().toString(), null, null, "s");
+        assertTrue(noCtx.contains("5: line5"), noCtx);
+        assertFalse(noCtx.contains("│"), "无上下文时不该有上下文行前缀");
+
+        String ctx1 = tools.grep("line5", f.getParent().toString(), null, 1, "s");
+        assertTrue(ctx1.contains("4│ line4"), ctx1);
+        assertTrue(ctx1.contains("5: line5"), ctx1);
+        assertTrue(ctx1.contains("6│ line6"), ctx1);
+        assertFalse(ctx1.contains("line3"), ctx1);
+
+        // 相邻命中（4、5、6 各匹配）合并为一块，上下文与匹配行不重复输出
+        String merged = tools.grep("line[456]", f.getParent().toString(), null, 1, "s");
+        assertEquals(1, countOccurrences(merged, "4: line4"), "匹配行唯一:\n" + merged);
+        assertEquals(1, countOccurrences(merged, "3│ line3"), "前上下文唯一:\n" + merged);
+        assertEquals(1, countOccurrences(merged, "7│ line7"), "后上下文唯一:\n" + merged);
+    }
+
+    @Test
+    void grep上下文行钳制到5且参数越界不报错() throws Exception {
+        Path f = file("clamp.txt", "a\nb\ntarget\nd\n");
+        String out = tools.grep("target", f.getParent().toString(), null, 99, "s");
+        assertTrue(out.contains("上下文行数无效") || out.contains("前后各 5 行"), out);
+        assertTrue(out.contains("1│ a"), out);
+    }
+
+    @Test
+    void 重复读取被硬拦截且换区间放行() throws Exception {
+        Path f = file("rep.txt", "l1\nl2\nl3\nl4\n");
+        // 先只读前 2 行
+        String first = tools.readFile(f.toString(), 1, 2, "s");
+        assertTrue(first.contains("l2"), first);
+
+        // 同区间二次读：拦截，不返回内容
+        String second = tools.readFile(f.toString(), 1, 2, "s");
+        assertTrue(second.contains("重复读取拦截"), second);
+        assertFalse(second.contains("l2"), "拦截时不得再返回内容: " + second);
+
+        // 新区间：放行
+        String tail = tools.readFile(f.toString(), 3, 2, "s");
+        assertTrue(tail.contains("l3"), tail);
+
+        // 文件变化：放行（旧内容不可信）
+        Files.writeString(f, "changed\n");
+        String changed = tools.readFile(f.toString(), 1, 2, "s");
+        assertTrue(changed.contains("changed"), changed);
+    }
+
+    @Test
+    void 读过其他区间后原区间重读仍拦() throws Exception {
+        Path f = file("rep2.txt", "a\nb\nc\nd\ne\n");
+        assertTrue(tools.readFile(f.toString(), 1, 2, "s").contains("a"));
+        assertTrue(tools.readFile(f.toString(), 4, 2, "s").contains("d"));
+        String again = tools.readFile(f.toString(), 1, 2, "s");
+        assertTrue(again.contains("重复读取拦截"), again);
+        // 跨已读区间的补缺口读（3 行）放行
+        assertTrue(tools.readFile(f.toString(), 3, 1, "s").contains("c"));
+    }
+
+    @Test
+    void 读取预算已放宽到140K() {
+        assertEquals(140_000, FileTools.READ_OUTPUT_CHARS);
+    }
+
+    private static int countOccurrences(String s, String needle) {
+        int count = 0;
+        int idx = 0;
+        while ((idx = s.indexOf(needle, idx)) >= 0) {
+            count++;
+            idx += needle.length();
+        }
+        return count;
     }
 }

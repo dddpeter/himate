@@ -488,6 +488,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
         List<ToolExecutionResultMessage> candidates = new ArrayList<>();
         for (int i = from; i < end; i++) {
             if (list.get(i) instanceof ToolExecutionResultMessage tr && !isDegraded(tr)) {
+                // 已读保护（「readFile 效率太低」治理）：窗口内刚读过的 readFile 结果不降级——
+                // 降级占位会逼模型重读整文件，烧轮预算远超省下的 token。按会话粒度判定。
+                if ("readFile".equals(tr.toolName()) && recentlyRead()) {
+                    continue;
+                }
                 candidates.add(tr);
             }
         }
@@ -768,6 +773,27 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 挂/摘进行中任务供给器（流式链路开工挂上、收尾摘除；供给器内部自行查询活跃回合）。 */
     public void setCurrentTaskSupplier(java.util.function.Supplier<String> supplier) {
         this.currentTaskSupplier = supplier;
+    }
+
+    /**
+     * 已读保护探针（可空）：窗口内会话读过文件时为 true。planDegrade 据此跳过 readFile
+     * 结果的占位降级（AssistantRegistry 构建记忆时回填 FileTools::wasReadRecently）。
+     */
+    private volatile java.util.function.BooleanSupplier recentReadProbe;
+
+    /** 挂/摘已读保护探针；传 null 即摘除（探针抛错按「无保护」处理，不阻断降级）。 */
+    public void setRecentReadProbe(java.util.function.BooleanSupplier probe) {
+        this.recentReadProbe = probe;
+    }
+
+    /** 安全取探针结果（抛错按无保护处理）。 */
+    private boolean recentlyRead() {
+        java.util.function.BooleanSupplier p = recentReadProbe;
+        try {
+            return p != null && p.getAsBoolean();
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     /** 安全取当前任务文本（供给器抛错按无任务处理，不阻断压缩）。 */
