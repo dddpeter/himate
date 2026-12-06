@@ -99,28 +99,28 @@ public class SearxngSettings {
         return maxResults != null;
     }
 
-    /** 保存启用开关。 */
+    /**
+     * 保存启用开关。保存系列方法统一「先落库后改内存」：持久化失败（磁盘满/库锁超时）
+     * 抛出时内存保持旧值，本次运行与 DB 不背离（旧顺序先改内存，接口报错但新值已在生效，
+     * 重启又回退）。
+     */
     public void saveEnabled(boolean value) {
-        enabled = value;
         persist(KEY_ENABLED, String.valueOf(value));
+        enabled = value;
     }
 
     /** 保存服务根地址（空串 = 清除回退默认）。 */
     public void saveBaseUrl(String raw) {
         String v = raw == null ? "" : raw.strip();
-        if (v.isEmpty()) {
-            baseUrl = null;
-        } else {
-            baseUrl = v.replaceAll("/+$", "");
-        }
         persist(KEY_BASE_URL, v);
+        baseUrl = v.isEmpty() ? null : v.replaceAll("/+$", "");
     }
 
     /** 保存默认语言（空串 = 清除回退默认）。 */
     public void saveLanguage(String raw) {
         String v = raw == null ? "" : raw.strip();
-        language = v.isEmpty() ? null : v;
         persist(KEY_LANGUAGE, v);
+        language = v.isEmpty() ? null : v;
     }
 
     /** 保存默认返回结果数（范围 1-50；非法值回退 8）。 */
@@ -128,8 +128,8 @@ public class SearxngSettings {
         if (value == null || value < 1 || value > 50) {
             throw new IllegalArgumentException("结果数须为 1-50 的整数");
         }
-        maxResults = value;
         persist(KEY_MAX_RESULTS, String.valueOf(value));
+        maxResults = value;
     }
 
     private void persist(String key, String value) {

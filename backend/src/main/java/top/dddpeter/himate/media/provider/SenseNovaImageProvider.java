@@ -37,14 +37,19 @@ public class SenseNovaImageProvider implements MediaProvider {
     /** 厂商类型标识（与 {@code media_providers.type} 对应）。 */
     public static final String TYPE = "sensenova";
 
+    /**
+     * 进程级共享 HttpClient（线程安全，官方推荐复用）。不能每实例新建：实例随 Registry
+     * reload 频繁重建（设置里每次保存/启停/删除都触发），HttpClient 不 close 则内部
+     * selector 线程滞留，线程数随编辑操作单调增长。
+     */
+    private static final HttpClient HTTP_CLIENT = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(15))
+            .build();
+
     private final MediaProviderEntity entity;
     private final FileStorageService storage;
     /** api-key 未配置或实例禁用时为 true：不注册能力，由 Registry 跳过。 */
     private final boolean missingKey;
-
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(15))
-            .build();
 
     public SenseNovaImageProvider(MediaProviderEntity entity, FileStorageService storage) {
         this.entity = entity;
@@ -119,11 +124,12 @@ public class SenseNovaImageProvider implements MediaProvider {
                     .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8))
                     .build();
 
-            HttpResponse<String> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int code = resp.statusCode();
             String respBody = resp.body();
             if (code < 200 || code >= 300) {
-                return MediaResult.error(entity.id(), "SenseNova HTTP " + code + ": " + respBody);
+                // 错误体一并截断：厂商网关故障时常返回大段 HTML 错误页，整段进 errorMessage 会刷爆日志与前端
+                return MediaResult.error(entity.id(), "SenseNova HTTP " + code + ": " + truncate(respBody));
             }
             JSONObject json = JSON.parseObject(respBody);
             JSONArray data = json.getJSONArray("data");

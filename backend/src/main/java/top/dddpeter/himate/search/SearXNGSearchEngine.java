@@ -94,8 +94,10 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                 : (settings != null ? settings.languageOrDefault() : defaultLanguage);
         Integer startPage = request.startPage();
 
-        // 近期相同查询直接命中缓存，不重复出网（仅首页查询启用缓存）
-        String cacheKey = language + "|" + query;
+        // 近期相同查询直接命中缓存，不重复出网（仅首页查询启用缓存）。
+        // key 必须含生效地址：界面改 SearXNG 地址后，旧 key 命中会拿到旧实例的结果，
+        // 用户会以为「改了地址没生效」
+        String cacheKey = effectiveBaseUrl() + "|" + language + "|" + query;
         if (startPage == null || startPage == 1) {
             WebSearchResults cached = cachedResults(cacheKey);
             if (cached != null) {

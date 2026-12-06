@@ -105,13 +105,16 @@ public class MediaController {
         return Map.of("status", "ok", "removed", removed);
     }
 
-    /** 启停实例（保存即时生效）。 */
+    /** 启停实例（保存即时生效）。缺 enabled 参数按 400 拒绝，不静默当禁用处理。 */
     @PutMapping("/providers/{id}/enabled")
     public Map<String, Object> setEnabled(@PathVariable String id, @RequestBody Map<String, Object> body) {
         MediaProviderEntity existing = store.find(id)
                 .orElseThrow(() -> new IllegalArgumentException("实例不存在：" + id));
-        boolean enabled = Boolean.TRUE.equals(body.get("enabled"))
-                || "true".equals(String.valueOf(body.get("enabled")));
+        Object raw = body == null ? null : body.get("enabled");
+        if (raw == null) {
+            throw new IllegalArgumentException("缺少 enabled 参数");
+        }
+        boolean enabled = Boolean.TRUE.equals(raw) || "true".equals(String.valueOf(raw));
         MediaProviderEntity next = new MediaProviderEntity(existing.id(), existing.type(), existing.name(),
                 enabled, existing.priority(), existing.endpoint(), existing.apiKey(), existing.model(),
                 existing.params(), existing.createdAt(), System.currentTimeMillis());
