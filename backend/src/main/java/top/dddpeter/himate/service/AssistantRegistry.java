@@ -312,7 +312,7 @@ public class AssistantRegistry {
                 // MCP 工具挂 CHAT 链路：日常聊天也要能调 MCP server 的工具（DelegatingMcpToolProvider
                 // 每次取当前 provider，重载即时生效）；与 tools(...) 并存，合并进同一工具列表。
                 builder.toolProvider(mcpToolProvider)
-                        .maxToolCallingRoundTrips(12);
+                        .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
                 registerUserMemoryTools(builder);
@@ -323,7 +323,7 @@ public class AssistantRegistry {
             }
             case RESEARCH -> {
                 builder.toolProvider(mcpToolProvider)
-                        .maxToolCallingRoundTrips(12)
+                        .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
                 registerSearchToolWithBudget(builder);
                 registerMemoryTools(builder);
@@ -345,7 +345,7 @@ public class AssistantRegistry {
                 .chatMemoryProvider(id -> memoryFor(id.toString()));
         if (family == Family.RESEARCH) {
             builder.toolProvider(mcpToolProvider)
-                    .maxToolCallingRoundTrips(12)
+                    .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
             registerSearchToolWithBudget(builder);
             registerMemoryTools(builder);
@@ -358,7 +358,7 @@ public class AssistantRegistry {
             builder.chatRequestTransformer(roundCounting(baseTransformers()));
             // MCP 工具挂 CHAT 流式链路（同 buildSync：与 tools(...) 并存）
             builder.toolProvider(mcpToolProvider)
-                    .maxToolCallingRoundTrips(12);
+                    .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             registerMemoryTools(builder);
             registerSkillTools(builder);
             registerUserMemoryTools(builder);

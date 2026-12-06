@@ -127,7 +127,7 @@ class PlanMediaUiR3SettingsTest {
     @Test
     void agent温度与预算_db优先_env兜底() {
         SessionMetaStore meta = new SessionMetaStore(newJdbc());
-        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8);
+        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
         // 未设置 → env 默认
         assertEquals(0.5, s.temperatureOf("chat"));
         assertEquals(0.0, s.temperatureOf("classify"));
@@ -144,7 +144,7 @@ class PlanMediaUiR3SettingsTest {
         assertFalse(s.dbTemperatureSet("docqa"));
 
         // 重建后 db 值保留
-        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8);
+        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
         assertEquals(0.9, again.temperatureOf("chat"));
         assertEquals(15, again.researchMaxSearchesOrDefault());
 
@@ -158,7 +158,7 @@ class PlanMediaUiR3SettingsTest {
     @Test
     void 研究预算守卫动态读取() {
         SessionMetaStore meta = new SessionMetaStore(newJdbc());
-        AgentTuningSettings tuning = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 2);
+        AgentTuningSettings tuning = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 2, 15, 25, false);
         dev.langchain4j.web.search.WebSearchEngine stubEngine = req ->
                 new dev.langchain4j.web.search.WebSearchResults(
                         dev.langchain4j.web.search.WebSearchInformationResult.from(1L, null, Map.of("q", "x")),
@@ -174,6 +174,39 @@ class PlanMediaUiR3SettingsTest {
         assertFalse(r1.contains("已达上限"));
         String r2 = guard.webSearch("b", "s1");
         assertTrue(r2.contains("已达上限"), "预算=1 时第二次调用应被拦截");
+    }
+
+    @Test
+    void 轮数预算与自动续跑_db优先_env兜底且校验范围() {
+        SessionMetaStore meta = new SessionMetaStore(newJdbc());
+        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
+
+        // env 默认值
+        assertEquals(15, s.roundTripsFor("chat"));
+        assertEquals(25, s.roundTripsFor("research"));
+        assertFalse(s.autoResumeEnabled());
+        assertFalse(s.dbRoundTripsSet("chat"));
+
+        // db 保存即生效（assistant 缓存失效由调用方负责，这里只验参数层）
+        s.saveRoundTrips("research", 30);
+        s.saveRoundTrips("chat", 18);
+        s.saveAutoResume(true);
+        assertEquals(30, s.roundTripsFor("research"));
+        assertEquals(18, s.roundTripsFor("chat"));
+        assertTrue(s.autoResumeEnabled());
+        assertTrue(s.dbRoundTripsSet("research"));
+        assertTrue(s.dbAutoResumeSet());
+
+        // 重读：db 优先
+        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
+        assertEquals(30, again.roundTripsFor("research"));
+        assertEquals(18, again.roundTripsFor("chat"));
+        assertTrue(again.autoResumeEnabled());
+
+        // 范围校验
+        assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("chat", 0));
+        assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("chat", 101));
+        assertThrows(IllegalArgumentException.class, () -> s.saveRoundTrips("nope", 10));
     }
 
     // ==================== WebSearchSettings 兼容 ====================

@@ -20,7 +20,7 @@ class ModelFactoryTest {
         when(catalog.metaStore()).thenReturn(mock(top.dddpeter.himate.db.SessionMetaStore.class));
         when(catalog.findById("default")).thenReturn(null);
         return new AiConfig(catalog, new AgentTuningSettings(
-                mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8));
+                mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false));
     }
 
     private ModelFactory newFactory() {

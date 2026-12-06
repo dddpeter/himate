@@ -24,11 +24,17 @@ public class AgentTuningSettings {
     public static final String KEY_TEMP_DOCQA = "agent.profile.temperature.docqa";
     public static final String KEY_TEMP_CLASSIFY = "agent.profile.temperature.classify";
     public static final String KEY_RESEARCH_MAX_SEARCHES = "agent.research.max-searches";
+    public static final String KEY_TOOL_CHAT_ROUND_TRIPS = "agent.tool.chat-round-trips";
+    public static final String KEY_TOOL_RESEARCH_ROUND_TRIPS = "agent.tool.research-round-trips";
+    public static final String KEY_TOOL_AUTO_RESUME = "agent.tool.auto-resume";
 
     private final SessionMetaStore store;
     /** yml/env 首次默认值（profile → temperature）。 */
     private final java.util.Map<String, Double> envTemperatures = new java.util.HashMap<>();
     private final int envResearchMaxSearches;
+    private final int envChatRoundTrips;
+    private final int envResearchRoundTrips;
+    private final boolean envAutoResume;
 
     /** db 期望值；null = 界面从未设置。volatile：保存线程写、请求线程读。 */
     private volatile Double tempChat;
@@ -36,27 +42,41 @@ public class AgentTuningSettings {
     private volatile Double tempDocqa;
     private volatile Double tempClassify;
     private volatile Integer researchMaxSearches;
+    private volatile Integer chatRoundTrips;
+    private volatile Integer researchRoundTrips;
+    private volatile Boolean autoResume;
 
     public AgentTuningSettings(SessionMetaStore store,
                                @Value("${agent.profiles.chat.temperature:0.5}") double envChat,
                                @Value("${agent.profiles.research.temperature:0.2}") double envResearch,
                                @Value("${agent.profiles.docqa.temperature:0.2}") double envDocqa,
                                @Value("${agent.profiles.classify.temperature:0.0}") double envClassify,
-                               @Value("${agent.research.max-searches:8}") int envMaxSearches) {
+                               @Value("${agent.research.max-searches:8}") int envMaxSearches,
+                               @Value("${agent.tool.chat-round-trips:15}") int envChatRoundTrips,
+                               @Value("${agent.tool.research-round-trips:25}") int envResearchRoundTrips,
+                               @Value("${agent.tool.auto-resume:false}") boolean envAutoResume) {
         this.store = store;
         this.envTemperatures.put("chat", envChat);
         this.envTemperatures.put("research", envResearch);
         this.envTemperatures.put("docqa", envDocqa);
         this.envTemperatures.put("classify", envClassify);
         this.envResearchMaxSearches = envMaxSearches;
+        this.envChatRoundTrips = envChatRoundTrips;
+        this.envResearchRoundTrips = envResearchRoundTrips;
+        this.envAutoResume = envAutoResume;
         this.tempChat = parseDouble(store.getConfig(KEY_TEMP_CHAT));
         this.tempResearch = parseDouble(store.getConfig(KEY_TEMP_RESEARCH));
         this.tempDocqa = parseDouble(store.getConfig(KEY_TEMP_DOCQA));
         this.tempClassify = parseDouble(store.getConfig(KEY_TEMP_CLASSIFY));
         this.researchMaxSearches = parseInt(store.getConfig(KEY_RESEARCH_MAX_SEARCHES));
-        log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={}（db 优先，env 兜底）",
+        this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS));
+        this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS));
+        String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
+        this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null : Boolean.parseBoolean(rawAutoResume.strip());
+        log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={} 自动续跑={}（db 优先，env 兜底）",
                 temperatureOf("chat"), temperatureOf("research"), temperatureOf("docqa"),
-                temperatureOf("classify"), researchMaxSearchesOrDefault());
+                temperatureOf("classify"), researchMaxSearchesOrDefault(),
+                roundTripsFor("chat"), roundTripsFor("research"), autoResumeEnabled());
     }
 
     /** 按链路读温度（chat/research/docqa/classify；未知档回退 chat 值）。 */
@@ -129,6 +149,60 @@ public class AgentTuningSettings {
         }
         researchMaxSearches = value;
         persist(KEY_RESEARCH_MAX_SEARCHES, String.valueOf(value));
+    }
+
+    // ==================== 工具轮数预算 + 自动续跑（PLAN-LONG-TASK） ====================
+
+    /**
+     * 按链路取工具轮数预算（chat/research；其他值按 chat）。
+     * 这是 assistant 构建期参数——改值后需 {@code AssistantRegistry.invalidateAllProfiles()}
+     * 才对缓存的 assistant 生效；温度/搜索预算类是请求期读取，无此要求。
+     */
+    public int roundTripsFor(String family) {
+        if ("research".equalsIgnoreCase(family)) {
+            Integer v = researchRoundTrips;
+            return v != null ? v : envResearchRoundTrips;
+        }
+        Integer v = chatRoundTrips;
+        return v != null ? v : envChatRoundTrips;
+    }
+
+    public boolean dbRoundTripsSet(String family) {
+        return "research".equalsIgnoreCase(family) ? researchRoundTrips != null : chatRoundTrips != null;
+    }
+
+    /** 预算耗尽后是否自动补发「继续」分段续跑（前端行为开关）。 */
+    public boolean autoResumeEnabled() {
+        Boolean v = autoResume;
+        return v != null ? v : envAutoResume;
+    }
+
+    public boolean dbAutoResumeSet() {
+        return autoResume != null;
+    }
+
+    /** 保存某链路的工具轮数预算（1-100）。改后调用方需 invalidateAllProfiles。 */
+    public void saveRoundTrips(String family, int value) {
+        if (value < 1 || value > 100) {
+            throw new IllegalArgumentException("工具轮数预算须为 1-100 的整数");
+        }
+        if ("research".equalsIgnoreCase(family)) {
+            researchRoundTrips = value;
+            persist(KEY_TOOL_RESEARCH_ROUND_TRIPS, String.valueOf(value));
+            return;
+        }
+        if ("chat".equalsIgnoreCase(family)) {
+            chatRoundTrips = value;
+            persist(KEY_TOOL_CHAT_ROUND_TRIPS, String.valueOf(value));
+            return;
+        }
+        throw new IllegalArgumentException("未知链路：" + family);
+    }
+
+    /** 保存自动续跑开关。 */
+    public void saveAutoResume(boolean value) {
+        autoResume = value;
+        persist(KEY_TOOL_AUTO_RESUME, String.valueOf(value));
     }
 
     private void persist(String key, String value) {

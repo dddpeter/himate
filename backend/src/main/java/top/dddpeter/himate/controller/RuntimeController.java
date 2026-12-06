@@ -11,6 +11,7 @@ import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.logging.LogDirSettings;
 import top.dddpeter.himate.logging.LogbackRelocator;
 import top.dddpeter.himate.runtime.RuntimeInfoService;
+import top.dddpeter.himate.service.AssistantRegistry;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -33,22 +34,26 @@ public class RuntimeController {
     private final RuntimeInfoService runtimeInfo;
     private final LogDirSettings logDirSettings;
     private final LogbackRelocator logbackRelocator;
-    /** Agent 参数（PLAN-MEDIA-UI R3）：温度分档 + 研究预算，界面读写。 */
+    /** Agent 参数（PLAN-MEDIA-UI R3）：温度分档 + 研究预算 + 工具轮数预算（PLAN-LONG-TASK），界面读写。 */
     private final AgentTuningSettings tuningSettings;
+    /** 轮数预算是 assistant 构建期参数：改值后失效全部缓存 assistant，下轮对话按新预算重建。 */
+    private final AssistantRegistry registry;
 
     public RuntimeController(RuntimeInfoService runtimeInfo,
                              LogDirSettings logDirSettings,
                              LogbackRelocator logbackRelocator,
-                             AgentTuningSettings tuningSettings) {
+                             AgentTuningSettings tuningSettings,
+                             AssistantRegistry registry) {
         this.runtimeInfo = runtimeInfo;
         this.logDirSettings = logDirSettings;
         this.logbackRelocator = logbackRelocator;
         this.tuningSettings = tuningSettings;
+        this.registry = registry;
     }
 
     // ==================== Agent 参数（PLAN-MEDIA-UI R3） ====================
 
-    /** Agent 参数：四档温度 + 研究搜索预算（含来源标注）。 */
+    /** Agent 参数：四档温度 + 研究搜索预算 + 工具轮数预算/自动续跑（含来源标注）。 */
     @GetMapping("/runtime/agent-tuning")
     public Map<String, Object> agentTuning() {
         Map<String, Object> temps = new LinkedHashMap<>();
@@ -61,6 +66,12 @@ public class RuntimeController {
         m.put("temperatures", temps);
         m.put("researchMaxSearches", tuningSettings.researchMaxSearchesOrDefault());
         m.put("researchMaxSearchesSource", tuningSettings.dbResearchMaxSearchesSet() ? "db" : "default");
+        m.put("chatRoundTrips", tuningSettings.roundTripsFor("chat"));
+        m.put("chatRoundTripsSource", tuningSettings.dbRoundTripsSet("chat") ? "db" : "default");
+        m.put("researchRoundTrips", tuningSettings.roundTripsFor("research"));
+        m.put("researchRoundTripsSource", tuningSettings.dbRoundTripsSet("research") ? "db" : "default");
+        m.put("autoResume", tuningSettings.autoResumeEnabled());
+        m.put("autoResumeSource", tuningSettings.dbAutoResumeSet() ? "db" : "default");
         return m;
     }
 
@@ -83,6 +94,27 @@ public class RuntimeController {
                 int n = v instanceof Number num ? num.intValue()
                         : Integer.parseInt(String.valueOf(v).strip());
                 tuningSettings.saveResearchMaxSearches(n);
+            }
+            boolean roundTripsChanged = false;
+            for (String family : List.of("chat", "research")) {
+                String key = family + "RoundTrips";
+                if (body.containsKey(key)) {
+                    Object v = body.get(key);
+                    int n = v instanceof Number num ? num.intValue()
+                            : Integer.parseInt(String.valueOf(v).strip());
+                    tuningSettings.saveRoundTrips(family, n);
+                    roundTripsChanged = true;
+                }
+            }
+            if (body.containsKey("autoResume")) {
+                Object v = body.get("autoResume");
+                boolean b = v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
+                tuningSettings.saveAutoResume(b);
+            }
+            if (roundTripsChanged) {
+                // 轮数预算是 assistant 构建期参数：失效全部缓存，下轮对话按新预算重建
+                registry.invalidateAllProfiles();
+                log.info("工具轮数预算已更新，assistant 缓存已全部失效");
             }
             return agentTuning();
         } catch (IllegalArgumentException e) {
