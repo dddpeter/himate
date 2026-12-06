@@ -145,11 +145,6 @@ public class FileTools {
         this.chatModeService = chatModeService;
     }
 
-    /** 单测便利构造：无会话模式门（chatModeDenial 判空放行）。 */
-    public FileTools(ShellSettings settings, ShellConfirmService confirmService, ShellProperties properties) {
-        this(settings, confirmService, properties, null);
-    }
-
     /**
      * 只读档（ask/plan）写类工具统一入口门：拒绝即返回给模型的说明。
      * 读类工具（read/list_dir/grep）不经过此门。无会话上下文（memoryId=null）放行。
