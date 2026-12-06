@@ -119,3 +119,6 @@ desktop/src-tauri/resources/
 !desktop/dist/
 !desktop/dist/**
 
+# ===== local agent tooling state & deploy artifacts (do not commit) =====
+.ohmyagent/
+desktop/deploy-result.txt
