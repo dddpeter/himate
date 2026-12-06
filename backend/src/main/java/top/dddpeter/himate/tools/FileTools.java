@@ -269,8 +269,9 @@ public class FileTools {
                 sb.append("…【还有 ").append(lines.size() - to).append(" 行未显示，请用 start_line=")
                         .append(to + 1).append(" 继续读取】\n");
             }
-            // 记录"读过"（含区间，供重复读取提示）：之后才允许覆盖这个文件
-            markRead(memoryId, file, from, Math.max(from, to));
+            // 记录"读过"（供重复读取提示）：只记实际展示区间——评审 R2 实证，记请求区间会让
+            // 预算截断后按 start_line 提示续读的请求被 repeatBlock 误拦（续读死路）
+            markRead(memoryId, file, from, Math.max(from, from - 1 + shown));
             log.debug("readFile: {} lines={}", file, shown);
             return sb.toString();
         } catch (IOException e) {
