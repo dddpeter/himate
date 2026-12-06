@@ -32,10 +32,14 @@ class StreamHub {
     private final StringBuilder replayBuffer = new StringBuilder();
     /** 保护 replayBuffer 的锁（StringBuilder 非线程安全）。 */
     private final Object bufferLock = new Object();
-    /** 正在重放中的订阅者：期间的 token 不直发，排进 {@link #pending} 按序补发。 */
+    /** 正在重放中的订阅者：期间的事件不直发，排进 {@link #pending} 按序补发。 */
     private final Set<SseEmitter> buffered = ConcurrentHashMap.newKeySet();
-    /** 缓冲订阅者的待发队列（token 按到达序拼接）。 */
-    private final Map<SseEmitter, StringBuilder> pending = new ConcurrentHashMap<>();
+    /**
+     * 缓冲订阅者的待发队列：元素为 String（正文 token）或 {@link SseEmitter.SseEventBuilder}
+     * （工具轨迹/轮次/确认卡等事件）。非文本事件也排队——观看端重放的几百毫秒里广播的
+     * confirm_required 只推一次，直接跳过会让观看窗口整场看不到放行入口。
+     */
+    private final Map<SseEmitter, List<Object>> pending = new ConcurrentHashMap<>();
     /** 流是否已收尾（completeAll 之后 join 拒绝，防 join 死 hub 挂住观看窗口）。 */
     private volatile boolean closed;
     /** 流开始时间（活跃流列表展示用）。 */
@@ -72,10 +76,10 @@ class StreamHub {
             if (closed) {
                 return false;
             }
-            // 订阅与缓冲登记一气呵成（持锁）：此刻起的 token 只进队列，不会与重放穿插
+            // 订阅与缓冲登记一气呵成（持锁）：此刻起的事件只进队列，不会与重放穿插
             subscribers.add(emitter);
             buffered.add(emitter);
-            pending.put(emitter, new StringBuilder());
+            pending.put(emitter, new ArrayList<>());
             replay = replayBuffer.toString();
         }
         try {
@@ -89,11 +93,13 @@ class StreamHub {
         }
         // 重放完毕：持锁摘缓冲并按序补发——广播线程要么排进队列（补发前）、要么直发（补发后）
         synchronized (bufferLock) {
-            StringBuilder q = pending.remove(emitter);
+            List<Object> q = pending.remove(emitter);
             buffered.remove(emitter);
-            if (q != null && q.length() > 0) {
+            if (q != null && !q.isEmpty()) {
                 try {
-                    emitter.send(SseEvent.text(q.toString()));
+                    for (Object item : q) {
+                        emitter.send(item instanceof String s ? SseEvent.text(s) : (SseEmitter.SseEventBuilder) item);
+                    }
                 } catch (Exception e) {
                     subscribers.remove(emitter);
                 }
@@ -102,8 +108,11 @@ class StreamHub {
         return true;
     }
 
-    /** 广播一个正文 token（并记入重放缓冲）。 */
+    /** 广播一个正文 token（并记入重放缓冲）。已收尾的 hub 不再积累（幽灵流迟到回调的写入无意义）。 */
     void broadcastText(String token) {
+        if (closed) {
+            return;
+        }
         List<SseEmitter> direct = enqueueToBuffered(token);
         for (SseEmitter subscriber : direct) {
             try {
@@ -160,9 +169,9 @@ class StreamHub {
         synchronized (bufferLock) {
             replayBuffer.append(token);
             for (SseEmitter s : buffered) {
-                StringBuilder q = pending.get(s);
+                List<Object> q = pending.get(s);
                 if (q != null) {
-                    q.append(token);
+                    q.add(token);
                 }
             }
             direct = new ArrayList<>(subscribers);
@@ -171,10 +180,25 @@ class StreamHub {
         return direct;
     }
 
-    /** 广播任意事件（工具轨迹/轮次等非文本）；发送失败的订阅者移除；重放中的订阅者跳过（文本连贯性由 join 队列保证）。 */
+    /**
+     * 广播任意事件（工具轨迹/轮次/确认卡等非文本）；发送失败的订阅者移除。
+     * 重放中的订阅者不跳过而是排队：与文本同序补发，重放窗口内广播的确认卡不丢失。
+     */
     void send(SseEmitter.SseEventBuilder event) {
+        List<SseEmitter> bufferedSubscribers = null;
+        synchronized (bufferLock) {
+            for (SseEmitter s : buffered) {
+                List<Object> q = pending.get(s);
+                if (q != null) {
+                    q.add(event);
+                }
+            }
+            if (!buffered.isEmpty()) {
+                bufferedSubscribers = new ArrayList<>(buffered);
+            }
+        }
         for (SseEmitter subscriber : subscribers) {
-            if (buffered.contains(subscriber)) {
+            if (bufferedSubscribers != null && bufferedSubscribers.contains(subscriber)) {
                 continue;
             }
             try {
