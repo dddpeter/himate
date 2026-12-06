@@ -1,5 +1,6 @@
 package top.dddpeter.himate.llm;
 
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -17,6 +18,7 @@ import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import lombok.extern.slf4j.Slf4j;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -54,6 +56,12 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
         private int repairsLeft = MAX_REPAIR_ATTEMPTS;
         private final AtomicBoolean forwarded = new AtomicBoolean(false);
         private final AtomicBoolean settled = new AtomicBoolean(false);
+        /**
+         * 缓冲的完整工具调用：finishReason 只有到 onCompleteResponse 才揭晓（LENGTH → 整批判废），
+         * 因此先收着不转发。工具调用本就产生在每轮流末尾，延迟到 complete-response 转发不改变
+         * 执行时机（下游在 onCompleteResponse 里才等工具 futures）。
+         */
+        private final List<CompleteToolCall> pendingCompleteCalls = new ArrayList<>();
 
         HealingHandler(StreamingChatResponseHandler out, ChatRequest firstRequest) {
             this.out = out;
@@ -102,7 +110,13 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
 
         @Override
         public void onCompleteToolCall(CompleteToolCall complete) {
-            out.onCompleteToolCall(complete);
+            // 参数垫片：框架解析/执行前归一化（围栏剥离/双重编码解包）；改写后换新事件暂存
+            ToolExecutionRequest req = complete.toolExecutionRequest();
+            String normalized = ToolArgumentNormalizer.normalizeArguments(req.arguments());
+            if (normalized != req.arguments()) {
+                req = req.toBuilder().arguments(normalized).build();
+            }
+            pendingCompleteCalls.add(new CompleteToolCall(complete.index(), req));
         }
 
         @Override
@@ -113,7 +127,27 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
         @Override
         public void onCompleteResponse(ChatResponse response) {
             if (settled.compareAndSet(false, true)) {
-                out.onCompleteResponse(response);
+                ChatResponse normalized = ToolArgumentNormalizer.normalizeResponse(response);
+                if (ToolArgumentNormalizer.isTruncatedWithToolCalls(normalized)) {
+                    // LENGTH 判废：缓冲的整批工具调用不转发（不执行、不产生工具事件），
+                    // 响应剥离工具调用后照常到达下游（截断文本展示、记忆落库）
+                    ChatResponse stripped = ToolArgumentNormalizer.stripToolCalls(normalized);
+                    pendingCompleteCalls.clear();
+                    out.onCompleteResponse(stripped);
+                } else {
+                    // 记忆一致性：响应里的参数已归一，执行的请求用同一份
+                    List<ToolExecutionRequest> executed = normalized.aiMessage() == null
+                            ? List.of() : normalized.aiMessage().toolExecutionRequests();
+                    for (int i = 0; i < pendingCompleteCalls.size(); i++) {
+                        CompleteToolCall c = pendingCompleteCalls.get(i);
+                        if (i < executed.size()) {
+                            c = new CompleteToolCall(c.index(), executed.get(i));
+                        }
+                        out.onCompleteToolCall(c);
+                    }
+                    pendingCompleteCalls.clear();
+                    out.onCompleteResponse(normalized);
+                }
             }
         }
 

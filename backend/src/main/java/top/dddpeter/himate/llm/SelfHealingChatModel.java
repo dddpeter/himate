@@ -37,19 +37,19 @@ public class SelfHealingChatModel implements ChatModel {
         return chatWithHealing(request, r -> delegate.chat(r, options));
     }
 
-    /** 净化 → 首次调用 → 参数类错误时原样重试 → 仍拒则降级最小序列兜底。 */
+    /** 净化 → 首次调用 → 参数类错误时原样重试 → 仍拒则降级最小序列兜底。响应出站前过工具守卫。 */
     private ChatResponse chatWithHealing(ChatRequest request,
                                          java.util.function.Function<ChatRequest, ChatResponse> call) {
         ChatRequest sanitized = MessageSanitizer.withSanitizedMessages(request);
         try {
-            return call.apply(sanitized);
+            return ToolArgumentNormalizer.guard(call.apply(sanitized));
         } catch (Exception first) {
             if (!MessageSanitizer.isMessageParamError(first)) {
                 throw first;
             }
             log.warn("模型拒绝消息序列，原样重试: error={}", summary(first));
             try {
-                return call.apply(sanitized);
+                return ToolArgumentNormalizer.guard(call.apply(sanitized));
             } catch (Exception second) {
                 if (!MessageSanitizer.isMessageParamError(second)) {
                     throw second;
@@ -59,7 +59,7 @@ public class SelfHealingChatModel implements ChatModel {
                         .build();
                 log.warn("原样重试仍被拒，降级最小序列（丢失较早上下文）: {} 条 → {} 条, error={}",
                         sanitized.messages().size(), minimal.messages().size(), summary(second));
-                return call.apply(minimal);
+                return ToolArgumentNormalizer.guard(call.apply(minimal));
             }
         }
     }

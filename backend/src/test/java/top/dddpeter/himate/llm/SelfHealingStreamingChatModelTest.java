@@ -10,7 +10,9 @@ import dev.langchain4j.exception.RateLimitException;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
+import dev.langchain4j.model.chat.response.CompleteToolCall;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.output.FinishReason;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -44,6 +46,7 @@ class SelfHealingStreamingChatModelTest {
     /** 记录型外层 handler。 */
     static class RecordingHandler implements StreamingChatResponseHandler {
         final List<String> tokens = new ArrayList<>();
+        final List<CompleteToolCall> completedCalls = new ArrayList<>();
         ChatResponse completed;
         Throwable error;
         int errorCount;
@@ -51,6 +54,11 @@ class SelfHealingStreamingChatModelTest {
         @Override
         public void onPartialResponse(String token) {
             tokens.add(token);
+        }
+
+        @Override
+        public void onCompleteToolCall(CompleteToolCall complete) {
+            completedCalls.add(complete);
         }
 
         @Override
@@ -186,5 +194,58 @@ class SelfHealingStreamingChatModelTest {
         assertEquals(0, outer.tokens.size());
         // 已决后的迟到错误回调直接透传兜底，不再触发重试逻辑
         assertEquals(1, delegate.requests.size());
+    }
+
+    // ==================== 工具调用出站守卫（借鉴 pi：LENGTH 判废 + 参数垫片） ====================
+
+    @Test
+    void 截断响应携带工具调用时整批判废不执行() {
+        ScriptedStreamingModel scripted = new ScriptedStreamingModel();
+        scripted.behavior = h -> {
+            h.onPartialResponse("正在写入");
+            h.onCompleteToolCall(new CompleteToolCall(0, ToolExecutionRequest.builder()
+                    .id("t1").name("writeFile")
+                    .arguments("{\"path\": \"a.md\", \"content\": \"被截").build()));
+            h.onCompleteResponse(ChatResponse.builder()
+                    .aiMessage(AiMessage.builder().text("正在写入").toolExecutionRequests(List.of(
+                            ToolExecutionRequest.builder().id("t1").name("writeFile")
+                                    .arguments("{\"path\": \"a.md\", \"content\": \"被截").build())).build())
+                    .finishReason(FinishReason.LENGTH)
+                    .build());
+        };
+        RecordingHandler out = new RecordingHandler();
+        new SelfHealingStreamingChatModel(scripted).chat(
+                ChatRequest.builder().messages(UserMessage.from("写文件")).build(), out);
+
+        assertTrue(out.completedCalls.isEmpty(), "判废后不得转发任何工具调用（不执行、无工具事件）: " + out.completedCalls);
+        assertNotNull(out.completed);
+        assertTrue(out.completed.aiMessage().toolExecutionRequests().isEmpty(), "响应剥离工具调用");
+        assertEquals("正在写入", out.completed.aiMessage().text(), "截断文本保留");
+        assertNull(out.error);
+    }
+
+    @Test
+    void 正常工具调用转发且参数被归一() {
+        ScriptedStreamingModel scripted = new ScriptedStreamingModel();
+        String fenced = "```json" + System.lineSeparator() + "{\"path\": \"a.md\"}" + System.lineSeparator() + "```";
+        scripted.behavior = h -> {
+            h.onCompleteToolCall(new CompleteToolCall(0, ToolExecutionRequest.builder()
+                    .id("t1").name("writeFile").arguments(fenced).build()));
+            h.onCompleteResponse(ChatResponse.builder()
+                    .aiMessage(AiMessage.builder().text("").toolExecutionRequests(List.of(
+                            ToolExecutionRequest.builder().id("t1").name("writeFile").arguments(fenced).build())).build())
+                    .finishReason(FinishReason.TOOL_EXECUTION)
+                    .build());
+        };
+        RecordingHandler out = new RecordingHandler();
+        new SelfHealingStreamingChatModel(scripted).chat(
+                ChatRequest.builder().messages(UserMessage.from("写文件")).build(), out);
+
+        assertEquals(1, out.completedCalls.size(), "正常流工具调用必须转发");
+        assertEquals("{\"path\": \"a.md\"}", out.completedCalls.get(0).toolExecutionRequest().arguments(),
+                "执行请求参数必须已归一");
+        assertEquals("{\"path\": \"a.md\"}", out.completed.aiMessage().toolExecutionRequests().get(0).arguments(),
+                "记忆落库的参数与执行请求一致");
+        assertNull(out.error);
     }
 }
