@@ -44,6 +44,18 @@
   color: var(--color-primary);
 }
 
+/* 「从断点继续」主按钮：实底强调，与次级「重新发送」区分主次 */
+.interrupted-banner__action--primary {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+}
+
+.interrupted-banner__action--primary:hover {
+  color: #fff;
+  opacity: 0.88;
+}
+
 .interrupted-banner__dismiss {
   flex: none;
   border: none;

@@ -7,19 +7,11 @@ import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.model.Intent;
 import top.dddpeter.himate.model.ModelProfile;
 import top.dddpeter.himate.model.SseEvent;
-import top.dddpeter.himate.skills.SkillRegistry;
-import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.DocumentTools;
 import top.dddpeter.himate.tools.MediaTools;
-import dev.langchain4j.data.message.ChatMessage;
-import dev.langchain4j.data.message.SystemMessage;
-import dev.langchain4j.mcp.McpToolProvider;
-import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
-import dev.langchain4j.web.search.WebSearchTool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -30,7 +22,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
 
 /**
  * HiMate 核心编排服务。
@@ -63,7 +54,8 @@ public class HiMateService {
     /** Agent 回合持久化（日志性质：落盘失败不影响对话）。 */
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
     /** 会话级互斥锁：同一会话同时只处理一个请求（AtomicBoolean：流式链路的锁要在 TokenStream 回调线程上释放）。 */
-    private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks =
+            new ConcurrentHashMap<>();
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
     /**
@@ -608,6 +600,12 @@ public class HiMateService {
 
     /** @return true=锁已移交流回调（流式路径），false=本次调用已同步完成，锁仍由当前线程持有 */
     private boolean doChatStream(ChatRequest request, SseEmitter emitter, String sessionId) {
+        // 断点续跑（中断横幅「从断点继续」）：先于意图分类分流——续跑消息是「继续当前任务：…」
+        // 这类衍生短文本，过分类器会被关键词表截胡（e734395 教训），必须按中断回合存档的
+        // family 直派原链路（research 任务不降级成 chat 人设/预算）
+        if (request.getResumeTurnId() != null && !request.getResumeTurnId().isBlank()) {
+            return resumeInterruptedTurn(request, emitter, sessionId);
+        }
         Intent intent = classifyIntent(request);
         ProfileRef ref = resolveProfile(request);
 
@@ -741,6 +739,64 @@ public class HiMateService {
         }
     }
 
+    /** 断点续跑查询窗口：与中断横幅同口径，更久之前的中断不再续跑。 */
+    private static final long RESUME_WINDOW_MS = 24 * 3600_000L;
+    /** 续跑消息里携带的目标长度上限（task_goal 列本身钳 2000，超长截断加省略号）。 */
+    private static final int RESUME_GOAL_MAX = 2000;
+
+    /**
+     * 从断点继续被中断的回合（PLAN-TURN-RESUME）：校验 {@code resumeTurnId} 是本会话
+     * 时间窗内的 INTERRUPTED 回合 → 取其任务链目标（空回退原始消息）拼「继续当前任务：…」
+     * → 按存档 family 直派主链路。消息形态与预算耗尽的自动续跑一致，天然命中
+     * {@code isResumeLike}——新回合经 startTurn 继承原始目标（目标锚定每轮注入）、
+     * streamToken 保留未消化插话队列；孤儿 tool_call 由 MessageSanitizer 合成中断结果兜底。
+     *
+     * @return true=锁已移交流回调；false=校验失败已同步收尾
+     */
+    private boolean resumeInterruptedTurn(ChatRequest request, SseEmitter emitter, String sessionId) {
+        try {
+            var turnOpt = turnStore.findResumable(sessionId, request.getResumeTurnId().strip(), RESUME_WINDOW_MS);
+            if (turnOpt.isEmpty()) {
+                emitter.send(SseEvent.error("找不到可续跑的中断回合（可能已过期或已被处理），请改用「重新发送」。",
+                        "RESUME_TURN_INVALID"));
+                emitter.send(SseEvent.done(sessionId));
+                emitter.complete();
+                return false;
+            }
+            var turn = turnOpt.get();
+            ProfileRef ref = resolveProfile(request);
+            if (!modelFactory.streamingCapable(ref.profile())) {
+                emitter.send(SseEvent.error("当前模型档案不支持流式，断点续跑不可用，请改用「重新发送」。",
+                        "RESUME_NOT_STREAMING"));
+                emitter.send(SseEvent.done(sessionId));
+                emitter.complete();
+                return false;
+            }
+            String goal = turn.taskGoal() == null || turn.taskGoal().isBlank()
+                    ? turn.userMessage() : turn.taskGoal();
+            String message = goal == null || goal.isBlank()
+                    ? "继续"
+                    : "继续当前任务：" + (goal.length() > RESUME_GOAL_MAX ? goal.substring(0, RESUME_GOAL_MAX) + "…" : goal);
+            request.setMessage(message);
+            boolean research = "research".equals(turn.family());
+            var assistant = registry.streamAssistant(ref.id(), ref.profile(),
+                    research ? AssistantRegistry.Family.RESEARCH : AssistantRegistry.Family.CHAT);
+            StreamHub hub = createHub(emitter, sessionId, request);
+            streamToken(assistant.chat(message, sessionId), hub, sessionId, ref, message,
+                    research ? "research" : "chat", null);
+            return true;
+        } catch (Exception e) {
+            log.error("断点续跑失败", e);
+            try {
+                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                emitter.send(SseEvent.error(msg, "UPSTREAM_FAIL"));
+            } catch (Exception ignored) {
+            }
+            emitter.completeWithError(e);
+            return false;
+        }
+    }
+
     /**
      * demo 端点降级：用同步模型拿到完整中文回答后，按标点/换行切分成片段，
      * 逐段以 SSE text 事件推送，模拟流式打字效果。
@@ -773,14 +829,18 @@ public class HiMateService {
 
     /** 按句末标点/换行切成流式片段，保留分隔符。支持中英文标点。 */
     private static java.util.List<String> splitForStreaming(String text) {
-        if (text == null || text.isEmpty()) return java.util.List.of();
+        if (text == null || text.isEmpty()) {
+            return java.util.List.of();
+        }
         java.util.List<String> chunks = new java.util.ArrayList<>();
         // 覆盖中文（。！？）+ 英文（.!?:;）+ 换行
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
                 "[^。！？!?.?:;\\n]+[。！？!?.?:;\\n]?").matcher(text);
         while (m.find()) {
             String g = m.group();
-            if (!g.isBlank()) chunks.add(g);
+            if (!g.isBlank()) {
+                chunks.add(g);
+            }
         }
         return chunks;
     }
@@ -972,10 +1032,11 @@ public class HiMateService {
             return t.taskGoal() == null || t.taskGoal().isBlank() ? t.userMessage() : t.taskGoal();
         });
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
-        final String turnId = startTurnQuietly(sessionId, userMessage, autoResumeSegment);
+        final String turnId = startTurnQuietly(sessionId, userMessage, autoResumeSegment, family);
         // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
         // 正常结束/超时摘除路径照旧清理
-        final java.util.concurrent.atomic.AtomicBoolean keepInterjections = new java.util.concurrent.atomic.AtomicBoolean(false);
+        final java.util.concurrent.atomic.AtomicBoolean keepInterjections =
+                new java.util.concurrent.atomic.AtomicBoolean(false);
         // 收尾控制三段分离：abort（幽灵期轻量，不摘任何挂件）/ detach（真正结束的完整摘除）/
         // release（放锁+终态）。
         // 自然结束（onComplete/onError）走 self → finish()（完整摘除+放锁）；SSE 超时走
@@ -1212,10 +1273,10 @@ public class HiMateService {
         }
     }
 
-    /** 静默开启回合落盘（autoResumeSegment 用于续跑目标继承）；失败返回 null（本回合不落盘，不影响对话）。 */
-    private String startTurnQuietly(String sessionId, String userMessage, Integer autoResumeSegment) {
+    /** 静默开启回合落盘（autoResumeSegment 用于续跑目标继承，family 供断点续跑直派）；失败返回 null（本回合不落盘，不影响对话）。 */
+    private String startTurnQuietly(String sessionId, String userMessage, Integer autoResumeSegment, String family) {
         try {
-            return turnStore.startTurn(sessionId, userMessage, autoResumeSegment);
+            return turnStore.startTurn(sessionId, userMessage, autoResumeSegment, family);
         } catch (Exception e) {
             log.debug("回合开启落盘失败（忽略）: {}", e.getMessage());
             return null;
@@ -1631,7 +1692,9 @@ public class HiMateService {
     private static boolean containsAny(String text, String... keywords) {
         String lower = text.toLowerCase();
         for (String kw : keywords) {
-            if (containsKeyword(lower, kw.toLowerCase())) return true;
+            if (containsKeyword(lower, kw.toLowerCase())) {
+                return true;
+            }
         }
         return false;
     }

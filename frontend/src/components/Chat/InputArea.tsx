@@ -213,7 +213,7 @@ export default function InputArea() {
     textareaRef.current?.focus()
   }
 
-  const send = async (override?: string, opts?: { autoResumeSegment?: number }) => {
+  const send = async (override?: string, opts?: { autoResumeSegment?: number; resumeTurnId?: string }) => {
     const message = (override ?? text).trim()
     if (!message && !attached) return
 
@@ -278,6 +278,7 @@ export default function InputArea() {
       reasoningEffort: currentEffort || undefined,
       skills,
       autoResumeSegment: opts?.autoResumeSegment,
+      resumeTurnId: opts?.resumeTurnId,
     })
   }
 
@@ -313,6 +314,13 @@ export default function InputArea() {
       const message = goal ? `继续当前任务：${goal}` : '继续'
       void sendRef.current(message, { autoResumeSegment: seg })
     }
+    const resumeTurnHandler = (e: Event) => {
+      // 断点续跑（中断横幅「从断点继续」）：透传回合 id，后端校验后按存档家族直派
+      // 原链路（research 不降级）、绕过意图重分类；消息文案由横幅按任务链目标拼好
+      const { turnId, message } = (e as CustomEvent<{ turnId: string; message: string }>).detail
+      if (!turnId || !message) return
+      void sendRef.current(message, { resumeTurnId: turnId })
+    }
     const undeliveredHandler = (e: Event) => {
       // 插话补发（未送达通道）：最终作答轮注入的插话模型从未看到（后端
       // interjection_undelivered 事件确认），气泡已标「未送达」，这里转正式消息重发。
@@ -328,10 +336,12 @@ export default function InputArea() {
     }
     window.addEventListener('quick-send', handler)
     window.addEventListener('auto-resume', autoResumeHandler)
+    window.addEventListener('resume-turn', resumeTurnHandler)
     window.addEventListener('interjection-undelivered', undeliveredHandler)
     return () => {
       window.removeEventListener('quick-send', handler)
       window.removeEventListener('auto-resume', autoResumeHandler)
+      window.removeEventListener('resume-turn', resumeTurnHandler)
       window.removeEventListener('interjection-undelivered', undeliveredHandler)
     }
   }, [])

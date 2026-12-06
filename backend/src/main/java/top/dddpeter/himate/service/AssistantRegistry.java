@@ -53,6 +53,13 @@ public class AssistantRegistry {
     /** assistant 链路家族。 */
     public enum Family { CHAT, RESEARCH, DOCQA }
 
+    /** 请求转换器别名：压缩过长的 BiFunction 泛型签名（baseTransformers/researchTransformers/roundCounting 共用）。 */
+    @FunctionalInterface
+    private interface ChatRequestTransformer extends
+            java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object,
+                    dev.langchain4j.model.chat.request.ChatRequest> {
+    }
+
     /** 当前请求会话 ID 的线程绑定（供工具层读取，如搜索预算守卫的同步兜底）。 */
     public static final ThreadLocal<String> CURRENT_SESSION_ID = new ThreadLocal<>();
 
@@ -385,6 +392,7 @@ public class AssistantRegistry {
                 registerWebFetchTools(builder);
             }
             case DOCQA -> builder.chatRequestTransformer(temperatureTransformer("docqa"));
+            default -> throw new IllegalArgumentException("未知 assistant 家族：" + family);
         }
         return builder.build();
     }
@@ -427,7 +435,7 @@ public class AssistantRegistry {
      * 请求构建跑在 HTTP 客户端回调线程上，ThreadLocal 会话态在那里不可见（曾导致多轮
      * 对话从第 2 轮起丢失项目文档注入与推理强度），会话键表/memoryId 是唯一可靠通道。
      */
-    private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
+    private ChatRequestTransformer baseTransformers() {
         UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> shared = composeTransformers(
                 skillAppendingTransformer(),
                 userMemoryAppendingTransformer());
@@ -486,7 +494,7 @@ public class AssistantRegistry {
     }
 
     /** 调研链路：温度档位 transformer 先行，再走会话感知基础链。 */
-    private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> researchTransformers() {
+    private ChatRequestTransformer researchTransformers() {
         UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> temperature = temperatureTransformer("research");
         var base = baseTransformers();
         return (request, memoryId) -> base.apply(temperature.apply(request), memoryId);
@@ -497,8 +505,7 @@ public class AssistantRegistry {
      * transformer，每轮请求构建前经 {@link AgentRoundTracker#bump} 自增并向流推送 round
      * 事件（先于该轮任何 token）；未注册会话（同步路径/未接入链路）静默放行。
      */
-    private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest>
-            roundCounting(java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest> chain) {
+    private ChatRequestTransformer roundCounting(ChatRequestTransformer chain) {
         return (request, memoryId) -> {
             roundTracker.bump(memoryId);
             return chain.apply(request, memoryId);
@@ -832,7 +839,8 @@ public class AssistantRegistry {
             sb.append("尚无 MEMORY.md（跨会话长期记忆）");
         }
         sb.append("。建立用户档案是本轮对话的首要任务：\n");
-        sb.append("请在本次回复的开头，用一两个简短问题向用户了解缺失的信息；拿到明确信息后立即调用 saveUserProfile（写 USER.md）与 saveMemory（写 MEMORY.md）创建缺失的文件，创建完成后不要再重复询问。\n");
+        sb.append("请在本次回复的开头，用一两个简短问题向用户了解缺失的信息；拿到明确信息后立即调用 saveUserProfile（写 USER.md）"
+                + "与 saveMemory（写 MEMORY.md）创建缺失的文件，创建完成后不要再重复询问。\n");
         sb.append("用户不愿提供时如实跳过并正常对话，不要纠缠，也不要编造。");
         return sb.toString();
     }

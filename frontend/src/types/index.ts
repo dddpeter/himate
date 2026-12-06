@@ -249,6 +249,8 @@ export interface ChatRequest {
   skills?: string[]
   /** 自动续跑段号（BUDGET_EXHAUSTED 自动续跑时透传；后端据此继承任务链目标，不重新立目标） */
   autoResumeSegment?: number
+  /** 断点续跑的回合 id（中断横幅「从断点继续」时透传；后端校验后按存档家族直派，绕过意图重分类） */
+  resumeTurnId?: string
 }
 
 /** 同步聊天响应 */
@@ -543,6 +545,10 @@ export interface InterruptedTurn {
   rounds: number
   /** 当时用户的原始消息（一键重发用） */
   userMessage: string
+  /** 任务链目标（断点续跑时拼「继续当前任务：…」；空则回退 userMessage） */
+  taskGoal: string
+  /** 链路家族 chat/research（「从断点继续」按钮的可用性依据；老数据为空串则只保留重发） */
+  family: string
   createdAt: number
   updatedAt: number
 }

@@ -46,7 +46,8 @@ public class DbConfig {
     public JdbcTemplate appJdbcTemplate(org.springframework.jdbc.datasource.SimpleDriverDataSource appDataSource) {
         JdbcTemplate jdbc = new JdbcTemplate(appDataSource);
         initSchema(jdbc);
-        log.info("SQLite 就绪: {}（sessions/messages/projects/app_config/model_providers/media_providers/shell_history）", appDataSource.getUrl());
+        log.info("SQLite 就绪: {}（sessions/messages/projects/app_config/model_providers/media_providers/shell_history）",
+                appDataSource.getUrl());
         return jdbc;
     }
 
@@ -138,7 +139,8 @@ public class DbConfig {
                     messages      TEXT NOT NULL,               -- 原始消息 JSON（ChatMessageSerializer）
                     PRIMARY KEY (session_id, seq)
                 )""");
-        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_session ON memory_checkpoints(session_id, seq)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_session"
+                + " ON memory_checkpoints(session_id, seq)");
         // Agent 回合持久化：一次流式回复的生命周期（含未完成工具调用与审批记录，JSON 列）。
         // 日志性质——写失败不影响对话；status 见 AgentTurnStore 常量（RUNNING/AWAITING_APPROVAL/COMPLETED/FAILED/INTERRUPTED）
         jdbc.execute("""
@@ -149,8 +151,10 @@ public class DbConfig {
                     rounds             INTEGER NOT NULL DEFAULT 0,
                     user_message       TEXT,               -- 原始用户消息（中断横幅重发用）
                     task_goal          TEXT,               -- 任务链目标（续跑继承，任务锚点/摘要注入共用）
+                    family             TEXT,               -- 链路家族 chat/research（断点续跑按原家族直派，绕过意图重分类）
                     pending_tools_json TEXT,               -- [{"id","name","arguments"}] 未收到结果的工具调用
-                    approvals_json     TEXT,               -- [{"confirmId","kind","description","state","requestedAt","settledAt"}]
+                    approvals_json     TEXT,               -- [{"confirmId","kind","description",
+                                                            --  "state","requestedAt","settledAt"}]
                     error              TEXT,
                     created_at         INTEGER NOT NULL DEFAULT 0,
                     updated_at         INTEGER NOT NULL DEFAULT 0
@@ -158,6 +162,8 @@ public class DbConfig {
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_agent_turns_session ON agent_turns(session_id, created_at)");
         // 任务链目标列（PLAN-CONTEXT-ANCHOR L3）：续跑回合继承原始目标，旧库补列幂等
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN task_goal TEXT");
+        // 链路家族列（PLAN-TURN-RESUME）：断点续跑按存档家族直派，旧库补列幂等
+        addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN family TEXT");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -321,7 +327,8 @@ public class DbConfig {
                         continue;
                     }
                     jdbc.update("""
-                            INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens, created_at, updated_at)
+                            INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
+                            created_at, updated_at)
                             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                             id,
                             text(n, "name") == null ? id : text(n, "name"),

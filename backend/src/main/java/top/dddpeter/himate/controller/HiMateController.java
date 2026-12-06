@@ -7,9 +7,16 @@ import top.dddpeter.himate.tools.FileStorageService;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.web.bind.annotation.*;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
@@ -37,7 +44,7 @@ public class HiMateController {
     /** 会话元数据 + 键值配置（SQLite）。 */
     private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
     /** 流式响应专用线程池（有界），避免高并发下 OOM。 */
-    private final ExecutorService SSE_EXECUTOR = new ThreadPoolExecutor(
+    private final ExecutorService sseExecutor = new ThreadPoolExecutor(
             4, 32, 60L, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(64),
             r -> {
@@ -133,7 +140,7 @@ public class HiMateController {
             emitter.complete();
         });
         emitter.onCompletion(() -> log.debug("SSE 完成: sessionId={}", request.getSessionId()));
-        SSE_EXECUTOR.execute(() -> {
+        sseExecutor.execute(() -> {
             try {
                 service.chatStream(request, emitter);
             } catch (Exception e) {
@@ -157,7 +164,7 @@ public class HiMateController {
         log.info("joinStream: sessionId={}", request.getSessionId());
         // 超时 0：观看连接与被观看的流同生命周期（长任务不受 5 分钟绝对超时掐断）
         SseEmitter emitter = new SseEmitter(0L);
-        SSE_EXECUTOR.execute(() -> {
+        sseExecutor.execute(() -> {
             try {
                 service.joinStream(request.getSessionId(), emitter);
             } catch (Exception e) {
@@ -280,6 +287,8 @@ public class HiMateController {
                 "status", t.status(),
                 "rounds", t.rounds(),
                 "userMessage", t.userMessage() == null ? "" : t.userMessage(),
+                "taskGoal", t.taskGoal() == null ? "" : t.taskGoal(),
+                "family", t.family() == null ? "" : t.family(),
                 "createdAt", t.createdAt(),
                 "updatedAt", t.updatedAt())).orElse(null));
         return body;
@@ -380,13 +389,13 @@ public class HiMateController {
     @PreDestroy
     public void shutdown() {
         log.info("关闭 SSE 线程池...");
-        SSE_EXECUTOR.shutdown();
+        sseExecutor.shutdown();
         try {
-            if (!SSE_EXECUTOR.awaitTermination(5, TimeUnit.SECONDS)) {
-                SSE_EXECUTOR.shutdownNow();
+            if (!sseExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                sseExecutor.shutdownNow();
             }
         } catch (InterruptedException e) {
-            SSE_EXECUTOR.shutdownNow();
+            sseExecutor.shutdownNow();
         }
     }
 }

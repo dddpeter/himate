@@ -73,8 +73,8 @@ public class AgentTurnStore {
 
     /** 一个回合的完整状态（JSON 列已解析；解析失败降级为空清单）。 */
     public record AgentTurn(String id, String sessionId, String status, int rounds, String userMessage,
-                            String taskGoal, List<PendingTool> pendingTools, List<Approval> approvals,
-                            String error, long createdAt, long updatedAt) {
+                            String taskGoal, String family, List<PendingTool> pendingTools,
+                            List<Approval> approvals, String error, long createdAt, long updatedAt) {
 
         public boolean isActive() {
             return RUNNING.equals(status) || AWAITING_APPROVAL.equals(status);
@@ -98,7 +98,7 @@ public class AgentTurnStore {
      * userMessage 为原始用户消息（供中断横幅重发），可 null。
      */
     public String startTurn(String sessionId, String userMessage) {
-        return startTurn(sessionId, userMessage, null);
+        return startTurn(sessionId, userMessage, null, null);
     }
 
     /**
@@ -111,17 +111,26 @@ public class AgentTurnStore {
      * 消息为目标。锚点注入与摘要注入都读这一列。
      */
     public String startTurn(String sessionId, String userMessage, Integer autoResumeSegment) {
+        return startTurn(sessionId, userMessage, autoResumeSegment, null);
+    }
+
+    /**
+     * 开启一个回合（带续跑标记与链路家族）：目标继承见上；{@code family}（"chat"/"research"）
+     * 是断点续跑的链路存档——重启后从断点继续时按原家族直派（research 任务不被降级成 chat
+     * 人设与预算），绕过意图重分类（短续跑消息会被关键词表截胡，见 e734395）。
+     */
+    public String startTurn(String sessionId, String userMessage, Integer autoResumeSegment, String family) {
         String id = "t" + UUID.randomUUID().toString().replace("-", "");
         try {
             checkId(sessionId, "非法的 sessionId");
             long now = System.currentTimeMillis();
             String goal = resolveGoal(sessionId, userMessage, autoResumeSegment, now);
             jdbc.update("""
-                    INSERT INTO agent_turns (id, session_id, status, rounds, user_message, task_goal,
+                    INSERT INTO agent_turns (id, session_id, status, rounds, user_message, task_goal, family,
                                              pending_tools_json, approvals_json, error, created_at, updated_at)
-                    VALUES (?, ?, ?, 0, ?, ?, NULL, NULL, NULL, ?, ?)""",
+                    VALUES (?, ?, ?, 0, ?, ?, ?, NULL, NULL, NULL, ?, ?)""",
                     id, sessionId, RUNNING, clamp(userMessage, MAX_USER_MESSAGE),
-                    clamp(goal, MAX_TASK_GOAL), now, now);
+                    clamp(goal, MAX_TASK_GOAL), family, now, now);
         } catch (IllegalArgumentException e) {
             throw e;
         } catch (Exception e) {
@@ -306,7 +315,7 @@ public class AgentTurnStore {
         try {
             checkId(sessionId, "非法的 sessionId");
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, task_goal, pending_tools_json,
+                    SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
                            approvals_json, error, created_at, updated_at
                     FROM agent_turns WHERE session_id = ? AND status IN (?, ?)
                     ORDER BY created_at DESC LIMIT 1""",
@@ -356,7 +365,7 @@ public class AgentTurnStore {
         try {
             checkId(sessionId, "非法的 sessionId");
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, task_goal, pending_tools_json,
+                    SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
                            approvals_json, error, created_at, updated_at
                     FROM agent_turns
                     WHERE session_id = ? AND status = ? AND updated_at >= ?
@@ -372,6 +381,29 @@ public class AgentTurnStore {
     }
 
     /**
+     * 按 id 精确查找可断点续跑的回合（断点续跑入口的校验查询）：须同会话、INTERRUPTED
+     * 状态且在时间窗内（过旧的中断不再续跑，与横幅查询窗口同口径）。不满足返回 empty。
+     */
+    public Optional<AgentTurn> findResumable(String sessionId, String turnId, long withinMillis) {
+        try {
+            checkId(sessionId, "非法的 sessionId");
+            checkId(turnId, "非法的 turnId");
+            var rows = jdbc.queryForList("""
+                    SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
+                           approvals_json, error, created_at, updated_at
+                    FROM agent_turns
+                    WHERE session_id = ? AND id = ? AND status = ? AND updated_at >= ?""",
+                    sessionId, turnId, INTERRUPTED, System.currentTimeMillis() - Math.max(0, withinMillis));
+            return rows.isEmpty() ? Optional.empty() : Optional.of(fromRow(rows.get(0)));
+        } catch (IllegalArgumentException e) {
+            throw e;
+        } catch (Exception e) {
+            log.warn("续跑回合查询失败: sessionId={} turnId={} error={}", sessionId, turnId, e.getMessage());
+            return Optional.empty();
+        }
+    }
+
+    /**
      * 启动对账：活跃回合置 INTERRUPTED，其 PENDING 审批置 EXPIRED。
      * 只处理 {@code updated_at} 早于 {@code now - olderThanMillis} 的行——真实崩溃遗留的回合
      * 必然远早于此；刚启动瞬间创建的活跃回合不被误伤（Web 服务器先于 ready 事件接客的窗口）。
@@ -382,7 +414,7 @@ public class AgentTurnStore {
         List<AgentTurn> active;
         try {
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, task_goal, pending_tools_json,
+                    SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
                            approvals_json, error, created_at, updated_at
                     FROM agent_turns WHERE status IN (?, ?) AND updated_at <= ?""",
                     RUNNING, AWAITING_APPROVAL, cutoff);
@@ -417,7 +449,8 @@ public class AgentTurnStore {
     // ==================== 内部 ====================
 
     private static final String SELECT_COLUMNS =
-            "id, session_id, status, rounds, user_message, task_goal, pending_tools_json, approvals_json, error, created_at, updated_at";
+            "id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json, approvals_json,"
+            + " error, created_at, updated_at";
 
     private AgentTurn fromRow(java.util.Map<String, Object> row) {
         List<PendingTool> pending = new ArrayList<>();
@@ -455,6 +488,7 @@ public class AgentTurnStore {
                 row.get("rounds") instanceof Number n ? n.intValue() : 0,
                 (String) row.get("user_message"),
                 (String) row.get("task_goal"),
+                (String) row.get("family"),
                 List.copyOf(pending),
                 List.copyOf(approvals),
                 (String) row.get("error"),

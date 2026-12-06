@@ -270,4 +270,40 @@ class AgentTurnStoreTest {
         assertEquals(null, store.activeTaskGoal("s-idle"), "回合结束后锚点查询为空（闲聊零噪音）");
         assertEquals(null, store.goalOfTurn("nonexistent"), "不存在的回合返回空");
     }
+
+    @Test
+    void 家族落盘且中断后保留_断点续跑据此直派原链路() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-family", "评审这份代码", null, "research");
+        assertEquals("research", store.findActiveBySession("s-family").family(), "活跃回合即存家族");
+
+        store.finishTurn(t1, AgentTurnStore.INTERRUPTED, null);
+        assertEquals("research", store.latestInterrupted("s-family", 60_000).orElseThrow().family(),
+                "中断后家族保留——断点续跑按原家族直派（research 不降级成 chat）");
+
+        // 未存家族的旧数据读出 null：前端只保留「重新发送」
+        String t2 = store.startTurn("s-family-old", "旧版回合");
+        store.finishTurn(t2, AgentTurnStore.INTERRUPTED, null);
+        assertEquals(null, store.latestInterrupted("s-family-old", 60_000).orElseThrow().family());
+    }
+
+    @Test
+    void findResumable按会话id状态与时间窗校验() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-resume", "画时间线图", null, "chat");
+        store.finishTurn(t1, AgentTurnStore.INTERRUPTED, null);
+
+        assertTrue(store.findResumable("s-resume", t1, 60_000).isPresent(), "同会话窗内 INTERRUPTED 回合可续跑");
+        assertTrue(store.findResumable("s-other", t1, 60_000).isEmpty(), "跨会话不可续跑");
+        assertTrue(store.findResumable("s-resume", "tdeadbeef", 60_000).isEmpty(), "未知回合不可续跑");
+
+        String t2 = store.startTurn("s-resume2", "x", null, "chat");
+        assertTrue(store.findResumable("s-resume2", t2, 60_000).isEmpty(), "RUNNING 活跃回合不可续跑");
+        store.finishTurn(t2, AgentTurnStore.INTERRUPTED, null);
+        store.backdateUpdatedAtForTest(t2, System.currentTimeMillis() - 120_000);
+        assertTrue(store.findResumable("s-resume2", t2, 60_000).isEmpty(), "时间窗外的中断不可续跑");
+
+        assertThrows(IllegalArgumentException.class, () -> store.findResumable("s-resume", "bad id!", 60_000),
+                "非法 turnId 直接拒绝");
+    }
 }

@@ -43,4 +43,12 @@ public class ChatRequest {
      * 续跑回合据此继承任务链目标（AgentTurnStore.startTurn 的 goal 继承），不重新立目标。
      */
     private Integer autoResumeSegment;
+
+    /**
+     * 断点续跑的回合 id（可选；中断横幅「从断点继续」时透传）。
+     * 服务端校验该回合为本会话时间窗内的 INTERRUPTED 回合后，取其任务链目标拼
+     * 「继续当前任务：…」消息、按存档 family（chat/research）直派主链路——
+     * 绕过意图重分类（短续跑消息会被关键词表截胡，见 e734395）。
+     */
+    private String resumeTurnId;
 }
