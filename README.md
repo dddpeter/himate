@@ -162,7 +162,7 @@ services:
 | GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |
 | DELETE | `/api/v1/himate/memories?uri=` | 删除共享记忆（契约未实测，失败降级只读） |
 
-SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。
+SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `round`（agent 循环第 N 轮 LLM 调用，气泡实时展示）/ `skill`（用户指定技能强制注入）/ `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。done 前的 `usage` 事件携带 token 用量与 `rounds`（本次回复的权威轮数）。
 
 ## 生产级设计要点
 

@@ -105,12 +105,15 @@ HiMateService.chatStream
   │
   ▼ streamToken(TokenStream)
   ├─ onPartialResponse → text 事件（StreamHub 同时广播给观看窗口）
+  ├─ chatRequestTransformer（每轮应用，BiFunction 带 memoryId=sessionId）→ round 事件 + usage(rounds)
+  │   AgentRoundTracker 按会话计数 LLM 调用轮数；projectDocs/推理强度也按 memoryId 取值
+  │   （流式第 2+ 轮请求构建在 HTTP 客户端回调线程上，ThreadLocal 会话态不可见）
   ├─ beforeToolExecution → tool_call 事件；onToolExecuted → tool_result 事件
-  ├─ onCompleteResponse → done 事件 → emitter.complete()
+  ├─ onCompleteResponse → usage 事件（token 用量 + rounds 权威轮数）→ done 事件 → emitter.complete()
   └─ onError → 记日志 + 修复会话记忆（消息参数类错误时）→ error(UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL,
      detail 携带上游原始错误 body)；客户端断开降级为 debug 日志
   │
-  finally：unlockSession + CURRENT_SESSION_ID.remove()
+  finally：unlockSession + roundTracker/effortBySession 清理 + CURRENT_SESSION_ID.remove()
 ```
 
 **多窗口观看**：流事件经 `StreamHub` 广播——后开窗口走 `/chat/stream/join` 接入实时流（先重放已生成正文保证画面连续），`/chat/streams/active` 列出活跃流供自动接入；观看端复用发起端的消息 id，多窗口合并天然去重。
