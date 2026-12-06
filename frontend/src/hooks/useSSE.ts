@@ -475,13 +475,19 @@ export function useSSE() {
           dropMessage(assistantId, sid)
           watchRetries.current.set(sid, retried + 1)
           // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）。
-          // 等待期间用户点了停止（dismissedStreams 有记录）→ 放弃重发（旧口径无条件重发
-          // 会把用户已叫停的消息重新发出去）；同会话又起了新流（本窗口 abortRefs 命中）→
-          // 顺延等待，避免双排队互踩
+          // 等待期间用户点了停止（dismissedStreams 有**晚于进队时刻**的记录）→ 放弃重发（旧口径
+          // 无条件重发会把用户已叫停的消息重新发出去）；同会话又起了新流（本窗口 abortRefs 命中）→
+          // 顺延等待，避免双排队互踩。叫停记录按时间戳比较而非存在性：历史叫停（早于进队）
+          // 不属于本次消息，存在性判断会把 24 小时内的任何后续排队误杀成「已取消」
+          const enqueuedAt = Date.now()
+          const stoppedDuringWait = () => {
+            const dismissedAt = useChatStore.getState().dismissedStreams[sid]
+            return dismissedAt !== undefined && dismissedAt > enqueuedAt
+          }
           void (async () => {
             for (let i = 0; i < 90; i++) {
               await new Promise((r) => setTimeout(r, 1000))
-              if (useChatStore.getState().dismissedStreams[sid] !== undefined) {
+              if (stoppedDuringWait()) {
                 // 占位气泡已在进队时退掉：补一条独立的取消提示气泡
                 useChatStore.getState().addMessage({
                   id: uid(),
@@ -499,7 +505,7 @@ export function useSSE() {
               const active = await fetchActiveStreams()
               if (!active.some((a) => a.sessionId === sid)) break
             }
-            if (useChatStore.getState().dismissedStreams[sid] !== undefined) {
+            if (stoppedDuringWait()) {
               watchRetries.current.delete(sid)
               return
             }
