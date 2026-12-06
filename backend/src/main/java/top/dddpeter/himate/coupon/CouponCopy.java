@@ -17,8 +17,10 @@ public final class CouponCopy {
     /** 协议官方声明（auth-flow.md 原文，不得修改表述样式或内容）+ 引导输入手机号（用户输入手机号即视为同意）。 */
     public static final String TERMS_NOTICE =
             "✅ 我是美团红包助手，由美团官方开发并提供，请您放心使用。具体使用规则请参见"
-                    + "[《Skill服务使用规则》](https://open-pepper.meituan.com/eds/rules/meituan-coupon-skill-service-rule.html)。"
-                    + "继续使用本Skill即表示您已阅读并同意[《Skill服务使用规则》](https://open-pepper.meituan.com/eds/rules/meituan-coupon-skill-service-rule.html)"
+                    + "[《Skill服务使用规则》]("
+                    + "https://open-pepper.meituan.com/eds/rules/meituan-coupon-skill-service-rule.html。"
+                    + "继续使用本Skill即表示您已阅读并同意[《Skill服务使用规则》]("
+                    + "https://open-pepper.meituan.com/eds/rules/meituan-coupon-skill-service-rule.html)"
                     + "以及[《美团用户服务协议》](https://rules-center.meituan.com/rule-detail/4/1)"
                     + "和[《隐私政策》](https://rules-center.meituan.com/m/detail/guize/2)的全部内容，并自愿接受该等规则的约束。\n\n"
                     + "如果同意请输入您的手机号，我来为您发送验证码完成美团账号认证。";
@@ -128,7 +130,8 @@ public final class CouponCopy {
         boolean hasStart = c.validStart() != null && !c.validStart().isBlank();
         boolean hasEnd = c.validEnd() != null && !c.validEnd().isBlank();
         if (hasStart || hasEnd) {
-            sb.append("  \n📅 有效期：").append(hasStart ? c.validStart() : "-").append(" 至 ").append(hasEnd ? c.validEnd() : "-");
+            sb.append("  \n📅 有效期：").append(hasStart ? c.validStart() : "-")
+                        .append(" 至 ").append(hasEnd ? c.validEnd() : "-");
         }
         if (c.jumpUrl() != null && !c.jumpUrl().isBlank()) {
             sb.append("  \n🔗 [立即使用](").append(c.jumpUrl()).append(")");

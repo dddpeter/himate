@@ -127,7 +127,8 @@ public class LogDirSettings {
             addIfPresent(list, System.getenv("ProgramFiles(x86)"));
             addIfPresent(list, System.getenv("ProgramData"));
         } else {
-            for (String unix : new String[]{"/etc", "/bin", "/sbin", "/usr", "/boot", "/proc", "/sys", "/dev", "/root"}) {
+            for (String unix : new String[]{"/etc", "/bin", "/sbin", "/usr", "/boot", "/proc", "/sys", "/dev",
+                "/root"}) {
                 list.add(Path.of(unix).toAbsolutePath().normalize());
             }
         }

@@ -117,7 +117,8 @@ public class LocalPptProvider implements MediaProvider {
 
     /** POI 渲染：16:9，标题页 + 内容页，统一简洁样式。 */
     private byte[] render(JSONObject outline) throws Exception {
-        try (XMLSlideShow ppt = new XMLSlideShow(); java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+        try (XMLSlideShow ppt = new XMLSlideShow();
+                java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
             ppt.setPageSize(new Dimension(960, 540));
             renderTitleSlide(ppt, outline.getString("title"));
             JSONArray slides = outline.getJSONArray("slides");

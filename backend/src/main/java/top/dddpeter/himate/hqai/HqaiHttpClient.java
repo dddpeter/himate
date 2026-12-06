@@ -201,7 +201,9 @@ public class HqaiHttpClient implements HttpClient {
     }
 
     private static String truncate(String s, int max) {
-        if (s == null) return "";
+        if (s == null) {
+            return "";
+        }
         return s.length() <= max ? s : s.substring(0, max) + "...(truncated)";
     }
 }

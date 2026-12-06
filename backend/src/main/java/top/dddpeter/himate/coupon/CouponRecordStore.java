@@ -40,10 +40,12 @@ public class CouponRecordStore {
             if (coupon != null) {
                 expiry = coupon.validEnd().isBlank()
                         ? coupon.validStart()
-                        : (coupon.validStart().isBlank() ? coupon.validEnd() : coupon.validStart() + "~" + coupon.validEnd());
+                        : (coupon.validStart().isBlank() ? coupon.validEnd()
+                                : coupon.validStart() + "~" + coupon.validEnd());
             }
             jdbc.update("""
-                    INSERT INTO coupon_records (claim_date, coupon_name, amount, expiry, status, error_code, duration_ms, redeem_code, created_at)
+                    INSERT INTO coupon_records (claim_date, coupon_name, amount, expiry, status, error_code,
+                            duration_ms, redeem_code, created_at)
                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     today(),
                     coupon == null ? "（未知券）" : coupon.name(),
@@ -68,7 +70,8 @@ public class CouponRecordStore {
     public String todayRedeemCode() {
         try {
             return jdbc.queryForObject(
-                    "SELECT redeem_code FROM coupon_records WHERE claim_date = ? AND status = 'SUCCESS' AND redeem_code != '' "
+                    "SELECT redeem_code FROM coupon_records WHERE claim_date = ? AND status = 'SUCCESS'"
+                            + " AND redeem_code != '' "
                             + "ORDER BY id DESC LIMIT 1",
                     String.class, today());
         } catch (Exception empty) {

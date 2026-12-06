@@ -131,7 +131,8 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                     .GET()
                     .build();
 
-            HttpResponse<String> response = httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> response =
+                httpClient.send(httpRequest, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             if (response.statusCode() != 200) {
                 log.warn("SearXNG 返回非 200: {}", response.statusCode());
                 return emptyResults(query);
@@ -152,7 +153,9 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                 JSONObject item = resultsArray.getJSONObject(i);
                 String title = item.getString("title");
                 String itemUrl = item.getString("url");
-                if (title == null || itemUrl == null) continue;
+                if (title == null || itemUrl == null) {
+                    continue;
+                }
                 // 跳过 SearXNG 的非网页类结果（如 images/videos/answer，它们的 category 不同）
                 String category = item.getString("category");
                 if (category != null && !category.equals("general") && !category.equals("web")) {
@@ -166,8 +169,12 @@ public class SearXNGSearchEngine implements WebSearchEngine {
                 }
                 String snippet = truncateSnippet(item.getString("content"));
                 Map<String, String> metadata = new java.util.HashMap<>();
-                if (item.getString("engine") != null) metadata.put("engine", item.getString("engine"));
-                if (item.getString("publishedDate") != null) metadata.put("publishedDate", item.getString("publishedDate"));
+                if (item.getString("engine") != null) {
+                    metadata.put("engine", item.getString("engine"));
+                }
+                if (item.getString("publishedDate") != null) {
+                    metadata.put("publishedDate", item.getString("publishedDate"));
+                }
 
                 try {
                     organic.add(WebSearchOrganicResult.from(title, new URI(itemUrl), snippet, null, metadata));

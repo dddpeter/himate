@@ -72,8 +72,10 @@ public class AgentTuningSettings {
         this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS), 1, 999);
         this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS), 1, 999);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
-        this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null : Boolean.parseBoolean(rawAutoResume.strip());
-        log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={} 自动续跑={}（db 优先，env 兜底）",
+        this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
+                : Boolean.parseBoolean(rawAutoResume.strip());
+        log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={}"
+                + "自动续跑={}（db 优先，env 兜底）",
                 temperatureOf("chat"), temperatureOf("research"), temperatureOf("docqa"),
                 temperatureOf("classify"), researchMaxSearchesOrDefault(),
                 roundTripsFor("chat"), roundTripsFor("research"), autoResumeEnabled());
@@ -128,12 +130,15 @@ public class AgentTuningSettings {
             default -> throw new IllegalArgumentException("未知温度档：" + profile);
         };
         persist(key, String.valueOf(value));
-        switch (profile == null ? "" : profile) {
-            case "chat" -> tempChat = value;
-            case "research" -> tempResearch = value;
-            case "docqa" -> tempDocqa = value;
-            case "classify" -> tempClassify = value;
-            default -> { }
+        String p = profile == null ? "" : profile;
+        if ("chat".equals(p)) {
+            tempChat = value;
+        } else if ("research".equals(p)) {
+            tempResearch = value;
+        } else if ("docqa".equals(p)) {
+            tempDocqa = value;
+        } else if ("classify".equals(p)) {
+            tempClassify = value;
         }
     }
 

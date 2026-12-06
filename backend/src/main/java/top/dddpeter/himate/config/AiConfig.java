@@ -4,7 +4,6 @@ import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.annotation.Configuration;
-import top.dddpeter.himate.db.SessionMetaStore;
 import top.dddpeter.himate.model.ModelProfile;
 import top.dddpeter.himate.service.ModelProfileCatalog;
 

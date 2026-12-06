@@ -39,7 +39,8 @@ public class ShellHistoryStore {
                     VALUES (?, ?, ?, ?, ?, ?, ?)""",
                     command, mode, exitCode, durationMs, truncated ? 1 : 0, brief, System.currentTimeMillis());
             int limit = Math.max(1, properties.getHistoryLimit());
-            jdbc.update("DELETE FROM shell_history WHERE id NOT IN (SELECT id FROM shell_history ORDER BY id DESC LIMIT ?)", limit);
+            jdbc.update("DELETE FROM shell_history WHERE id NOT IN"
+                + " (SELECT id FROM shell_history ORDER BY id DESC LIMIT ?)", limit);
         } catch (Exception e) {
             log.warn("本地命令历史写入失败（不影响执行结果）: {}", e.getMessage());
         }

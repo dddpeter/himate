@@ -9,7 +9,7 @@
 
 ## 构建与测试（Windows 本机）
 
-- 后端编译：cd backend && mvn -q compile
+- 后端编译：cd backend && mvn -q compile（validate 阶段自动跑 Checkstyle，规则在 backend/checkstyle.xml，违规即构建失败；手动单跑 `mvn checkstyle:check -Dcheckstyle.config.location=checkstyle.xml`）
 - 后端单测【必须带临时目录参数，否则 JUnit @TempDir 因系统 tmpdir 不可写全部报错】：
 
     mvn test -DargLine=-Djava.io.tmpdir=D:/code/himate/backend/target

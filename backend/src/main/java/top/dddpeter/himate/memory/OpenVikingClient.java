@@ -80,7 +80,9 @@ public class OpenVikingClient {
         public String abstractText;
 
         @com.fasterxml.jackson.annotation.JsonProperty("abstract")
-        public void setAbstractText(String v) { this.abstractText = v; }
+        public void setAbstractText(String v) {
+            this.abstractText = v;
+        }
     }
 
     /** 当前生效配置。 */

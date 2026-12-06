@@ -135,7 +135,7 @@ public final class ChatMessageText {
         }
         int cjk = 0;
         int other = 0;
-        for (int i = 0; i < s.length(); ) {
+        for (int i = 0; i < s.length();) {
             char c = s.charAt(i);
             if (Character.isHighSurrogate(c) && i + 1 < s.length() && Character.isLowSurrogate(s.charAt(i + 1))) {
                 cjk++;          // 补充平面（emoji 等）保守按 1 token

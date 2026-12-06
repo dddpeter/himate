@@ -18,7 +18,6 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.EnumSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -85,7 +84,8 @@ public class FileTools {
      * 只看路径不看内容——新建一个叫 {@code .env} 的文件也要确认。
      */
     static final List<Pattern> SENSITIVE = List.of(
-            Pattern.compile("^\\.env($|\\..*$)", Pattern.CASE_INSENSITIVE),          // .env / .ENV.local / .Env.production——Windows 文件系统大小写不敏感，不忽略大小写等于没防
+            // .env / .ENV.local / .Env.production——Windows 文件系统大小写不敏感，不忽略大小写等于没防
+            Pattern.compile("^\\.env($|\\..*$)", Pattern.CASE_INSENSITIVE),
             Pattern.compile(".*(credentials|secrets?|tokens?|password|api[-_]?keys?).*",
                     Pattern.CASE_INSENSITIVE),                                     // api-keys.json / secrets.yaml …
             Pattern.compile("^(id_(rsa|dsa|ecdsa|ed25519)|authorized_keys)$", Pattern.CASE_INSENSITIVE),
@@ -93,9 +93,11 @@ public class FileTools {
             Pattern.compile("^\\.?(npmrc|pypirc|netrc|gitconfig|git-credentials|dockerconfigjson|hgignore)$",
                     Pattern.CASE_INSENSITIVE),
             Pattern.compile("^config$", Pattern.CASE_INSENSITIVE),                   // ssh config / 工具配置，名字太泛，宁可多问
-            Pattern.compile("^(pom\\.xml|build\\.gradle(\\.kts)?|settings\\.gradle(\\.kts)?|package\\.json|package-lock\\.json|"
-                    + "pnpm-lock\\.yaml|yarn\\.lock|go\\.mod|go\\.sum|cargo\\.toml|cargo\\.lock|requirements.*\\.txt|poetry\\.lock|"
-                    + "pyproject\\.toml|gemfile(\\.lock)?|composer\\.(json|lock))$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile("^(pom\\.xml|build\\.gradle(\\.kts)?|settings\\.gradle(\\.kts)?"
+                    + "|package\\.json|package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|go\\.mod|go\\.sum|"
+                    + "cargo\\.toml|cargo\\.lock|requirements.*\\.txt|poetry\\.lock|"
+                    + "pyproject\\.toml|gemfile(\\.lock)?|composer\\.(json|lock))$",
+                    Pattern.CASE_INSENSITIVE),
             Pattern.compile(".*(\\.bat|\\.cmd|\\.ps1|\\.sh|\\.bash|\\.zsh|\\.exe|\\.dll|\\.so|\\.dylib|\\.msi|\\.jar)$",
                     Pattern.CASE_INSENSITIVE),
             Pattern.compile("^(gradlew|mvnw|mvnw\\.cmd)$", Pattern.CASE_INSENSITIVE)); // 无后缀的包装脚本
@@ -335,7 +337,8 @@ public class FileTools {
             Files.walkFileTree(root, EnumSet.noneOf(FileVisitOption.class), MAX_DEPTH, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
-                    if (!dir.equals(root) && SKIP_DIRS.contains(dir.getFileName().toString().toLowerCase(Locale.ROOT))) {
+                    String dirName = dir.getFileName().toString().toLowerCase(Locale.ROOT);
+                    if (!dir.equals(root) && SKIP_DIRS.contains(dirName)) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
                     if (dir.equals(root) || isAllowedAny(dir)) {
@@ -446,7 +449,8 @@ public class FileTools {
             }
             Files.createDirectories(file.getParent());
             Files.writeString(file, content, StandardCharsets.UTF_8);
-            log.debug("writeFile: {} bytes={} existed={}", file, content.getBytes(StandardCharsets.UTF_8).length, exists);
+            log.debug("writeFile: {} bytes={} existed={}", file,
+                    content.getBytes(StandardCharsets.UTF_8).length, exists);
             // 刚写的内容视为已读：连续写入不必重读
             markRead(memoryId, file);
             return "已" + (exists ? "覆盖" : "创建") + "文件 " + file + "（"
@@ -524,7 +528,8 @@ public class FileTools {
             + "只改一处时请仍用 edit_file。修改前必须先用 read_file 读过该文件。")
     public String editFileBatch(
             @P(value = "文件路径", name = "path", required = true) String path,
-            @P(value = "替换清单 JSON 数组：[{\"old_text\":\"原文\",\"new_text\":\"新文\"}, ...]", name = "edits_json", required = true) String editsJson,
+            @P(value = "替换清单 JSON 数组：[{\"old_text\":\"原文\",\"new_text\":\"新文\"}, ...]",
+                    name = "edits_json", required = true) String editsJson,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
         if (gate != null) {

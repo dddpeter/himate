@@ -143,7 +143,8 @@ public class PromptTemplateStore {
                 throw new IllegalArgumentException("templates[" + index + "]: id 不能为空");
             }
             if (id.length() > MAX_ID_CHARS) {
-                throw new IllegalArgumentException("templates[" + index + "] (" + id + "): id 超长（上限 " + MAX_ID_CHARS + " 字符）");
+                throw new IllegalArgumentException(
+                "templates[" + index + "] (" + id + "): id 超长（上限 " + MAX_ID_CHARS + " 字符）");
             }
             if (!seen.add(id)) {
                 throw new IllegalArgumentException("templates[" + index + "]: id 重复 " + id);

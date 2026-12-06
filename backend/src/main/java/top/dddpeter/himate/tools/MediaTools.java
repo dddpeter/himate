@@ -74,12 +74,24 @@ public class MediaTools {
             return null;
         }
         String m = message.toLowerCase();
-        if (m.contains("4k")) return "4096x4096";
-        if (m.contains("1:1") || m.contains("方形") || m.contains("正方")) return "2048x2048";
-        if (m.contains("16:9") || m.contains("横屏") || m.contains("横版") || m.contains("宽屏")) return "2720x1536";
-        if (m.contains("9:16") || m.contains("竖屏") || m.contains("竖版")) return "1536x2720";
-        if (m.contains("2:3") || m.contains("竖幅")) return "1664x2496";
-        if (m.contains("3:2") || m.contains("横幅")) return "2496x1664";
+        if (m.contains("4k")) {
+            return "4096x4096";
+        }
+        if (m.contains("1:1") || m.contains("方形") || m.contains("正方")) {
+            return "2048x2048";
+        }
+        if (m.contains("16:9") || m.contains("横屏") || m.contains("横版") || m.contains("宽屏")) {
+            return "2720x1536";
+        }
+        if (m.contains("9:16") || m.contains("竖屏") || m.contains("竖版")) {
+            return "1536x2720";
+        }
+        if (m.contains("2:3") || m.contains("竖幅")) {
+            return "1664x2496";
+        }
+        if (m.contains("3:2") || m.contains("横幅")) {
+            return "2496x1664";
+        }
         return null;
     }
 

@@ -54,7 +54,7 @@ public class ModelFactory {
     /** 按档案构建同步模型。 */
     public ChatModel chatModelOf(ModelProfile p) {
         double temperature = aiConfig.temperatureOf("chat");
-        return heal(switch (protocolOf(p)) {
+        return heal( switch (protocolOf(p)) {
             case ModelProfile.PROTOCOL_OPENAI -> {
                 var builder = OpenAiChatModel.builder()
                         .apiKey(p.getApiKey())
@@ -94,7 +94,7 @@ public class ModelFactory {
             return null;
         }
         double temperature = aiConfig.temperatureOf("chat");
-        return heal(switch (protocolOf(p)) {
+        return heal( switch (protocolOf(p)) {
             case ModelProfile.PROTOCOL_OPENAI -> {
                 var builder = OpenAiStreamingChatModel.builder()
                         .apiKey(p.getApiKey())

@@ -136,7 +136,8 @@ public class CouponTools {
         CouponResult r = client.query(settings.subChannelCode(), store.userToken(), codes);
         if (!r.success()) {
             String reason = CouponCopy.claimFailure(r);
-            return envelope(reason, scene("coupon.failed", JSONObject.of("errorCode", r.errorCode(), "reason", reason)));
+            return envelope(reason,
+                    scene("coupon.failed", JSONObject.of("errorCode", r.errorCode(), "reason", reason)));
         }
         // 场景 D：按「领券码 → 领取日期」分行（本地记录知道每个码的日期，比脚本输出更完整）
         StringBuilder block = new StringBuilder();

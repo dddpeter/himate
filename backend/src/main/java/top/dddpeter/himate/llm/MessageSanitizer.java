@@ -235,7 +235,8 @@ public final class MessageSanitizer {
         // 通用 400 + 明确指向 messages 字段的英文报错（OpenAI 兼容网关变体）
         if (t instanceof InvalidRequestException) {
             String lower = msg.toLowerCase();
-            return lower.contains("messages") && (lower.contains("invalid") || lower.contains("must") || lower.contains("required"));
+            return lower.contains("messages") && (lower.contains("invalid") || lower.contains("must")
+                    || lower.contains("required"));
         }
         return false;
     }

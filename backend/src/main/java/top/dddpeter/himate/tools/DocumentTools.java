@@ -102,7 +102,9 @@ public class DocumentTools {
     }
 
     private String truncate(String text) {
-        if (text.length() <= MAX_CHARS) return text;
+        if (text.length() <= MAX_CHARS) {
+            return text;
+        }
         return text.substring(0, MAX_CHARS) + "\n\n... (文档过长，已截断)";
     }
 

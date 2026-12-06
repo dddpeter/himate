@@ -281,7 +281,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
                     } else {
                         try {
                             // 泛型不变：List<ToolExecutionResultMessage> 需显式拓宽为 List<ChatMessage>
-                            degradeSeq = archive(new ArrayList<>(plan.picked()), MemoryCheckpointStore.KIND_DEGRADE, null);
+                            degradeSeq = archive(new ArrayList<>(plan.picked()),
+                    MemoryCheckpointStore.KIND_DEGRADE, null);
                             degradePicked = plan.picked();
                             degradePlaceholders = placeholdersOf(plan.picked(), degradeSeq);
                         } catch (Exception e) {
@@ -723,7 +724,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
         persist();
         log.info("会话记忆已压缩: id={} {} 条 → {} 条（约 {} → {} token，摘要 {} 字符，检查点 #{}）",
                 memoryId, latest.size(), next.size(), estBefore, estimateTokens(next), summary.length(), checkpointSeq);
-        notify(new CompactionEvent("compacted", latest.size(), estBefore, next.size(), estimateTokens(next), checkpointSeq));
+        notify(new CompactionEvent("compacted", latest.size(), estBefore,
+                next.size(), estimateTokens(next), checkpointSeq));
     }
 
     private int archive(List<ChatMessage> dropped, String kind, String summary) {

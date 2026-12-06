@@ -10,7 +10,6 @@ import org.springframework.transaction.support.TransactionTemplate;
 import top.dddpeter.himate.db.SessionMetaStore;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -63,7 +62,8 @@ public class SessionMessageStore {
                 try {
                     String payload = objectMapper.writeValueAsString(message);
                     long ts = extractTimestamp(message);
-                    jdbc.update("INSERT OR REPLACE INTO messages (session_id, id, payload, timestamp) VALUES (?, ?, ?, ?)",
+                    jdbc.update("INSERT OR REPLACE INTO messages (session_id, id, payload, timestamp)"
+                        + " VALUES (?, ?, ?, ?)",
                             sessionId, extractId(message), payload, ts);
                 } catch (IOException e) {
                     log.warn("消息序列化失败，跳过该条: {}", e.getMessage());
@@ -80,11 +80,13 @@ public class SessionMessageStore {
             throw new IllegalArgumentException("非法的 sessionId");
         }
         List<String> payloads = jdbc.queryForList(
-                "SELECT payload FROM messages WHERE session_id = ? ORDER BY timestamp, rowid", String.class, sessionId);
+                "SELECT payload FROM messages WHERE session_id = ? ORDER BY timestamp, rowid",
+                String.class, sessionId);
         if (payloads.isEmpty()) {
             migrateLegacyFile(sessionId);
             payloads = jdbc.queryForList(
-                    "SELECT payload FROM messages WHERE session_id = ? ORDER BY timestamp, rowid", String.class, sessionId);
+                    "SELECT payload FROM messages WHERE session_id = ? ORDER BY timestamp, rowid",
+                    String.class, sessionId);
         }
         List<Object> result = new ArrayList<>(payloads.size());
         for (String payload : payloads) {
@@ -118,8 +120,10 @@ public class SessionMessageStore {
             tx.executeWithoutResult(status -> {
                 for (Object message : messages) {
                     try {
-                        jdbc.update("INSERT OR IGNORE INTO messages (session_id, id, payload, timestamp) VALUES (?, ?, ?, ?)",
-                                sessionId, extractId(message), objectMapper.writeValueAsString(message), extractTimestamp(message));
+                        jdbc.update("INSERT OR IGNORE INTO messages (session_id, id, payload, timestamp)"
+                        + " VALUES (?, ?, ?, ?)",
+                                sessionId, extractId(message), objectMapper.writeValueAsString(message),
+                                extractTimestamp(message));
                     } catch (IOException ignored) {
                     }
                 }

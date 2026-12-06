@@ -8,8 +8,6 @@ import top.dddpeter.himate.HiMateApplication;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.Charset;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -306,7 +304,8 @@ public class AutoStartService {
         try {
             CmdResult r = runCommand(List.of("reg", "delete", RUN_KEY, "/v", valueName, "/f"));
             // 值本就不存在 = 已是目标态；其余非零退出才算失败
-            if (r.exit() != 0 && !r.output().contains("找不到") && !r.output().toLowerCase(Locale.ROOT).contains("unable to find")) {
+            if (r.exit() != 0 && !r.output().contains("找不到")
+                    && !r.output().toLowerCase(Locale.ROOT).contains("unable to find")) {
                 throw new IllegalStateException("移除自启项失败: " + r.output().strip());
             }
         } catch (IllegalStateException e) {

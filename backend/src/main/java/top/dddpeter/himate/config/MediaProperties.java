@@ -39,17 +39,57 @@ public class MediaProperties {
     /** 各 provider 的自治配置（key = provider 名）。 */
     private Map<String, Provider> providers = new HashMap<>();
 
-    public Image getImage() { return image; }
-    public void setImage(Image image) { this.image = image; }
+    public Image getImage() {
 
-    public Audio getAudio() { return audio; }
-    public void setAudio(Audio audio) { this.audio = audio; }
+        return image;
 
-    public Ppt getPpt() { return ppt; }
-    public void setPpt(Ppt ppt) { this.ppt = ppt; }
+    }
 
-    public Map<String, Provider> getProviders() { return providers; }
-    public void setProviders(Map<String, Provider> providers) { this.providers = providers; }
+    public void setImage(Image image) {
+
+        this.image = image;
+
+    }
+
+
+    public Audio getAudio() {
+
+        return audio;
+
+    }
+
+    public void setAudio(Audio audio) {
+
+        this.audio = audio;
+
+    }
+
+
+    public Ppt getPpt() {
+
+        return ppt;
+
+    }
+
+    public void setPpt(Ppt ppt) {
+
+        this.ppt = ppt;
+
+    }
+
+
+    public Map<String, Provider> getProviders() {
+
+        return providers;
+
+    }
+
+    public void setProviders(Map<String, Provider> providers) {
+
+        this.providers = providers;
+
+    }
+
 
     /** 取指定 provider 的配置，缺失时返回空 Provider（不抛 NPE）。 */
     public Provider provider(String name) {
@@ -63,26 +103,64 @@ public class MediaProperties {
         /** 是否将远端图片下载到本地持久化（解决临时 URL 过期）。 */
         private boolean downloadToLocal = true;
 
-        public String getDefaultProvider() { return defaultProvider; }
-        public void setDefaultProvider(String defaultProvider) { this.defaultProvider = defaultProvider; }
-        public boolean isDownloadToLocal() { return downloadToLocal; }
-        public void setDownloadToLocal(boolean downloadToLocal) { this.downloadToLocal = downloadToLocal; }
+        public String getDefaultProvider() {
+
+            return defaultProvider;
+
+        }
+
+        public void setDefaultProvider(String defaultProvider) {
+
+            this.defaultProvider = defaultProvider;
+
+        }
+
+        public boolean isDownloadToLocal() {
+            return downloadToLocal;
+        }
+
+        public void setDownloadToLocal(boolean downloadToLocal) {
+
+            this.downloadToLocal = downloadToLocal;
+
+        }
+
     }
 
     /** 语音能力配置。 */
     public static class Audio {
         private String defaultProvider = "";
 
-        public String getDefaultProvider() { return defaultProvider; }
-        public void setDefaultProvider(String defaultProvider) { this.defaultProvider = defaultProvider; }
+        public String getDefaultProvider() {
+
+            return defaultProvider;
+
+        }
+
+        public void setDefaultProvider(String defaultProvider) {
+
+            this.defaultProvider = defaultProvider;
+
+        }
+
     }
 
     /** PPT 能力配置。 */
     public static class Ppt {
         private String defaultProvider = "";
 
-        public String getDefaultProvider() { return defaultProvider; }
-        public void setDefaultProvider(String defaultProvider) { this.defaultProvider = defaultProvider; }
+        public String getDefaultProvider() {
+
+            return defaultProvider;
+
+        }
+
+        public void setDefaultProvider(String defaultProvider) {
+
+            this.defaultProvider = defaultProvider;
+
+        }
+
     }
 
     /**
@@ -106,18 +184,68 @@ public class MediaProperties {
         /** 厂商私有参数（size / voiceType 等）。 */
         private Map<String, String> params = new HashMap<>();
 
-        public boolean isEnabled() { return enabled; }
-        public void setEnabled(boolean enabled) { this.enabled = enabled; }
-        public int getPriority() { return priority; }
-        public void setPriority(int priority) { this.priority = priority; }
-        public String getEndpoint() { return endpoint; }
-        public void setEndpoint(String endpoint) { this.endpoint = endpoint; }
-        public String getApiKey() { return apiKey; }
-        public void setApiKey(String apiKey) { this.apiKey = apiKey; }
-        public String getModel() { return model; }
-        public void setModel(String model) { this.model = model; }
-        public Map<String, String> getParams() { return params; }
-        public void setParams(Map<String, String> params) { this.params = params; }
+        public boolean isEnabled() {
+
+            return enabled;
+
+        }
+
+        public void setEnabled(boolean enabled) {
+
+            this.enabled = enabled;
+
+        }
+
+        public int getPriority() {
+            return priority;
+        }
+
+        public void setPriority(int priority) {
+
+            this.priority = priority;
+
+        }
+
+        public String getEndpoint() {
+            return endpoint;
+        }
+
+        public void setEndpoint(String endpoint) {
+
+            this.endpoint = endpoint;
+
+        }
+
+        public String getApiKey() {
+            return apiKey;
+        }
+
+        public void setApiKey(String apiKey) {
+
+            this.apiKey = apiKey;
+
+        }
+
+        public String getModel() {
+            return model;
+        }
+
+        public void setModel(String model) {
+
+            this.model = model;
+
+        }
+
+        public Map<String, String> getParams() {
+            return params;
+        }
+
+        public void setParams(Map<String, String> params) {
+
+            this.params = params;
+
+        }
+
 
         /** 读取 params 中的值，缺失返回默认值。 */
         public String param(String key, String defaultValue) {

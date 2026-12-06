@@ -61,7 +61,8 @@ public class MemoryCheckpointStore {
             Integer next = jdbc.queryForObject(
                     "SELECT COALESCE(MAX(seq), 0) + 1 FROM memory_checkpoints WHERE session_id = ?",
                     Integer.class, sessionId);
-            jdbc.update("INSERT INTO memory_checkpoints (session_id, seq, kind, created_at, message_count, est_tokens, summary, messages) "
+            jdbc.update("INSERT INTO memory_checkpoints (session_id, seq, kind, created_at, message_count,"
+                    + " est_tokens, summary, messages) "
                             + "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     sessionId, next, kind, System.currentTimeMillis(), messages.size(), estTokens, summary, json);
             return next;
@@ -105,7 +106,8 @@ public class MemoryCheckpointStore {
             return null;
         }
         try {
-            return objectMapper.readValue(rows.get(0), objectMapper.getTypeFactory().constructCollectionType(List.class, Object.class));
+            return objectMapper.readValue(rows.get(0), objectMapper.getTypeFactory()
+                    .constructCollectionType(List.class, Object.class));
         } catch (IOException e) {
             log.warn("检查点解析失败: sessionId={} seq={} error={}", sessionId, seq, e.getMessage());
             return new ArrayList<>();

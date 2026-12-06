@@ -71,7 +71,8 @@ public class MediaSettings {
         String next = raw == null ? "" : raw.strip();
         store.putConfig(KEY_IMAGE_DEFAULT, next);
         this.imageDefaultProvider = normalize(next);
-        log.info("画图默认 provider 已保存: {}（立即生效）", this.imageDefaultProvider == null ? "(空，按优先级)" : this.imageDefaultProvider);
+        log.info("画图默认 provider 已保存: {}（立即生效）",
+                this.imageDefaultProvider == null ? "(空，按优先级)" : this.imageDefaultProvider);
     }
 
     /** 保存下载到本地开关。 */

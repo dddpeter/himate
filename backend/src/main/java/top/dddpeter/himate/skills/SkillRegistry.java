@@ -357,7 +357,8 @@ public class SkillRegistry {
                     ? root.getParent().getFileName() + "/" + root.getFileName() : root.toString();
             List<Path> skillDirs;
             try (var stream = Files.list(root)) {
-                skillDirs = stream.filter(Files::isDirectory).sorted(Comparator.comparing(p -> p.getFileName().toString())).toList();
+                skillDirs = stream.filter(Files::isDirectory)
+                .sorted(Comparator.comparing(p -> p.getFileName().toString())).toList();
             } catch (IOException e) {
                 log.warn("技能目录读取失败 {}: {}", root, e.getMessage());
                 continue;

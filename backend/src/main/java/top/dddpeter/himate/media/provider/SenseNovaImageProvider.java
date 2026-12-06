@@ -124,7 +124,8 @@ public class SenseNovaImageProvider implements MediaProvider {
                     .POST(HttpRequest.BodyPublishers.ofString(body.toJSONString(), StandardCharsets.UTF_8))
                     .build();
 
-            HttpResponse<String> resp = HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            HttpResponse<String> resp =
+                HTTP_CLIENT.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int code = resp.statusCode();
             String respBody = resp.body();
             if (code < 200 || code >= 300) {
