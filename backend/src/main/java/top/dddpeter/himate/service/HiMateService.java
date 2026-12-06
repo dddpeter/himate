@@ -78,6 +78,8 @@ public class HiMateService {
     private final top.dddpeter.himate.config.AgentTuningSettings tuningSettings;
     /** 会话级对话模式（ask/plan/craft，PLAN-CAPABILITY-UPGRADES 二）。 */
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /** 定时任务调度（删除会话时级联清理该会话的任务）。 */
+    private final top.dddpeter.himate.cron.CronManager cronManager;
 
     public HiMateService(AssistantRegistry registry,
                                   top.dddpeter.himate.config.ModelFactory modelFactory,
@@ -92,9 +94,11 @@ public class HiMateService {
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
+                                  top.dddpeter.himate.cron.CronManager cronManager,
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
+        this.cronManager = cronManager;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -1784,12 +1788,13 @@ public class HiMateService {
         return sessionId;
     }
 
-    /** 删除会话：清内存缓存 + 删持久化文件 + 清理预算计数。会话生成中拒绝（防删后消息副本"复活"与半截回合）。 */
+    /** 删除会话：级联清理定时任务 + 清内存缓存 + 删持久化文件 + 清理预算计数。会话生成中拒绝（防删后消息副本"复活"与半截回合）。 */
     public void deleteSession(String sessionId) {
         java.util.concurrent.atomic.AtomicBoolean lock = sessionLocks.get(sessionId);
         if ((lock != null && lock.get()) || streamHubs.containsKey(sessionId)) {
             throw new IllegalStateException("会话正在生成中，等当前回复完成后再删除");
         }
+        cronManager.cancelBySession(sessionId);
         registry.clearSession(sessionId);
         sessionMessageStore.delete(sessionId);
         sessionMetaStore.deleteSession(sessionId);

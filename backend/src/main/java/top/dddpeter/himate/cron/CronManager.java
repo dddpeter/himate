@@ -170,6 +170,14 @@ public class CronManager {
         }
     }
 
+    /** 会话删除级联（评审 R1）：取消该会话全部任务的排队并删除任务行。 */
+    public synchronized void cancelBySession(String sessionId) {
+        for (CronJobStore.CronJob job : jobStore.listBySession(sessionId)) {
+            cancel(job.id());
+        }
+        jobStore.deleteBySession(sessionId);
+    }
+
     /** 立即手跑一次（不改变既有排程；结果照常落 last_status）。投递走独立线程不卡调用方。 */
     public void runNow(String jobId) {
         scheduler.execute(() -> {
