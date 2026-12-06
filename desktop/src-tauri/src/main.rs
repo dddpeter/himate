@@ -207,7 +207,14 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
 
     match outcome {
         BackendStart::Ready => {
-            let url: tauri::Url = format!("http://127.0.0.1:{port}/")
+            // 每次启动带时间戳 query 作 cache-buster：URL 变了 WebView2 缓存键就变，
+            // 升级装完重启必拉新入口页——连老版本缓存的「无 Cache-Control 旧条目」也能绕开
+            // （服务端已配 no-cache 兜底，这里是双保险；服务端对带 query 的 / 同样回 index.html）
+            let bust = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_millis())
+                .unwrap_or(0);
+            let url: tauri::Url = format!("http://127.0.0.1:{port}/?t={bust}")
                 .parse()
                 .map_err(|e| format!("URL 解析失败: {e}"))?;
             if let Err(e) = window.navigate(url) {

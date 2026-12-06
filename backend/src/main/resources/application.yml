@@ -9,6 +9,14 @@ spring:
     multipart:
       max-file-size: 100MB
       max-request-size: 100MB
+  web:
+    resources:
+      cache:
+        cachecontrol:
+          # 静态资源（含前端入口 index.html）每次使用前强制条件请求（未变回 304）。
+          # 缺省只有 Last-Modified 时 WebView2 按启发式缓存判定入口页仍「新鲜」，
+          # 升级装完重启仍显示旧前端，直到手动刷新——这里显式掐断（2026-12-06 0.2.8 实测踩坑）
+          no-cache: true
 
 # 模型配置说明：启动时把环境变量凭证（LLM_* → HQAI_* → demo）一次性迁移进 SQLite
 # （app_config: default_profile_id → model_profiles），运行时全部经 DB 档案构建模型。
