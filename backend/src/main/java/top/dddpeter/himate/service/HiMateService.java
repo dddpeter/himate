@@ -67,9 +67,9 @@ public class HiMateService {
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
     /**
-     * 会话流的收尾控制：sessionId → StreamFinale（detach/release 两段分离）。
-     * SSE 超时时 abortStream 只走 abort()（摘挂件+看门狗）——锁与回合终态留给幽灵流
-     * 自己的自然收尾，杜绝"放锁的幽灵流"并发写记忆。
+     * 会话流的收尾控制：sessionId → StreamFinale（abort/detach/release 三段分离）。
+     * SSE 超时时 abortStream 只走 abort()（幽灵流保活：不摘挂件，仅登记看门狗）——
+     * 锁与回合终态留给幽灵流自己的自然收尾（完整摘除+放锁），杜绝"放锁的幽灵流"并发写记忆。
      */
     private final ConcurrentHashMap<String, StreamFinale> streamFinishers = new ConcurrentHashMap<>();
     /** 幽灵流看门狗：abort 后仍未自然收尾的流，到点强制放锁（单守护线程足够）。 */
@@ -829,9 +829,11 @@ public class HiMateService {
     }
 
     /**
-     * SSE 超时兜底：摘挂件（关订阅、摘 hub、摘确认通知器等）并登记看门狗，防止上游挂死时会话锁永久占用。
+     * SSE 超时兜底：登记看门狗防止上游挂死时会话锁永久占用。<b>不摘任何挂件</b>——幽灵流
+     * 保活：观看窗口重连继续收实时事件、轮次追踪继续落库、确认通知与压缩监听照常工作。
      * 收尾器条目<b>留在原处</b>：幽灵流仍是锁与回合终态的所有者，其自然收尾经所有权校验
-     * 放锁并写入真实终态；条目被顶替（新流开工）时迟到回调才会被校验拦下。幂等；无登记时为空操作。
+     * 放锁并写入真实终态（同步执行完整摘除）；条目被顶替（新流开工）时迟到回调才会被校验拦下。
+     * 幂等；无登记时为空操作。
      */
     public void abortStream(String sessionId) {
         if (sessionId == null) {
@@ -841,15 +843,16 @@ public class HiMateService {
         if (finale == null) {
             return;
         }
-        log.warn("SSE 超时，摘除会话流挂件（锁与终态留给幽灵流自然收尾，看门狗兜底）: sessionId={}", sessionId);
+        log.warn("SSE 超时，幽灵流保活（挂件不摘，锁与终态留给幽灵流自然收尾，看门狗兜底）: sessionId={}", sessionId);
         try {
             finale.abort();
         } catch (Exception e) {
-            log.warn("会话流摘除失败: sessionId={} error={}", sessionId, e.getMessage());
-            // 摘除本身失败也要把锁放掉，否则会话永久卡死；条目一并清掉，幽灵流的迟到
+            log.warn("幽灵流登记失败: sessionId={} error={}", sessionId, e.getMessage());
+            // 登记失败也要把锁放掉，否则会话永久卡死；条目一并清掉并完整摘除，幽灵流的迟到
             // 回调（self.run 的所有权校验）会因条目缺失而不再走 finish，不会双重放锁
             streamFinishers.remove(sessionId, finale);
-            finale.release(top.dddpeter.himate.db.AgentTurnStore.FAILED, "超时摘除失败");
+            finale.detach();
+            finale.release(top.dddpeter.himate.db.AgentTurnStore.FAILED, "超时登记失败");
         }
     }
 
@@ -874,10 +877,17 @@ public class HiMateService {
         // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
         // 正常结束/超时摘除路径照旧清理
         final java.util.concurrent.atomic.AtomicBoolean keepInterjections = new java.util.concurrent.atomic.AtomicBoolean(false);
-        // 收尾控制两段分离：detach（摘挂件）/ release（放锁+终态）。
-        // 自然结束（onComplete/onError）走 self → finish()；SSE 超时走 abortStream → abort()
-        // （只摘挂件+看门狗，锁与终态留给幽灵流自然收尾——防"放锁的幽灵流"并发写记忆）。
+        // 收尾控制三段分离：abort（幽灵期轻量，不摘任何挂件）/ detach（真正结束的完整摘除）/
+        // release（放锁+终态）。
+        // 自然结束（onComplete/onError）走 self → finish()（完整摘除+放锁）；SSE 超时走
+        // abortStream → abort()——幽灵流保活：hub/轮次追踪/确认通知器/任务供给器全部留下，
+        // 重连的观看窗口继续收实时事件（不再秒收 done 假终态）、预算表继续真实落库；
+        // 锁与终态留给幽灵流自然收尾（防"放锁的幽灵流"并发写记忆），看门狗兜底强制终结。
         final StreamFinale finale = new StreamFinale(turnId, ghostWatchdog,
+                () -> {
+                    // 幽灵期刻意什么都不摘：死掉的旧 SSE 订阅者由 hub 广播失败时自清理，
+                    // joinStream 重连后仍能看到幽灵流的实时进度
+                },
                 () -> {
                     // 先摘 hub 再 completeAll：倒序窗口内 chatStream 的 join 会拿到已收尾的死 hub
                     // （订阅者挂进去既收不到事件也收不到 complete，挂到超时）——摘掉后 join 走 closed 拒绝

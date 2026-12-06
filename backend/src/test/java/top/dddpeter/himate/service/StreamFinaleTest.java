@@ -12,8 +12,8 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * StreamFinale 两段语义：detach（摘挂件）/release（放锁+终态）各自幂等、
- * abort 只 detach 不放锁、看门狗到点强制 INTERRUPTED 且与自然收尾互不覆盖。
+ * StreamFinale 三段语义：abort（幽灵期轻量登记，不摘挂件不放锁）/detach（完整摘除）/
+ * release（放锁+终态）各自幂等；看门狗到点补 detach 并强制 INTERRUPTED，与自然收尾互不覆盖。
  */
 class StreamFinaleTest {
 
@@ -45,6 +45,7 @@ class StreamFinaleTest {
     private static StreamFinale newFinale(FakeScheduler sched, List<String> log,
                                           java.util.function.BiConsumer<String, String> releaseTask) {
         return new StreamFinale("turn-1", sched,
+                () -> log.add("abort"),
                 () -> log.add("detach"),
                 releaseTask);
     }
@@ -76,31 +77,33 @@ class StreamFinaleTest {
     }
 
     @Test
-    void abort只detach不放锁并登记看门狗() {
+    void abort只跑轻量任务不摘挂件不放锁并登记看门狗() {
         FakeScheduler sched = new FakeScheduler();
         List<String> log = new ArrayList<>();
         StreamFinale f = newFinale(sched, log, (status, error) -> log.add("release:" + status));
 
         assertTrue(f.abort());
-        assertEquals(List.of("detach"), log, "abort 绝不放锁");
+        assertFalse(f.abort(), "二次 abort 应空转");
+        assertEquals(List.of("abort"), log, "幽灵流保活：abort 不摘挂件（幽灵期 hub/追踪器/通知器全留）");
         assertEquals(StreamFinale.WATCHDOG_DELAY_MS, sched.delayMs);
-        assertTrue(f.isDetached());
-        assertFalse(f.isReleased());
+        assertFalse(f.isDetached(), "abort 不执行完整摘除");
+        assertFalse(f.isReleased(), "abort 绝不放锁");
     }
 
     @Test
-    void 看门狗到点强制INTERRUPTED且自然收尾被幂等拦下() {
+    void 看门狗到点补detach并强制INTERRUPTED且自然收尾被幂等拦下() {
         FakeScheduler sched = new FakeScheduler();
         List<String> log = new ArrayList<>();
         StreamFinale f = newFinale(sched, log, (status, error) -> log.add("release:" + status));
 
         f.abort();
         sched.runScheduled(); // 30 分钟到点
-        assertEquals(List.of("detach", "release:INTERRUPTED"), log);
+        assertEquals(List.of("abort", "detach", "release:INTERRUPTED"), log,
+                "看门狗强制终结时必须补上完整摘除（abort 已不摘挂件），否则 hub/追踪器泄漏");
 
         // 幽灵流此刻才自然收尾：release 已被看门狗吃掉，终态不再覆盖
         f.finish();
-        assertEquals(List.of("detach", "release:INTERRUPTED"), log);
+        assertEquals(List.of("abort", "detach", "release:INTERRUPTED"), log);
     }
 
     @Test
@@ -112,7 +115,22 @@ class StreamFinaleTest {
         f.abort();
         f.finish(); // 幽灵流在 30 分钟内自然结束了
         sched.runScheduled(); // 看门狗到点
-        assertEquals(List.of("detach", "release:COMPLETED"), log, "自然收尾的真实终态保留，看门狗空转");
+        assertEquals(List.of("abort", "detach", "release:COMPLETED"), log, "自然收尾的真实终态保留，看门狗空转");
+    }
+
+    @Test
+    void abortTask抛异常不阻断看门狗登记() {
+        FakeScheduler sched = new FakeScheduler();
+        List<String> log = new ArrayList<>();
+        StreamFinale f = new StreamFinale("turn-1", sched,
+                () -> { throw new IllegalStateException("boom"); },
+                () -> log.add("detach"),
+                (status, error) -> log.add("release:" + status));
+
+        assertTrue(f.abort(), "轻量任务抛异常也要登记看门狗");
+        assertEquals(StreamFinale.WATCHDOG_DELAY_MS, sched.delayMs);
+        f.finish();
+        assertEquals(List.of("detach", "release:COMPLETED"), log);
     }
 
 }
