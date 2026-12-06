@@ -307,7 +307,7 @@
   line-height: 1.6;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   color: var(--color-text);
-  background: var(--color-panel, var(--color-bg));
+  background: var(--color-bg);
   border: 1px solid var(--color-border-light);
   border-radius: 8px;
   box-sizing: border-box;
@@ -528,7 +528,7 @@
   font-size: 12px;
   line-height: 1.5;
   color: var(--color-text);
-  background: var(--color-bg-elevated, var(--color-bg));
+  background: var(--color-surface);
   border: 1px solid var(--color-border-light);
   border-radius: 8px;
   outline: none;
@@ -855,42 +855,54 @@
 .settings-media__badges { display: flex; flex-wrap: wrap; gap: 4px; }
 .settings-media__badge {
   font-size: 11px; padding: 1px 7px; border-radius: 999px;
-  border: 1px solid var(--border, #d8d8e0); color: var(--color-text-secondary, #6b6b76);
+  border: 1px solid var(--color-border); color: var(--color-text-secondary);
 }
-.settings-media__badge--accent { border-color: var(--color-primary, #5b8def); color: var(--color-primary, #5b8def); font-weight: 600; }
-.settings-media__badge--ok { border-color: #34a853; color: #34a853; }
-.settings-media__badge--warn { border-color: #f5a623; color: #d98a00; }
-.settings-media__meta-line { font-size: 12px; color: var(--color-text-secondary, #6b6b76); margin: 4px 0 0; word-break: break-all; }
+.settings-media__badge--accent { border-color: var(--color-primary); color: var(--color-primary); font-weight: 600; }
+.settings-media__badge--ok { border-color: var(--color-success); color: var(--color-success); }
+.settings-media__badge--warn { border-color: var(--color-warning); color: var(--color-warning); }
+.settings-media__meta-line { font-size: 12px; color: var(--color-text-secondary); margin: 4px 0 0; word-break: break-all; }
 .settings-media__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.settings-media__danger { color: #d93025; }
-.settings-media__danger:hover { border-color: #d93025; }
+.settings-media__danger { color: var(--color-error); }
+.settings-media__danger:hover { border-color: var(--color-error); color: var(--color-error-strong); }
 .settings-media__test { font-size: 12px; margin: 8px 0 0; padding: 6px 10px; border-radius: 8px; word-break: break-all; }
-.settings-media__test--ok { background: rgba(52, 168, 83, 0.12); color: #2c7a3e; }
-.settings-media__test--fail { background: rgba(217, 48, 37, 0.1); color: #d93025; }
+.settings-media__test--ok { background: var(--color-success-soft); color: var(--color-success); }
+.settings-media__test--fail { background: var(--color-error-soft); color: var(--color-error); }
 .settings-media__confirm {
   display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 8px;
-  padding: 8px 10px; border-radius: 8px; background: rgba(217, 48, 37, 0.06); font-size: 12px;
+  padding: 8px 10px; border-radius: 8px; background: var(--color-error-soft); font-size: 12px;
 }
-.settings-media__select { width: 100%; padding: 6px 10px; margin-top: 8px; border-radius: 8px; border: 1px solid var(--border, #d8d8e0); background: var(--bg, #fff); color: var(--color-text, #222); }
+.settings-media__select {
+  width: 100%; padding: 6px 10px; margin-top: 8px; border-radius: 8px;
+  border: 1px solid var(--color-border); background: var(--color-bg); color: var(--color-text);
+}
+.settings-media__select:focus { border-color: var(--color-primary); outline: none; }
+.settings-media__select:disabled { opacity: 0.55; cursor: default; }
 .settings-media__dl-row { margin-top: 10px; }
 .settings-media__edit-backdrop {
-  position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.35);
+  position: fixed; inset: 0; z-index: 60; background: var(--shadow-scrim);
   display: flex; align-items: center; justify-content: center; padding: 20px;
 }
 .settings-media__edit {
   width: min(480px, 100%); max-height: 86vh; overflow-y: auto;
-  background: var(--bg, #fff); border-radius: 14px; padding: 18px;
+  background: var(--color-surface); border-radius: 14px; padding: 18px;
   box-shadow: 0 12px 40px rgba(0, 0, 0, 0.18);
 }
 .settings-media__edit-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .settings-media__edit-head h3 { margin: 0; font-size: 15px; }
-.settings-media__edit-close { background: none; border: none; font-size: 15px; cursor: pointer; color: var(--color-text-secondary, #6b6b76); }
+.settings-media__edit-close { background: none; border: none; font-size: 15px; cursor: pointer; color: var(--color-text-secondary); }
+.settings-media__edit-close:hover { color: var(--color-text); }
 .settings-media__field { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; font-size: 13px; }
-.settings-media__field span { color: var(--color-text-secondary, #6b6b76); font-size: 12px; }
+.settings-media__field span { color: var(--color-text-secondary); font-size: 12px; }
 .settings-media__field input, .settings-media__field select {
-  padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border, #d8d8e0);
-  background: var(--bg, #fff); color: var(--color-text, #222); font-size: 13px;
+  padding: 7px 10px; border-radius: 8px; border: 1px solid var(--color-border);
+  background: var(--color-bg); color: var(--color-text); font-size: 13px;
 }
-.settings-media__field input:disabled { background: var(--bg-muted, #f2f2f6); color: var(--color-text-secondary, #6b6b76); }
-.settings-media__params { font-family: monospace; font-size: 12px; padding: 7px 10px; border-radius: 8px; border: 1px solid var(--border, #d8d8e0); resize: vertical; background: var(--bg, #fff); color: var(--color-text, #222); }
+.settings-media__field input:focus, .settings-media__field select:focus { border-color: var(--color-primary); outline: none; }
+.settings-media__field input:disabled { background: var(--color-surface-2); color: var(--color-text-secondary); }
+.settings-media__params {
+  font-family: monospace; font-size: 12px; padding: 7px 10px; border-radius: 8px;
+  border: 1px solid var(--color-border); resize: vertical;
+  background: var(--color-bg); color: var(--color-text);
+}
+.settings-media__params:focus { border-color: var(--color-primary); outline: none; }
 .settings-media__edit-actions { display: flex; gap: 8px; margin-top: 6px; }

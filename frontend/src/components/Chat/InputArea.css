@@ -476,11 +476,11 @@
   align-items: center;
   gap: 5px;
   padding: 3px 6px 3px 9px;
-  border: 1px solid var(--border, #d8d8e0);
+  border: 1px solid var(--color-border);
   border-radius: 999px;
   background: linear-gradient(135deg, rgba(255, 170, 60, 0.12), rgba(255, 140, 60, 0.08));
   font-size: 12px;
-  color: var(--text, #333);
+  color: var(--color-text);
 }
 .input-area__skill-chip-icon { font-size: 11px; }
 .input-area__skill-chip button {
@@ -488,13 +488,13 @@
   background: none;
   cursor: pointer;
   font-size: 11px;
-  color: var(--text-weak, #888);
+  color: var(--color-text-secondary);
   padding: 0 2px;
   line-height: 1;
 }
-.input-area__skill-chip button:hover { color: #e05555; }
+.input-area__skill-chip button:hover { color: var(--color-error); }
 .input-area__skill-picker { position: relative; display: inline-flex; }
-.input-area__tool-btn--on { color: #e08a1e; }
+.input-area__tool-btn--on { color: var(--color-warning); }
 .input-area__skill-badge {
   position: absolute;
   top: -4px;
@@ -503,7 +503,7 @@
   height: 14px;
   padding: 0 3px;
   border-radius: 7px;
-  background: #e08a1e;
+  background: var(--color-warning);
   color: #fff;
   font-size: 10px;
   line-height: 14px;
@@ -517,16 +517,16 @@
   width: 300px;
   max-height: 260px;
   overflow-y: auto;
-  border: 1px solid var(--border, #d8d8e0);
+  border: 1px solid var(--color-border);
   border-radius: 10px;
-  background: var(--bg-elevated, #fff);
+  background: var(--color-surface);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   padding: 4px;
 }
 .input-area__skill-empty {
   padding: 14px 10px;
   font-size: 12px;
-  color: var(--text-weak, #999);
+  color: var(--color-text-secondary);
   text-align: center;
 }
 .input-area__skill-item {
@@ -541,10 +541,10 @@
   border-radius: 8px;
   text-align: left;
   font-size: 13px;
-  color: var(--text, #333);
+  color: var(--color-text);
 }
-.input-area__skill-item:hover { background: var(--hover, #f3f3f7); }
-.input-area__skill-item.on { color: #e08a1e; }
+.input-area__skill-item:hover { background: var(--color-hover); }
+.input-area__skill-item.on { color: var(--color-warning); }
 .input-area__skill-check { width: 14px; flex: none; font-size: 12px; }
 .input-area__skill-name { flex: none; font-weight: 500; }
 .input-area__skill-desc {
@@ -554,5 +554,5 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--text-weak, #999);
+  color: var(--color-text-secondary);
 }
