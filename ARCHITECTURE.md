@@ -114,10 +114,10 @@ HiMateService.chatStream
   │   用户插话队列在此逐轮追加到出站请求尾部（/chat/interject 注入，不写记忆、
   │   不受 langchain4j replaceLast 影响；流收尾清理）
   ├─ beforeToolExecution → tool_call 事件（含轮次）；onToolExecuted → tool_result（含耗时）
-  │   + progress 事件（搜索/抓取预算已用与上限）
+  │   + progress 事件（搜索/抓取/工具轮数预算已用与上限）
   ├─ onIntermediateResponse → round_stat 事件（每轮 token/耗时小计）
   ├─ onCompleteResponse → usage 事件（token 用量 + rounds 权威轮数 + 总耗时）→ done 事件 → emitter.complete()
-  └─ onError → 记日志 + 修复会话记忆（消息参数类错误时）→ error(UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL,
+  └─ onError → 记日志 + 修复会话记忆（消息参数类错误时）→ error(UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/BUDGET_EXHAUSTED,
      detail 携带上游原始错误 body)；客户端断开降级为 debug 日志
   │
   finally：unlockSession + roundTracker/effortBySession/插话队列清理 + CURRENT_SESSION_ID.remove()
@@ -140,7 +140,7 @@ HiMateService.chatStream
 
 - **有界线程池**：SSE 处理走独立 `ThreadPoolExecutor`（core 4 / max 32 / queue 64 / CallerRunsPolicy），防止长连接耗尽容器线程或 OOM。
 - **SSE 编码**：`produces = text/event-stream;charset=UTF-8` 显式声明；`SseEvent` 统一用 fastjson2 序列化载荷后交 String converter 以 UTF-8 写出（Spring SSE 通道默认只注册 String converter，直接塞 Map 会触发异常路径导致中文变 `?`）。
-- **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / IMAGE_INVALID / UPSTREAM_PARAM_ERROR / UPSTREAM_FAIL / INTERNAL）与可缺省的 detail（上游原始错误 body），前端按 code 区分提示与重试按钮。
+- **错误协议化**：error 事件带类型化 code（SESSION_BUSY / FILE_PARSE / IMAGE_INVALID / UPSTREAM_PARAM_ERROR / UPSTREAM_FAIL / BUDGET_EXHAUSTED / INTERNAL；BUDGET_EXHAUSTED=工具轮数预算耗尽，载荷带 rounds/roundsMax/autoResume，进度已保留，前端按 code 区分提示与重试按钮）与可缺省的 detail（上游原始错误 body），前端按 code 区分提示与重试按钮。
 - **端点清单**：`/chat`、`/chat/stream`、`/chat/stream/join`、`/chat/stream/cancel`、`/chat/streams/active`、`/sessions`（GET/PUT）、`/sessions/{id}`（DELETE/PUT）、`/sessions/{id}/messages`（GET/PUT）、`/config/{key}`（GET/PUT）、`/upload`、`/health`、`/health/deep`、`/metrics`；模型档案：`/model-profiles`（GET/POST）、`/model-profiles/{id}`（DELETE）、`/model-profiles/test`（连通性测试）、`/model-catalog/discover`（端点发现）；记忆管理（`MemoryController`）：`/memory/user-profile`、`/memory/longterm`（GET/PUT，8KB/16KB 钳制，保存后下一轮对话即时生效）、`/memories`（GET 检索代理 / DELETE 失败降级只读）；提示词模板（`PromptTemplateController`）：`/prompt-templates`（GET/PUT，只存用户增量，内置模板在前端，落 `~/.himate/prompt-templates.json`）。
 
 ### 4.2 service — 编排核心
@@ -159,7 +159,7 @@ HiMateService.chatStream
 
 **编排层关键机制：**
 
-1. **AssistantRegistry 档案化缓存**：缓存 key 为 `profileId × family(CHAT/RESEARCH/DOCQA) × 同步/流式`，懒加载、上限 32 条。`profileId="default"` 时使用启动期 Bean（行为与档案化之前一致）；其余档案经 `ModelFactory` 动态构建。档案增删改时按 profileId 前缀失效，下次请求懒重建。research 家族挂载 `McpToolProvider`（`maxToolCallingRoundTrips=12`）+ `GuardedSearchTool` + `MemoryTools`；chat 家族挂 `MemoryTools` + `UserMemoryTools`，缩小工具面降低误调用；技能清单经 `chatRequestTransformer` 注入 system message，温度按链路家族覆盖（research 0.2 / docqa 0.2 / chat 0.5 / 分类 0.0）。**项目上下文**：会话归属带工作目录的项目时，项目主目录下的 AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md 经 `ProjectDocsReader` 每请求实时读取并注入 system message（单文件 ≤8K 字符、整段 ≤20K、内容相同去重、>2MB 与非 UTF-8 跳过；transformer 只改请求副本，注入不落库不累积）。
+1. **AssistantRegistry 档案化缓存**：缓存 key 为 `profileId × family(CHAT/RESEARCH/DOCQA) × 同步/流式`，懒加载、上限 32 条。`profileId="default"` 时使用启动期 Bean（行为与档案化之前一致）；其余档案经 `ModelFactory` 动态构建。档案增删改时按 profileId 前缀失效，下次请求懒重建。research 家族挂载 `McpToolProvider`（轮数预算可配 `agent.tool.research-round-trips`，默认 25）+ `GuardedSearchTool` + `MemoryTools`；chat 家族挂 `MemoryTools` + `UserMemoryTools`，缩小工具面降低误调用；技能清单经 `chatRequestTransformer` 注入 system message，温度按链路家族覆盖（research 0.2 / docqa 0.2 / chat 0.5 / 分类 0.0，界面可改），压缩保护当前回合（最后一条 UserMessage 起不进摘要区，摘要注入进行中任务）。**项目上下文**：会话归属带工作目录的项目时，项目主目录下的 AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md 经 `ProjectDocsReader` 每请求实时读取并注入 system message（单文件 ≤8K 字符、整段 ≤20K、内容相同去重、>2MB 与非 UTF-8 跳过；transformer 只改请求副本，注入不落库不累积）。
 2. **会话互斥**：`ConcurrentHashMap<String, ReentrantLock>` 按 sessionId tryLock，同会话并发请求立即返回 SESSION_BUSY，finally 必释放。防止并发写坏聊天记忆与粘滞状态。
 3. **会话上下文传递**：`ThreadLocal<String> CURRENT_SESSION_ID` 把当前会话绑定到工具层（预算守卫按会话计数），请求结束必清理。
 4. **图片粘滞窗口**：成功生图后 5 分钟内，无聊天信号词的短句（≤20 字）延续生图意图；LLM 分类产出的完整 prompt 存入 `pendingImagePrompts`，`handleMedia` 消费后移除。优先级：LLM 融合描述 > 粘滞拼接 > 原始消息。
@@ -247,7 +247,7 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 
 ### 5.3 循环硬终止：预算守卫内建于工具
 
-Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非系统提示词：`GuardedSearchTool` 按会话计数，超 `agent.research.max-searches`（默认 8）后不再执行真实搜索，返回"【系统提示】请立即基于已获取信息收敛输出"；`WebFetchTools` 同模式限 `agent.web.fetch.max-fetches`（默认 12 次/会话）。配合 `maxToolCallingRoundTrips=12` 双保险。
+Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非系统提示词：`GuardedSearchTool` 按会话计数，超 `agent.research.max-searches`（默认 8）后不再执行真实搜索，返回"【系统提示】请立即基于已获取信息收敛输出"；`WebFetchTools` 同模式限 `agent.web.fetch.max-fetches`（默认 12 次/会话）。配合工具轮数预算（`agent.tool.chat-round-trips`=15 / `research-round-trips`=25，运行环境界面可改，耗尽发 BUDGET_EXHAUSTED 前端可「继续」分段续跑）双保险。
 
 ### 5.4 会话互斥 + 有界资源
 

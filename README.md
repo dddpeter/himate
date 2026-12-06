@@ -18,7 +18,7 @@
 | MCP 管理 | mcp.json 热重载、粘贴导入/启停/删除、可用性指示与工具清单；配置文件损坏（非法 JSON / 顶层非对象）时拒绝写入并保留原文件 | MCP 服务（可选） |
 | Skill 管理 | 启停、重扫、.zip/SKILL.md 上传安装（覆盖安装先拷贝再原子替换，失败不丢旧版）、附带文件按需读取（.env / *.pem / *.key 等密钥类文件拒绝读取） | — |
 | 本地命令 | 三层安全门（总闸/模式/黑名单）+ 确认回执 + 执行历史 | 需 `agent.shell.allowed=true` |
-| 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入）；覆盖/修改前须先读；单次读/改 ≤8MB；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
+| 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
@@ -190,6 +190,9 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 | `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证（llm 未配置时的回退） |
 | `hqai.llm.model-name` | kimi-k2.6 | 模型名 |
 | `agent.profiles.chat/research/docqa/classify.temperature` | 0.5/0.2/0.2/0.0 | 各链路采样温度 |
+| `agent.tool.chat-round-trips` | 15 | 聊天链路工具轮数预算（设置 → 运行环境可改，改后即重建 assistant） |
+| `agent.tool.research-round-trips` | 25 | 研究链路工具轮数预算（多步调研需求更大） |
+| `agent.tool.auto-resume` | false | 预算耗尽后自动补发「继续」分段续跑（默认手动继续） |
 | `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆自动压缩 token 阈值（全文估算 ≈4 字符/token，含工具输出与调用参数；超限在下一次模型调用前同步压缩，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
 | `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
@@ -241,7 +244,7 @@ React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
 - 单机天花板：SQLite + 本地文件存储无横向扩展；无用户鉴权体系，共享记忆全员可见
 - 管理端点默认只监听 `127.0.0.1`（`server.address`，可用 `SERVER_ADDRESS` 覆盖；「设置 → 运行环境 · 服务监听」保存后以 SQLite 为准、重启生效）并叠加回环来源过滤（`himate.api.local-only` 首次默认值，之后动态跟随服务监听配置）：局域网访问需在界面切到「局域网」并重启，两处才会同时放开。这样做的前提是同源前端 + 本机单用户；局域网模式无鉴权，局域网内任何设备可调用全部接口（含本地命令/文件/模型配置），只应在可信网络开启；多用户/公网部署必须自行加鉴权
 - 本地命令黑名单只是辅助拦截，不是沙箱：变量拼接/引号拆分等写法可以绕过，真正的隔离交给容器或受限账户；需要安全兜底时用「需确认」模式
-- 文件工具的允许目录是按真实路径校验的（符号链接解析后，悬空链接直接拒绝），但目录内的普通文件一律可读写：敏感名单只管文件名，名单外的私密内容（如笔记里的密码）不会被拦；确认只针对敏感文件的写入，读取不设确认；read_file/edit_file 有 8MB 单文件上限，超大文件请走 shell 分段查看
+- 文件工具的允许目录是按真实路径校验的（符号链接解析后，悬空链接直接拒绝），但目录内的普通文件一律可读写：敏感名单只管文件名，名单外的私密内容（如笔记里的密码）不会被拦；确认只针对敏感文件的写入，读取不设确认；read_file/edit_file 有 8MB 单文件上限，read_file 默认每次 600 行分段（返回尾注提示续读），再大的文件也建议 grep 定位后按段读
 - 遥测为进程内存量：重启归零，接 Micrometer/Prometheus 后可持久化
 - PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 docs/plans/2026-12-04-PLAN-V3.md）
 - 记忆遗忘/升格定时任务、MQE 多查询检索扩展：待 OpenViking 侧 API 支持后接入
