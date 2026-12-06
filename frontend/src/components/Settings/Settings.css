@@ -98,7 +98,7 @@
   color: var(--color-muted);
 }
 
-.settings-error { margin: 4px 0; font-size: 12.5px; color: oklch(0.72 0.16 25); }
+.settings-error { margin: 4px 0; font-size: 12.5px; color: var(--color-error); }
 .settings-ok { margin: 4px 0; font-size: 12.5px; color: var(--color-role-ai); }
 
 .settings-new { align-self: flex-start; }
@@ -145,7 +145,7 @@
   color: #fff;
 }
 .settings-btn--primary:hover { background: var(--color-primary-hover); }
-.settings-btn--danger:hover { border-color: oklch(0.65 0.18 25); color: oklch(0.72 0.16 25); }
+.settings-btn--danger:hover { border-color: var(--color-error); color: var(--color-error); }
 
 .settings-form { display: flex; flex-direction: column; gap: 10px; }
 .settings-form label {
@@ -294,7 +294,7 @@
 
 .settings-memory__title { font-size: 13.5px; font-weight: 600; color: var(--color-text); }
 .settings-memory__meta { font-size: 11.5px; color: var(--color-faint); }
-.settings-memory__meta--over { color: oklch(0.72 0.16 25); }
+.settings-memory__meta--over { color: var(--color-error); }
 .settings-memory__path { margin: 0; font-size: 11px; color: var(--color-faint); font-family: ui-monospace, monospace; }
 
 .settings-memory__area {
@@ -591,7 +591,7 @@
 
 .settings-mcp__warnings li {
   font-size: 12px;
-  color: oklch(0.72 0.16 80);
+  color: var(--color-warning);
   line-height: 1.5;
 }
 
@@ -669,18 +669,18 @@
 }
 
 .settings-mcp__state--ok {
-  color: oklch(0.74 0.16 150);
-  border-color: color-mix(in oklch, oklch(0.74 0.16 150) 40%, transparent);
+  color: var(--color-success);
+  border-color: color-mix(in oklch, var(--color-success) 40%, transparent);
 }
 
 .settings-mcp__state--warn {
-  color: oklch(0.78 0.14 85);
-  border-color: color-mix(in oklch, oklch(0.78 0.14 85) 40%, transparent);
+  color: var(--color-warning);
+  border-color: color-mix(in oklch, var(--color-warning) 40%, transparent);
 }
 
 .settings-mcp__state--err {
-  color: oklch(0.68 0.17 25);
-  border-color: color-mix(in oklch, oklch(0.68 0.17 25) 40%, transparent);
+  color: var(--color-error);
+  border-color: color-mix(in oklch, var(--color-error) 40%, transparent);
 }
 
 .settings-mcp__state--off { color: var(--color-faint); }
@@ -811,7 +811,7 @@
 }
 
 .settings-runtime__state { font-size: 11px; color: var(--color-muted); }
-.settings-runtime__state--missing { color: oklch(0.72 0.16 25); }
+.settings-runtime__state--missing { color: var(--color-error); }
 
 .settings-runtime__input {
   display: flex;

@@ -233,16 +233,18 @@
 [data-theme='light-green'] {
   color-scheme: light;
 
-  --color-bg: oklch(0.97 0.008 162);
-  --color-surface: oklch(0.985 0.005 162);
-  --color-surface-2: oklch(0.95 0.012 162);
-  --color-hover: oklch(0.935 0.014 162);
-  --color-sidebar: oklch(0.958 0.009 162);
+  /* 亮底压暗 + 微增色度：近白底刺眼，纸感灰绿更耐看 */
+  --color-bg: oklch(0.93 0.012 162);
+  --color-surface: oklch(0.965 0.008 162);
+  --color-surface-2: oklch(0.915 0.014 162);
+  --color-hover: oklch(0.895 0.016 162);
+  --color-sidebar: oklch(0.935 0.012 162);
 
-  --color-text: oklch(0.25 0.03 162);
-  --color-text-secondary: oklch(0.4 0.03 162);
-  --color-muted: oklch(0.52 0.025 162);
-  --color-faint: oklch(0.62 0.02 162);
+  /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
+  --color-text: oklch(0.22 0.03 162);
+  --color-text-secondary: oklch(0.34 0.03 162);
+  --color-muted: oklch(0.45 0.025 162);
+  --color-faint: oklch(0.5 0.02 162);
 
   --color-border: rgba(40, 110, 80, 0.18);
   --color-border-light: rgba(40, 110, 80, 0.1);
@@ -261,14 +263,14 @@
   --glow-primary: 0 0 18px oklch(0.55 0.14 162 / 0.22);
   --glow-primary-strong: 0 0 26px oklch(0.55 0.14 162 / 0.32);
 
-  --color-role-user: oklch(0.5 0.15 162);
-  --color-role-ai: oklch(0.55 0.15 155);
-  --color-role-tool: oklch(0.55 0.12 75);
+  --color-role-user: oklch(0.46 0.15 162);
+  --color-role-ai: oklch(0.48 0.15 155);
+  --color-role-tool: oklch(0.48 0.12 75);
 
-  --color-success: oklch(0.55 0.15 155);
-  --color-warning: oklch(0.6 0.13 80);
-  --color-error: oklch(0.55 0.2 25);
-  --color-cta: oklch(0.6 0.16 55);
+  --color-success: oklch(0.48 0.15 155);
+  --color-warning: oklch(0.52 0.13 80);
+  --color-error: oklch(0.48 0.2 25);
+  --color-cta: oklch(0.53 0.16 55);
 
   --color-error-strong: oklch(0.45 0.2 25);
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
@@ -296,16 +298,18 @@
 [data-theme='light-klein'] {
   color-scheme: light;
 
-  --color-bg: oklch(0.97 0.008 262);
-  --color-surface: oklch(0.985 0.005 262);
-  --color-surface-2: oklch(0.95 0.012 262);
-  --color-hover: oklch(0.935 0.014 262);
-  --color-sidebar: oklch(0.958 0.009 262);
+  /* 亮底压暗 + 微增色度：近白底刺眼，纸感灰蓝更耐看 */
+  --color-bg: oklch(0.93 0.012 262);
+  --color-surface: oklch(0.965 0.008 262);
+  --color-surface-2: oklch(0.915 0.014 262);
+  --color-hover: oklch(0.895 0.016 262);
+  --color-sidebar: oklch(0.935 0.012 262);
 
-  --color-text: oklch(0.25 0.03 262);
-  --color-text-secondary: oklch(0.4 0.03 262);
-  --color-muted: oklch(0.52 0.025 262);
-  --color-faint: oklch(0.62 0.02 262);
+  /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
+  --color-text: oklch(0.22 0.03 262);
+  --color-text-secondary: oklch(0.34 0.03 262);
+  --color-muted: oklch(0.45 0.025 262);
+  --color-faint: oklch(0.5 0.02 262);
 
   --color-border: rgba(59, 76, 133, 0.18);
   --color-border-light: rgba(59, 76, 133, 0.1);
@@ -324,14 +328,14 @@
   --glow-primary: 0 0 18px oklch(0.55 0.2 262 / 0.22);
   --glow-primary-strong: 0 0 26px oklch(0.55 0.2 262 / 0.32);
 
-  --color-role-user: oklch(0.5 0.18 262);
-  --color-role-ai: oklch(0.55 0.15 155);
-  --color-role-tool: oklch(0.55 0.12 75);
+  --color-role-user: oklch(0.46 0.18 262);
+  --color-role-ai: oklch(0.48 0.15 155);
+  --color-role-tool: oklch(0.48 0.12 75);
 
-  --color-success: oklch(0.55 0.15 155);
-  --color-warning: oklch(0.6 0.13 80);
-  --color-error: oklch(0.55 0.2 25);
-  --color-cta: oklch(0.6 0.16 55);
+  --color-success: oklch(0.48 0.15 155);
+  --color-warning: oklch(0.52 0.13 80);
+  --color-error: oklch(0.48 0.2 25);
+  --color-cta: oklch(0.53 0.16 55);
 
   --color-error-strong: oklch(0.45 0.2 25);
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
@@ -359,23 +363,25 @@
 [data-theme='light-warm'] {
   color-scheme: light;
 
-  --color-bg: oklch(0.975 0.008 60);
-  --color-surface: oklch(0.99 0.005 60);
-  --color-surface-2: oklch(0.95 0.014 60);
-  --color-hover: oklch(0.935 0.016 60);
-  --color-sidebar: oklch(0.962 0.009 60);
+  /* 亮底压暗 + 微增色度：近白底刺眼，纸感暖灰更耐看 */
+  --color-bg: oklch(0.93 0.014 60);
+  --color-surface: oklch(0.965 0.009 60);
+  --color-surface-2: oklch(0.915 0.015 60);
+  --color-hover: oklch(0.895 0.018 60);
+  --color-sidebar: oklch(0.935 0.012 60);
 
-  --color-text: oklch(0.25 0.03 45);
-  --color-text-secondary: oklch(0.4 0.03 45);
-  --color-muted: oklch(0.52 0.025 50);
-  --color-faint: oklch(0.62 0.02 50);
+  /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
+  --color-text: oklch(0.22 0.03 45);
+  --color-text-secondary: oklch(0.34 0.03 45);
+  --color-muted: oklch(0.45 0.025 50);
+  --color-faint: oklch(0.5 0.02 50);
 
   --color-border: rgba(133, 90, 60, 0.18);
   --color-border-light: rgba(133, 90, 60, 0.1);
 
-  --color-primary: oklch(0.6 0.19 45);
-  --color-primary-hover: oklch(0.55 0.19 45);
-  --color-primary-dark: oklch(0.5 0.18 45);
+  --color-primary: oklch(0.56 0.19 45);
+  --color-primary-hover: oklch(0.51 0.19 45);
+  --color-primary-dark: oklch(0.47 0.18 45);
   --color-primary-light: oklch(0.6 0.19 45 / 0.12);
   --color-primary-lighter: oklch(0.6 0.19 45 / 0.06);
   --color-cyan: oklch(0.6 0.12 70);
@@ -387,14 +393,14 @@
   --glow-primary: 0 0 18px oklch(0.6 0.19 45 / 0.22);
   --glow-primary-strong: 0 0 26px oklch(0.6 0.19 45 / 0.32);
 
-  --color-role-user: oklch(0.55 0.18 45);
-  --color-role-ai: oklch(0.55 0.15 155);
-  --color-role-tool: oklch(0.55 0.12 75);
+  --color-role-user: oklch(0.48 0.18 45);
+  --color-role-ai: oklch(0.48 0.15 155);
+  --color-role-tool: oklch(0.48 0.12 75);
 
-  --color-success: oklch(0.55 0.15 155);
-  --color-warning: oklch(0.6 0.13 80);
-  --color-error: oklch(0.55 0.2 25);
-  --color-cta: oklch(0.6 0.16 55);
+  --color-success: oklch(0.48 0.15 155);
+  --color-warning: oklch(0.52 0.13 80);
+  --color-error: oklch(0.48 0.2 25);
+  --color-cta: oklch(0.53 0.16 55);
 
   --color-error-strong: oklch(0.45 0.2 25);
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
