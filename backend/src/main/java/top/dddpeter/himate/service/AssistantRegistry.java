@@ -3,7 +3,8 @@ package top.dddpeter.himate.service;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import top.dddpeter.himate.config.AgentTuningSettings;
-import top.dddpeter.himate.config.DelegatingMcpToolProvider;
+import top.dddpeter.himate.config.McpFirstToolProvider;
+import top.dddpeter.himate.config.McpManager;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
@@ -94,7 +95,7 @@ public class AssistantRegistry {
     private final ModelFactory modelFactory;
     private final AiConfig aiConfig;
     private final ModelProfileCatalog profileCatalog;
-    private final DelegatingMcpToolProvider mcpToolProvider;
+    private final McpManager mcpManager;
     private final WebSearchTool webSearchTool;
     private final MemoryTools memoryTools;
     private final SkillRegistry skillRegistry;
@@ -145,7 +146,7 @@ public class AssistantRegistry {
     public AssistantRegistry(ModelFactory modelFactory,
                              AiConfig aiConfig,
                              ModelProfileCatalog profileCatalog,
-                             DelegatingMcpToolProvider mcpToolProvider,
+                             McpManager mcpManager,
                              ObjectProvider<WebSearchTool> webSearchToolProvider,
                              ObjectProvider<MemoryTools> memoryToolsProvider,
                              top.dddpeter.himate.memory.UserMemoryStore userMemoryStore,
@@ -169,7 +170,7 @@ public class AssistantRegistry {
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
         this.profileCatalog = profileCatalog;
-        this.mcpToolProvider = mcpToolProvider;
+        this.mcpManager = mcpManager;
         this.webSearchTool = webSearchToolProvider.getIfAvailable();
         this.memoryTools = memoryToolsProvider.getIfAvailable();
         this.userMemoryStore = userMemoryStore;
@@ -373,30 +374,16 @@ public class AssistantRegistry {
         switch (family) {
             case CHAT -> {
                 builder.chatRequestTransformer(roundCounting(baseTransformers()));
-                // MCP 工具挂 CHAT 链路：日常聊天也要能调 MCP server 的工具（DelegatingMcpToolProvider
-                // 每次取当前 provider，重载即时生效）；与 tools(...) 并存，合并进同一工具列表。
-                builder.toolProvider(mcpToolProvider)
+                // 内置 + MCP 工具统一由 McpFirstToolProvider 组装：MCP server 提供与内置同名的
+                // 工具时 MCP 版本优先（内置遮蔽），且不再触发框架的重名冲突异常；每次 provideTools
+                // 都取 McpManager 当前 provider，MCP 重载对已缓存 assistant 即时生效。
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.CHAT)))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
-                registerMemoryTools(builder);
-                registerSkillTools(builder);
-                registerUserMemoryTools(builder);
-                registerHistoryRecallTools(builder);
-                registerShellTools(builder);
-                registerWebFetchTools(builder);
-                registerCouponTools(builder);
-                registerCronTools(builder);
             }
             case RESEARCH -> {
-                builder.toolProvider(mcpToolProvider)
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.RESEARCH)))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
-                registerSearchToolWithBudget(builder);
-                registerMemoryTools(builder);
-                registerSkillTools(builder);
-                registerUserMemoryTools(builder);
-                registerHistoryRecallTools(builder);
-                registerShellTools(builder);
-                registerWebFetchTools(builder);
             }
             case DOCQA -> builder.chatRequestTransformer(temperatureTransformer("docqa"));
             default -> throw new IllegalArgumentException("未知 assistant 家族：" + family);
@@ -410,29 +397,14 @@ public class AssistantRegistry {
                 .streamingChatModel(streamingChatModelOf(profileId, profile))
                 .chatMemoryProvider(id -> memoryFor(id.toString()));
         if (family == Family.RESEARCH) {
-            builder.toolProvider(mcpToolProvider)
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.RESEARCH)))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
-            registerSearchToolWithBudget(builder);
-            registerMemoryTools(builder);
-            registerSkillTools(builder);
-            registerUserMemoryTools(builder);
-            registerHistoryRecallTools(builder);
-            registerShellTools(builder);
-            registerWebFetchTools(builder);
         } else {
             builder.chatRequestTransformer(roundCounting(baseTransformers()));
-            // MCP 工具挂 CHAT 流式链路（同 buildSync：与 tools(...) 并存）
-            builder.toolProvider(mcpToolProvider)
+            // MCP 工具挂 CHAT 流式链路（同 buildSync：同名 MCP 优先，合并进同一工具列表）
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.CHAT)))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
-            registerMemoryTools(builder);
-            registerSkillTools(builder);
-            registerUserMemoryTools(builder);
-            registerHistoryRecallTools(builder);
-            registerShellTools(builder);
-            registerWebFetchTools(builder);
-            registerCouponTools(builder);
-            registerCronTools(builder);
         }
         return builder.build();
     }
@@ -691,53 +663,64 @@ public class AssistantRegistry {
         };
     }
 
-    private void registerSearchToolWithBudget(AiServices<?> builder) {
+    /**
+     * 按链路家族收集内置工具对象（交给 {@link McpFirstToolProvider} 解析合并）。
+     * 注册顺序与原 builder.tools(...) 逐一注册时一致；可空依赖（memoryTools、搜索）按原
+     * register* 方法里的判空语义跳过。
+     */
+    private List<Object> builtinToolsFor(Family family) {
+        List<Object> tools = new ArrayList<>();
+        switch (family) {
+            case CHAT -> {
+                addIfPresent(tools, memoryTools);
+                tools.add(skillTools);
+                tools.add(userMemoryTools);
+                tools.add(historyRecallTools);
+                tools.add(shellTools);
+                tools.add(fileTools);
+                tools.add(webFetchTools);
+                tools.add(couponTools);
+                tools.add(cronTools);
+            }
+            case RESEARCH -> {
+                addSearchToolWithBudget(tools);
+                addIfPresent(tools, memoryTools);
+                tools.add(skillTools);
+                tools.add(userMemoryTools);
+                tools.add(historyRecallTools);
+                tools.add(shellTools);
+                tools.add(fileTools);
+                tools.add(webFetchTools);
+            }
+            case DOCQA -> {
+                // 无工具链路
+            }
+            default -> throw new IllegalArgumentException("未知 assistant 家族：" + family);
+        }
+        return List.copyOf(tools);
+    }
+
+    /** null 依赖跳过（ObjectProvider.getIfAvailable() 可能无 Bean）。 */
+    private static void addIfPresent(List<Object> tools, Object tool) {
+        if (tool != null) {
+            tools.add(tool);
+        }
+    }
+
+    /**
+     * 搜索工具带预算守卫：预算动态读 {@link AgentTuningSettings}，界面改研究预算下一轮
+     * 研究生效；总闸未配时 webSearchTool 为 null，跳过。
+     */
+    private void addSearchToolWithBudget(List<Object> tools) {
         if (webSearchTool == null) {
             return;
         }
         if (searchBudgetGuard == null) {
-            // 预算动态读 AgentTuningSettings：界面改研究预算下一轮研究生效
             searchBudgetGuard = new GuardedSearchTool(webSearchTool,
                     tuningSettings::researchMaxSearchesOrDefault, CURRENT_SESSION_ID::get);
         }
-        builder.tools(searchBudgetGuard);
-        log.debug("已注册 GuardedSearchTool + 预算守卫 max={}", tuningSettings.researchMaxSearchesOrDefault());
-    }
-
-    private void registerMemoryTools(AiServices<?> builder) {
-        if (memoryTools != null) {
-            builder.tools(memoryTools);
-        }
-    }
-
-    private void registerSkillTools(AiServices<?> builder) {
-        // 始终注册：技能可能在管理界面中途启用，工具内部按当前启用状态判断
-        builder.tools(skillTools);
-    }
-
-    private void registerUserMemoryTools(AiServices<?> builder) {
-        builder.tools(userMemoryTools);
-    }
-
-    /** 会话历史回溯：在压缩归档的检查点里检索原文（挂 CHAT / RESEARCH，同 UserMemoryTools）。 */
-    private void registerHistoryRecallTools(AiServices<?> builder) {
-        builder.tools(historyRecallTools);
-    }
-
-    /**
-     * 本地命令工具：始终注册，总闸与 off/confirm/auto 三档（{@code ShellSettings}）
-     * 都在调用时读取当前值——总闸关闭时工具本身返回「未开启」，避免缓存 assistant 需要重建。
-     */
-    private void registerShellTools(AiServices<?> builder) {
-        // 始终注册：总闸在工具内部按当前值判断，管理界面开关后已缓存的 assistant 也即时生效
-        builder.tools(shellTools);
-        // 本地文件工具与本地命令共用同一套总闸/模式/允许目录，一并挂上
-        builder.tools(fileTools);
-    }
-
-    /** 网页抓取：始终注册（CHAT/RESEARCH），总闸在工具内部按当前值判断，管理界面开关即时生效。 */
-    private void registerWebFetchTools(AiServices<?> builder) {
-        builder.tools(webFetchTools);
+        tools.add(searchBudgetGuard);
+        log.debug("已纳入 GuardedSearchTool + 预算守卫 max={}", tuningSettings.researchMaxSearchesOrDefault());
     }
 
     // ==================== 文件写入确认 ====================
@@ -756,19 +739,6 @@ public class AssistantRegistry {
      */
     public void setShellConfirmNotifier(String sessionId, ShellTools.ConfirmNotifier notifier) {
         shellTools.setConfirmNotifier(sessionId, notifier);
-    }
-
-    /**
-     * 领券工具（PLAN-MEITUAN-COUPON）：仅挂 CHAT 家族（同 ShellTools「始终注册 + 调用时读
-     * 总闸」模式，场景中心开关即时生效，不重建 assistant）。
-     */
-    private void registerCouponTools(AiServices<?> builder) {
-        builder.tools(couponTools);
-    }
-
-    /** 定时任务工具（PLAN-CAPABILITY-UPGRADES 一）：仅挂 CHAT 家族，任务只能绑当前会话。 */
-    private void registerCronTools(AiServices<?> builder) {
-        builder.tools(cronTools);
     }
 
     // ==================== 会话记忆窗口 ====================

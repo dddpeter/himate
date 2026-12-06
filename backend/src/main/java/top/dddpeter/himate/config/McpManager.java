@@ -28,8 +28,8 @@ import java.util.Map;
  * envInherit=false 时仅极简基础环境 + env）。
  *
  * <p>热重载语义：{@link #reload()} 重新读取配置 → 建新客户端 → 原子替换快照 → 关闭旧客户端。
- * assistant 缓存里持有的是 {@link DelegatingMcpToolProvider}（稳定对象），它每次调用都取当前
- * provider，因此重载后**已缓存的 assistant 也立即用上新工具**，无需逐出缓存。
+ * assistant 缓存里持有的是 {@link McpFirstToolProvider}（每链路创建一次的稳定对象），它每次调用
+ * 都取当前 provider，因此重载后**已缓存的 assistant 也立即用上新工具**，无需逐出缓存。
  *
  * <p>单个 server 初始化失败不影响其余 server（与 McpToolProvider.failIfOneServerFails=false 一致）。
  */

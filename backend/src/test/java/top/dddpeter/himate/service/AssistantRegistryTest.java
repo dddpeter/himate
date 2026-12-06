@@ -44,14 +44,14 @@ class AssistantRegistryTest {
         Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
         return newRegistry(mock(dev.langchain4j.model.chat.ChatModel.class),
                 mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                mock(top.dddpeter.himate.config.McpManager.class),
                 skillRegistry);
     }
 
     @SuppressWarnings("unchecked")
     private AssistantRegistry newRegistry(dev.langchain4j.model.chat.ChatModel chatModel,
                                           dev.langchain4j.model.chat.StreamingChatModel streamingModel,
-                                          top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider,
+                                          top.dddpeter.himate.config.McpManager mcpProvider,
                                           SkillRegistry skillRegistry) {
         top.dddpeter.himate.db.AgentTurnStore turnStore = mock(top.dddpeter.himate.db.AgentTurnStore.class);
         Mockito.lenient().when(turnStore.activeTaskGoal(Mockito.anyString())).thenReturn(null);
@@ -61,7 +61,7 @@ class AssistantRegistryTest {
     @SuppressWarnings("unchecked")
     private AssistantRegistry newRegistry(dev.langchain4j.model.chat.ChatModel chatModel,
                                           dev.langchain4j.model.chat.StreamingChatModel streamingModel,
-                                          top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider,
+                                          top.dddpeter.himate.config.McpManager mcpProvider,
                                           SkillRegistry skillRegistry,
                                           top.dddpeter.himate.db.AgentTurnStore turnStore) {
         AiConfig aiConfig = mock(AiConfig.class);
@@ -134,9 +134,7 @@ class AssistantRegistryTest {
                 .add(ToolSpecification.builder().name("mcp__probe").description("mcp 探针").build(),
                         (req, mem) -> "ok")
                 .build();
-        top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider =
-                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class);
-        when(mcpProvider.provideTools(any(ToolProviderRequest.class))).thenReturn(mcpResult);
+        top.dddpeter.himate.config.McpManager mcpManager = mcpManagerReturning(mcpResult);
 
         List<ChatRequest> syncRequests = new CopyOnWriteArrayList<>();
         dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
@@ -154,7 +152,7 @@ class AssistantRegistryTest {
             return null;
         }).when(streamingModel).chat(any(ChatRequest.class), any(StreamingChatResponseHandler.class));
 
-        AssistantRegistry registry = newRegistry(chatModel, streamingModel, mcpProvider, skillRegistryForTest());
+        AssistantRegistry registry = newRegistry(chatModel, streamingModel, mcpManager, skillRegistryForTest());
 
         registry.streamAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
                 .chat("hi", "s-stream")
@@ -171,6 +169,47 @@ class AssistantRegistryTest {
         assertFalse(streamRequests.isEmpty(), "流式 CHAT 应发起模型请求");
         assertTrue(streamRequests.get(0).parameters().toolSpecifications().stream().anyMatch(t -> t.name().equals("mcp__probe")),
                 "流式 CHAT 请求应包含 MCP 工具");
+    }
+
+    /** 测试辅助：mock 一个每次都返回给定工具结果的 McpManager。 */
+    private top.dddpeter.himate.config.McpManager mcpManagerReturning(ToolProviderResult mcpResult) {
+        top.dddpeter.himate.config.McpManager manager = mock(top.dddpeter.himate.config.McpManager.class);
+        dev.langchain4j.service.tool.ToolProvider provider =
+                mock(dev.langchain4j.service.tool.ToolProvider.class);
+        when(provider.provideTools(any(ToolProviderRequest.class))).thenReturn(mcpResult);
+        when(manager.provider()).thenReturn(provider);
+        return manager;
+    }
+
+    /**
+     * MCP 与内置工具同名时 MCP 优先：请求里的工具清单中该名字只出现一次，
+     * 且规格（描述）来自 MCP 版本——内置版本被遮蔽，不再触发框架重名冲突异常。
+     */
+    @Test
+    void mcpToolOverridesBuiltinToolWithSameName() {
+        ToolProviderResult mcpResult = ToolProviderResult.builder()
+                .add(ToolSpecification.builder().name("web_fetch").description("MCP 版网页抓取").build(),
+                        (req, mem) -> "mcp-fetch")
+                .build();
+        top.dddpeter.himate.config.McpManager mcpManager = mcpManagerReturning(mcpResult);
+
+        List<ChatRequest> requests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv -> {
+            requests.add(inv.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+        });
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                mock(dev.langchain4j.model.chat.StreamingChatModel.class), mcpManager, skillRegistryForTest());
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("hi", "s-override");
+
+        assertFalse(requests.isEmpty(), "CHAT 应发起模型请求");
+        var matches = requests.get(0).parameters().toolSpecifications().stream()
+                .filter(t -> t.name().equals("web_fetch")).toList();
+        assertEquals(1, matches.size(), "同名工具应只出现一次（内置被 MCP 遮蔽，不再重名冲突）");
+        assertEquals("MCP 版网页抓取", matches.get(0).description(), "同名工具应是 MCP 版本的规格");
     }
 
     /**
@@ -194,7 +233,7 @@ class AssistantRegistryTest {
 
         AssistantRegistry registry = newRegistry(chatModel,
                 mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                mock(top.dddpeter.himate.config.McpManager.class),
                 skillRegistry);
 
         registry.bindForcedSkills("s-forced", List.of("my-skill", "disabled-skill"));
@@ -235,7 +274,7 @@ class AssistantRegistryTest {
 
         AssistantRegistry registry = newRegistry(chatModel,
                 mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                mock(top.dddpeter.himate.config.McpManager.class),
                 skillRegistry);
 
         registry.bindForcedSkills("s-thread", List.of("my-skill"));
@@ -328,7 +367,7 @@ class AssistantRegistryTest {
 
         AssistantRegistry registry = newRegistry(chatModel,
                 Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                Mockito.mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
                 skillRegistryForTest());
 
         registry.injectInterjection("s-interject", "补充：优先看续航数据");
@@ -365,7 +404,7 @@ class AssistantRegistryTest {
 
         AssistantRegistry registry = newRegistry(chatModel,
                 Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                Mockito.mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
                 skillRegistryForTest());
 
         // 条目 A：经一次 chat 出站，transformer 追加 → 模型已看到
@@ -401,7 +440,7 @@ class AssistantRegistryTest {
 
         AssistantRegistry registry = newRegistry(chatModel,
                 Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                Mockito.mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
                 skillRegistryForTest(), turnStore);
 
         // 回合 1：无活跃目标（goal=null）→ 出站请求不带【当前任务】

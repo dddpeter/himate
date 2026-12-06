@@ -23,7 +23,7 @@ import java.util.Map;
  * MCP 管理端点（PLAN-V3 R3）：列出 server 与连接状态、工具清单，支持热重载、
  * 粘贴批量导入与删除。
  *
- * <p>重载后已缓存的 assistant 也会用上新工具（经 {@code DelegatingMcpToolProvider} 动态委托），
+ * <p>重载后已缓存的 assistant 也会用上新工具（经 {@code McpFirstToolProvider} 每次取当前 provider），
  * 因此这里不需要逐出模型缓存。
  */
 @RestController
