@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
 import { cancelSessionStream, fetchActiveStreams } from '../api/client'
 import { splitThink } from '../utils/splitThink'
-import type { ChatRequest, SsePayload } from '../types'
+import type { ChatRequest, Message, SsePayload } from '../types'
 
 /** 从 /files/xxx.ext 提取文件名（供 PPT 卡片展示与下载名）。 */
 function extractFileName(url: string): string | undefined {
@@ -172,16 +172,28 @@ export function useSSE() {
             }, sid)
           }
           break
-        case 'usage':
-          updateMessage(ids.assistantId, { usage: {
+        case 'round':
+          // agent 循环进入第 N 轮 LLM 调用（每轮"思考→工具"算一轮）：实时写入，气泡展示"第 N 轮"
+          if (typeof payload.round === 'number' && payload.round > 0) {
+            updateMessage(ids.assistantId, { agentRounds: payload.round }, sid)
+          }
+          break
+        case 'usage': {
+          const usagePatch: Partial<Message> = { usage: {
             model: payload.model ?? 'default',
             inputTokens: payload.inputTokens,
             outputTokens: payload.outputTokens,
             cachedTokens: payload.cachedTokens,
             contextWindow: payload.contextWindow,
             contextTokens: payload.contextTokens,
-          } }, sid)
+          } }
+          // 权威终值：仅在有值时覆盖，避免把 round 事件写入的实时轮数抹成 undefined
+          if (typeof payload.rounds === 'number' && payload.rounds > 0) {
+            usagePatch.agentRounds = payload.rounds
+          }
+          updateMessage(ids.assistantId, usagePatch, sid)
           break
+        }
         case 'done':
           applySplit(true)
           updateMessage(ids.assistantId, { isStreaming: false }, sid)

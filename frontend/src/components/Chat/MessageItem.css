@@ -130,6 +130,42 @@
   color: var(--color-success);
 }
 
+/* ---- meta 行尾 agent 轮次徽章：完成态弱显同 usage 族，流式态 accent 高亮 + 圆点呼吸 ---- */
+.message-rounds {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 8px;
+  font-size: 10.5px;
+  color: var(--color-faint);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.message-rounds__icon {
+  font-size: 11px;
+  line-height: 1;
+}
+
+.message-rounds--live {
+  color: var(--color-primary);
+}
+
+.message-rounds--live .message-rounds__icon {
+  animation: rounds-pulse 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-rounds--live .message-rounds__icon {
+    animation: none;
+  }
+}
+
+@keyframes rounds-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+
 /* ---- 用户消息：轻气泡（accent-soft 底 + 紫细边框）---- */
 .message-item--user .message-bubble {
   background: var(--color-user-bubble);

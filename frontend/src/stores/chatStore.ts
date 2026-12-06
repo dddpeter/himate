@@ -257,7 +257,17 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
     const better = prev.isStreaming !== m.isStreaming
       ? (m.isStreaming ? prev : m)
       : (m.content.length >= prev.content.length ? m : prev)
-    map.set(m.id, better)
+    // 元数据补全：择优只比流式态与内容长度；usage/轮数/思考片段/技能卡在另一副本
+    // 可能更完整（观看端晚加入、跨窗口一侧丢事件、done 前订阅中断），缺失时从对方补齐，
+    // 防止同 id 合并整条覆盖把元数据丢掉
+    const other = better === m ? prev : m
+    map.set(m.id, {
+      ...better,
+      usage: better.usage ?? other.usage,
+      agentRounds: better.agentRounds ?? other.agentRounds,
+      thinking: better.thinking ?? other.thinking,
+      skillsLoaded: better.skillsLoaded ?? other.skillsLoaded,
+    })
   }
   return [...map.values()].sort((x, y) => x.timestamp - y.timestamp)
 }

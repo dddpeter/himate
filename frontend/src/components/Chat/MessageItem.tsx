@@ -107,6 +107,29 @@ function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
   )
 }
 
+/**
+ * assistant 气泡头部行尾的 agent 轮次徽章：流式中显示实时"第 N 轮"，完成后
+ * "N 轮 · M 工具"。轮数≤1（无工具的普通回复）不渲染，避免噪音；rounds≤0 时
+ * 在流式态也不渲染（数值未知）。live 态圆点呼吸提示与侧栏 LiveIndicator 同语汇。
+ */
+function RoundsBadge({ rounds, toolCount, streaming }: { rounds: number; toolCount: number; streaming: boolean }) {
+  if (rounds <= 1) return null
+  const label = streaming
+    ? `第 ${rounds} 轮`
+    : (toolCount > 0 ? `${rounds} 轮 · ${toolCount} 工具` : `${rounds} 轮`)
+  return (
+    <span
+      className={`message-rounds ${streaming ? 'message-rounds--live' : ''}`}
+      title={streaming
+        ? `agent 循环进行中：第 ${rounds} 轮模型调用`
+        : `本次回复共 ${rounds} 轮模型调用${toolCount > 0 ? `、${toolCount} 次工具调用` : ''}`}
+    >
+      <span className="message-rounds__icon" aria-hidden>⟳</span>
+      <span>{label}</span>
+    </span>
+  )
+}
+
 /** PPT 下载卡片 */
 function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string }) {
   return (
@@ -227,8 +250,15 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
-          {!isUser && message.usage && (
-            <span className="message-item__meta-end"><UsageBadge usage={message.usage} /></span>
+          {!isUser && (message.usage || (message.agentRounds != null && message.agentRounds > 1)) && (
+            <span className="message-item__meta-end">
+              <RoundsBadge
+                rounds={message.agentRounds ?? 0}
+                toolCount={message.toolCalls?.length ?? 0}
+                streaming={!!message.isStreaming}
+              />
+              {message.usage && <UsageBadge usage={message.usage} />}
+            </span>
           )}
         </div>
 

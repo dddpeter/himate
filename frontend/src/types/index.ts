@@ -58,6 +58,8 @@ export interface UsageInfo {
    * "上下文占用"只能按 contextTokens 算。
    */
   contextTokens?: number
+  /** 本次回复的 agent 轮数（LLM 调用次数，含最终作答轮；done 前的 usage 事件携带权威终值） */
+  rounds?: number
 }
 
 /** 上下文自动压缩进度（notice 事件 type=compacting/compacted/compaction_failed） */
@@ -101,6 +103,11 @@ export interface Message {
   skills?: string[]
   /** 本轮已加载的技能名（skill SSE 事件与 loadSkill 工具调用写入；助手气泡技能卡） */
   skillsLoaded?: string[]
+  /**
+   * agent 轮数（LLM 调用次数，含最终作答轮）：round SSE 事件流式写入实时值，
+   * usage 事件的 rounds 在 done 前给权威终值。无工具的普通回复为 1，UI 不展示。
+   */
+  agentRounds?: number
 }
 
 /** 模型档案协议 */
@@ -232,6 +239,10 @@ export interface SsePayload {
   contextWindow?: number
   /** usage 事件：服务端记忆窗口当前的估算 token（上下文占用按它算） */
   contextTokens?: number
+  /** usage 事件：本次回复的 agent 轮数（LLM 调用次数，权威终值） */
+  rounds?: number
+  /** round 事件：agent 循环进入第 N 轮 LLM 调用 */
+  round?: number
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number
   keptCount?: number
