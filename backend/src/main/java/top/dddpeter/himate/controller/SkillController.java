@@ -116,6 +116,38 @@ public class SkillController {
         m.put("total", registry.list().size());
         m.put("active", registry.active().size());
         m.put("roots", registry.roots().stream().map(p -> p.toString()).toList());
+        m.put("defaults", registry.defaults());
         return m;
+    }
+
+    // ==================== 默认技能（新会话自动套用） ====================
+
+    /**
+     * 设置默认技能名单：请求未指定技能时自动套用（新会话默认开启 ADHD 模式即在此配置）。
+     * body: {"skills": ["i-have-adhd"]}；空数组/缺省 = 清空。
+     */
+    @PutMapping("/skills/defaults")
+    public Map<String, Object> setDefaults(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("skills");
+        java.util.List<String> names = new java.util.ArrayList<>();
+        if (raw instanceof java.util.List<?> list) {
+            for (Object o : list) {
+                if (o != null) {
+                    names.add(String.valueOf(o));
+                }
+            }
+        }
+        try {
+            java.util.List<String> now = registry.setDefaults(names);
+            Map<String, Object> m = snapshot();
+            m.put("ok", true);
+            m.put("defaults", now);
+            m.put("message", now.isEmpty()
+                    ? "已清空默认技能，新会话不再自动套用"
+                    : "已设置默认技能 " + now + "，新会话自动套用（下一轮对话生效）");
+            return m;
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        }
     }
 }

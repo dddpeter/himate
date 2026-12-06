@@ -630,6 +630,28 @@
 
 .settings-skill__install-hint { margin-top: -4px; }
 
+/* Skill Tab：默认技能（新会话自动套用） */
+
+.settings-skill__defaults {
+  border: 1px solid var(--color-border-light);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.settings-skill__defaults-title {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.settings-skill__defaults-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  margin-top: 6px;
+}
+
 .settings-mcp__badge {
   font-size: 10.5px;
   padding: 1px 7px;

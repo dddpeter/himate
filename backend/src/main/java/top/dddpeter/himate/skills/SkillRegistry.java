@@ -42,6 +42,8 @@ public class SkillRegistry {
     static final List<String> DEFAULT_DIRS = List.of(".agents/skills", ".himate/skills");
     /** 禁用名单在 app_config 中的键（JSON 字符串数组）。 */
     public static final String DISABLED_KEY = "skills.disabled";
+    /** 默认技能在 app_config 中的键（JSON 字符串数组）。 */
+    public static final String DEFAULT_KEY = "skills.default";
     /** 技能清单里单个描述的最大展示长度（超出截断，避免 prompt 膨胀）。 */
     static final int MAX_PROMPT_DESCRIPTION = 160;
     /** 单个附带文件可读上限（readSkillResource）。 */
@@ -70,6 +72,8 @@ public class SkillRegistry {
     private final ObjectMapper mapper;
     private volatile List<Skill> skills;
     private final Set<String> disabled = ConcurrentHashMap.newKeySet();
+    /** 默认技能名单：请求未指定技能时自动套用（每请求实时读取，启停/重扫即时生效）。 */
+    private volatile Set<String> defaultSkills = Set.of();
 
     @Autowired
     public SkillRegistry(Environment env,
@@ -80,6 +84,7 @@ public class SkillRegistry {
         this.mapper = mapper;
         this.skills = scan(roots);
         loadDisabled();
+        loadDefaults();
         log.info("技能扫描完成：共加载 {} 个技能（启用 {}）{}", skills.size(), active().size(),
                 skills.stream().map(Skill::name).toList());
     }
@@ -165,6 +170,10 @@ public class SkillRegistry {
         if (pruned) {
             persistDisabled();
         }
+        // 默认技能名单同步修剪：已卸载的技能不再作为默认（持久化名单保留原项，与禁用名单同口径）
+        Set<String> effectiveDefaults = new LinkedHashSet<>(defaultSkills);
+        effectiveDefaults.retainAll(names);
+        this.defaultSkills = Set.copyOf(effectiveDefaults);
         log.info("技能重扫完成：共 {} 个（启用 {}）{}", rescanned.size(), active().size(),
                 rescanned.stream().map(Skill::name).toList());
         return rescanned;
@@ -435,8 +444,88 @@ public class SkillRegistry {
             m.put("description", s.description());
             m.put("source", s.sourceDirName());
             m.put("enabled", !disabled.contains(s.name()));
+            m.put("isDefault", defaultSkills.contains(s.name()));
             out.add(m);
         }
         return out;
+    }
+
+    // ==================== 默认技能（新会话自动套用） ====================
+
+    /** 当前默认技能名单（快照，按名称排序）。 */
+    public List<String> defaults() {
+        return defaultSkills.stream().sorted().toList();
+    }
+
+    /**
+     * 设置默认技能名单并持久化。
+     *
+     * @param names 技能名称清单；空/ null = 清空默认技能
+     * @return 变更后的默认技能名单（已过滤不存在或已禁用的技能）
+     * @throws IllegalArgumentException 任一技能不存在
+     */
+    public List<String> setDefaults(java.util.List<String> names) {
+        Set<String> validated = new LinkedHashSet<>();
+        if (names != null) {
+            for (String n : names) {
+                if (n == null || n.isBlank()) {
+                    continue;
+                }
+                Skill skill = find(n);
+                if (skill == null) {
+                    throw new IllegalArgumentException("技能不存在：" + n);
+                }
+                validated.add(skill.name());
+            }
+        }
+        this.defaultSkills = Set.copyOf(validated);
+        persistDefaults();
+        log.info("默认技能已更新: {}（{} 个）", defaults(), defaultSkills.size());
+        return defaults();
+    }
+
+    /** 请求未指定技能时应套用的默认技能：过滤已禁用/已卸载的，保持传入顺序。 */
+    public java.util.List<String> effectiveDefaults() {
+        if (defaultSkills.isEmpty()) {
+            return java.util.List.of();
+        }
+        return defaultSkills.stream()
+                .filter(this::isEnabled)
+                .sorted()
+                .toList();
+    }
+
+    private void loadDefaults() {
+        if (store == null) {
+            return;
+        }
+        String raw = store.getConfig(DEFAULT_KEY);
+        if (raw == null || raw.isBlank()) {
+            return;
+        }
+        try {
+            String[] names = mapper.readValue(raw, String[].class);
+            Set<String> present = presentNames(skills);
+            Set<String> loaded = new LinkedHashSet<>();
+            for (String n : names) {
+                if (n != null && present.contains(n)) {
+                    loaded.add(n);
+                }
+            }
+            this.defaultSkills = Set.copyOf(loaded);
+        } catch (Exception e) {
+            log.warn("默认技能名单解析失败（按空处理）: {}", e.getMessage());
+        }
+    }
+
+    private void persistDefaults() {
+        if (store == null) {
+            return;
+        }
+        try {
+            store.putConfig(DEFAULT_KEY, mapper.writeValueAsString(defaultSkills.stream().sorted().toList()));
+        } catch (Exception e) {
+            log.warn("默认技能名单保存失败: {}", e.getMessage());
+        }
     }
 }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { fetchSkills, installSkill, rescanSkills, setSkillEnabled } from '../../api/client'
+import { fetchSkills, installSkill, rescanSkills, setDefaultSkills, setSkillEnabled } from '../../api/client'
 import type { SkillItem } from '../../types'
 
 /**
@@ -17,6 +17,7 @@ export default function SettingsSkillTab() {
   const [overwrite, setOverwrite] = useState(false)
   const [installing, setInstalling] = useState(false)
   const [installRoot, setInstallRoot] = useState<string | null>(null)
+  const [defaults, setDefaults] = useState<string[]>([])
   const fileRef = useRef<HTMLInputElement | null>(null)
 
   const load = useCallback(async () => {
@@ -28,6 +29,7 @@ export default function SettingsSkillTab() {
     }
     setLoadError(null)
     setSkills(data.skills)
+    setDefaults(data.defaults ?? [])
     if (data.roots?.length) {
       const hit = data.roots.find((r) => r.replace(/\\/g, '/').endsWith('.himate/skills'))
       if (hit) setInstallRoot(hit)
@@ -91,6 +93,23 @@ export default function SettingsSkillTab() {
 
   const activeCount = (skills || []).filter((s) => s.enabled).length
 
+  /** 勾选/取消默认技能：即时保存（服务端持久化，下一轮对话生效） */
+  const toggleDefault = async (name: string) => {
+    if (busy) return
+    setBusy('__default__')
+    setError(null)
+    setMsg(null)
+    const next = defaults.includes(name) ? defaults.filter((d) => d !== name) : [...defaults, name]
+    const r = await setDefaultSkills(next)
+    setBusy(null)
+    if (!r.ok) {
+      setError(r.error || '保存失败')
+      return
+    }
+    setDefaults(r.defaults ?? next)
+    setMsg(r.message || '已更新默认技能')
+  }
+
   return (
     <div className="settings-tab settings-skill">
       <div className="settings-skill__bar">
@@ -111,6 +130,30 @@ export default function SettingsSkillTab() {
       <p className="settings-hint">
         目录：~/.agents/skills、~/.himate/skills。禁用的技能不进入对话提示，也不可被模型加载；保存后下一轮对话生效。
       </p>
+
+      <div className="settings-skill__defaults">
+        <p className="settings-skill__defaults-title">默认技能（新会话自动套用）</p>
+        <p className="settings-hint">
+          勾选后，用户发送消息<b>未指定技能</b>时自动注入这些技能全文；用户显式指定技能时以指定为准。
+          勾选即时保存，下一轮对话生效。
+        </p>
+        <div className="settings-skill__defaults-list">
+          {(skills || []).filter((s) => s.enabled).map((s) => (
+            <label key={s.name} className="settings-mcp__check">
+              <input
+                type="checkbox"
+                checked={defaults.includes(s.name)}
+                disabled={busy !== null}
+                onChange={() => void toggleDefault(s.name)}
+              />
+              {s.name}
+            </label>
+          ))}
+          {skills && !skills.filter((s) => s.enabled).length && (
+            <span className="settings-hint">暂无启用中的技能可勾选。</span>
+          )}
+        </div>
+      </div>
 
       <div className="settings-skill__install">
         <input

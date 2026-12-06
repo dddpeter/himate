@@ -456,8 +456,15 @@ public class AssistantRegistry {
                 next = withReasoningEffort(next, effort);
             }
             // 用户指定技能强制注入：会话键表读取（第 2+ 轮回调线程上 ThreadLocal 不可见）
+            // 请求未指定技能时套用「默认技能」（设置 → 技能里配置，如新会话自动进入 ADHD 模式）；
+            // 用户显式指定的技能优先于默认——显式选择即覆盖默认，避免叠加撑爆上下文
             var forcedSkills = sessionId == null ? null : forcedSkillsBySession.get(sessionId);
-            if (forcedSkills != null && !forcedSkills.isEmpty()) {
+            if (forcedSkills == null || forcedSkills.isEmpty()) {
+                var defaults = skillRegistry.effectiveDefaults();
+                if (!defaults.isEmpty()) {
+                    next = appendForcedSkills(next, defaults);
+                }
+            } else {
                 next = appendForcedSkills(next, forcedSkills);
             }
             // 用户插话（生成中补充指示）：追加在出站请求尾部，**每轮都带**直到流收尾清理。

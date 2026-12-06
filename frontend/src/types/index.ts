@@ -412,12 +412,13 @@ export interface SharedMemoryConfigResult {
   hasApiKey?: boolean
 }
 
-/** 已安装技能（管理界面视图；enabled 反映是否参与对话） */
+/** 已安装技能（管理界面视图；enabled 反映是否参与对话，isDefault 反映是否为默认技能） */
 export interface SkillItem {
   name: string
   description: string
   source: string
   enabled: boolean
+  isDefault?: boolean
 }
 
 /** 技能列表响应 */
@@ -427,6 +428,8 @@ export interface SkillListResponse {
   active: number
   /** 扫描根目录（后端实际路径） */
   roots?: string[]
+  /** 默认技能名单（新会话未指定技能时自动套用） */
+  defaults?: string[]
 }
 
 /** 技能上传安装结果 */

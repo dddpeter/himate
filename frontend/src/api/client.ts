@@ -487,6 +487,16 @@ export async function rescanSkills(): Promise<SkillMutationResponse> {
   }
 }
 
+/** 设置默认技能（新会话未指定技能时自动套用；空数组=清空）；不抛错 */
+export async function setDefaultSkills(names: string[]): Promise<SkillMutationResponse> {
+  try {
+    const { data } = await http.put<SkillMutationResponse>('/skills/defaults', { skills: names })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
+  }
+}
+
 // ==================== MCP 管理 ====================
 
 /** MCP 状态总览（失败返回 null） */
