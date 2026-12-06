@@ -11,7 +11,7 @@
 | 文档问答 | 上传 .pdf/.docx/.pptx/.txt，基于文档内容问答，支持多轮追问 | 无 |
 | 联网调研 | SearXNG/Tavily 双引擎搜索（设置界面运行时切换，去重/截断/缓存）+ 每会话搜索硬预算，输出带来源链接的结构化报告 | SearXNG 或 Tavily（可选） |
 | 网页抓取 | web_fetch 工具：HTTP 直抓 + Jina Reader 降级转 Markdown；SSRF 防护（含重定向逐跳校验）、会话预算、缓存、截断 | 默认开启（设置 → 联网） |
-| 图片生成 | SenseNova 文生图，b64/URL 双模式，产物本地化 | SENSENOVA_API_KEY（可选） |
+| 图片生成 | 多 Provider 实例（设置 → 媒体增删改/启停/默认/在线测试，保存即时生效），SenseNova 文生图 b64/URL 双模式，产物本地化 | 首启由 env/yml 迁入 SQLite，之后界面为准 |
 | PPT 生成 | LLM 大纲（防御式解析 + 数量钳制）+ Apache POI 渲染 .pptx | 无（本地） |
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
 | 技能启停 | 目录式技能逐项启用/禁用 + 重新扫描；禁用不进入提示与工具 | 无 |
@@ -57,7 +57,7 @@ export LLM_BASE_URL=https://api.deepseek.com   # 可选，留空用 OpenAI 官�
 # export HQAI_KEY_ID=<你的应用KeyId>
 # export HQAI_SECRET_KEY=<你的SecretKey>
 
-# 可选：联网调研 / 图片生成 / 共享记忆
+# 可选：联网调研 / 图片生成 / 共享记忆（仅首次默认值，之后在设置界面改）
 export SEARXNG_BASE_URL=http://<searxng-host>:8080
 export SENSENOVA_API_KEY=<你的key>
 export OPENVIKING_ENABLED=true
@@ -130,6 +130,7 @@ services:
 | GET/PUT | `/api/v1/himate/sessions/{id}/messages` | 会话消息读取/覆盖 |
 | POST | `/api/v1/himate/chat/stream/join` | 观看窗口接入活跃会话流（SSE） |
 | POST | `/api/v1/himate/chat/stream/cancel` | 取消会话正在运行的流（停止按钮：脱离订阅；底层生成继续至自然结束，锁由收尾器释放，幂等） |
+| POST | `/api/v1/himate/chat/interject` | 生成中插话（不打断）：注入活跃流每轮请求尾部，模型从下一轮看到；无活跃流返回 NO_ACTIVE_STREAM |
 | GET | `/api/v1/himate/chat/streams/active` | 活跃流列表（多窗口自动接入） |
 | GET/PUT | `/api/v1/himate/config/{key}` | app_config KV 读写 |
 | GET/POST | `/api/v1/himate/model-profiles` | 模型档案列表/新增 |
@@ -162,7 +163,9 @@ services:
 | GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |
 | DELETE | `/api/v1/himate/memories?uri=` | 删除共享记忆（契约未实测，失败降级只读） |
 
-SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `round`（agent 循环第 N 轮 LLM 调用，气泡实时展示）/ `skill`（用户指定技能强制注入）/ `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。done 前的 `usage` 事件携带 token 用量与 `rounds`（本次回复的权威轮数）。
+SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `durationMs` 耗时）/ `thinking`（原生思考流）/ `round`（agent 循环第 N 轮 LLM 调用）/ `round_stat`（每轮 token/耗时小计）/ `progress`（搜索/抓取预算进度）/ `media` / `skill`（用户指定技能强制注入）/ `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。done 前的 `usage` 事件携带 token 用量、`rounds`（权威轮数）与 `durationMs`（总耗时）。
+
+生成中插话：`POST /chat/interject`——不打断当前回复，把用户补充指示注入活跃流（每轮请求携带，`ChatRequest` transformer 追加），模型从下一轮看到；无进行中的流返回 `NO_ACTIVE_STREAM`（前端回退普通发送）。
 
 ## 生产级设计要点
 
@@ -192,13 +195,13 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `round`（agent �
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
 | `skills.dirs` | ~/.agents/skills,~/.himate/skills | Agent Skills 扫描目录 |
 | `skills.install-dir` | ~/.himate/skills | 上传安装技能的落盘目录（装完自动重扫） |
-| `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算 |
+| `agent.research.max-searches` | 8 | 研究链路每会话搜索硬预算（首次默认值；设置 → 运行环境 · Agent 参数） |
 | `agent.web.fetch.enabled` / `agent.web.fetch.jina-enabled` | true / true | 网页抓取总闸与 Jina Reader 降级（首次默认值，运行时以 SQLite 为准，设置 → 联网） |
 | `agent.web.fetch.max-fetches` / `max-content-length` | 12 / 100000 | 每会话抓取硬预算 / 单次返回字符截断 |
 | `agent.web.search.provider` | searxng | 搜索引擎：`searxng` / `tavily`（运行时可切，tavily 未配 key 自动回退） |
 | `agent.web.search.tavily-api-key` | 空（`TAVILY_API_KEY`） | Tavily 凭证（也可在设置 → 联网 填写，只存本机不回显） |
-| `searxng.base-url` | http://localhost:18080 | SearXNG JSON API 地址 |
-| `media.providers.sensenova.api-key` | 空 | SenseNova 凭证 |
+| `searxng.base-url` / `language` / `max-results` / `enabled` | http://localhost:18080 / zh-CN / 8 / true | SearXNG 连接（首次默认值；设置 → 联网 · SearXNG 连接，下一轮搜索生效） |
+| `media.providers.sensenova.*` | 空 | 媒体 provider 首启迁入 media_providers 表（之后设置 → 媒体 管理多实例，DB 唯一事实源） |
 | `storage.local-path` | /data/files | 上传/生成文件根目录（会话元数据已迁 SQLite，用户记忆在 ~/.himate） |
 | `openviking.enabled` | false | 共享记忆开关 |
 | `openviking.base-url` | http://10.16.11.90:1933 | OpenViking 服务地址 |
@@ -207,7 +210,7 @@ SSE 事件：`text` / `tool_call` / `tool_result` / `media` / `round`（agent �
 ## 测试
 
 ```bash
-cd backend && mvn test   # 356 用例全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错/网页抓取全链路(SSRF/GBK/降级)/搜索引擎路由等
+cd backend && mvn test   # 544 用例全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错/网页抓取全链路(SSRF/GBK/降级)/搜索引擎路由等
 ```
 
 ## 架构速览

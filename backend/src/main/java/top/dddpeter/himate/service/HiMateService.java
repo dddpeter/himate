@@ -425,6 +425,31 @@ public class HiMateService {
         }
     }
 
+    /**
+     * 生成中插话（不打断）：把用户补充指示挂到活跃流的会话队列上，chatRequestTransformer
+     * 在**每一轮**出站请求里携带（追加在消息尾部，流收尾清理）——不走 ChatMemory，避开
+     * langchain4j replaceLast（出站请求最后一条 UserMessage 被换回原始消息）吞掉插话的问题。
+     * 模型从下一轮起看到插话；本轮已进入最终作答轮时，插话随记忆语境在下一问生效。
+     *
+     * @return ok=false 且 error=NO_ACTIVE_STREAM 表示当前没有进行中的流（前端回退普通发送）
+     */
+    public java.util.Map<String, Object> interject(String sessionId, String message) {
+        String sid = ensureSession(sessionId);
+        String text = message == null ? "" : message.strip();
+        if (text.isEmpty()) {
+            return java.util.Map.of("ok", false, "error", "EMPTY");
+        }
+        if (text.length() > 2000) {
+            text = text.substring(0, 2000);
+        }
+        if (streamHubs.get(sid) == null) {
+            return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
+        }
+        registry.injectInterjection(sid,
+                "【用户插话】用户在本次回复生成期间补充了以下指示，请结合当前任务消化执行：\n" + text);
+        return java.util.Map.of("ok", true, "round", roundTracker.current(sid));
+    }
+
     /** @return true=锁已移交流回调（流式路径），false=本次调用已同步完成，锁仍由当前线程持有 */
     private boolean doChatStream(ChatRequest request, SseEmitter emitter, String sessionId) {
         Intent intent = classifyIntent(request);
@@ -690,6 +715,7 @@ public class HiMateService {
             streamHubs.remove(sessionId);
             roundTracker.remove(sessionId);
             registry.unbindEffort(sessionId);
+            registry.clearInterjections(sessionId);
             registry.setCompactionListener(sessionId, null);
             registry.setFileConfirmNotifier(sessionId, null);
             registry.setShellConfirmNotifier(sessionId, null);
@@ -703,8 +729,14 @@ public class HiMateService {
         };
         streamFinishers.put(sessionId, self[0]);
         // 轮次追踪：chatRequestTransformer 每轮（含最终作答轮）自增并经 hub 推 round 事件；
-        // 收尾移除（所有权守卫已覆盖超时/顶替场景，迟到的 bump 因无注册而静默放行）
+        // 收尾移除（所有权守卫已覆盖超时/顶替场景，迟到的 bump 因无注册而静默放行）。
+        // roundStart 供 round_stat 计算每轮耗时（transformer 与该轮 chat 同线程顺序执行）。
+        long[] roundStart = {System.nanoTime()};
+        long streamStart = System.nanoTime();
+        // 进行中工具的起点（id → nanoTime），onToolExecuted 时算耗时
+        java.util.Map<String, Long> toolStarts = new java.util.concurrent.ConcurrentHashMap<>();
         roundTracker.register(sessionId, round -> {
+            roundStart[0] = System.nanoTime();
             try {
                 hub.send(SseEvent.round(round));
             } catch (Exception ignored) {}
@@ -723,6 +755,13 @@ public class HiMateService {
                         }
                     }
                 })
+                .onPartialThinking(thinking -> {
+                    // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
+                    // 前端与 <think> 内联拆分并列展示
+                    try {
+                        hub.send(SseEvent.thinking(thinking.text()));
+                    } catch (Exception ignored) {}
+                })
                 .beforeToolExecution(before -> {
                     // 工具调用开始：先在上一轮旁白后补段落分隔（多轮文本会被框架直接拼接）
                     try {
@@ -731,7 +770,9 @@ public class HiMateService {
                     try {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
                         String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();
-                        hub.send(SseEvent.toolCall(id, req.name(), req.arguments()));
+                        toolStarts.put(id, System.nanoTime());
+                        hub.send(SseEvent.toolCall(id, req.name(), req.arguments(),
+                                roundTracker.current(sessionId)));
                         if (turnId != null) {
                             turnStore.addPendingTool(turnId,
                                     new top.dddpeter.himate.db.AgentTurnStore.PendingTool(
@@ -739,12 +780,31 @@ public class HiMateService {
                         }
                     } catch (Exception ignored) {}
                 })
+                .onIntermediateResponse(resp -> {
+                    // 每轮中间响应（工具轮完成、最终作答前）：该轮耗时与 token 小计，
+                    // ToolTrace 按轮分组的小计展示用；token 上游未返回时缺省
+                    try {
+                        int round = roundTracker.current(sessionId);
+                        long durationMs = (System.nanoTime() - roundStart[0]) / 1_000_000L;
+                        var tu = resp.tokenUsage();
+                        hub.send(SseEvent.roundStat(round,
+                                tu == null || tu.inputTokenCount() == null ? null : tu.inputTokenCount().longValue(),
+                                tu == null || tu.outputTokenCount() == null ? null : tu.outputTokenCount().longValue(),
+                                durationMs));
+                    } catch (Exception ignored) {}
+                })
                 .onToolExecuted(toolExecution -> {
-                    // 工具调用结束
+                    // 工具调用结束：耗时 + 预算进度随结果下发
                     try {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
                         String id = req.id() == null ? req.name() : req.id();
-                        hub.send(SseEvent.toolResult(id, req.name(), toolExecution.result()));
+                        Long start = toolStarts.remove(id);
+                        Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
+                        hub.send(SseEvent.toolResult(id, req.name(), toolExecution.result(), durationMs));
+                        int[] progress = registry.progressSnapshot(sessionId);
+                        if (progress[0] >= 0 || progress[2] >= 0) {
+                            hub.send(SseEvent.progress(progress[0], progress[1], progress[2], progress[3]));
+                        }
                         if (turnId != null) {
                             turnStore.removePendingTool(turnId, req.name());
                         }
@@ -757,8 +817,9 @@ public class HiMateService {
                 })
                 .onCompleteResponse(resp -> {
                     try {
+                        long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
                         hub.send(SseEvent.usage(usagePayload(ref, resp, registry.contextTokens(sessionId),
-                                roundTracker.current(sessionId))));
+                                roundTracker.current(sessionId), totalMs)));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
                     self[0].run();
@@ -811,9 +872,10 @@ public class HiMateService {
      * contextTokens 是会话记忆当前窗口的估算体量——inputTokens 是一轮内各次调用的累计值，
      * 带 agentic 轮次时会远大于真实上下文，顶栏"上下文占用"只能按 contextTokens 算。
      * rounds 是本次回复的 agent 轮数（>0 时携带；完成时的权威值，兜底迟到接入的观看窗口）。
+     * durationMs 是整条流（首轮请求到完成）的总耗时。
      */
     private static java.util.Map<String, Object> usagePayload(ProfileRef ref,
-            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds) {
+            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds, long durationMs) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         String model = resp.modelName();
         if (model == null || model.isBlank()) {
@@ -826,6 +888,9 @@ public class HiMateService {
         }
         if (rounds > 0) {
             data.put("rounds", rounds);
+        }
+        if (durationMs > 0) {
+            data.put("durationMs", durationMs);
         }
         dev.langchain4j.model.output.TokenUsage usage = resp.tokenUsage();
         if (usage == null) {

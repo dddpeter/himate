@@ -200,6 +200,19 @@ public class HiMateController {
         return Map.of("status", "ok");
     }
 
+    /**
+     * 生成中插话（不打断）：把用户补充指示注入活跃流，chatRequestTransformer 每轮
+     * 出站请求尾部携带，模型从下一轮起看到。无进行中的流时返回 NO_ACTIVE_STREAM，
+     * 前端回退为普通发送（等价于流已结束的排队发送）。
+     */
+    @PostMapping("/chat/interject")
+    public Map<String, Object> interject(@RequestBody Map<String, Object> body) {
+        String sessionId = (String) body.get("sessionId");
+        String message = (String) body.get("message");
+        log.info("interject: sessionId={}", sessionId);
+        return service.interject(sessionId, message);
+    }
+
     /** 拉取会话消息的服务端副本（跨浏览器历史同步）。 */
     @GetMapping("/sessions/{sessionId}/messages")
     public Map<String, Object> getSessionMessages(@PathVariable String sessionId) {

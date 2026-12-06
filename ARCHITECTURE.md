@@ -105,15 +105,20 @@ HiMateService.chatStream
   │
   ▼ streamToken(TokenStream)
   ├─ onPartialResponse → text 事件（StreamHub 同时广播给观看窗口）
+  ├─ onPartialThinking → thinking 事件（推理模型原生思考流转发，此前该通道被丢弃）
   ├─ chatRequestTransformer（每轮应用，BiFunction 带 memoryId=sessionId）→ round 事件 + usage(rounds)
   │   AgentRoundTracker 按会话计数 LLM 调用轮数；projectDocs/推理强度也按 memoryId 取值
   │   （流式第 2+ 轮请求构建在 HTTP 客户端回调线程上，ThreadLocal 会话态不可见）
-  ├─ beforeToolExecution → tool_call 事件；onToolExecuted → tool_result 事件
-  ├─ onCompleteResponse → usage 事件（token 用量 + rounds 权威轮数）→ done 事件 → emitter.complete()
+  │   用户插话队列在此逐轮追加到出站请求尾部（/chat/interject 注入，不写记忆、
+  │   不受 langchain4j replaceLast 影响；流收尾清理）
+  ├─ beforeToolExecution → tool_call 事件（含轮次）；onToolExecuted → tool_result（含耗时）
+  │   + progress 事件（搜索/抓取预算已用与上限）
+  ├─ onIntermediateResponse → round_stat 事件（每轮 token/耗时小计）
+  ├─ onCompleteResponse → usage 事件（token 用量 + rounds 权威轮数 + 总耗时）→ done 事件 → emitter.complete()
   └─ onError → 记日志 + 修复会话记忆（消息参数类错误时）→ error(UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL,
      detail 携带上游原始错误 body)；客户端断开降级为 debug 日志
   │
-  finally：unlockSession + roundTracker/effortBySession 清理 + CURRENT_SESSION_ID.remove()
+  finally：unlockSession + roundTracker/effortBySession/插话队列清理 + CURRENT_SESSION_ID.remove()
 ```
 
 **多窗口观看**：流事件经 `StreamHub` 广播——后开窗口走 `/chat/stream/join` 接入实时流（先重放已生成正文保证画面连续），`/chat/streams/active` 列出活跃流供自动接入；观看端复用发起端的消息 id，多窗口合并天然去重。
@@ -178,18 +183,23 @@ HiMateService.chatStream
 - `RoutingSearchEngine`：双引擎路由——按 `WebSearchSettings`（SQLite `app_config`，设置 → 联网）当前选择委托 SearXNG 或 Tavily（官方 `langchain4j-web-search-engine-tavily`），切换下一次搜索即生效；Tavily 引擎**惰性构建**（key 变更自动重建，改 key 无需重启）；选 tavily 未配 key 自动回退 SearXNG；两引擎均不可用返回空结果不影响启动。
 - `SearchResultsSanitizer`：面向 WebSearchTool 渲染后纯文本的兜底治理（URL 去重 + 1200 字符截断 + 5 分钟 TTL 查询缓存，上限 64 条）。解析不出结构时原样截断，保证任何输入都有安全出口。
 
-### 4.5 media — 媒体生成（可插拔 Provider）
+### 4.5 media — 媒体生成（可插拔 Provider，多实例）
 
 ```
 MediaTools ──▶ MediaProviderRegistry ──▶ MediaProvider 实现
-                启动时收集全部 Provider Bean，按能力(MediaCapability)分组索引，
-                组内按 priority 升序；零能力 provider（凭证未配置）跳过注册。
-                generate()：选 provider → 生成 →（图片可选）MediaStorageService 下载本地化
+                索引两路：media_providers 表（工厂按 type 逐行构建，界面可增删改查）
+                + 本地静态 Bean（local-ppt）；reload() volatile 整表替换，请求线程无锁读。
+                generate()：default-provider（app_config，即时生效）→ priority → 注册顺序
+                → 生成 →（图片可选）MediaStorageService 下载本地化
 ```
 
-- `SenseNovaImageProvider`：SenseNova 文生图，b64/URL 双模式，产物本地化解决签名 URL 过期；尺寸从自然语言解析（4K/1:1/16:9/9:16 → 官方常量）。
+- `SenseNovaImageProvider`（PLAN-MEDIA-UI R1 工厂产物）：SenseNova 文生图，b64/URL 双模式，
+  产物本地化解决签名 URL 过期；尺寸从自然语言解析。同一厂商可配多实例（不同账号/Key），
+  「设置 → 媒体」管理：启停/优先级/默认/在线测试，保存即时生效；首启由
+  `MediaEnvMigrator` 把 yml/env 配置迁入表（media_env_migrated 标记，之后 DB 唯一事实源）。
 - `LocalPptProvider`：LLM 生成大纲（防御式解析 + 数量钳制）→ Apache POI 渲染 .pptx，全程本地无外部依赖。
-- 新增厂商 = 配置块（`media.providers.<name>`）+ 一个 `MediaProvider` 实现，注册表自动路由。
+- 新增厂商 = 一个 `MediaProviderFactory` + `MediaProvider` 实现（type 下拉预留 dall-e/wanx），
+  注册表自动路由，前端无需改编排层。
 
 ### 4.6 memory — 记忆体系（三层）
 

@@ -259,6 +259,20 @@ public class WebFetchTools {
         fetchCounters.remove(sessionId);
     }
 
+    /** 某会话已用抓取次数（预算进度展示用；未调用过返回 0）。 */
+    public int used(String sessionId) {
+        if (sessionId == null) {
+            return 0;
+        }
+        AtomicInteger counter = fetchCounters.get(sessionId);
+        return counter == null ? 0 : counter.get();
+    }
+
+    /** 抓取预算上限（progress 事件展示用）。 */
+    public int maxFetches() {
+        return properties.getMaxFetches();
+    }
+
     /** 日志用：query 里的值全部抹掉（token/code/签名这类凭证常挂在 URL 上，日志会被贴出去）。 */
     static String redactUrl(String url) {
         if (url == null) {

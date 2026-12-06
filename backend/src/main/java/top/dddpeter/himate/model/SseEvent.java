@@ -20,8 +20,11 @@ import java.util.Map;
  * <p>事件类型（name）：
  * <ul>
  *   <li>{@code text}        — 文本片段 {@code {content:"..."}}</li>
- *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input}}</li>
- *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output}}</li>
+ *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input,round}}</li>
+ *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output,durationMs?}}</li>
+ *   <li>{@code thinking}    — 原生思考流片段 {@code {content}}（onPartialThinking 转发）</li>
+ *   <li>{@code round_stat}  — 一轮 LLM 调用完成的小计 {@code {round,inputTokens?,outputTokens?,durationMs?}}</li>
+ *   <li>{@code progress}    — 搜索/抓取预算进度 {@code {searchUsed,searchMax,fetchUsed,fetchMax}}（-1=不生效）</li>
  *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
  *   <li>{@code round}       — agent 循环进入第 n 轮 LLM 调用 {@code {round}}，见 {@link #round}</li>
  *   <li>{@code usage}       — 本轮 token 用量（done 前推送）{@code {model,inputTokens,outputTokens,cachedTokens?,contextWindow?,rounds?}}</li>
@@ -53,12 +56,62 @@ public final class SseEvent {
         return of("text", Map.of("content", content));
     }
 
-    public static SseEmitter.SseEventBuilder toolCall(String id, String name, String input) {
-        return of("tool_call", Map.of("id", id, "name", name, "input", input == null ? "" : input));
+    /** tool_call：{@code round} = 发生时的 agent 轮次（前端按轮分组展示轨迹）。 */
+    public static SseEmitter.SseEventBuilder toolCall(String id, String name, String input, int round) {
+        return of("tool_call", Map.of("id", id, "name", name, "input", input == null ? "" : input, "round", round));
     }
 
-    public static SseEmitter.SseEventBuilder toolResult(String id, String name, String output) {
-        return of("tool_result", Map.of("id", id, "name", name, "output", output == null ? "" : output));
+    /** tool_result：{@code durationMs} = 工具执行耗时（毫秒；起点缺失时为 null）。 */
+    public static SseEmitter.SseEventBuilder toolResult(String id, String name, String output, Long durationMs) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("id", id);
+        data.put("name", name);
+        data.put("output", output == null ? "" : output);
+        if (durationMs != null) {
+            data.put("durationMs", durationMs);
+        }
+        return of("tool_result", data);
+    }
+
+    /**
+     * 思考流事件（{@code thinking}）：推理模型的原生思考片段（onPartialThinking 转发，
+     * 之前该通道被丢弃）。前端累积后与 {@code <think>} 内联拆分并列展示。
+     */
+    public static SseEmitter.SseEventBuilder thinking(String content) {
+        return of("thinking", Map.of("content", content == null ? "" : content));
+    }
+
+    /**
+     * 轮次统计事件（{@code round_stat}）：一轮 LLM 调用完成时的耗时与 token 小计
+     * （onIntermediateResponse 携带该轮响应元数据）。inputTokens/outputTokens 上游
+     * 未返回时为 null；前端用于 ToolTrace 按轮分组的小计展示。
+     */
+    public static SseEmitter.SseEventBuilder roundStat(int round, Long inputTokens, Long outputTokens, Long durationMs) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("round", round);
+        if (inputTokens != null) {
+            data.put("inputTokens", inputTokens);
+        }
+        if (outputTokens != null) {
+            data.put("outputTokens", outputTokens);
+        }
+        if (durationMs != null) {
+            data.put("durationMs", durationMs);
+        }
+        return of("round_stat", data);
+    }
+
+    /**
+     * 预算进度事件（{@code progress}）：搜索/网页抓取的已用次数与上限（-1 = 该预算
+     * 不在本链路生效，前端不展示对应进度）。在工具执行完成后广播。
+     */
+    public static SseEmitter.SseEventBuilder progress(int searchUsed, int searchMax, int fetchUsed, int fetchMax) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("searchUsed", searchUsed);
+        data.put("searchMax", searchMax);
+        data.put("fetchUsed", fetchUsed);
+        data.put("fetchMax", fetchMax);
+        return of("progress", data);
     }
 
     /**
