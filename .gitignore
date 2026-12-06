@@ -42,7 +42,8 @@ pnpm-debug.log*
 .yarn/
 *.log
 logs/
-
+.vscode
+.pi/
 # ===== 本地配置与密钥（绝不提交）=====
 .env
 .env.*
