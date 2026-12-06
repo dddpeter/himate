@@ -5,10 +5,12 @@ import SettingsSkillTab from './SettingsSkillTab'
 import SettingsMcpTab from './SettingsMcpTab'
 import SettingsShellTab from './SettingsShellTab'
 import SettingsWebTab from './SettingsWebTab'
+import SettingsInterfaceTab from './SettingsInterfaceTab'
 import SettingsRuntimeTab from './SettingsRuntimeTab'
 import './Settings.css'
 
 const TABS = [
+  { key: 'interface', label: '界面' },
   { key: 'model', label: '模型' },
   { key: 'memory', label: '记忆' },
   { key: 'mcp', label: 'MCP' },
@@ -20,7 +22,7 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['key']
 
-/** 设置抽屉：右侧滑出，Tab 导航（模型/记忆/MCP/Skill/本地工具）。 */
+/** 设置抽屉：右侧滑出，Tab 导航（界面/模型/记忆/MCP/Skill/本地工具/联网/运行环境）。 */
 export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<TabKey>('model')
 
@@ -46,6 +48,7 @@ export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
         </nav>
         <div className="settings-drawer__body">
           {/* 保持挂载、hidden 切换：切 Tab 不丢未保存的编辑内容 */}
+          <div hidden={tab !== 'interface'}><SettingsInterfaceTab /></div>
           <div hidden={tab !== 'model'}><SettingsModelTab /></div>
           <div hidden={tab !== 'memory'}><SettingsMemoryTab /></div>
           <div hidden={tab !== 'skill'}><SettingsSkillTab /></div>

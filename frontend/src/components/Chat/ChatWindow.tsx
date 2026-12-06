@@ -17,27 +17,16 @@ import './ChatWindow.css'
  * <p>布局参考 ChatGPT/Claude: 左侧固定侧边栏 + 右侧主聊天区铺满剩余宽度。
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
-/** 桌面侧栏宽度偏好：'rail'（窄 icon 栏，默认）| 'wide'（宽栏）；窄屏覆盖层不受其影响 */
-const SIDEBAR_MODE_KEY = 'himate-sidebar-mode'
-
-function readSidebarMode(): 'rail' | 'wide' {
-  try { return localStorage.getItem(SIDEBAR_MODE_KEY) === 'wide' ? 'wide' : 'rail' } catch { return 'rail' }
-}
-
 export default function ChatWindow() {
   const { isProcessing, busySessions, streamingSessions, activeStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
-  // 桌面窄侧栏（icon 栏）：默认窄，用户展开过则记 'wide'
-  const [sidebarMode, setSidebarMode] = useState<'rail' | 'wide'>(readSidebarMode)
-  const toggleSidebarMode = () => {
-    setSidebarMode((v) => {
-      const next = v === 'rail' ? 'wide' : 'rail'
-      try { localStorage.setItem(SIDEBAR_MODE_KEY, next) } catch { /* ignore */ }
-      return next
-    })
-  }
+  // 桌面窄侧栏（icon 栏）偏好存 uiStore（localStorage 持久化）：出厂默认宽侧栏，
+  // 设置 → 界面 可改默认；顶栏/侧栏切换键写同一偏好，下次启动恢复
+  const sidebarMode = useUiStore((s) => s.sidebarMode)
+  const setSidebarMode = useUiStore((s) => s.setSidebarMode)
+  const toggleSidebarMode = () => setSidebarMode(sidebarMode === 'rail' ? 'wide' : 'rail')
   // 顶栏汉堡键（聊天/场景页共用）：窄屏开关覆盖层，桌面切换宽窄侧栏
   const toggleSidebar = () => (isNarrow ? setCollapsed((v) => !v) : toggleSidebarMode())
   const sidebarToggleLabel = isNarrow ? '切换侧边栏' : sidebarMode === 'rail' ? '展开侧边栏' : '收起为窄侧栏'

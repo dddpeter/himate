@@ -59,6 +59,7 @@ public class HiMateService {
     private final top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore;
     /** 会话元数据 + 键值配置（SQLite）。 */
     private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
+    private final AgentRoundTracker roundTracker;
     /** 会话级互斥锁：同一会话同时只处理一个请求（AtomicBoolean：流式链路的锁要在 TokenStream 回调线程上释放）。 */
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks = new ConcurrentHashMap<>();
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
@@ -77,6 +78,7 @@ public class HiMateService {
                                   MediaTools mediaTools,
                                   top.dddpeter.himate.memory.SessionMessageStore sessionMessageStore,
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
+                                  AgentRoundTracker roundTracker,
                                   org.springframework.core.env.Environment env) {
         this.registry = registry;
         this.modelFactory = modelFactory;
@@ -87,6 +89,7 @@ public class HiMateService {
         this.mediaTools = mediaTools;
         this.sessionMessageStore = sessionMessageStore;
         this.sessionMetaStore = sessionMetaStore;
+        this.roundTracker = roundTracker;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         if (!modelFactory.streamingCapable(null)) {
             log.warn("默认档案为 demo 端点，流式接口将降级为同步调用+分句推送（demo 端点不支持流式中文）");
@@ -142,6 +145,7 @@ public class HiMateService {
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
         AssistantRegistry.CURRENT_REASONING_EFFORT.set(top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
+        AssistantRegistry.CURRENT_FORCED_SKILLS.set(sanitizeSkills(request.getSkills()));
         try {
             if (isImageRequest(request)) {
                 return handleImageChat(request, sessionId);
@@ -159,7 +163,24 @@ public class HiMateService {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             AssistantRegistry.CURRENT_REASONING_EFFORT.remove();
+            AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
         }
+    }
+
+    /** 用户指定技能数上限（防止一次指定过多把上下文择爆）。 */
+    private static final int MAX_FORCED_SKILLS = 5;
+
+    /** 请求里用户指定技能的规范化：trim、去空去重、上限 {@value #MAX_FORCED_SKILLS} 个。 */
+    private static java.util.List<String> sanitizeSkills(java.util.List<String> skills) {
+        if (skills == null || skills.isEmpty()) {
+            return java.util.List.of();
+        }
+        return skills.stream()
+                .filter(s -> s != null && !s.isBlank())
+                .map(String::trim)
+                .distinct()
+                .limit(MAX_FORCED_SKILLS)
+                .toList();
     }
 
     private ChatResponse handleSimpleChat(ChatRequest request, String sessionId) {
@@ -376,7 +397,15 @@ public class HiMateService {
         }
         boolean lockDelegatedToStream = false;
         AssistantRegistry.CURRENT_REASONING_EFFORT.set(top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
+        var forcedSkills = sanitizeSkills(request.getSkills());
+        AssistantRegistry.CURRENT_FORCED_SKILLS.set(forcedSkills);
         try {
+            // 用户指定技能先推 skill 事件（发起端气泡渲染技能卡；观看端经用户消息的 skills 字段同步）
+            if (!forcedSkills.isEmpty()) {
+                try {
+                    emitter.send(SseEvent.skill(forcedSkills));
+                } catch (Exception ignored) {}
+            }
             lockDelegatedToStream = doChatStream(request, emitter, sessionId);
         } finally {
             // 异步流式路径把锁移交给 TokenStream 回调释放（流结束才解锁，多窗口同会话在流式期间正确互斥）；
@@ -385,6 +414,7 @@ public class HiMateService {
                 unlockSession(sessionId);
                 AssistantRegistry.CURRENT_SESSION_ID.remove();
                 AssistantRegistry.CURRENT_REASONING_EFFORT.remove();
+                AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
             }
         }
     }
@@ -644,12 +674,21 @@ public class HiMateService {
             streamFinishers.remove(sessionId, self[0]);
             hub.completeAll();
             streamHubs.remove(sessionId);
+            roundTracker.remove(sessionId);
             registry.setCompactionListener(sessionId, null);
             registry.setFileConfirmNotifier(sessionId, null);
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
+            AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
         };
         streamFinishers.put(sessionId, self[0]);
+        // 轮次追踪：chatRequestTransformer 每轮（含最终作答轮）自增并经 hub 推 round 事件；
+        // 收尾移除（所有权守卫已覆盖超时/顶替场景，迟到的 bump 因无注册而静默放行）
+        roundTracker.register(sessionId, round -> {
+            try {
+                hub.send(SseEvent.round(round));
+            } catch (Exception ignored) {}
+        });
         stream.onPartialResponse(token -> {
                     try {
                         hub.broadcastText(token);
@@ -687,7 +726,8 @@ public class HiMateService {
                 })
                 .onCompleteResponse(resp -> {
                     try {
-                        hub.send(SseEvent.usage(usagePayload(ref, resp, registry.contextTokens(sessionId))));
+                        hub.send(SseEvent.usage(usagePayload(ref, resp, registry.contextTokens(sessionId),
+                                roundTracker.current(sessionId))));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
                     self[0].run();
@@ -725,9 +765,10 @@ public class HiMateService {
      * OpenAI inputTokensDetails.cachedTokens / Anthropic cacheReadInputTokens。
      * contextTokens 是会话记忆当前窗口的估算体量——inputTokens 是一轮内各次调用的累计值，
      * 带 agentic 轮次时会远大于真实上下文，顶栏"上下文占用"只能按 contextTokens 算。
+     * rounds 是本次回复的 agent 轮数（>0 时携带；完成时的权威值，兜底迟到接入的观看窗口）。
      */
     private static java.util.Map<String, Object> usagePayload(ProfileRef ref,
-            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens) {
+            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         String model = resp.modelName();
         if (model == null || model.isBlank()) {
@@ -737,6 +778,9 @@ public class HiMateService {
         data.put("model", model);
         if (contextTokens > 0) {
             data.put("contextTokens", contextTokens);
+        }
+        if (rounds > 0) {
+            data.put("rounds", rounds);
         }
         dev.langchain4j.model.output.TokenUsage usage = resp.tokenUsage();
         if (usage == null) {

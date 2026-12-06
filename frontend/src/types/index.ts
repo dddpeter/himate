@@ -97,6 +97,10 @@ export interface Message {
   errorDetail?: string
   /** 场景卡（scene SSE 事件写入；随消息持久化，多窗口同步） */
   scene?: ScenePayload
+  /** 本条消息用户指定的技能（用户气泡展示 chips；随消息持久化） */
+  skills?: string[]
+  /** 本轮已加载的技能名（skill SSE 事件与 loadSkill 工具调用写入；助手气泡技能卡） */
+  skillsLoaded?: string[]
 }
 
 /** 模型档案协议 */
@@ -181,6 +185,8 @@ export interface ChatRequest {
   modelId?: string
   /** 推理强度（minimal/low/medium/high；空=模型默认，会话级选择） */
   reasoningEffort?: string
+  /** 用户指定的技能名（发送时在输入区主动选择；服务端强制注入全文） */
+  skills?: string[]
 }
 
 /** 同步聊天响应 */
@@ -240,6 +246,8 @@ export interface SsePayload {
   description?: string
   /** scene 事件：场景卡数据（type 复用上面的 type 字段携带场景类型） */
   data?: Record<string, unknown>
+  /** skill 事件：本轮加载的技能名列表 */
+  names?: string[]
 }
 
 

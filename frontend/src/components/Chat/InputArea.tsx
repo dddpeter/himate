@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
 import { useSSE } from '../../hooks/useSSE'
-import { uploadFile } from '../../api/client'
+import { uploadFile, fetchSkills } from '../../api/client'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
 import { TemplatePickerButton } from './PromptTemplates'
 import { useTemplates } from '../../stores/promptTemplateStore'
+import type { SkillItem } from '../../types'
 import './InputArea.css'
 
 /** 整理输入：去空行、行内连续空白折叠为单空格、去行首尾空白（全角空格一并折叠）。 */
@@ -49,6 +50,41 @@ export default function InputArea() {
   // 会话级模型/强度选择：切换只影响当前会话
   const currentModelId = sessionModels[sessionId] || ''
   const currentEffort = sessionEfforts[sessionId] || ''
+
+  // ==================== 技能选择器：用户主动指定本轮使用的技能 ====================
+  const [selectedSkills, setSelectedSkills] = useState<string[]>([])
+  const [skillMenuOpen, setSkillMenuOpen] = useState(false)
+  const [skillList, setSkillList] = useState<SkillItem[] | null>(null)
+  const skillPickerRef = useRef<HTMLDivElement>(null)
+  // 只列已启用技能（禁用的技能服务端不会注入，选了也无效）
+  const enabledSkills = (skillList ?? []).filter((s) => s.enabled)
+
+  const toggleSkillMenu = async () => {
+    const next = !skillMenuOpen
+    setSkillMenuOpen(next)
+    if (next && skillList == null) {
+      const res = await fetchSkills()
+      setSkillList(res?.skills ?? [])
+    }
+  }
+
+  const toggleSkill = (name: string) => {
+    setSelectedSkills((prev) =>
+      prev.includes(name) ? prev.filter((s) => s !== name) : [...prev, name],
+    )
+  }
+
+  // 点击弹层外部关闭
+  useEffect(() => {
+    if (!skillMenuOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (skillPickerRef.current && !skillPickerRef.current.contains(e.target as Node)) {
+        setSkillMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDoc)
+    return () => document.removeEventListener('mousedown', onDoc)
+  }, [skillMenuOpen])
 
   // 错误气泡「重试」：丢弃失败气泡，按其上一条纯文本用户消息原样重发
   // （InputArea 是 streamChat 的唯一持有方，重试经 store 信号中转到这里执行）
@@ -174,10 +210,12 @@ export default function InputArea() {
     // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重
     const userMsgId = uid()
     const isImage = attached?.type === 'image'
+    const skills = selectedSkills.length ? [...selectedSkills] : undefined
     addMessage({
       id: userMsgId,
       role: 'user',
       content: message,
+      skills,
       fileName: attached?.name,
       // 图片单独用 image 类型展示缩略图（/files/** 静态映射），文档仍走文件卡片
       fileUrl: isImage ? `/files/${attached!.path}` : undefined,
@@ -198,6 +236,7 @@ export default function InputArea() {
       clientUserMessageId: userMsgId,
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
+      skills,
     })
   }
 
@@ -282,6 +321,18 @@ export default function InputArea() {
         </div>
       )}
 
+      {selectedSkills.length > 0 && (
+        <div className="input-area__skills" aria-label="本轮指定技能">
+          {selectedSkills.map((s) => (
+            <span key={s} className="input-area__skill-chip" title="本轮强制加载该技能，点击 ✕ 移除">
+              <span className="input-area__skill-chip-icon" aria-hidden>⚡</span>
+              <span className="input-area__skill-chip-name">{s}</span>
+              <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}>✕</button>
+            </span>
+          ))}
+        </div>
+      )}
+
       {/* 快捷动作行（原侧边栏「快捷操作」迁来）：点击填入输入框。doc 与「上传文档」按钮重复，不渲染 */}
       <div className="input-area__quick">
         {QUICK_ACTIONS.filter((a) => a.key !== 'doc').map((a) => (
@@ -338,6 +389,51 @@ export default function InputArea() {
             </button>
             {/* 提示词模板选择器（弹窗挂在 ChatWindow，本按钮只负责开） */}
             <TemplatePickerButton />
+            {/* 技能选择器：指定技能后服务端强制注入 SKILL.md 全文，不依赖模型自主判断 */}
+            <div className="input-area__skill-picker" ref={skillPickerRef}>
+              <button
+                type="button"
+                className={`input-area__tool-btn ${selectedSkills.length ? 'input-area__tool-btn--on' : ''}`}
+                onClick={() => { void toggleSkillMenu() }}
+                title="指定技能（本轮强制加载）"
+                aria-label="指定技能"
+                aria-haspopup="menu"
+                aria-expanded={skillMenuOpen}
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M13 2L4.5 13.5h5L9 22l9.5-12.5h-5.5L13 2z" />
+                </svg>
+                {selectedSkills.length > 0 && (
+                  <span className="input-area__skill-badge" aria-hidden>{selectedSkills.length}</span>
+                )}
+              </button>
+              {skillMenuOpen && (
+                <div className="input-area__skill-menu" role="menu">
+                  {skillList == null && <div className="input-area__skill-empty">加载中…</div>}
+                  {skillList != null && enabledSkills.length === 0 && (
+                    <div className="input-area__skill-empty">暂无已启用技能（可在设置中启用）</div>
+                  )}
+                  {enabledSkills.map((s) => {
+                    const on = selectedSkills.includes(s.name)
+                    return (
+                      <button
+                        key={s.name}
+                        type="button"
+                        role="menuitemcheckbox"
+                        aria-checked={on}
+                        className={`input-area__skill-item ${on ? 'on' : ''}`}
+                        onClick={() => toggleSkill(s.name)}
+                        title={s.description}
+                      >
+                        <span className="input-area__skill-check" aria-hidden>{on ? '✓' : ''}</span>
+                        <span className="input-area__skill-name">{s.name}</span>
+                        {s.description && <span className="input-area__skill-desc">{s.description}</span>}
+                      </button>
+                    )
+                  })}
+                </div>
+              )}
+            </div>
             {/* 一键清空 / 一键整理（去除空行与多余空白）：有文字才出现，整理仅在会改变文本时出现 */}
             {text && (
               <button

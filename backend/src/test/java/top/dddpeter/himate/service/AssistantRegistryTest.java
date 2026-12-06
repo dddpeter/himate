@@ -2,6 +2,7 @@ package top.dddpeter.himate.service;
 
 import dev.langchain4j.agent.tool.ToolSpecification;
 import dev.langchain4j.data.message.AiMessage;
+import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.mcp.McpToolProvider;
 import dev.langchain4j.model.chat.request.ChatRequest;
 import dev.langchain4j.model.chat.response.ChatResponse;
@@ -37,15 +38,20 @@ class AssistantRegistryTest {
 
     @SuppressWarnings("unchecked")
     private AssistantRegistry newRegistry() {
+        SkillRegistry skillRegistry = mock(SkillRegistry.class);
+        Mockito.lenient().when(skillRegistry.active()).thenReturn(List.of());
+        Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
         return newRegistry(mock(dev.langchain4j.model.chat.ChatModel.class),
                 mock(dev.langchain4j.model.chat.StreamingChatModel.class),
-                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class));
+                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                skillRegistry);
     }
 
     @SuppressWarnings("unchecked")
     private AssistantRegistry newRegistry(dev.langchain4j.model.chat.ChatModel chatModel,
                                           dev.langchain4j.model.chat.StreamingChatModel streamingModel,
-                                          top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider) {
+                                          top.dddpeter.himate.config.DelegatingMcpToolProvider mcpProvider,
+                                          SkillRegistry skillRegistry) {
         AiConfig aiConfig = mock(AiConfig.class);
         when(aiConfig.defaultProfile()).thenReturn(null);
         when(aiConfig.demoChatModel()).thenReturn(chatModel);
@@ -68,11 +74,6 @@ class AssistantRegistryTest {
         when(userMemoryStore.readUser()).thenReturn("# 用户");
         when(userMemoryStore.readMemory()).thenReturn("- 记忆");
 
-        SkillRegistry skillRegistry = mock(SkillRegistry.class);
-        when(skillRegistry.list()).thenReturn(List.of());
-        when(skillRegistry.active()).thenReturn(List.of());
-        Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
-
         top.dddpeter.himate.project.ProjectDocsReader projectDocs =
                 mock(top.dddpeter.himate.project.ProjectDocsReader.class);
         Mockito.lenient().when(projectDocs.sectionFor(Mockito.<String>any())).thenReturn("");
@@ -93,7 +94,17 @@ class AssistantRegistryTest {
                 memoryStore,
                 mock(top.dddpeter.himate.memory.MemoryCheckpointStore.class),
                 mock(top.dddpeter.himate.memory.HistoryRecallTools.class),
+                mock(AgentRoundTracker.class),
                 new MockEnvironment());
+    }
+
+    /** chatFamily 测试用：带基础 stub 的 SkillRegistry mock。 */
+    private SkillRegistry skillRegistryForTest() {
+        SkillRegistry skillRegistry = mock(SkillRegistry.class);
+        Mockito.lenient().when(skillRegistry.list()).thenReturn(List.of());
+        Mockito.lenient().when(skillRegistry.active()).thenReturn(List.of());
+        Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
+        return skillRegistry;
     }
 
     /**
@@ -126,7 +137,7 @@ class AssistantRegistryTest {
             return null;
         }).when(streamingModel).chat(any(ChatRequest.class), any(StreamingChatResponseHandler.class));
 
-        AssistantRegistry registry = newRegistry(chatModel, streamingModel, mcpProvider);
+        AssistantRegistry registry = newRegistry(chatModel, streamingModel, mcpProvider, skillRegistryForTest());
 
         registry.streamAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
                 .chat("hi", "s-stream")
@@ -143,6 +154,48 @@ class AssistantRegistryTest {
         assertFalse(streamRequests.isEmpty(), "流式 CHAT 应发起模型请求");
         assertTrue(streamRequests.get(0).parameters().toolSpecifications().stream().anyMatch(t -> t.name().equals("mcp__probe")),
                 "流式 CHAT 请求应包含 MCP 工具");
+    }
+
+    /**
+     * 用户指定技能强制注入：设置 CURRENT_FORCED_SKILLS 后，CHAT 请求的 system prompt
+     * 必须包含技能全文；未命中的技能名静默跳过。
+     */
+    @Test
+    void forcedSkillsAreInjectedIntoSystemPrompt() {
+        List<ChatRequest> requests = new CopyOnWriteArrayList<>();
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv -> {
+            requests.add(inv.getArgument(0));
+            return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+        });
+        SkillRegistry skillRegistry = mock(SkillRegistry.class);
+        when(skillRegistry.active()).thenReturn(List.of());
+        Mockito.lenient().when(skillRegistry.promptSection()).thenReturn("");
+        when(skillRegistry.loadBody("my-skill")).thenReturn("技能指令全文XYZ");
+        // 未启用的技能：loadBody 返回 null
+        Mockito.lenient().when(skillRegistry.loadBody("disabled-skill")).thenReturn(null);
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                mock(top.dddpeter.himate.config.DelegatingMcpToolProvider.class),
+                skillRegistry);
+
+        AssistantRegistry.CURRENT_FORCED_SKILLS.set(List.of("my-skill", "disabled-skill"));
+        try {
+            registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                    .chat("hi", "s-forced");
+        } finally {
+            AssistantRegistry.CURRENT_FORCED_SKILLS.remove();
+        }
+
+        assertFalse(requests.isEmpty(), "CHAT 应发起模型请求");
+        String systemText = requests.get(0).messages().stream()
+                .filter(m -> m instanceof SystemMessage)
+                .map(m -> ((SystemMessage) m).text())
+                .collect(java.util.stream.Collectors.joining("\n"));
+        assertTrue(systemText.contains("用户指定技能"), "system prompt 应含指定技能段落标题");
+        assertTrue(systemText.contains("技能指令全文XYZ"), "system prompt 应注入启用技能的全文");
+        assertFalse(systemText.contains("disabled-skill"), "未启用的技能名不应注入");
     }
 
     private top.dddpeter.himate.model.ModelProfile profile(String id) {

@@ -36,6 +36,7 @@ export function useSSE() {
     updateMessage,
     addToolCall,
     updateToolCall,
+    mergeSkillsLoaded,
     setProcessing,
     setSessionStreaming,
     setCompaction,
@@ -121,6 +122,15 @@ export function useSSE() {
             input: payload.input ?? '',
             status: 'running',
           }, sid)
+          // 技能加载在气泡上显性展示：模型自主调 loadSkill 时解析参数里的技能名
+          if (payload.name === 'loadSkill' && payload.input) {
+            try {
+              const args = JSON.parse(payload.input) as { name?: string }
+              if (args.name) mergeSkillsLoaded(ids.assistantId, [args.name], sid)
+            } catch {
+              // input 非 JSON 时忽略，工具细节仍在思考过程里可见
+            }
+          }
           break
         }
         case 'tool_result':
@@ -131,6 +141,16 @@ export function useSSE() {
             }, sid)
           }
           break
+        case 'skill': {
+          // 用户指定技能：服务端已强制注入全文，前端在助手气泡上展示技能卡
+          const names = Array.isArray(payload.names)
+            ? payload.names.filter((n): n is string => typeof n === 'string')
+            : []
+          if (ids.assistantId && names.length) {
+            mergeSkillsLoaded(ids.assistantId, names, sid)
+          }
+          break
+        }
         case 'media':
           if (payload.fileUrl) {
             hasMedia = true
@@ -406,6 +426,9 @@ export function useSSE() {
     [
       addMessage,
       updateMessage,
+      addToolCall,
+      updateToolCall,
+      mergeSkillsLoaded,
       dropMessage,
       setProcessing,
       setSessionStreaming,

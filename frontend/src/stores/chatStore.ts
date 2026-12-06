@@ -178,6 +178,8 @@ interface ChatState {
   dropMessage: (id: string, targetSessionId?: string) => void
   addToolCall: (messageId: string, tool: ToolCall, targetSessionId?: string) => void
   updateToolCall: (messageId: string, toolId: string, patch: Partial<ToolCall>, targetSessionId?: string) => void
+  /** 合并写入消息的已加载技能名（去重；skill 事件与 loadSkill 工具调用时写入） */
+  mergeSkillsLoaded: (messageId: string, names: string[], targetSessionId?: string) => void
   setProcessing: (v: boolean, targetSessionId?: string) => void
   /** 标记/清除某会话的"生成中"状态（跨标签页可见） */
   setSessionStreaming: (sessionId: string, streaming: boolean) => void
@@ -494,6 +496,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         fileUrl: msg.fileUrl,
         timestamp: Date.now(),
         toolCalls: msg.toolCalls,
+        skills: msg.skills,
+        skillsLoaded: msg.skillsLoaded,
         isStreaming: msg.isStreaming,
         error: msg.error,
       }
@@ -516,6 +520,23 @@ export const useChatStore = create<ChatState>((set, get) => {
       const inCurrent = sid === get().sessionId
       const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
       const next = source.map((m) => (m.id === id ? { ...m, ...patch } : m))
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
+    },
+
+    mergeSkillsLoaded: (messageId, names, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.map((m) =>
+        m.id === messageId
+          ? { ...m, skillsLoaded: [...new Set([...(m.skillsLoaded ?? []), ...names.filter(Boolean)])] }
+          : m,
+      )
       if (inCurrent) {
         set({ messages: next })
       } else {

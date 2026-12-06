@@ -482,3 +482,45 @@
   box-shadow: 0 0 14px color-mix(in srgb, var(--color-primary) 25%, transparent);
   text-decoration: none;
 }
+
+
+/* ==================== 技能展示（气泡内） ==================== */
+.message-item__skills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.message-item__skill-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  font-size: 12px;
+  background: linear-gradient(135deg, rgba(255, 170, 60, 0.16), rgba(255, 140, 60, 0.10));
+  border: 1px solid rgba(224, 138, 30, 0.35);
+  color: #a8641a;
+}
+.message-item__skill-loads {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 12px;
+  border-radius: 12px;
+  font-size: 12px;
+  background: linear-gradient(135deg, rgba(255, 170, 60, 0.12), rgba(255, 140, 60, 0.06));
+  border: 1px dashed rgba(224, 138, 30, 0.4);
+  color: #a8641a;
+}
+.message-item__skill-loads-icon { font-size: 13px; }
+.message-item__skill-loads-text { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.message-item__skill-load-chip {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: rgba(224, 138, 30, 0.14);
+  border: 1px solid rgba(224, 138, 30, 0.3);
+  font-weight: 500;
+}

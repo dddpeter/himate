@@ -23,7 +23,8 @@ import java.util.Map;
  *   <li>{@code tool_call}   — 工具调用开始 {@code {id,name,input}}</li>
  *   <li>{@code tool_result} — 工具调用结果 {@code {id,name,output}}</li>
  *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
- *   <li>{@code usage}       — 本轮 token 用量（done 前推送）{@code {model,inputTokens,outputTokens,cachedTokens?,contextWindow?}}</li>
+ *   <li>{@code round}       — agent 循环进入第 n 轮 LLM 调用 {@code {round}}，见 {@link #round}</li>
+ *   <li>{@code usage}       — 本轮 token 用量（done 前推送）{@code {model,inputTokens,outputTokens,cachedTokens?,contextWindow?,rounds?}}</li>
  *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
  *   <li>{@code error}       — 错误 {@code {message,code,detail?}}；code ∈ SESSION_BUSY/
  *       FILE_PARSE/IMAGE_INVALID/UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/INTERNAL，
@@ -60,6 +61,14 @@ public final class SseEvent {
         return of("tool_result", Map.of("id", id, "name", name, "output", output == null ? "" : output));
     }
 
+    /**
+     * 技能加载事件（{@code skill}）：用户在发送时指定了技能（强制注入 system prompt）。
+     * 前端在助手气泡上渲染技能卡，多窗口同步可见；随消息持久化由前端负责。
+     */
+    public static SseEmitter.SseEventBuilder skill(java.util.List<String> names) {
+        return of("skill", Map.of("names", names, "source", "user"));
+    }
+
     public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {
         return of("media", Map.of("type", type, "fileUrl", fileUrl));
     }
@@ -75,6 +84,15 @@ public final class SseEvent {
     /** 用量事件：本轮 token 统计（cachedTokens/contextWindow 服务端拿不到时不带该键）。 */
     public static SseEmitter.SseEventBuilder usage(java.util.Map<String, Object> data) {
         return of("usage", data);
+    }
+
+    /**
+     * 轮次事件（{@code round}）：agent 循环进入第 n 轮 LLM 调用（每轮"思考→工具"算一轮，
+     * 最终作答是最后一轮）。在每轮请求构建时发出，先于该轮任何 token；前端实时展示"第 N 轮"。
+     * 完成时的权威轮数随 usage 事件 payload（{@code rounds} 键）一并下发。
+     */
+    public static SseEmitter.SseEventBuilder round(int round) {
+        return of("round", Map.of("round", round));
     }
 
     public static SseEmitter.SseEventBuilder done(String sessionId) {

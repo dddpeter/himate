@@ -236,6 +236,30 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
         )}
 
+        {/* 用户指定的技能（发送时选择；随消息持久化，历史/多窗口可见） */}
+        {isUser && message.skills && message.skills.length > 0 && (
+          <div className="message-item__skills" aria-label="指定技能">
+            {message.skills.map((s) => (
+              <span key={s} className="message-item__skill-tag" title="本轮指定技能，已强制注入">
+                <span aria-hidden>⚡</span> {s}
+              </span>
+            ))}
+          </div>
+        )}
+
+        {/* 技能加载卡（skill 事件与 loadSkill 工具调用写入；比工具轨迹更显眼） */}
+        {!isUser && message.skillsLoaded && message.skillsLoaded.length > 0 && (
+          <div className="message-item__skill-loads" aria-label="已加载技能">
+            <span className="message-item__skill-loads-icon" aria-hidden>⚡</span>
+            <span className="message-item__skill-loads-text">
+              已加载技能：
+              {message.skillsLoaded.map((s) => (
+                <span key={s} className="message-item__skill-load-chip">{s}</span>
+              ))}
+            </span>
+          </div>
+        )}
+
         {/* 思考过程（前端从原始流剥离 think 标签内容，独立于工具轨迹） */}
         {!isUser && message.thinking && message.thinking.length > 0 && (
           <ThinkingBlock steps={message.thinking} streaming={message.isStreaming && !message.content} />

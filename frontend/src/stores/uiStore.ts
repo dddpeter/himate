@@ -5,12 +5,39 @@ import { create } from 'zustand'
  *  （原先靠单向 window 事件中转，Sidebar 永远不知道当前视图，rail 态没 active 效果）。 */
 export type MainView = 'chat' | 'scenes'
 
+/** 桌面侧栏宽度偏好：'wide'（宽栏，出厂默认）| 'rail'（窄 icon 栏）；窄屏覆盖层不受其影响 */
+export type SidebarMode = 'rail' | 'wide'
+
+/** 沿用旧版 ChatWindow 的存储键与裸字符串写入格式（非 JSON）：显式切换过的用户选择必须保留 */
+const SIDEBAR_MODE_KEY = 'himate-sidebar-mode'
+
+const isSidebarMode = (v: string | null): v is SidebarMode => v === 'rail' || v === 'wide'
+
+/** 读持久化偏好：显式存值优先；从未选择（无存值）回退出厂默认宽侧边 */
+function readSidebarMode(): SidebarMode {
+  try {
+    const raw = localStorage.getItem(SIDEBAR_MODE_KEY)
+    return isSidebarMode(raw) ? raw : 'wide'
+  } catch {
+    return 'wide'
+  }
+}
+
 interface UiState {
   view: MainView
   setView: (view: MainView) => void
+  /** 桌面侧栏宽度偏好：启动默认与当前态合一（窄屏覆盖层模式不受影响） */
+  sidebarMode: SidebarMode
+  /** 切换即持久化（下次启动恢复），设置页与顶栏切换键共用 */
+  setSidebarMode: (mode: SidebarMode) => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
   view: 'chat',
   setView: (view) => set({ view }),
+  sidebarMode: readSidebarMode(),
+  setSidebarMode: (mode) => {
+    try { localStorage.setItem(SIDEBAR_MODE_KEY, mode) } catch { /* ignore */ }
+    set({ sidebarMode: mode })
+  },
 }))

@@ -31,4 +31,10 @@ public class ChatRequest {
 
     /** 推理强度（可选；minimal/low/medium/high，空=模型默认；仅 OpenAI 兼容协议生效） */
     private String reasoningEffort;
+
+    /**
+     * 用户指定的技能名列表（可选；发送时在输入区主动选择）。
+     * 服务端把指定技能的 SKILL.md 全文强制注入 system prompt，不依赖模型自主判断。
+     */
+    private java.util.List<String> skills;
 }

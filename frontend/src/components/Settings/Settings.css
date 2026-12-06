@@ -842,3 +842,7 @@
 @media (max-width: 768px) {
   .settings-runtime__label { width: 72px; }
 }
+
+/* ==================== 界面 Tab ==================== */
+
+.settings-interface__modes { display: flex; gap: 6px; flex-wrap: wrap; }

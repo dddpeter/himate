@@ -58,6 +58,13 @@ public class AssistantRegistry {
     /** 当前请求的推理强度线程绑定（transformer 在请求构建线程上读取，chat/chatStream 已绑定）。 */
     public static final ThreadLocal<String> CURRENT_REASONING_EFFORT = new ThreadLocal<>();
 
+    /**
+     * 当前请求用户指定技能的线程绑定（chat/chatStream 已绑定，模式同 CURRENT_REASONING_EFFORT）。
+     * transformer 每次请求读取并把技能全文注入 system prompt；流式后续工具轮次在异步线程上
+     * 不重复注入，首轮注入的指令已在对话上下文中，模型凭上下文继续（与 reasoning_effort 同口径）。
+     */
+    public static final ThreadLocal<java.util.List<String>> CURRENT_FORCED_SKILLS = new ThreadLocal<>();
+
     private final ModelFactory modelFactory;
     private final AiConfig aiConfig;
     private final ModelProfileCatalog profileCatalog;
@@ -76,6 +83,7 @@ public class AssistantRegistry {
     private final FileChatMemoryStore fileChatMemoryStore;
     private final top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore;
     private final top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools;
+    private final AgentRoundTracker roundTracker;
     private final int researchMaxSearches;
 
     /** assistant 缓存：key = profileId|family|mode。 */
@@ -116,6 +124,7 @@ public class AssistantRegistry {
                              FileChatMemoryStore fileChatMemoryStore,
                              top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                              top.dddpeter.himate.memory.HistoryRecallTools historyRecallTools,
+                             AgentRoundTracker roundTracker,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -135,6 +144,7 @@ public class AssistantRegistry {
         this.fileChatMemoryStore = fileChatMemoryStore;
         this.memoryCheckpointStore = memoryCheckpointStore;
         this.historyRecallTools = historyRecallTools;
+        this.roundTracker = roundTracker;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
@@ -299,7 +309,7 @@ public class AssistantRegistry {
                 .chatMemoryProvider(id -> memoryFor(id.toString()));
         switch (family) {
             case CHAT -> {
-                builder.chatRequestTransformer(baseTransformers());
+                builder.chatRequestTransformer(roundCounting(baseTransformers()));
                 // MCP 工具挂 CHAT 链路：日常聊天也要能调 MCP server 的工具（DelegatingMcpToolProvider
                 // 每次取当前 provider，重载即时生效）；与 tools(...) 并存，合并进同一工具列表。
                 builder.toolProvider(mcpToolProvider)
@@ -315,8 +325,8 @@ public class AssistantRegistry {
             case RESEARCH -> {
                 builder.toolProvider(mcpToolProvider)
                         .maxToolCallingRoundTrips(12)
-                        .chatRequestTransformer(composeTransformers(
-                                temperatureTransformer("research"), baseTransformers()));
+                        .chatRequestTransformer(roundCounting(composeTransformers(
+                                temperatureTransformer("research"), baseTransformers())));
                 registerSearchToolWithBudget(builder);
                 registerMemoryTools(builder);
                 registerSkillTools(builder);
@@ -338,8 +348,8 @@ public class AssistantRegistry {
         if (family == Family.RESEARCH) {
             builder.toolProvider(mcpToolProvider)
                     .maxToolCallingRoundTrips(12)
-                    .chatRequestTransformer(composeTransformers(
-                            temperatureTransformer("research"), baseTransformers()));
+                    .chatRequestTransformer(roundCounting(composeTransformers(
+                            temperatureTransformer("research"), baseTransformers())));
             registerSearchToolWithBudget(builder);
             registerMemoryTools(builder);
             registerSkillTools(builder);
@@ -348,7 +358,7 @@ public class AssistantRegistry {
             registerShellTools(builder);
             registerWebFetchTools(builder);
         } else {
-            builder.chatRequestTransformer(baseTransformers());
+            builder.chatRequestTransformer(roundCounting(baseTransformers()));
             // MCP 工具挂 CHAT 流式链路（同 buildSync：与 tools(...) 并存）
             builder.toolProvider(mcpToolProvider)
                     .maxToolCallingRoundTrips(12);
@@ -367,9 +377,56 @@ public class AssistantRegistry {
     private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> baseTransformers() {
         return composeTransformers(
                 skillAppendingTransformer(),
+                forcedSkillsAppendingTransformer(),
                 userMemoryAppendingTransformer(),
                 projectDocsAppendingTransformer(),
                 reasoningEffortTransformer());
+    }
+
+    /**
+     * 轮次计数包装：langchain4j 对 agent 循环**每一轮**都重新应用 BiFunction 形式的
+     * transformer，第二参数 memoryId 即 sessionId（线程无关——流式第 2+ 轮跑在 HTTP 客户端
+     * 回调线程上）。每轮请求构建前经 {@link AgentRoundTracker#bump} 自增并向流推送 round
+     * 事件（先于该轮任何 token）；未注册会话（同步路径/未接入链路）静默放行。
+     */
+    private java.util.function.BiFunction<dev.langchain4j.model.chat.request.ChatRequest, Object, dev.langchain4j.model.chat.request.ChatRequest>
+            roundCounting(UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> chain) {
+        return (request, memoryId) -> {
+            roundTracker.bump(memoryId);
+            return chain.apply(request);
+        };
+    }
+
+    /** 注入单条技能全文的字符上限（技能全文应短小精炼，超大技能截断防撑爆上下文）。 */
+    private static final int FORCED_SKILL_CHARS = 32000;
+
+    /**
+     * 用户指定技能强制注入：把请求里用户主动选择的技能 SKILL.md 全文追加进 system message。
+     * 与清单注入的区别：清单只给名称+描述由模型自行判断是否 loadSkill；这里直接注入全文，
+     * 不依赖模型判断。每次请求实时读取（技能启停/重扫即时生效）。
+     */
+    private UnaryOperator<dev.langchain4j.model.chat.request.ChatRequest> forcedSkillsAppendingTransformer() {
+        return request -> {
+            java.util.List<String> names = CURRENT_FORCED_SKILLS.get();
+            if (names == null || names.isEmpty()) {
+                return request;
+            }
+            StringBuilder sb = new StringBuilder("【用户指定技能（最高优先级）】\n");
+            sb.append("用户在发送本条消息时明确选择了以下技能。请先遵循技能全文中的指令执行任务；")
+              .append("指令与技能清单中的同名技能一致，无需再调用 loadSkill：\n");
+            boolean any = false;
+            for (String name : names) {
+                // loadBody：未安装/未启用/读取失败返回 null，与 loadSkill 同语义
+                String text = skillRegistry.loadBody(name);
+                if (text == null) {
+                    continue;
+                }
+                any = true;
+                sb.append("\n--- 技能：").append(name).append(" ---\n")
+                  .append(truncate(text, FORCED_SKILL_CHARS)).append('\n');
+            }
+            return any ? appendSystemSection(request, sb.toString()) : request;
+        };
     }
 
     /**
