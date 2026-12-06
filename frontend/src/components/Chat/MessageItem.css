@@ -220,12 +220,27 @@
   margin: 16px 0 8px;
   font-weight: 600;
   line-height: 1.35;
+  /* 标题：正文色掺主题主色（暗档亮/亮档深随主题自适应） */
+  color: color-mix(in srgb, var(--color-primary) 34%, var(--color-text));
 }
 
 .message-text h1 { font-size: 19px; }
 .message-text h2 { font-size: 17px; }
 .message-text h3 { font-size: 15px; }
 .message-text h4 { font-size: 14px; }
+
+/* 链接：主色 + 弱化下划线，悬停加深（原先无样式，UA 默认蓝与主题打架） */
+.message-text a {
+  color: var(--color-primary);
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
+  text-underline-offset: 3px;
+  transition: text-decoration-color 0.15s, color 0.15s;
+}
+.message-text a:hover {
+  color: color-mix(in srgb, var(--color-primary) 78%, var(--color-text));
+  text-decoration-color: var(--color-primary);
+}
 
 .message-text ul,
 .message-text ol {
@@ -237,10 +252,28 @@
   margin: 3px 0;
 }
 
+/* 列表标记：主色调但降饱和（免与链接混淆，仍是主题色点） */
+.message-text li::marker {
+  color: color-mix(in srgb, var(--color-primary) 45%, var(--color-muted));
+}
+
+/* GFM 任务列表复选框：原生着色走主题主色（勾选态自动生效） */
+.message-text input[type='checkbox'] {
+  accent-color: var(--color-primary);
+}
+
+/* 删除线弱化 */
+.message-text del {
+  opacity: 0.55;
+}
+
+/* 引用：左侧主色条 + 极淡主色洗底（语义排版），文字保持 muted */
 .message-text blockquote {
   margin: 6px 0;
-  padding: 2px 12px;
-  border-left: 3px solid var(--color-border);
+  padding: 4px 12px;
+  border-left: 3px solid color-mix(in srgb, var(--color-primary) 42%, transparent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--color-primary) 4%, transparent);
   color: var(--color-muted);
 }
 
@@ -270,20 +303,28 @@
   font-weight: 600;
 }
 
-/* 行内代码：muted 混色底（picoclaw code-bg 血统） */
+/* 表格斑马纹：偶数行淡主色，随主题 */
+.message-text tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--color-primary) 5.5%, transparent);
+}
+
+/* 行内代码：主色混色底 + 主调文字（picoclaw code-bg 血统） */
 .inline-code {
   font-family: var(--font-mono);
   font-size: 0.9em;
+  color: color-mix(in srgb, var(--color-primary) 68%, var(--color-text));
   background: color-mix(in srgb, var(--color-primary) 13%, transparent);
-  border: 1px solid var(--color-border-light);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 26%, var(--color-border-light));
   border-radius: 5px;
   padding: 1px 5px;
 }
 
+/* 分隔线：两端渐隐（居中走主题边框色） */
 .message-text hr {
   border: none;
-  border-top: 1px solid var(--color-border);
+  height: 1px;
   margin: 14px 0;
+  background: linear-gradient(90deg, transparent, var(--color-border) 22%, var(--color-border) 78%, transparent);
 }
 
 /* ---- 附件/文件标签：chip 风 ---- */
