@@ -295,6 +295,73 @@ class AutoCompactingChatMemoryTest {
         assertEquals("m0", ((UserMessage) store.messagesOf("test-session", 1).get(0)).singleText());
     }
 
+    // ==================== 进行中任务保护（PLAN-LONG-TASK） ====================
+
+    @Test
+    void 当前回合从最后一条用户消息起强制保留() {
+        // system + 多轮旧历史 + 当前轮（用户消息 + 工具对，生成中）：
+        // 压缩只吃旧历史里落在摘要区的部分，当前轮的中间成果一条不进摘要区
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        for (int i = 0; i < 4; i++) {
+            seed.add(UserMessage.from("OLD-U-" + i + "旧".repeat(2000)));
+            seed.add(AiMessage.from("OLD-A-" + i + "旧".repeat(2000)));
+        }
+        seed.add(UserMessage.from("评审今天的代码修改"));
+        List<ChatMessage> toolPairs = toolRounds(2, 0, 1000);
+        seed.addAll(toolPairs.subList(1, toolPairs.size())); // 复用工具对构造，去掉 system 头
+        Fixture f = fixture("旧历史摘要。", seed, newStore(newDb(true)), 1);
+
+        f.memory().add(AiMessage.from("当前轮补充"));
+
+        List<ChatMessage> msgs = f.memory().messages();
+        String joined = msgs.stream().map(m -> {
+            if (m instanceof UserMessage u) return u.singleText();
+            if (m instanceof AiMessage a) return a.text() == null ? "" : a.text();
+            if (m instanceof ToolExecutionResultMessage t) return t.text();
+            return "";
+        }).reduce("", String::concat);
+        // 当前轮的中间成果原样保留（未进摘要区被吃掉）
+        for (int i = 0; i < 2; i++) {
+            assertTrue(joined.contains("MARKER-" + i), "当前轮工具结果 MARKER-" + i + " 应原样保留");
+        }
+        assertTrue(joined.contains("评审今天的代码修改"), "当前轮用户消息应原样保留");
+        // 摘要区的旧历史被压缩（摘要 AiMessage 出现，最早两轮原文消失）
+        assertInstanceOf(AiMessage.class, msgs.get(1), "摘要 AiMessage 紧随 system");
+        assertFalse(joined.contains("OLD-U-0"), "摘要区旧历史应被压缩掉");
+        assertFalse(joined.contains("OLD-A-1"), "摘要区旧历史应被压缩掉");
+    }
+
+    @Test
+    void 摘要输入注入进行中任务文本() {
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture("这是摘要。", seed, newStore(newDb(true)), 1);
+        f.memory().setCurrentTaskSupplier(() -> "评审今天 himate 的 7 个提交（进行到第 3 个）");
+
+        f.memory().add(UserMessage.from("触发"));
+
+        assertFalse(f.model().prompts.isEmpty());
+        assertTrue(f.model().prompts.get(0).contains("评审今天 himate 的 7 个提交"),
+                "摘要 prompt 应带进行中任务: " + f.model().prompts.get(0).substring(0, 200));
+    }
+
+    @Test
+    void 摘要区过小时不调摘要模型() {
+        // 当前轮强制保留把摘要区压得很薄（旧历史只有几十 token）：
+        // 不值得一次 LLM 调用，等下轮再攒
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        seed.add(UserMessage.from("小旧历史"));
+        seed.add(AiMessage.from("小旧回答"));
+        seed.add(UserMessage.from("当前问题" + "大".repeat(4000)));
+        Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+
+        f.memory().add(AiMessage.from("补充"));
+
+        assertEquals(0, f.model().prompts.size(), "摘要区过小时不应调用摘要模型");
+        assertTrue(phases(f).isEmpty(), "不应发压缩事件");
+    }
+
     @Test
     void failedSummaryBacksOffInsteadOfCallingModelOnEveryAdd() {
         List<ChatMessage> seed = bigHistory(6);

@@ -861,6 +861,12 @@ public class HiMateService {
         if (!msgHead.startsWith("继续")) {
             registry.clearInterjections(sessionId);
         }
+        // 压缩摘要注入进行中任务：压缩发生时供给器查活跃回合的用户消息——
+        // 摘要由此带上当前任务目标与进展（治"摘要只写上一任务"的失忆，doom loop 第三根因）
+        registry.setCurrentTaskSupplier(sessionId, () -> {
+            var t = turnStore.findActiveBySession(sessionId);
+            return t == null ? null : t.userMessage();
+        });
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage);
         // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
@@ -881,6 +887,7 @@ public class HiMateService {
                         registry.clearInterjections(sessionId);
                     }
                     registry.setCompactionListener(sessionId, null);
+                    registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
                 },

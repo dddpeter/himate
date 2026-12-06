@@ -259,6 +259,18 @@ public class AssistantRegistry {
         }
     }
 
+    /**
+     * 挂/摘某会话记忆的进行中任务供给器（PLAN-LONG-TASK：流开工挂、收尾摘）。
+     * 压缩发生时供给器才被调用——摘要由此带上当前回合的目标与进展，
+     * 治"压缩摘要只写上一任务"的失忆。
+     */
+    public void setCurrentTaskSupplier(String sessionId, java.util.function.Supplier<String> supplier) {
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        if (memory != null) {
+            memory.setCurrentTaskSupplier(supplier);
+        }
+    }
+
     /** 某会话当前记忆窗口的估算 token（usage 事件的 contextTokens：顶栏上下文占用按它算）。 */
     public int contextTokens(String sessionId) {
         AutoCompactingChatMemory memory = memoryStore.get(sessionId);

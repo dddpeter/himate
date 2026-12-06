@@ -4,6 +4,7 @@ import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.ToolExecutionResultMessage;
+import dev.langchain4j.data.message.UserMessage;
 import dev.langchain4j.memory.ChatMemory;
 import dev.langchain4j.model.chat.ChatModel;
 import org.slf4j.Logger;
@@ -126,6 +127,16 @@ public class AutoCompactingChatMemory implements ChatMemory {
             }
         }
         return false;
+    }
+
+    /** 最后一条 UserMessage 的下标（不含 system 区；没有则 -1）——当前回合的起点。 */
+    private static int lastUserMessageIndex(List<ChatMessage> list) {
+        for (int i = list.size() - 1; i >= 0; i--) {
+            if (list.get(i) instanceof UserMessage) {
+                return i;
+            }
+        }
+        return -1;
     }
 
     private final Object memoryId;
@@ -327,6 +338,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 估算 token 超阈值 → 同步压缩；条数下限只挡"摘要区无内容"的情况
      * （size ≤ KEEP_RECENT+system 时 doCompact 自己也会退出）。
      */
+    /** 摘要区最小 token 下限：低于此值不值得一次 LLM 摘要调用（当前回合强制保留后的防抖）。 */
+    static final int MIN_SUMMARY_REGION_TOKENS = 500;
+
     private void compactIfNeeded() {
         List<ChatMessage> current = messages.get();
         if (estimateTokens(current) < compactThresholdTokens || current.size() <= KEEP_RECENT / 2) {
@@ -352,14 +366,28 @@ public class AutoCompactingChatMemory implements ChatMemory {
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
         int oldFrom = hasSystem ? 1 : 0;
         int keepFrom = recentStart(current, KEEP_RECENT, oldFrom);
+        // 当前回合强制保留：最后一条 UserMessage 起的全部消息不进摘要区——
+        // 工具循环中间触发的压缩不得把进行中任务的中间成果摘要掉（doom loop 第三根因：
+        // 模型发现"刚读的没了"再读一遍，轮数就这么烧光）
+        int lastUserIdx = lastUserMessageIndex(current);
+        if (lastUserIdx > oldFrom) {
+            keepFrom = Math.min(keepFrom, lastUserIdx);
+        }
         if (keepFrom <= oldFrom) {
             return;
         }
         int estBefore = estimateTokens(current);
+        // 摘要区太小不值得一次 LLM 摘要调用（当前回合强制保留后摘要区可能被压得很薄）：
+        // 留着它，等下轮再攒——每次压缩都在消耗摘要区，不会死循环
+        int oldRegionTokens = estBefore - estimateTokens(current.subList(oldFrom, keepFrom));
+        if (oldRegionTokens < MIN_SUMMARY_REGION_TOKENS) {
+            log.debug("摘要区过小，跳过压缩: id={} est={} oldRegion={}tok", memoryId, estBefore, oldRegionTokens);
+            return;
+        }
         notify(new CompactionEvent("compacting", current.size(), estBefore, 0, 0, 0));
 
         List<ChatMessage> oldMessages = new ArrayList<>(current.subList(oldFrom, keepFrom));
-        String summary = summarize(oldMessages);
+        String summary = summarize(oldMessages, currentTaskText());
         if (summary == null || summary.isBlank()) {
             log.info("压缩摘要为空/失败，跳过本次压缩: id={}", memoryId);
             throw new IllegalStateException("压缩摘要为空");
@@ -400,6 +428,30 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return head + "：\n" + summary;
     }
 
+    // ==================== 进行中任务注入（PLAN-LONG-TASK） ====================
+
+    /** 进行中任务文本供给器：压缩摘要时才调用（返回当前活跃回合的用户消息）；可空。 */
+    private volatile java.util.function.Supplier<String> currentTaskSupplier;
+
+    /** 挂/摘进行中任务供给器（流式链路开工挂上、收尾摘除；供给器内部自行查询活跃回合）。 */
+    public void setCurrentTaskSupplier(java.util.function.Supplier<String> supplier) {
+        this.currentTaskSupplier = supplier;
+    }
+
+    /** 安全取当前任务文本（供给器抛错按无任务处理，不阻断压缩）。 */
+    private String currentTaskText() {
+        java.util.function.Supplier<String> s = currentTaskSupplier;
+        if (s == null) {
+            return null;
+        }
+        try {
+            return s.get();
+        } catch (Exception e) {
+            log.debug("进行中任务供给失败（忽略）: id={} error={}", memoryId, e.getMessage());
+            return null;
+        }
+    }
+
     private void notify(CompactionEvent event) {
         if (listener == null) {
             return;
@@ -411,8 +463,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
     }
 
-    /** 旧消息 → transcript → 模型摘要；超预算分块，任何一块失败则整体返回 null。 */
-    private String summarize(List<ChatMessage> oldMessages) {
+    /** 旧消息 → transcript → 模型摘要；超预算分块，任何一块失败则整体返回 null。currentTask 非空时注入摘要输入（保证摘要带上进行中任务）。 */
+    private String summarize(List<ChatMessage> oldMessages, String currentTask) {
         List<List<ChatMessage>> chunks = splitChunks(oldMessages);
         if (chunks.isEmpty()) {
             return null;
@@ -441,7 +493,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
             if (i != 0 && i < tailFrom) {
                 continue;
             }
-            String part = summarizeChunk(model, chunks.get(i), deadline);
+            // 进行中任务注入首块输入：压缩发生时用户正在做的任务，模型必须保留其目标与进展
+            // （DB 实锤：压缩摘要只写了上一任务的背景，当前评审任务只字未提 → 模型失忆从头再来）
+            String part = summarizeChunk(model, chunks.get(i), deadline, i == 0 ? currentTask : null);
             if (part == null) {
                 return null;
             }
@@ -458,14 +512,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return merged.toString().trim();
     }
 
-    /** 一块摘要；超出 {@code deadline} 没回就放弃这一块（整次压缩随之失败）。 */
-    private String summarizeChunk(ChatModel model, List<ChatMessage> chunk, long deadline) {
+    /** 一块摘要；超出 {@code deadline} 没回就放弃这一块（整次压缩随之失败）。currentTask 非空时置顶注入该块输入。 */
+    private String summarizeChunk(ChatModel model, List<ChatMessage> chunk, long deadline, String currentTask) {
         long remaining = deadline - System.currentTimeMillis();
         if (remaining <= 0) {
             log.warn("压缩摘要超时（总时限 {} ms 用完）: id={}", summaryTimeoutMs, memoryId);
             return null;
         }
-        String prompt = SUMMARY_PROMPT.formatted(transcript(chunk));
+        String transcript = transcript(chunk);
+        if (currentTask != null && !currentTask.isBlank()) {
+            transcript = "【进行中的任务（压缩发生时用户正在进行，摘要务必保留其目标与已知进展）】"
+                    + currentTask.strip() + "\n\n" + transcript;
+        }
+        String prompt = SUMMARY_PROMPT.formatted(transcript);
         java.util.concurrent.CompletableFuture<String> call;
         try {
             call = java.util.concurrent.CompletableFuture.supplyAsync(() -> model.chat(prompt), SUMMARY_EXECUTOR);
