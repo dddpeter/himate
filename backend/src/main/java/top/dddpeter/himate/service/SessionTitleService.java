@@ -138,12 +138,20 @@ public class SessionTitleService {
         return s.length() <= 36 ? s : window + "…";
     }
 
-    /** 清洗 LLM 输出：只取首行、去 markdown 前缀与首尾引号/句末标点，40 字兜底钳制。 */
+    /** 清洗 LLM 输出：剥内联思考块、只取首行、去 markdown 前缀与首尾引号/句末标点，40 字兜底钳制。 */
     static String sanitize(String raw) {
         if (raw == null) {
             return "";
         }
         String s = raw.trim();
+        // 推理型模型会把思考块内联在正文前：先剥所有闭合块（容忍标签内空白），再兜残留的开/闭标签
+        s = s.replaceAll("(?s)<think\\s*>.*?</think\\s*>", "").trim();
+        int open = s.indexOf("<think");
+        if (open >= 0) {
+            // 未闭合的思考块：开标签之后整段都是思考，取其前缀（通常为空）
+            s = s.substring(0, open).trim();
+        }
+        s = s.replaceAll("</think\\s*>", "").trim();
         int nl = s.indexOf('\n');
         if (nl > 0) {
             s = s.substring(0, nl);

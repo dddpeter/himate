@@ -29,6 +29,19 @@ class SessionTitleServiceTest {
     }
 
     @Test
+    void sanitizeStripsThinkBlock() {
+        // 闭合思考块：剥标签段留正文
+        assertEquals("会话标题", SessionTitleService.sanitize("<think>We need title Chinese</think>会话标题"));
+        assertEquals("会话标题", SessionTitleService.sanitize("<think>\nreasoning line\n</think>\n会话标题"));
+        // 未闭合思考块：整段都是思考，取前缀（空）→ 走兜底
+        assertEquals("", SessionTitleService.sanitize("<think>We need output title in Chinese..."));
+        // 多个思考块全剥；无开标签的残留闭标签也剥
+        assertEquals("标题", SessionTitleService.sanitize("<think>a</think>\n<think>b</think>标题"));
+        assertEquals("标题", SessionTitleService.sanitize("标题</think>"));
+        assertEquals("标题", SessionTitleService.sanitize("<think >a</think >标题"));
+    }
+
+    @Test
     void sanitizeHandlesNullAndBlank() {
         assertEquals("", SessionTitleService.sanitize(null));
         assertEquals("", SessionTitleService.sanitize("   "));
