@@ -225,7 +225,7 @@ public class ShellTools {
             CompletableFuture<Capped> errFuture = CompletableFuture.supplyAsync(
                     () -> readCapped(proc.getErrorStream(), cap));
 
-            boolean finished = process.waitFor(limit, TimeUnit.SECONDS);
+            boolean finished = waitForStoppable(process, limit, stopSessionId);
             if (!finished) {
                 killTree(proc);
                 proc.waitFor(2, TimeUnit.SECONDS);
@@ -253,6 +253,10 @@ public class ShellTools {
             sb.append("\n--- stdout ---\n").append(out.text.isBlank() ? "(空)" : out.text);
             sb.append("\n--- stderr ---\n").append(err.text.isBlank() ? "(空)" : err.text);
             return sb.toString();
+        } catch (top.dddpeter.himate.service.UserStoppedException stop) {
+            // 评审 P1-3：停止自杀必须继续上翻——广捕 catch 会把它降级成普通错误文本，
+            // agent 循环杀不死、锁要到超时才释放；特定 catch 前置放行（不受检，无需 throws）
+            throw stop;
         } catch (Exception e) {
             if (process != null && process.isAlive()) {
                 process.destroyForcibly();
@@ -270,6 +274,23 @@ public class ShellTools {
             return future.get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
             return new Capped("", false);
+        }
+    }
+
+    /** 轮询等待子进程结束，步进内检查停止信号（评审 P1-3）：单挡 waitFor 会占锁到命令
+     * 自然结束，长命令运行中停止无效。命中停止返回 false（调用方 killTree 后由既有
+     * StopCheck.throwIfStopped 统一抛自杀），自然结束返回 true，超时也返回 false。 */
+    private static boolean waitForStoppable(Process process, int limitSeconds, String stopSessionId)
+            throws InterruptedException {
+        long deadline = System.currentTimeMillis() + limitSeconds * 1000L;
+        while (true) {
+            StopCheck.throwIfStopped(stopSessionId);
+            if (process.waitFor(500, TimeUnit.MILLISECONDS)) {
+                return true;
+            }
+            if (System.currentTimeMillis() >= deadline) {
+                return false;
+            }
         }
     }
 

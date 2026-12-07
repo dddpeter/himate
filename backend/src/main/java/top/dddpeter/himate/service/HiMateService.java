@@ -577,8 +577,12 @@ public class HiMateService {
         } catch (Exception ignored) {}
         return;
         }
-        // 拿锁即清停止标记：上一轮余热的废弃窗口已结束（或被本流顶替），后续撞锁不再误判 blockedByStopped
+        // 拿锁即清停止标记：上一轮余热的废弃窗口已结束（或被本流顶替），后续撞锁不再误判 blockedByStopped。
+        // 同点清残留停止信号（评审 P0-2）：纯文本回合被停止时无工具边界可命中，信号会滞留到
+        // 下一回合误杀其首个工具——开工晚于置位即属上一回合残留，clearIfFresh 直接清除；
+        // 若用户在置位后、拿锁前再次叫停新流，cancelStream 会重新置位更晚时刻，不受影响
         stoppedTurns.remove(sessionId);
+        stopSignals.clearIfFresh(sessionId, System.currentTimeMillis());
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
         // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
@@ -1293,8 +1297,9 @@ public class HiMateService {
                             // 「继续」走断点续跑（继承 task_goal + 记忆里的工具证据链）
                             log.info("回合因用户停止终止（工具边界自杀）: sessionId={} turnId={}", sessionId, turnId);
                             stopSignals.clear(sessionId);
-                            hub.send(SseEvent.error("已停止本轮回复（已完成的部分已保留）。", "USER_STOPPED",
-                                    "工具边界终止", null));
+                            // 评审 P1-4：不再向 hub 发 USER_STOPPED/done——自杀只能由 cancelStream
+                            // 置位触发，而它已 completeAll 清空订阅者与缓冲，这里是发向空集的死发送；
+                            // 终态经 turnStore.finishTurn(INTERRUPTED) 直写，两端 SSE 循环均已随 complete 关闭
                             if (turnId != null) {
                                 turnStore.finishTurn(turnId,
                                         top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED, null);
@@ -1309,15 +1314,12 @@ public class HiMateService {
                                 log.warn("失败后记忆修复异常: sessionId={} error={}", sessionId, e.getMessage());
                             }
                         }
-                        if (userStopped) {
-                            // 专用事件已发、终态已写：不走下方通用错误分支（避免双发+错误文案）。
-                            // done 事件照常收口（前端 consumeSSE 需要它结束消费循环）
-                            hub.send(SseEvent.done(sessionId));
-                        } else {
+                        if (!userStopped) {
                             log.error("流式调用失败: sessionId={} type={} msg={}",
                                     sessionId, err.getClass().getName(),
                                     raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
                         }
+                        // userStopped：终态已直写 turnStore（评审 P1-4：hub 死发送已删），不走通用错误分支
                         if (!userStopped && budgetExhausted) {
                             // 预算耗尽 ≠ 故障：超限检查在循环顶部，最后一轮的工具结果已完整落记忆
                             //（序列无悬挂）——进度全在，续跑即接。保留插话队列供续跑消化；

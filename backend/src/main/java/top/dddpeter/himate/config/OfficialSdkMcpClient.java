@@ -59,7 +59,16 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
                 .requestTimeout(timeout)
                 .clientInfo(new McpSchema.Implementation("himate", "1.0"))
                 .build();
-        this.delegate.initialize();
+        try {
+            this.delegate.initialize();
+        } catch (Exception e) {
+            // 评审 P1-1：初始化失败先释放已构建的客户端（内含 HttpClient 连接池与 selector 线程）
+            // 再抛——自愈巡检每 60s 对死 server 重建一次，不释放则长驻进程内无限泄漏
+            try {
+                this.delegate.closeGracefully();
+            } catch (Exception ignored) {}
+            throw e;
+        }
     }
 
     @Override
@@ -137,10 +146,14 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
                     .resultText(text)
                     .build();
         } catch (Exception e) {
-            // 与 langchain4j 内置 MCP 客户端同口径：执行异常以错误文本回喂模型（不抛出打断循环）
+            // 与 langchain4j 内置 MCP 客户端同口径：执行异常以错误文本回喂模型（不抛出打断循环）；
+            // 复用 McpToolGuard 的重试指引（评审 P1-2）：此前裸文本绕过守卫改写，两条传输
+            // 通道错误口径不一致，模型见裸错就弃——正是 6d215cd 要治的问题
+            String reason = e.getMessage() == null || e.getMessage().isBlank()
+                    ? e.getClass().getSimpleName() : e.getMessage();
             return ToolExecutionResult.builder()
                     .isError(true)
-                    .resultText("工具调用失败：" + e.getMessage())
+                    .resultText(McpToolGuard.failureGuidance(request.name(), reason))
                     .build();
         }
     }

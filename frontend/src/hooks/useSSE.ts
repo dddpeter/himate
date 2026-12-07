@@ -49,8 +49,8 @@ export function useSSE() {
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
-  // 静默重发次数（真停止语义）：按消息（sid:assistantId）计数——停止后旧流秒级死亡
-  //（工具边界自杀/token 尾流），撞锁只需短暂静默重试；上限 5 次防打转，超限补错误气泡
+  // 静默重发次数（真停止语义）：按会话计数——重发走 streamChat 每次生成新 assistantId，
+  // 按消息键控计数永不达上限（评审 P0-1）；上限 5 次防打转，超限补错误气泡
   const watchRetries = useRef<Map<string, number>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
   const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
@@ -494,14 +494,15 @@ export function useSSE() {
   /**
    * 静默重发（真停止语义）：停止后旧流秒级死亡（工具边界自杀 / LLM 尾流流完），撞锁
    * 只需短暂等待后原样重发——无横幅、无排队态、无消息合并，占位气泡由重发的
-   * streamChat 重建。按消息计数上限 5 次防打转；等待期间用户再次叫停（dismissedStreams
+   * streamChat 重建。按会话计数上限 5 次防打转（重发走 streamChat 每次生成新
+   * assistantId，按消息键控计数永不达上限——评审 P0-1）；等待期间用户再发新消息
+   * （abortRefs 命中）→ 旧消息作废安静放弃，绝不顶替新流；再次叫停（dismissedStreams
    * 晚于本次进队时刻）→ 放弃重发并补取消提示气泡。setTimeout 即忘，无令牌/合并机器。
    */
-  const silentRetryAfterStop = (sid: string, req: ChatRequest, assistantId: string) => {
-    const retryKey = `${sid}:${assistantId}`
-    const retried = watchRetries.current.get(retryKey) ?? 0
+  const silentRetryAfterStop = (sid: string, req: ChatRequest) => {
+    const retried = watchRetries.current.get(sid) ?? 0
     if (retried >= 5) {
-      watchRetries.current.delete(retryKey)
+      watchRetries.current.delete(sid)
       useChatStore.getState().addMessage({
         id: uid(),
         role: 'assistant',
@@ -513,14 +514,20 @@ export function useSSE() {
       }, sid)
       return
     }
-    watchRetries.current.set(retryKey, retried + 1)
+    watchRetries.current.set(sid, retried + 1)
     const enqueuedAt = Date.now()
     setTimeout(() => {
       const st = useChatStore.getState()
+      // 窗口内用户已发新消息：旧消息作废，安静放弃——此时重发会在 streamChat 开头
+      // abort 掉新流，把用户刚发的内容连同服务端回合一起杀掉（评审 P0-1）
+      if (abortRefs.current.has(sid)) {
+        watchRetries.current.delete(sid)
+        return
+      }
       const dismissedAt = st.dismissedStreams[sid]
       if (dismissedAt !== undefined && dismissedAt > enqueuedAt) {
         // 等待期间用户再次叫停：放弃重发，补一条独立的取消提示气泡
-        watchRetries.current.delete(retryKey)
+        watchRetries.current.delete(sid)
         st.addMessage({
           id: uid(),
           role: 'assistant',
@@ -587,7 +594,12 @@ export function useSSE() {
         }
 
         watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted,
-          () => silentRetryAfterStop(sid, req, assistantId), true)
+          () => {
+            // busy 路径（评审 P0-1）：占位气泡已被 error 事件污染，重发前撤掉——
+            // 否则每次碰撞残留一条错误气泡，无限重试时堆积
+            dropMessage(assistantId, sid)
+            silentRetryAfterStop(sid, req)
+          }, true)
         if (watching) {
           // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。真停止语义下旧流
           // 秒级死亡（工具边界自杀 / token 尾流流完），撤掉占位气泡后静默重发即可——
@@ -595,11 +607,11 @@ export function useSSE() {
           // 「观看」本身已消费了旧流的尾流事件（含 done），结束即代表旧流收尾推进过；
           // 若重发仍撞锁（尾流未死透），会再次进入观看/SESSION_BUSY 路径，计数器兜底。
           dropMessage(assistantId, sid)
-          silentRetryAfterStop(sid, req, assistantId)
+          silentRetryAfterStop(sid, req)
           return
         }
-        // 真正受理（非观看）：清本消息的重试计数
-        watchRetries.current.delete(`${sid}:${assistantId}`)
+        // 真正受理（非观看）：清本会话的重试计数
+        watchRetries.current.delete(sid)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           // 用户主动取消（真停止语义）：气泡无条件保留并标 stopped——已发生的思考/工具调用

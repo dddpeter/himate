@@ -74,6 +74,13 @@ public class McpToolGuard implements ToolExecutor {
     }
 
     private String failureText(String reason) {
+        return failureGuidance(toolName, reason);
+    }
+
+    /** 失败改写为重试指引（评审 P1-2）：官方 SDK 传输路径的失败以 isError=true 裸文本
+     * 返回而非抛出，guard 的 catch 改写不到——SDK 客户端在失败分支直接复用本方法，
+     * 保证两条传输通道错误口径一致。包内可见，供同包 OfficialSdkMcpClient 调用。 */
+    static String failureGuidance(String toolName, String reason) {
         return "【工具调用失败】MCP 工具「" + toolName + "」本次调用失败（原因：" + reason + "）。"
                 + "该工具当前不可用，不代表任务本身失败。请："
                 + "①若有其他工具（含内置工具）可达成同一目标，改用其他工具继续完成任务；"
