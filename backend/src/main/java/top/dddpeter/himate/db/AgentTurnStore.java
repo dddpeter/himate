@@ -359,17 +359,22 @@ public class AgentTurnStore {
 
     /**
      * 会话在时间窗内最近的 INTERRUPTED 回合（中断横幅查询）；无则 empty。
+     * 中断之后开启过新回合（不论结局）即视为「聊天已继续」，不再返回旧中断——
+     * 横幅只在被打断的回合仍是该会话最后一个回合时才值得打扰。
      * 查询异常同样返回 empty（横幅属于体验增强，不值得报错）。
      */
     public Optional<AgentTurn> latestInterrupted(String sessionId, long withinMillis) {
         try {
             checkId(sessionId, "非法的 sessionId");
             var rows = jdbc.queryForList("""
-                    SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
-                           approvals_json, error, created_at, updated_at
+                    SELECT %s
                     FROM agent_turns
                     WHERE session_id = ? AND status = ? AND updated_at >= ?
-                    ORDER BY updated_at DESC LIMIT 1""",
+                      AND NOT EXISTS (
+                          SELECT 1 FROM agent_turns later
+                          WHERE later.session_id = agent_turns.session_id
+                            AND later.created_at > agent_turns.updated_at)
+                    ORDER BY updated_at DESC LIMIT 1""".formatted(SELECT_COLUMNS),
                     sessionId, INTERRUPTED, System.currentTimeMillis() - Math.max(0, withinMillis));
             return rows.isEmpty() ? Optional.empty() : Optional.of(fromRow(rows.get(0)));
         } catch (IllegalArgumentException e) {

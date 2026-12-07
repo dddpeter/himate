@@ -275,7 +275,8 @@ public class HiMateController {
 
     /**
      * 会话 24 小时内最近一次被中断的回合（进程重启/崩溃对账产生），供前端渲染
-     * 「上次回复被中断」横幅与一键重发。无则 {@code turn} 为 null。
+     * 「上次回复被中断」横幅与一键重发。中断后开启过新回合即视为聊天已继续，返回
+     * {@code turn} 为 null——横幅只在被打断的回合仍是会话最后一个回合时才显示。
      */
     @GetMapping("/sessions/{sessionId}/turns/latest")
     public Map<String, Object> latestInterruptedTurn(@PathVariable String sessionId) {

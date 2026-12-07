@@ -306,4 +306,19 @@ class AgentTurnStoreTest {
         assertThrows(IllegalArgumentException.class, () -> store.findResumable("s-resume", "bad id!", 60_000),
                 "非法 turnId 直接拒绝");
     }
+
+    @Test
+    void 中断后开启过新回合则横幅不再显示旧中断() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-banner", "被打断的任务");
+        store.finishTurn(t1, AgentTurnStore.INTERRUPTED, null);
+        // 中断回合仍是最后一个回合：横幅可见
+        assertTrue(store.latestInterrupted("s-banner", 60_000).isPresent());
+
+        // 中断后继续聊天（新回合无论结局）：旧中断不再打扰
+        String t2 = store.startTurn("s-banner", "中断后的新消息");
+        assertTrue(store.latestInterrupted("s-banner", 60_000).isEmpty(), "有更新的回合即视为聊天已继续");
+        store.finishTurn(t2, AgentTurnStore.COMPLETED, null);
+        assertTrue(store.latestInterrupted("s-banner", 60_000).isEmpty(), "新回合终态后旧中断同样不再显示");
+    }
 }
