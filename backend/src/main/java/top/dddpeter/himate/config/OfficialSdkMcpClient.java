@@ -17,7 +17,6 @@ import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.HttpClientStreamableHttpTransport;
 import io.modelcontextprotocol.spec.McpSchema;
 
-import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -225,20 +224,4 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
         throw new UnsupportedOperationException("roots 能力未接入");
     }
 
-    /** 供 McpManager 健康探测复用（ping 语义一致）。 */
-    List<ToolSpecification> listToolsPaged() {
-        return listTools();
-    }
-
-    /** 官方客户端裸引用（自愈重建时验证新客户端连通性）。 */
-    McpSyncClient rawClient() {
-        return delegate;
-    }
-
-    /** 防御性保留：URI 归一化（当前 endpoint 固定，供未来动态端点使用）。 */
-    static URI uriOf(String baseUrl, String endpoint) {
-        return URI.create(baseUrl.endsWith("/") && endpoint.startsWith("/")
-                ? baseUrl + endpoint.substring(1)
-                : baseUrl + endpoint);
-    }
 }
