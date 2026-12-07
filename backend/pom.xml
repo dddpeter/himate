@@ -99,6 +99,13 @@
             <artifactId>langchain4j-mcp</artifactId>
             <version>${langchain4j-mcp.version}</version>
         </dependency>
+        <!-- 官方 MCP Java SDK：替代 langchain4j-mcp beta28 的 HTTP/SSE 传输层
+        （后者的响应回传 SSE 通道坏掉后内置重连无法自愈，见 McpManager 自愈注释） -->
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp-core</artifactId>
+            <version>2.2.0</version>
+        </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-anthropic</artifactId>

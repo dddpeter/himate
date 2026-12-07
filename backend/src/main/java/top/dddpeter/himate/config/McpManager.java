@@ -6,7 +6,6 @@ import dev.langchain4j.mcp.client.DefaultMcpClient;
 import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.client.transport.http.HttpMcpTransport;
-import dev.langchain4j.mcp.client.transport.http.StreamableHttpMcpTransport;
 import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
 import dev.langchain4j.service.tool.ToolProvider;
 import org.slf4j.Logger;
@@ -294,6 +293,13 @@ public class McpManager implements AutoCloseable {
     }
 
     private McpClient buildClient(McpServerLoader.ServerDef def) {
+        // Streamable HTTP（type=http）：传输层换官方 MCP Java SDK——langchain4j-mcp beta28
+        // 的响应回传 SSE 通道坏掉后内置重连无法自愈（EFF MCP 坏死事故根因），官方 SDK
+        // 会话管理成熟。自愈巡检保留作双保险。
+        if (!McpServerLoader.TYPE_STDIO.equals(def.type()) && !McpServerLoader.TYPE_SSE.equals(def.type())) {
+            return new OfficialSdkMcpClient(def.name(), def.url(), "/mcp", def.timeout(),
+                    def.headers());
+        }
         McpTransport transport = switch (def.type()) {
             case McpServerLoader.TYPE_STDIO -> StdioMcpTransport.builder()
                     .command(def.command())
@@ -308,15 +314,7 @@ public class McpManager implements AutoCloseable {
                 }
                 yield builder.build();
             }
-            default -> {
-                var builder = StreamableHttpMcpTransport.builder()
-                        .url(def.url())
-                        .timeout(def.timeout());
-                if (!def.headers().isEmpty()) {
-                    builder.customHeaders(def.headers());
-                }
-                yield builder.build();
-            }
+            default -> throw new IllegalStateException("不可达分支: " + def.type());
         };
         return DefaultMcpClient.builder()
                 .key(def.name())
