@@ -75,7 +75,7 @@ export default function InterruptedTurnBanner({ sessionId }: { sessionId: string
         aria-label="忽略"
         title="忽略"
       >
-        ✕
+        ×
       </button>
     </div>
   )
