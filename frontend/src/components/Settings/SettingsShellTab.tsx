@@ -43,13 +43,23 @@ export default function SettingsShellTab() {
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  // 允许目录的编辑态（baseline = 服务端已保存，draft = 编辑中）
+  // 允许目录的编辑态（baseline = 服务端已保存，draft = 编辑中）。
+  // ref 镜像供 load() 判断「草稿是否有未保存改动」——confirm 模式下 2s 轮询会反复走 load()，
+  // 若无条件 setDirDraft(服务端值)，用户刚点「添加」的条目会在 2s 内被冲掉（草稿须脏保护）
   const [dirBaseline, setDirBaseline] = useState<string[]>([])
-  const [dirDraft, setDirDraft] = useState<string[]>([])
+  const [dirDraft, setDirDraftState] = useState<string[]>([])
+  const dirBaselineRef = useRef<string[]>([])
+  const dirDraftRef = useRef<string[]>([])
   const [dirInput, setDirInput] = useState('')
   // 自定义 shell 路径的输入态（与关键字选择互不干扰：填写后点「使用该路径」）
   const [shellPath, setShellPath] = useState('')
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
+
+  /** 统一的草稿写入：state + ref 同步（ref 给 load() 的脏判断用） */
+  const applyDraft = (v: string[]) => {
+    dirDraftRef.current = v
+    setDirDraftState(v)
+  }
 
   const load = useCallback(async () => {
     const s = await fetchShellStatus()
@@ -59,8 +69,12 @@ export default function SettingsShellTab() {
     }
     setLoadError(null)
     setStatus(s)
+    // 草稿相对旧基线无改动（含首次加载）才同步服务端列表；有未保存编辑时保留草稿
+    if (dirDraftRef.current.join('\n') === dirBaselineRef.current.join('\n')) {
+      applyDraft(s.dirs)
+    }
+    dirBaselineRef.current = s.dirs
     setDirBaseline(s.dirs)
-    setDirDraft(s.dirs)
   }, [])
 
   const loadHistory = useCallback(async () => {
@@ -164,14 +178,14 @@ export default function SettingsShellTab() {
       fail('该目录已在列表中')
       return
     }
-    setDirDraft([...dirDraft, value])
+    applyDraft([...dirDraft, value])
     setDirInput('')
     setMsg(null)
     setError(null)
   }
 
   const removeDraft = (dir: string) => {
-    setDirDraft(dirDraft.filter((d) => d !== dir))
+    applyDraft(dirDraft.filter((d) => d !== dir))
   }
 
   const saveDirs = async () => {
