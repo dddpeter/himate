@@ -10,6 +10,7 @@ import SettingsMediaTab from './SettingsMediaTab'
 import SettingsInterfaceTab from './SettingsInterfaceTab'
 import SettingsRuntimeTab from './SettingsRuntimeTab'
 import './Settings.css'
+import './SettingsDrawer.css'
 
 const TABS = [
   { key: 'interface', label: '界面' },
