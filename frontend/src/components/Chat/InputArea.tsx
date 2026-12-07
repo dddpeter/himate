@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
+import { useUiStore } from '../../stores/uiStore'
 import { useSSE } from '../../hooks/useSSE'
 import { interjectSession, uploadFile, fetchSkills, updateHitlPolicy, fetchSlashCommands, putConfig } from '../../api/client'
 import type { SlashCommand } from '../../api/client'
@@ -179,6 +180,16 @@ export default function InputArea() {
     window.addEventListener('quick-prompt', handler)
     return () => window.removeEventListener('quick-prompt', handler)
   }, [])
+
+  // 「从此处编辑」（消息气泡动作，经 uiStore 中转）：把该条文本回填输入框并聚焦。
+  // 输入框已有草稿时追加（换行拼接），不覆盖用户正在输入的内容
+  const composerEdit = useUiStore((s) => s.composerEdit)
+  useEffect(() => {
+    if (!composerEdit) return
+    setText((prev) => (prev.trim() ? `${prev}\n${composerEdit.text}` : composerEdit.text))
+    useUiStore.getState().clearComposerEdit()
+    textareaRef.current?.focus()
+  }, [composerEdit])
 
   // ==================== 斜杠命令菜单（后端目录下发，动作本地分发） ====================
   const [slashItems, setSlashItems] = useState<SlashCommand[] | null>(null)

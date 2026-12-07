@@ -30,6 +30,10 @@ interface UiState {
   sidebarMode: SidebarMode
   /** 切换即持久化（下次启动恢复），设置页与顶栏切换键共用 */
   setSidebarMode: (mode: SidebarMode) => void
+  /** 「从此处编辑」：待回填输入框的消息文本（nonce 保证重复点击同一文本也能再次触发） */
+  composerEdit: { text: string; nonce: number } | null
+  requestComposerEdit: (text: string) => void
+  clearComposerEdit: () => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -40,4 +44,7 @@ export const useUiStore = create<UiState>((set) => ({
     try { localStorage.setItem(SIDEBAR_MODE_KEY, mode) } catch { /* ignore */ }
     set({ sidebarMode: mode })
   },
+  composerEdit: null,
+  requestComposerEdit: (text) => set({ composerEdit: { text, nonce: Date.now() } }),
+  clearComposerEdit: () => set({ composerEdit: null }),
 }))

@@ -1,6 +1,8 @@
 import { useState } from 'react'
 import type { Message } from '../../types'
 import { openFilePreview } from '../../stores/previewStore'
+import { useUiStore } from '../../stores/uiStore'
+import { copyText } from '../../utils/clipboard'
 import MarkdownContent from './MarkdownContent'
 import TurnProcess, { hasProcessContent } from './TurnProcess'
 import Lightbox from './Lightbox'
@@ -177,6 +179,15 @@ function MessageMedia({ message, onPreview }: { message: Message; onPreview: (ur
 export default function MessageItem({ message, onRetry }: { message: Message; onRetry?: () => void }) {
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+
+  /** 复制气泡全文：成功后短暂显示「已复制」反馈 */
+  const copyBubble = async () => {
+    if (await copyText(message.content)) {
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    }
+  }
 
   return (
     <div className={`message-item ${isUser ? 'message-item--user' : 'message-item--assistant'}`}>
@@ -290,6 +301,36 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             )}
             {/* 流式光标 */}
             {message.isStreaming && <span className="streaming-cursor">▋</span>}
+            {/* 气泡悬浮动作：复制（两种气泡都有）+ 从此处编辑（仅用户气泡） */}
+            {!message.isStreaming && !!message.content && (
+              <div className="message-bubble__actions">
+                <button
+                  type="button"
+                  className="message-bubble__action"
+                  title="复制全文"
+                  onClick={() => void copyBubble()}
+                >
+                  {copied ? '已复制' : (
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <rect x="9" y="9" width="13" height="13" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                  )}
+                </button>
+                {isUser && (
+                  <button
+                    type="button"
+                    className="message-bubble__action"
+                    title="从此处编辑：把这条消息放回输入框修改"
+                    onClick={() => useUiStore.getState().requestComposerEdit(message.content)}
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M17 3a2.85 2.85 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         )}
 
