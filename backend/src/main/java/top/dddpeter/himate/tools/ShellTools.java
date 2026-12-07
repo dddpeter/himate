@@ -7,6 +7,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.runtime.SubprocessEnv;
+import top.dddpeter.himate.service.StopSignalRegistry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
@@ -66,7 +67,9 @@ public class ShellTools {
                       ShellHistoryStore history,
                       SubprocessEnv subprocessEnv,
                       top.dddpeter.himate.chat.ChatModeService chatModeService,
-                      HitlPolicyService hitlPolicyService) {
+                      HitlPolicyService hitlPolicyService,
+                      StopSignalRegistry stopSignals) {
+        StopCheck.bind(stopSignals);
         this.properties = properties;
         this.guard = guard;
         this.confirmService = confirmService;
@@ -137,6 +140,8 @@ public class ShellTools {
                                  @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
                                  @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
                                  @ToolMemoryId Object memoryId) {
+        // 停止检查（真停止）：shell 是最长任务工具，入口与进程等待两处都拦
+        StopCheck.throwIfStopped(memoryId);
         if (!settings.enabled()) {
             // 拒绝也要留痕：审计里只有命令没有结果会误读成"执行过但丢了输出"
             history.append(command, settings.mode(), -1, 0, false, "能力未开启");
@@ -184,7 +189,7 @@ public class ShellTools {
             }
             }
         }
-        return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId));
+        return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId), sessionId);
     }
 
     /** 三参重载（非工具面）：不指定工作目录与会话（用全局默认目录）。 */
@@ -198,7 +203,7 @@ public class ShellTools {
     }
 
     private String run(String command, Integer timeoutSeconds, String mode, Path workDir,
-                       Map<String, String> extraEnv) {
+                       Map<String, String> extraEnv, String stopSessionId) {
         int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
                 timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
         long started = System.currentTimeMillis();
@@ -225,6 +230,8 @@ public class ShellTools {
                 killTree(proc);
                 proc.waitFor(2, TimeUnit.SECONDS);
             }
+            // 进程结束后补一道停止检查：等待期间用户停止 → 不再读结果，直接终止回合
+            StopCheck.throwIfStopped(stopSessionId);
             Capped out = awaitCapped(outFuture);
             Capped err = awaitCapped(errFuture);
             long duration = System.currentTimeMillis() - started;

@@ -61,7 +61,7 @@ class FileToolsTest {
         settings = new ShellSettings(store, emptyProjects, props, new MockEnvironment());
         settings.setDirs(List.of(inside.toString()));
         confirm = new ShellConfirmService(null);
-        tools = new FileTools(settings, confirm, props, null);
+        tools = new FileTools(settings, confirm, props, null, new top.dddpeter.himate.service.StopSignalRegistry());
     }
 
     private Path file(String name, String content) throws Exception {

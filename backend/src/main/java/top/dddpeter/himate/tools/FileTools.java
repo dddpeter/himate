@@ -6,6 +6,7 @@ import dev.langchain4j.agent.tool.ToolMemoryId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.service.StopSignalRegistry;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -139,11 +140,13 @@ public class FileTools {
     public FileTools(ShellSettings settings,
                      ShellConfirmService confirmService,
                      ShellProperties properties,
-                     top.dddpeter.himate.chat.ChatModeService chatModeService) {
+                     top.dddpeter.himate.chat.ChatModeService chatModeService,
+                     StopSignalRegistry stopSignals) {
         this.settings = settings;
         this.confirmService = confirmService;
         this.properties = properties;
         this.chatModeService = chatModeService;
+        StopCheck.bind(stopSignals);
     }
 
     /**
@@ -189,6 +192,8 @@ public class FileTools {
             @P(value = "最多读取的行数，可省略", name = "max_lines", required = false) Integer maxLines,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
+        // 停止检查（真停止：工具边界立即自杀）
+        StopCheck.throwIfStopped(memoryId);
         if (gate != null) {
             return gate;
         }
@@ -287,6 +292,8 @@ public class FileTools {
             @P(value = "最多返回的条数，可省略", name = "max_entries", required = false) Integer maxEntries,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
+        // 停止检查（真停止：工具边界立即自杀）
+        StopCheck.throwIfStopped(memoryId);
         if (gate != null) {
             return gate;
         }
@@ -350,6 +357,8 @@ public class FileTools {
                     required = false) Integer contextLines,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
+        // 停止检查（真停止：工具边界立即自杀）
+        StopCheck.throwIfStopped(memoryId);
         if (gate != null) {
             return gate;
         }
@@ -396,6 +405,8 @@ public class FileTools {
                     if (totalMatches >= MAX_MATCHES || Thread.currentThread().isInterrupted()) {
                         return FileVisitResult.TERMINATE;
                     }
+                    // 循环内停止检查点：大目录遍历中用户点了停止，立即终止（抛 UserStoppedException）
+                    StopCheck.throwIfStopped(memoryId);
                     // 符号链接文件不读：链接目标可能在允许目录外，isAllowedAny 只看路径字符串看不到目标
                     if (attrs.isSymbolicLink()) {
                         return FileVisitResult.CONTINUE;
@@ -523,6 +534,8 @@ public class FileTools {
             @P(value = "完整的文件内容", name = "content", required = true) String content,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
+        // 停止检查（真停止：工具边界立即自杀）
+        StopCheck.throwIfStopped(memoryId);
         if (gate != null) {
             return gate;
         }
@@ -573,6 +586,8 @@ public class FileTools {
             @P(value = "替换后的新内容", name = "new_text", required = true) String newText,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
+        // 停止检查（真停止：工具边界立即自杀）
+        StopCheck.throwIfStopped(memoryId);
         if (gate != null) {
             return gate;
         }
@@ -638,6 +653,8 @@ public class FileTools {
                     name = "edits_json", required = true) String editsJson,
             @ToolMemoryId Object memoryId) {
         String gate = gate();
+        // 停止检查（真停止：工具边界立即自杀）
+        StopCheck.throwIfStopped(memoryId);
         if (gate != null) {
             return gate;
         }

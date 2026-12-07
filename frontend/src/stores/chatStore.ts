@@ -207,11 +207,6 @@ interface ChatState {
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
   setCompaction: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
-  /** 排队等待中的会话（sessionId → true）：发送撞上服务端仍在生成时进入排队 loading，
-   *  列表尾部显示稳定提示条而非反复增删占位气泡（消除页面抖动）。内存态。 */
-  queuedSessions: Record<string, boolean>
-  /** 置位/清除某会话的排队 loading 状态 */
-  setSessionQueued: (sessionId: string, queued: boolean) => void
   /** 待执行的重试：错误气泡按钮置入，InputArea（唯一 streamChat 持有方）消费后清除 */
   pendingRetry: { sessionId: string; messageId: string } | null
   requestRetry: (sessionId: string, messageId: string) => void
@@ -535,17 +530,6 @@ export const useChatStore = create<ChatState>((set, get) => {
         delete next[sessionId]
       }
       set({ compactions: next })
-    },
-
-    queuedSessions: {},
-    setSessionQueued: (sessionId, queued) => {
-      const next = { ...get().queuedSessions }
-      if (queued) {
-        next[sessionId] = true
-      } else {
-        delete next[sessionId]
-      }
-      set({ queuedSessions: next })
     },
 
     /** 待执行的重试请求（错误气泡「重试」按钮 → InputArea 消费执行，避免多处持有 SSE 连接） */

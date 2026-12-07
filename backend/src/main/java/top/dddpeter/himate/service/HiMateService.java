@@ -53,6 +53,8 @@ public class HiMateService {
     private final AgentRoundTracker roundTracker;
     /** Agent 回合持久化（日志性质：落盘失败不影响对话）。 */
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
+    /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
+    private final StopSignalRegistry stopSignals;
     /** 会话级互斥锁：同一会话同时只处理一个请求（AtomicBoolean：流式链路的锁要在 TokenStream 回调线程上释放）。 */
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks =
             new ConcurrentHashMap<>();
@@ -92,6 +94,7 @@ public class HiMateService {
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                   AgentRoundTracker roundTracker,
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
+                                  StopSignalRegistry stopSignals,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
                                   top.dddpeter.himate.cron.CronManager cronManager,
@@ -110,6 +113,7 @@ public class HiMateService {
         this.sessionMetaStore = sessionMetaStore;
         this.roundTracker = roundTracker;
         this.turnStore = turnStore;
+        this.stopSignals = stopSignals;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         if (!modelFactory.streamingCapable(null)) {
             log.warn("默认档案为 demo 端点，流式接口将降级为同步调用+分句推送（demo 端点不支持流式中文）");
@@ -998,10 +1002,27 @@ public class HiMateService {
      * 清除），前端排队轮询见条目消失即重发，锁释放后秒级续上。幽灵流若在放锁后仍写入
      * ChatMemory，由保留区「畸形消息序列修复」自愈兜底。幂等；无进行中的流时为空操作。
      */
+    /**
+     * 前端「停止」：<b>真停止</b>——停止信号置位，正在运行的 agent 循环在下一个工具边界
+     * 抛 {@link UserStoppedException} 自杀，回合标 INTERRUPTED、锁即刻释放。
+     *
+     * <p>正在流式输出的那一次 LLM 调用无法物理中断（langchain4j 1.18 丢弃
+     * ResponseHandle.cancel，传给 handler 的 StreamingHandle 是 CancellationUnsupported
+     * 空操作）：停止后剩余 token 流完即止（秒级），随后在下一个工具边界自杀或自然完结。
+     * 若无任何工具边界（纯文本回复即将结束时被停）：自然收尾照常放锁，效果等价余热但
+     * 只剩尾流。
+     *
+     * <p>防线留存（挂死腰卫）：① 自然收尾照常放锁（所有权校验防顶替）；② 废弃看门狗
+     * （宽限窗内未收尾即强制放锁+写终态）——工具自杀后本路径大概率空转，但保留着
+     * 「LLM 尾流卡死」的最后兑底。stoppedTurns 让窗口内撞锁重发走 blockedByStopped。
+     * 幂等；无进行中的流时仍置停止信号（可能只杀到插话前的空窗），媒体回合照旧立即放锁。
+     */
     public void cancelStream(String sessionId) {
         if (sessionId == null) {
             return;
         }
+        // 真停止核心：先置信号再动 hub——工具边界检查只看信号，不依赖 hub 状态
+        stopSignals.stop(sessionId);
         StreamHub hub = streamHubs.get(sessionId);
         if (hub == null) {
             // 无 hub 的占锁者：媒体生成分支（不建 hub、不写会话记忆）→ 立即放锁 + 结果弃用标记，
@@ -1027,14 +1048,11 @@ public class HiMateService {
         } catch (Exception e) {
             log.warn("叫停时下发未送达插话失败: sessionId={} error={}", sessionId, e.getMessage());
         }
-        log.info("会话流取消（后端标记停止：立即摘 hub，锁由自然收尾或 "
-                + STOP_GRACE_MS / 1000 + "s 废弃看门狗归还）: sessionId={}", sessionId);
+        log.info("会话流取消（真停止：工具边界自杀，LLM 尾流自然流完；锁由自杀/自然收尾/"
+                + STOP_GRACE_MS / 1000 + "s 看门狗兑底归还）: sessionId={}", sessionId);
         hub.markUserStopped();
         hub.completeAll();
-        // 2026-12-06 二次事故：余热幽灵流挂死时锁永不释放，该会话后续消息全部静默卡死。
-        // 立即 detach（摘 hub——前端排队轮询条目消失即重发）+ 登记短宽限废弃看门狗：
-        // 宽限窗内自然收尾照常（看门狗空转），否则强制放锁+写终态。stoppedTurns 让窗口内
-        // 的撞锁重发走 blockedByStopped 排队而非手动重试错误卡；新流拿锁时清除。
+        // stoppedTurns：窗口内撞锁重发走 blockedByStopped（前端静默重试而非手动重试错误卡）；新流拿锁时清除
         stoppedTurns.put(sessionId, Boolean.TRUE);
         StreamFinale finale = streamFinishers.get(sessionId);
         if (finale != null) {
@@ -1268,7 +1286,20 @@ public class HiMateService {
                         String raw = err.getMessage() == null ? "" : err.getMessage();
                         boolean paramError = top.dddpeter.himate.llm.MessageSanitizer.isMessageParamError(err);
                         boolean budgetExhausted = top.dddpeter.himate.llm.MessageSanitizer.isRoundTripExhausted(err);
-                        if (paramError) {
+                        boolean userStopped = isUserStopped(err);
+                        if (userStopped) {
+                            // 真停止：工具边界自杀抵达这里——回合 INTERRUPTED（非 FAILED），锁经 self.run()
+                            // 立即释放（收尾器 detach+release 正常走），不做 autoResume、不保留插话队列。
+                            // 「继续」走断点续跑（继承 task_goal + 记忆里的工具证据链）
+                            log.info("回合因用户停止终止（工具边界自杀）: sessionId={} turnId={}", sessionId, turnId);
+                            stopSignals.clear(sessionId);
+                            hub.send(SseEvent.error("已停止本轮回复（已完成的部分已保留）。", "USER_STOPPED",
+                                    "工具边界终止", null));
+                            if (turnId != null) {
+                                turnStore.finishTurn(turnId,
+                                        top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED, null);
+                            }
+                        } else if (paramError) {
                             // 消息序列被拒：先修复记忆里残留的畸形序列（未回应 tool_calls 等），
                             // 否则脏序列会在后续每一轮复发，会话就此卡死
                             try {
@@ -1278,10 +1309,16 @@ public class HiMateService {
                                 log.warn("失败后记忆修复异常: sessionId={} error={}", sessionId, e.getMessage());
                             }
                         }
-                        log.error("流式调用失败: sessionId={} type={} msg={}",
-                                sessionId, err.getClass().getName(),
-                                raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
-                        if (budgetExhausted) {
+                        if (userStopped) {
+                            // 专用事件已发、终态已写：不走下方通用错误分支（避免双发+错误文案）。
+                            // done 事件照常收口（前端 consumeSSE 需要它结束消费循环）
+                            hub.send(SseEvent.done(sessionId));
+                        } else {
+                            log.error("流式调用失败: sessionId={} type={} msg={}",
+                                    sessionId, err.getClass().getName(),
+                                    raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
+                        }
+                        if (!userStopped && budgetExhausted) {
                             // 预算耗尽 ≠ 故障：超限检查在循环顶部，最后一轮的工具结果已完整落记忆
                             //（序列无悬挂）——进度全在，续跑即接。保留插话队列供续跑消化；
                             // autoResume 随载荷下发，前端据此决定自动补发「继续」还是提示手动。
@@ -1304,7 +1341,7 @@ public class HiMateService {
                                 extras.put("resumeGoal", resumeGoal);
                             }
                             hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, extras));
-                        } else {
+                        } else if (!userStopped) {
                             boolean transientFailure = isTransientStreamError(err);
                             String msg;
                             String code;
@@ -1330,8 +1367,9 @@ public class HiMateService {
                             }
                             hub.send(SseEvent.error(msg, code, raw, extras));
                         }
-                        // 先落 FAILED 再走收尾器（收尾的 COMPLETED 兜底被单向终态拦下，不会覆盖）
-                        if (turnId != null) {
+                        // 先落终态（userStopped 已写 INTERRUPTED；其余写 FAILED）再走收尾器
+                        // （收尾的 COMPLETED 兕底被单向终态拦下，不会覆盖）
+                        if (turnId != null && !userStopped) {
                             turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, raw);
                         }
                     } catch (Exception ignored) {}
@@ -1351,6 +1389,23 @@ public class HiMateService {
             }
             self.run();
         }
+    }
+
+    /**
+     * 用户停止判定：工具边界抛出的 {@link UserStoppedException} 经 langchain4j
+     * Future.get 包装后 cause 链上必然可达本类型。按类名匹配（与 isTransientStreamError
+     * 同口径，避免对异常类型的编译期耦合）。
+     */
+    static boolean isUserStopped(Throwable err) {
+        for (Throwable t = err; t != null; t = t.getCause()) {
+            if (t instanceof UserStoppedException || t.getClass().getName().endsWith("UserStoppedException")) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
     }
 
     /**
@@ -1801,6 +1856,7 @@ public class HiMateService {
         imageSticky.remove(sessionId);
         pendingImagePrompts.remove(sessionId);
         stoppedTurns.remove(sessionId);
+        stopSignals.clear(sessionId);
         noHubTurnKinds.remove(sessionId);
         log.info("会话已删除: {}", sessionId);
     }

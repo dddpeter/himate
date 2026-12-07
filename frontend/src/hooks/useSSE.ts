@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
-import { cancelSessionStream, fetchActiveStreams } from '../api/client'
+import { cancelSessionStream } from '../api/client'
 import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, Message, SsePayload } from '../types'
 
@@ -49,13 +49,8 @@ export function useSSE() {
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
-  // 停止后排队重发的令牌：同会话新一轮排队取代旧轮，旧循环自检令牌不符即退出，绝不双发
-  const busyRetryTokens = useRef<Map<string, number>>(new Map())
-  // 排队中的待重发请求：同会话新一轮排队进来时**合并消息文本**（而非取代丢弃），
-  // 收尾完成后一次发出，旧消息不蒸发
-  const pendingRetryReqs = useRef<Map<string, ChatRequest>>(new Map())
-  // 观看模式排队重发次数：按消息（clientAssistantId）计数而非会话——同会话第二条消息
-  // 排队时与第一条互不干扰（重试预算与 90 秒窗各自独立，不再互踩）；超过上限则提示用户
+  // 静默重发次数（真停止语义）：按消息（sid:assistantId）计数——停止后旧流秒级死亡
+  //（工具边界自杀/token 尾流），撞锁只需短暂静默重试；上限 5 次防打转，超限补错误气泡
   const watchRetries = useRef<Map<string, number>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
   const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
@@ -488,74 +483,49 @@ export function useSSE() {
     [addMessage, updateMessage, addToolCall, updateToolCall],
   )
 
-  /** 停止后的余热锁排队（SESSION_BUSY + blockedByStopped）：撤错误占位气泡，轮询后台
-   *  收尾（带 stopped 的余热条目消失即收尾完，上限 90s），完成后自动重发本条消息。
-   *  同会话已有排队在等时**合并消息文本**（排队中的 req 上追加，附件字段以新消息为准）——
-   *  收尾完成后一次发出，先排的消息不蒸发。
-   *  三条退出路径保证绝不双发：新一轮排队取代（令牌不符）/ 用户手动发送（abortRefs 命中）/
-   *  等待期间再次叫停（dismissedStreams 晚于进队时刻）。 */
-  const queueRetryAfterStop = (sid: string, req: ChatRequest, assistantId: string) => {
-    dropMessage(assistantId, sid)
-    // 已有排队在等：合并文本进既有待发请求（保留原令牌与轮询循环，不重启）
-    const pending = pendingRetryReqs.current.get(sid)
-    if (pending && busyRetryTokens.current.has(sid)) {
-      const mergedMessage = [pending.message, req.message].filter((t) => t && t.trim()).join('\n\n')
-      pendingRetryReqs.current.set(sid, { ...req, message: mergedMessage })
+  /**
+   * 静默重发（真停止语义）：停止后旧流秒级死亡（工具边界自杀 / LLM 尾流流完），撞锁
+   * 只需短暂等待后原样重发——无横幅、无排队态、无消息合并，占位气泡由重发的
+   * streamChat 重建。按消息计数上限 5 次防打转；等待期间用户再次叫停（dismissedStreams
+   * 晚于本次进队时刻）→ 放弃重发并补取消提示气泡。setTimeout 即忘，无令牌/合并机器。
+   */
+  const silentRetryAfterStop = (sid: string, req: ChatRequest, assistantId: string) => {
+    const retryKey = `${sid}:${assistantId}`
+    const retried = watchRetries.current.get(retryKey) ?? 0
+    if (retried >= 5) {
+      watchRetries.current.delete(retryKey)
+      useChatStore.getState().addMessage({
+        id: uid(),
+        role: 'assistant',
+        type: 'text',
+        content: '',
+        isStreaming: false,
+        error: '该会话仍在处理上一条回复，本条消息未能发出，请稍候重试。',
+        errorCode: 'SESSION_BUSY',
+      }, sid)
       return
     }
-    pendingRetryReqs.current.set(sid, req)
+    watchRetries.current.set(retryKey, retried + 1)
     const enqueuedAt = Date.now()
-    const token = Date.now()
-    busyRetryTokens.current.set(sid, token)
-    void (async () => {
-      let timedOut = true
-      for (let i = 0; i < 90; i++) {
-        await new Promise((r) => setTimeout(r, 1000))
-        if (busyRetryTokens.current.get(sid) !== token) return
-        const dismissedAt = useChatStore.getState().dismissedStreams[sid]
-        if (dismissedAt !== undefined && dismissedAt > enqueuedAt) {
-          busyRetryTokens.current.delete(sid)
-          pendingRetryReqs.current.delete(sid)
-          useChatStore.getState().addMessage({
-            id: uid(),
-            role: 'assistant',
-            type: 'text',
-            content: '',
-            isStreaming: false,
-            error: '该消息已因停止操作取消，不再排队发送。如仍需要请重新发送。',
-            errorCode: 'SESSION_BUSY',
-          }, sid)
-          return
-        }
-        if (abortRefs.current.has(sid)) {
-          pendingRetryReqs.current.delete(sid)
-          return
-        }
-        const active = await fetchActiveStreams(true)
-        if (!active.some((a) => a.sessionId === sid)) {
-          timedOut = false
-          break
-        }
-      }
-      if (busyRetryTokens.current.get(sid) !== token) return
-      busyRetryTokens.current.delete(sid)
-      const mergedReq = pendingRetryReqs.current.get(sid) ?? req
-      pendingRetryReqs.current.delete(sid)
-      if (timedOut) {
-        useChatStore.getState().addMessage({
+    setTimeout(() => {
+      const st = useChatStore.getState()
+      const dismissedAt = st.dismissedStreams[sid]
+      if (dismissedAt !== undefined && dismissedAt > enqueuedAt) {
+        // 等待期间用户再次叫停：放弃重发，补一条独立的取消提示气泡
+        watchRetries.current.delete(retryKey)
+        st.addMessage({
           id: uid(),
           role: 'assistant',
           type: 'text',
           content: '',
           isStreaming: false,
-          error: '上一条回复后台收尾超时，自动重试已停止，请重新发送。',
+          error: '该消息已因停止操作取消，不再发送。如仍需要请重新发送。',
           errorCode: 'SESSION_BUSY',
         }, sid)
         return
       }
-      if (abortRefs.current.has(sid)) return
-      void streamChatRef.current?.(mergedReq, sid)
-    })()
+      void streamChatRef.current?.(req, sid)
+    }, 1500)
   }
 
   const streamChat = useCallback(
@@ -609,77 +579,18 @@ export function useSSE() {
         }
 
         watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted,
-          () => queueRetryAfterStop(sid, req, assistantId))
-        // 观看模式结束：本次消息没有真正发出（服务端仍在跑别的流），先退掉本地占位气泡，
-        // 等当前流真正结束后再重发（有限排队）。绝不立即递归重发——否则会在流未结束时反复重连。
+          () => silentRetryAfterStop(sid, req, assistantId))
         if (watching) {
-          const retryKey = `${sid}:${assistantId}`
-          const retried = watchRetries.current.get(retryKey) ?? 0
-          if (retried >= 3) {
-            watchRetries.current.delete(retryKey)
-            useChatStore.getState().setSessionQueued(sid, false)
-            // 占位气泡已在首次进队时被 dropMessage 删除，updateMessage 会空转——
-            // 改用独立错误气泡补反馈（与下方取消提示气泡同款）
-            useChatStore.getState().addMessage({
-              id: uid(),
-              role: 'assistant',
-              type: 'text',
-              content: '',
-              isStreaming: false,
-              error: '该会话仍在生成，本条消息未能排队发送，请稍候再试。',
-              errorCode: 'SESSION_BUSY',
-            }, sid)
-            return
-          }
-          // 占位气泡退掉：本次没有真正发出，真正的内容属于被观看的那条消息。
-          // 排队等待改用列表尾部的稳定「排队 loading」提示条（queuedSessions），
-          // 不再反复增删气泡——那正是停止后发「继续」页面抖动几次的来源
+          // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。真停止语义下旧流
+          // 秒级死亡（工具边界自杀 / token 尾流流完），撤掉占位气泡后静默重发即可——
+          // 无横幅、无排队态、无 90 秒轮询。占位气泡由重发的 streamChat 重建。
+          // 「观看」本身已消费了旧流的尾流事件（含 done），结束即代表旧流收尾推进过；
+          // 若重发仍撞锁（尾流未死透），会再次进入观看/SESSION_BUSY 路径，计数器兜底。
           dropMessage(assistantId, sid)
-          useChatStore.getState().setSessionQueued(sid, true)
-          watchRetries.current.set(retryKey, retried + 1)
-          // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）。
-          // 等待期间用户点了停止（dismissedStreams 有**晚于进队时刻**的记录）→ 放弃重发（旧口径
-          // 无条件重发会把用户已叫停的消息重新发出去）；同会话又起了新流（本窗口 abortRefs 命中）→
-          // 顺延等待，避免双排队互踩。叫停记录按时间戳比较而非存在性：历史叫停（早于进队）
-          // 不属于本次消息，存在性判断会把 24 小时内的任何后续排队误杀成「已取消」
-          const enqueuedAt = Date.now()
-          const stoppedDuringWait = () => {
-            const dismissedAt = useChatStore.getState().dismissedStreams[sid]
-            return dismissedAt !== undefined && dismissedAt > enqueuedAt
-          }
-          void (async () => {
-            for (let i = 0; i < 90; i++) {
-              await new Promise((r) => setTimeout(r, 1000))
-              if (stoppedDuringWait()) {
-                // 占位气泡已在进队时退掉：补一条独立的取消提示气泡
-                useChatStore.getState().setSessionQueued(sid, false)
-                useChatStore.getState().addMessage({
-                  id: uid(),
-                  role: 'assistant',
-                  type: 'text',
-                  content: '',
-                  isStreaming: false,
-                  error: '该消息已因停止操作取消，不再排队发送。如仍需要请重新发送。',
-                  errorCode: 'SESSION_BUSY',
-                }, sid)
-                watchRetries.current.delete(retryKey)
-                return
-              }
-              if (abortRefs.current.has(sid)) continue
-              const active = await fetchActiveStreams()
-              if (!active.some((a) => a.sessionId === sid)) break
-            }
-            if (stoppedDuringWait()) {
-              watchRetries.current.delete(retryKey)
-              useChatStore.getState().setSessionQueued(sid, false)
-              return
-            }
-            // 退出排队：占位气泡由重发的 streamChat 自己补（此时旧流已结束，请求会被真正受理）
-            useChatStore.getState().setSessionQueued(sid, false)
-            void streamChatRef.current?.(req, sid)
-          })()
+          silentRetryAfterStop(sid, req, assistantId)
           return
         }
+        // 真正受理（非观看）：清本消息的重试计数
         watchRetries.current.delete(`${sid}:${assistantId}`)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {

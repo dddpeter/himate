@@ -47,6 +47,8 @@ public class GuardedSearchTool {
     public String webSearch(
             @P(value = "搜索关键词，必填且不能为空", name = "query") String query,
             @ToolMemoryId Object memoryId) {
+        // 停止检查（真停止）：搜索含网络往返，入口拦一次
+        StopCheck.throwIfStopped(memoryId);
         // @ToolMemoryId 由 langchain4j 注入（不计入工具 spec），流式/同步链路均可靠
         String sessionId = memoryId != null ? memoryId.toString() : sessionIdSupplier.get();
         if (sessionId != null) {

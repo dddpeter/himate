@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Pattern;
+import top.dddpeter.himate.tools.StopCheck;
 
 /**
  * 网页抓取工具（PLAN-WEB-TOOLS，移植自 agents-flex WebFetchTool，JDK HttpClient 重写）。
@@ -86,6 +87,8 @@ public class WebFetchTools {
             + "适合在联网搜索拿到链接后深入阅读页面内容；每次只抓取一个网址，超长正文会被截断。")
     public String webFetch(@P(value = "要抓取的网页 URL，必须以 http:// 或 https:// 开头", name = "url") String url,
             @ToolMemoryId Object memoryId) {
+        // 停止检查（真停止）：抓取是秒级到几十秒的长任务，入口拦一次
+        StopCheck.throwIfStopped(memoryId);
         if (!settings.enabled()) {
             return "【系统提示】网页抓取功能未开启（可在 设置 → 联网 中开启）。";
         }

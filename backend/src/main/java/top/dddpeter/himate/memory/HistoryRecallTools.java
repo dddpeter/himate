@@ -6,6 +6,7 @@ import dev.langchain4j.agent.tool.ToolMemoryId;
 import dev.langchain4j.data.message.ChatMessage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import top.dddpeter.himate.tools.StopCheck;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
@@ -60,6 +61,8 @@ public class HistoryRecallTools {
     public String recallHistory(
             @P(value = "检索关键词，逗号分隔；留空则列出检查点", name = "keywords") String keywords,
             @ToolMemoryId Object memoryId) {
+        // 停止检查（真停止）：检查点检索可能大文本扫描，入口拦一次
+        StopCheck.throwIfStopped(memoryId);
         String sessionId = memoryId == null ? null : memoryId.toString();
         if (sessionId == null
                 || !top.dddpeter.himate.db.SessionMetaStore.SAFE_ID.matcher(sessionId).matches()) {
