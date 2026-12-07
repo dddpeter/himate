@@ -33,12 +33,26 @@ public class MediaEnvMigrator {
     private final SessionMetaStore metaStore;
     private final MediaProperties properties;
 
+    private java.util.function.Function<String, String> envLookup = System::getenv;
+
     public MediaEnvMigrator(MediaProviderStore store,
                             SessionMetaStore metaStore,
                             MediaProperties properties) {
         this.store = store;
         this.metaStore = metaStore;
         this.properties = properties;
+        migrate();
+    }
+
+    /** 测试注入 env lookup（评审 S4）：本机 shell API key 环境变量不再污染测试结果。 */
+    public MediaEnvMigrator(MediaProviderStore store,
+                            SessionMetaStore metaStore,
+                            MediaProperties properties,
+                            java.util.function.Function<String, String> envLookup) {
+        this.store = store;
+        this.metaStore = metaStore;
+        this.properties = properties;
+        this.envLookup = envLookup;
         migrate();
     }
 
@@ -53,19 +67,19 @@ public class MediaEnvMigrator {
             // yml 占位符已展开 env（${SENSENOVA_API_KEY:}）；env 显式覆盖兜底（yml 缺占位符的部署形态）
             String apiKey = cfg.getApiKey();
             if (apiKey == null || apiKey.isBlank()) {
-                String envKey = System.getenv("SENSENOVA_API_KEY");
+                String envKey = envLookup.apply("SENSENOVA_API_KEY");
                 if (envKey != null && !envKey.isBlank()) {
                     apiKey = envKey;
                 }
             }
             String endpoint = cfg.getEndpoint();
             if (endpoint == null || endpoint.isBlank()) {
-                String envEndpoint = System.getenv("SENSENOVA_BASE_URL");
+                String envEndpoint = envLookup.apply("SENSENOVA_BASE_URL");
                 endpoint = envEndpoint == null || envEndpoint.isBlank()
                         ? "https://token.sensenova.cn/v1/images/generations" : envEndpoint;
             }
             boolean hasConfig = (apiKey != null && !apiKey.isBlank())
-                    || System.getenv("SENSENOVA_API_KEY") != null;
+                    || envLookup.apply("SENSENOVA_API_KEY") != null;
             if (hasConfig) {
                 Map<String, String> params = new HashMap<>(cfg.getParams());
                 long now = System.currentTimeMillis();

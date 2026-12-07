@@ -52,7 +52,7 @@ class MediaControllerTest {
                 new FileStorageService(tempDir.resolve("files").toString()));
         MediaStorageService storage = new MediaStorageService(new FileStorageService(tempDir.resolve("files").toString()));
         MediaProviderRegistry registry = new MediaProviderRegistry(store, List.of(factory), List.of(),
-                settings, storage, new MediaEnvMigrator(store, meta, new top.dddpeter.himate.config.MediaProperties()));
+                settings, storage, new MediaEnvMigrator(store, meta, new top.dddpeter.himate.config.MediaProperties(), k -> null));
         return new Ctx(new MediaController(store, registry, settings), store, settings);
     }
 

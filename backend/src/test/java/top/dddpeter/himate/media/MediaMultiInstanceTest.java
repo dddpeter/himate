@@ -60,7 +60,7 @@ class MediaMultiInstanceTest {
         cfg.getParams().put("size", "2720x1536");
         props.getProviders().put("sensenova", cfg);
 
-        MediaEnvMigrator first = new MediaEnvMigrator(store, meta, props);
+        MediaEnvMigrator first = new MediaEnvMigrator(store, meta, props, k -> null);
         assertEquals(1, store.list().size());
         MediaProviderEntity migrated = store.list().get(0);
         assertEquals("sensenova", migrated.id());
@@ -70,7 +70,7 @@ class MediaMultiInstanceTest {
 
         // 改 yml 配置：二次构造必须跳过（DB 是唯一事实源）
         cfg.setApiKey("sk-changed-after-migration");
-        MediaEnvMigrator second = new MediaEnvMigrator(store, meta, props);
+        MediaEnvMigrator second = new MediaEnvMigrator(store, meta, props, k -> null);
         assertEquals(1, store.list().size());
         assertEquals("sk-migrate", store.list().get(0).apiKey(), "标记已置后 env/yml 不再生效");
     }
@@ -80,7 +80,7 @@ class MediaMultiInstanceTest {
         JdbcTemplate jdbc = newJdbc();
         SessionMetaStore meta = newMeta(jdbc);
         MediaProviderStore store = new MediaProviderStore(jdbc);
-        new MediaEnvMigrator(store, meta, new MediaProperties());
+        new MediaEnvMigrator(store, meta, new MediaProperties(), k -> null);
         assertEquals(0, store.list().size());
         assertTrue("true".equals(meta.getConfig(MediaEnvMigrator.MIGRATED_FLAG_KEY)));
     }
@@ -143,7 +143,7 @@ class MediaMultiInstanceTest {
                 new FileStorageService(tempDir.resolve("files").toString()));
         MediaProviderRegistry registry = new MediaProviderRegistry(store,
                 List.of(new StubFactory(MediaCapability.IMAGE)), List.of(), settings, storage,
-                new MediaEnvMigrator(store, meta, new MediaProperties()));
+                new MediaEnvMigrator(store, meta, new MediaProperties(), k -> null));
 
         // 空表：无 provider
         assertEquals(0, registry.providers().size());
@@ -188,7 +188,7 @@ class MediaMultiInstanceTest {
                 new FileStorageService(tempDir.resolve("files").toString()));
         MediaProviderRegistry registry = new MediaProviderRegistry(store,
                 List.of(new StubFactory(MediaCapability.IMAGE)), List.of(), settings, storage,
-                new MediaEnvMigrator(store, meta, new MediaProperties()));
+                new MediaEnvMigrator(store, meta, new MediaProperties(), k -> null));
         store.upsert(new MediaProviderEntity("a", "stub", "A", true, 10, "", "k", "", Map.of(),
                 System.currentTimeMillis(), System.currentTimeMillis()));
 
