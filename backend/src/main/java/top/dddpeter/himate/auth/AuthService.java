@@ -94,7 +94,8 @@ public class AuthService {
                     ? "密码错误，连续失败较多，请 " + penalty + " 秒后重试"
                     : "密码错误");
         }
-        st.reset();
+        // 评审 P1-4：成功即移除限速条目，避免无界增长（下次失败会重建）
+        failures.remove(source);
         int ver = store.currentTokenVersion();
         String token = jwt.issue(ver);
         return LoginResult.ok(token, JwtService.TTL_SECONDS);

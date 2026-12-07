@@ -10,6 +10,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import top.dddpeter.himate.db.CronJobStore;
+import top.dddpeter.himate.db.SessionMetaStore;
 
 import java.util.List;
 import java.util.Map;
@@ -47,6 +48,10 @@ public class CronController {
             CronTools.validateCommon(name, spec, str(body, "taskType"), str(body, "prompt"));
             if (sessionId == null || sessionId.isBlank()) {
                 return Map.of("ok", false, "error", "sessionId 不能为空");
+            }
+            // 评审 P2-2：非法 id 入库后每轮投递在 ensureSession 静默失败，入口即拦
+            if (!SessionMetaStore.SAFE_ID.matcher(sessionId).matches()) {
+                return Map.of("ok", false, "error", "sessionId 格式非法");
             }
             CronJobStore.CronJob job = jobStore.create(
                     name,

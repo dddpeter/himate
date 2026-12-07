@@ -218,5 +218,7 @@ public class CronManager {
     @PreDestroy
     public void shutdown() {
         scheduler.shutdownNow();
+        // 评审 P2-3：投递池一并关停，优雅停机时进行中的投递不依赖 daemon 兜底
+        deliveryPool.shutdownNow();
     }
 }
