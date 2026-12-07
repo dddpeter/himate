@@ -106,6 +106,14 @@
             <artifactId>mcp-core</artifactId>
             <version>2.2.0</version>
         </dependency>
+        <!-- mcp-core 的 JSON 序列化走 SPI（McpJsonMapperSupplier），实现独立成模块；
+        缺它时 http 型 MCP server 一配置 McpManager 构造即抛 ServiceConfigurationError，
+        应用无法启动（CDS 训练读真实 mcp.json 才暴露）。classpath 是 Jackson 2.18，选 jackson2 模块 -->
+        <dependency>
+            <groupId>io.modelcontextprotocol.sdk</groupId>
+            <artifactId>mcp-json-jackson2</artifactId>
+            <version>2.2.0</version>
+        </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-anthropic</artifactId>
