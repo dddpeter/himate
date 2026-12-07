@@ -68,7 +68,7 @@ export default function AboutDialog({ open, onClose }: Props) {
         </div>
 
         <div className="about-dialog__hero">
-          <span className="about-dialog__logo">Hi</span>
+          <img className="about-dialog__logo" src="/logo.svg" alt="HiMate logo" />
           <div className="about-dialog__hero-text">
             <p className="about-dialog__app-name">{app?.name ?? 'HiMate'}</p>
             <p className="about-dialog__version">版本 <strong>v{version}</strong></p>
@@ -78,6 +78,7 @@ export default function AboutDialog({ open, onClose }: Props) {
               <p className="about-dialog__build">源码运行（未打包，版本为占位值）</p>
             )}
           </div>
+          <span className="about-dialog__license">MIT License</span>
         </div>
 
         {error && <p className="about-dialog__error">{error}</p>}
@@ -86,16 +87,24 @@ export default function AboutDialog({ open, onClose }: Props) {
           <div className="about-dialog__grid">
             <span className="about-dialog__k">运行端口</span>
             <span className="about-dialog__v">{info.app.port}</span>
+            <span className="about-dialog__k">Profile</span>
+            <span className="about-dialog__v">{info.app.profile || 'default'}</span>
             <span className="about-dialog__k">进程号</span>
             <span className="about-dialog__v">{info.app.pid}</span>
             <span className="about-dialog__k">已运行</span>
             <span className="about-dialog__v">{formatUptime(info.app.uptimeSeconds)}</span>
             <span className="about-dialog__k">Java</span>
             <span className="about-dialog__v">{info.java.version}{info.java.vendor ? ` · ${info.java.vendor}` : ''}</span>
+            <span className="about-dialog__k">JVM</span>
+            <span className="about-dialog__v about-dialog__v--path" title={info.java.vmName}>{info.java.vmName} {info.java.vmVersion}</span>
+            <span className="about-dialog__k">内存</span>
+            <span className="about-dialog__v">{info.java.usedMemoryMb} / {info.java.maxMemoryMb} MB · {info.java.availableProcessors} 核</span>
             <span className="about-dialog__k">系统</span>
-            <span className="about-dialog__v">{info.os.name} {info.os.arch}</span>
+            <span className="about-dialog__v">{info.os.name} {info.os.version} {info.os.arch}</span>
             <span className="about-dialog__k">数据库</span>
             <span className="about-dialog__v about-dialog__v--path" title={info.paths.db.path}>{info.paths.db.path || '—'}</span>
+            <span className="about-dialog__k">技能</span>
+            <span className="about-dialog__v">{info.paths.skills.active} / {info.paths.skills.total} 启用</span>
           </div>
         )}
 

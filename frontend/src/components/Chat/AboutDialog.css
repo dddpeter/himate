@@ -10,7 +10,7 @@
 }
 
 .about-dialog {
-  width: min(430px, calc(100vw - 48px));
+  width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 96px);
   overflow-y: auto;
   background: var(--color-surface);
@@ -61,16 +61,9 @@
 }
 
 .about-dialog__logo {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 42px;
-  height: 42px;
+  width: 44px;
+  height: 44px;
   border-radius: 12px;
-  background: var(--grad-accent);
-  color: #fff;
-  font-weight: 700;
-  font-size: 15px;
   flex: none;
 }
 
@@ -102,10 +95,23 @@
   color: var(--color-muted);
 }
 
+/* 许可徽标：hero 卡右上角（开源协议展示） */
+.about-dialog__license {
+  margin-left: auto;
+  flex: none;
+  align-self: flex-start;
+  font-size: 11px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+}
+
 .about-dialog__grid {
   display: grid;
-  grid-template-columns: 72px 1fr;
-  gap: 6px 10px;
+  grid-template-columns: 64px 1fr 64px 1fr;
+  gap: 6px 12px;
   font-size: 12.5px;
   padding-top: 10px;
   border-top: 1px dashed var(--color-border-light);
@@ -126,6 +132,11 @@
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 11.5px;
   color: var(--color-text-secondary);
+}
+
+/* 双列网格下长值（路径/JVM）横跨两列，避免挤压 */
+.about-dialog__grid .about-dialog__v--path {
+  grid-column: span 3;
 }
 
 .about-dialog__error {
