@@ -5,6 +5,11 @@ server:
 spring:
   application:
     name: himate
+  # PLAN-PERF（2026-12-07）：JDK 21 虚拟线程——每请求一线程，阻塞式 LLM 流式调用/SSE/HTTP 抓取
+  # 不再占用平台线程，并发吞吐提升一个量级；Spring MVC + JDBC 均兼容，无 API 改动
+  threads:
+    virtual:
+      enabled: true
   servlet:
     multipart:
       max-file-size: 100MB
@@ -108,6 +113,14 @@ coupon:
   lch: ${COUPON_LCH:}
   base-url: ${COUPON_BASE_URL:https://peppermall.meituan.com}
   timeout-seconds: ${COUPON_TIMEOUT:20}
+  tomcat:
+    # PLAN-PERF：虚拟线程接管请求执行后，NioEndpoint 只剩 acceptor/poller 两个平台线程，
+    # threads.max 仅作为兜底上限；max-connections 对齐 SSE 长连接形态
+    threads:
+      max: 32
+      min-spare: 4
+    max-connections: 8192
+    accept-count: 128
 
 storage:
   local-path: ${STORAGE_LOCAL_PATH:/data/files}
