@@ -30,6 +30,27 @@ function DraftOwnerPicker() {
 }
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。 */
+/** 排队提示条：稳定驻留列表尾部，带「取消」按钮——写入 dismissedStreams 时间戳，
+ *  与停止按钮同机制，轮询循环感知后补取消提示气泡并退出排队 */
+function QueueHint({ sessionId }: { sessionId: string }) {
+  return (
+    <div className="queue-hint" role="status">
+      <span className="queue-hint__dots" aria-hidden="true">
+        <i /><i /><i />
+      </span>
+      <span className="queue-hint__text">排队中 · 当前回复结束后自动发送</span>
+      <button
+        type="button"
+        className="queue-hint__cancel"
+        title="取消排队，不再自动发送"
+        onClick={() => useChatStore.getState().dismissStream(sessionId)}
+      >
+        取消
+      </button>
+    </div>
+  )
+}
+
 export default function MessageList() {
   const { messages, streamingSessions, sessionId, requestRetry } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
@@ -89,14 +110,7 @@ export default function MessageList() {
           }
         />
       ))}
-      {queued && (
-        <div className="queue-hint" role="status">
-          <span className="queue-hint__dots" aria-hidden="true">
-            <i /><i /><i />
-          </span>
-          <span className="queue-hint__text">排队中 · 当前回复结束后自动发送</span>
-        </div>
-      )}
+      {queued && <QueueHint sessionId={sessionId} />}
       <div ref={bottomRef} />
     </div>
   )

@@ -54,7 +54,8 @@ export function useSSE() {
   // 排队中的待重发请求：同会话新一轮排队进来时**合并消息文本**（而非取代丢弃），
   // 收尾完成后一次发出，旧消息不蒸发
   const pendingRetryReqs = useRef<Map<string, ChatRequest>>(new Map())
-  // 观看模式排队重发次数：同会话已有流时，等它结束后重发；超过上限则提示用户，避免无限重连
+  // 观看模式排队重发次数：按消息（clientAssistantId）计数而非会话——同会话第二条消息
+  // 排队时与第一条互不干扰（重试预算与 90 秒窗各自独立，不再互踩）；超过上限则提示用户
   const watchRetries = useRef<Map<string, number>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
   const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
@@ -612,9 +613,10 @@ export function useSSE() {
         // 观看模式结束：本次消息没有真正发出（服务端仍在跑别的流），先退掉本地占位气泡，
         // 等当前流真正结束后再重发（有限排队）。绝不立即递归重发——否则会在流未结束时反复重连。
         if (watching) {
-          const retried = watchRetries.current.get(sid) ?? 0
+          const retryKey = `${sid}:${assistantId}`
+          const retried = watchRetries.current.get(retryKey) ?? 0
           if (retried >= 3) {
-            watchRetries.current.delete(sid)
+            watchRetries.current.delete(retryKey)
             useChatStore.getState().setSessionQueued(sid, false)
             // 占位气泡已在首次进队时被 dropMessage 删除，updateMessage 会空转——
             // 改用独立错误气泡补反馈（与下方取消提示气泡同款）
@@ -634,7 +636,7 @@ export function useSSE() {
           // 不再反复增删气泡——那正是停止后发「继续」页面抖动几次的来源
           dropMessage(assistantId, sid)
           useChatStore.getState().setSessionQueued(sid, true)
-          watchRetries.current.set(sid, retried + 1)
+          watchRetries.current.set(retryKey, retried + 1)
           // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）。
           // 等待期间用户点了停止（dismissedStreams 有**晚于进队时刻**的记录）→ 放弃重发（旧口径
           // 无条件重发会把用户已叫停的消息重新发出去）；同会话又起了新流（本窗口 abortRefs 命中）→
@@ -660,7 +662,7 @@ export function useSSE() {
                   error: '该消息已因停止操作取消，不再排队发送。如仍需要请重新发送。',
                   errorCode: 'SESSION_BUSY',
                 }, sid)
-                watchRetries.current.delete(sid)
+                watchRetries.current.delete(retryKey)
                 return
               }
               if (abortRefs.current.has(sid)) continue
@@ -668,7 +670,7 @@ export function useSSE() {
               if (!active.some((a) => a.sessionId === sid)) break
             }
             if (stoppedDuringWait()) {
-              watchRetries.current.delete(sid)
+              watchRetries.current.delete(retryKey)
               useChatStore.getState().setSessionQueued(sid, false)
               return
             }
@@ -678,7 +680,7 @@ export function useSSE() {
           })()
           return
         }
-        watchRetries.current.delete(sid)
+        watchRetries.current.delete(`${sid}:${assistantId}`)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           // 用户主动取消：保留已生成的部分内容；产出为空（无文本/工具轨迹）时撤除气泡。
