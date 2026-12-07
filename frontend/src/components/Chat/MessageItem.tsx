@@ -16,6 +16,76 @@ import './MessageItem.css'
 /** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
 const EMPTY_REPLY = '(回复为空)'
 
+// ==================== 文档产物卡（写文档后气泡下的可点卡片） ====================
+
+/** 可预览扩展名（与后端 FilePreviewController.kindOf 对齐，复用 ToolCallParts 口径） */
+const DOC_EXTS = new Set([
+  'md', 'markdown', 'html', 'htm', 'docx', 'txt', 'pdf',
+  'json', 'xml', 'yml', 'yaml', 'csv', 'ts', 'tsx', 'js', 'jsx', 'py', 'java', 'css',
+])
+
+/** 卡片展示用文件名（取路径末段） */
+function docNameOf(path: string): string {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return i >= 0 ? path.slice(i + 1) : path
+}
+
+/**
+ * 从本轮工具调用里收集「写出的文档产物」：write_file/edit_file/edit_file_batch
+ * 成功执行且目标为可预览文档。去重保序，最新写的排在最前。
+ * （toolCalls 含 input/output 随消息持久化 → 历史消息、多窗口同步均可派生，零后端改动）
+ */
+function docArtifactsOf(message: Message): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const tc of message.toolCalls ?? []) {
+    if (tc.status !== 'completed') continue
+    if (!['writeFile', 'editFile', 'editFileBatch'].includes(tc.name)) continue
+    if (!tc.output || !/已(创建|覆盖|修改)/.test(tc.output)) continue
+    try {
+      const parsed = JSON.parse(tc.input ?? '{}') as { path?: unknown }
+      const p = parsed.path
+      if (typeof p !== 'string' || !p) continue
+      const dot = p.lastIndexOf('.')
+      const ext = dot < 0 ? '' : p.slice(dot + 1).toLowerCase()
+      if (!DOC_EXTS.has(ext) || seen.has(p)) continue
+      seen.add(p)
+      out.unshift(p)
+    } catch {
+      // input 非 JSON 时忽略
+    }
+  }
+  return out
+}
+
+/** 文档产物卡：点击打开预览侧边栏（FileDock） */
+function DocArtifactCards({ message }: { message: Message }) {
+  const docs = docArtifactsOf(message)
+  if (!docs.length) return null
+  return (
+    <div className="doc-artifacts" aria-label="本次写出的文档">
+      {docs.map((p) => (
+        <button
+          key={p}
+          type="button"
+          className="doc-artifacts__card"
+          title={`点击预览 ${p}`}
+          onClick={() => openFilePreview(p, docNameOf(p))}
+        >
+          <span className="doc-artifacts__icon"><Icon.Doc /></span>
+          <span className="doc-artifacts__info">
+            <span className="doc-artifacts__name">{docNameOf(p)}</span>
+            <span className="doc-artifacts__hint">点击预览</span>
+          </span>
+          <svg className="doc-artifacts__arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </button>
+      ))}
+    </div>
+  )
+}
+
 /** 时间戳显示 */
 function Timestamp({ ts }: { ts: number }) {
   return <span className="message-timestamp">{dayjs(ts).format('HH:mm')}</span>
@@ -240,6 +310,9 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
 
         {/* 回复过程折叠组：思考/工具/技能按发生顺序交替，最下面是最终文本（时序化气泡） */}
         {!isUser && <TurnProcess message={message} />}
+
+        {/* 文档产物卡：本轮 write_file/edit_file 写出的可预览文档，点击打开预览侧边栏 */}
+        {!isUser && <DocArtifactCards message={message} />}
 
         {message.fileName && (
           message.filePath ? (
