@@ -190,6 +190,10 @@ public class McpManager implements AutoCloseable {
         Snapshot next = load();
         Snapshot prev = snapshot;
         snapshot = next;
+        // 重载即全量重建客户端（评审 P2-1）：同步清空自愈状态——pre-reload 的失败计数
+        // 对同名健康客户端会触发一次多余重建；已删除 server 的条目则永久滞留
+        healFailures.clear();
+        lastRebuildAt.clear();
         // 先替换再关闭：避免重载瞬间工具不可用
         try {
             prev.clients().close();

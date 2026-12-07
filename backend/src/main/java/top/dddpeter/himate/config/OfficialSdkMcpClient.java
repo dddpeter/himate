@@ -47,6 +47,20 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
     OfficialSdkMcpClient(String key, String baseUrl, String endpoint, Duration timeout,
                          Map<String, String> headers) {
         this.key = key;
+        // 装载期一次性校验（评审 P2-3）：非法头值（含 CR/LF/空白键）若留到每次调用时注入，
+        // 会在 callTool 里抛面目全非的 IllegalArgumentException 且连 server 名都看不到；
+        // 这里 fail-fast，异常经 load() 的 catch 落到 ServerStatus.error，一眼定位
+        if (headers != null) {
+            for (Map.Entry<String, String> h : headers.entrySet()) {
+                if (h.getKey() == null || h.getKey().isBlank()
+                        || h.getKey().indexOf('\r') >= 0 || h.getKey().indexOf('\n') >= 0) {
+                    throw new IllegalArgumentException("server [" + key + "] 的自定义请求头含非法键: " + h.getKey());
+                }
+                if (h.getValue() == null || h.getValue().indexOf('\r') >= 0 || h.getValue().indexOf('\n') >= 0) {
+                    throw new IllegalArgumentException("server [" + key + "] 的自定义请求头 " + h.getKey() + " 含非法值（空或含换行）");
+                }
+            }
+        }
         var transportBuilder = HttpClientStreamableHttpTransport.builder(baseUrl)
                 .endpoint(endpoint)
                 .connectTimeout(timeout);
@@ -173,7 +187,8 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
     /** CallToolResult.content 拼接为纯文本（text 内容直取；非 text 类型标注占位）。 */
     private String joinContent(McpSchema.CallToolResult result) {
         StringBuilder sb = new StringBuilder();
-        for (McpSchema.Content content : result.content()) {
+        // 畸形 server 可能缺 content 字段（评审 P2-2）：判空防 NPE，走「无返回内容」兜底
+        for (McpSchema.Content content : result.content() == null ? List.<McpSchema.Content>of() : result.content()) {
             if (content instanceof McpSchema.TextContent text) {
                 sb.append(text.text());
             } else {
