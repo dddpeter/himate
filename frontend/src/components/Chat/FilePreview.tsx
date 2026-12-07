@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import SyntaxHighlighter from 'react-syntax-highlighter'
 import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
+import { openFilePreview } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
 import { sanitizeSvg } from '../../utils/svgSanitize'
 import './FilePreview.css'
@@ -22,14 +23,25 @@ import './FilePreview.css'
 /** 1MB 文本展示上限：超出截断（语法高亮大文件会卡） */
 export const TEXT_DISPLAY_LIMIT = 1024 * 1024
 
-export type Kind = 'markdown' | 'html' | 'svg' | 'image' | 'docx' | 'text' | 'binary'
+export type Kind = 'markdown' | 'html' | 'svg' | 'image' | 'docx' | 'text' | 'binary' | 'directory'
+
+/** 目录清单条目（后端单层列举，目录在前文件在后） */
+export interface DirEntry {
+  name: string
+  kind: 'file' | 'directory'
+  size?: number
+}
 
 export interface PreviewFetch {
   kind: Kind
   filename: string
+  /** 预览目标的绝对路径（目录条目点击拼子路径导航用） */
+  path?: string
   /** text/markdown/html/svg 的文本内容（超限已截断） */
   text?: string
   truncated?: boolean
+  /** kind=directory：目录条目清单 */
+  entries?: DirEntry[]
   /** 图片/binary 的本地对象 URL（图片展示与下载复用；卸载时释放） */
   objectUrl?: string
   error?: string
@@ -73,18 +85,30 @@ export async function fetchPreview(path: string, filename: string): Promise<Prev
     return { kind: 'binary', filename, error: detail }
   }
   const kindHeader = res.headers.get('X-File-Kind') ?? 'binary'
-  const kind: Kind = (['markdown', 'html', 'svg', 'image', 'docx', 'text', 'binary'] as const).includes(
+  const kind: Kind = (['markdown', 'html', 'svg', 'image', 'docx', 'text', 'binary', 'directory'] as const).includes(
     kindHeader as Kind,
   )
     ? (kindHeader as Kind)
     : 'binary'
   if (kind === 'docx' || kind === 'image' || kind === 'binary') {
     const blob = await res.blob()
-    return { kind, filename, objectUrl: URL.createObjectURL(blob) }
+    return { kind, path, filename, objectUrl: URL.createObjectURL(blob) }
   }
   const body = await res.text()
+  if (kind === 'directory') {
+    // 目录清单 JSON：path/entries/truncated（解析失败退空清单，不弹错误）
+    let entries: DirEntry[] = []
+    let truncated = false
+    try {
+      const j = JSON.parse(body) as { path?: string; entries?: DirEntry[]; truncated?: boolean }
+      entries = j.entries ?? []
+      truncated = j.truncated ?? false
+      if (j.path) path = j.path
+    } catch { /* 非 JSON 体退空清单 */ }
+    return { kind, path, filename, entries, truncated }
+  }
   const truncated = body.length > TEXT_DISPLAY_LIMIT
-  return { kind, filename, text: truncated ? body.slice(0, TEXT_DISPLAY_LIMIT) : body, truncated }
+  return { kind, path, filename, text: truncated ? body.slice(0, TEXT_DISPLAY_LIMIT) : body, truncated }
 }
 
 /** 源码视图（渲染/源码切换的源码侧、text 类文件主体）：hljs 高亮随主题 */
@@ -145,6 +169,45 @@ function DocxView({ url }: { url: string }) {
   return <div ref={ref} className="file-preview__docx" />
 }
 
+/** 字节大小人话化（目录清单的文件列） */
+function humanSize(n: number): string {
+  if (n < 1024) return `${n} B`
+  const units = ['KB', 'MB', 'GB', 'TB']
+  let v = n
+  let i = -1
+  do {
+    v /= 1024
+    i++
+  } while (v >= 1024 && i < units.length - 1)
+  return `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10} ${units[i]}`
+}
+
+/** 目录清单渲染：条目可点击——子目录进下一层清单，文件进常规预览 */
+function DirectoryListing({ data }: { data: PreviewFetch }) {
+  const entries = data.entries ?? []
+  const base = data.path ?? ''
+  const join = (name: string) => (base.endsWith('/') ? base + name : base + '/' + name)
+  if (!entries.length) return <div className="file-preview__empty">（空目录）</div>
+  return (
+    <div className="file-preview__dir">
+      {entries.map((e) => (
+        <button
+          key={`${e.kind}:${e.name}`}
+          type="button"
+          className={`file-preview__dir-row ${e.kind === 'directory' ? 'file-preview__dir-row--dir' : ''}`}
+          title={e.kind === 'directory' ? '打开目录' : '点击预览'}
+          onClick={() => openFilePreview(join(e.name), e.name)}
+        >
+          <span className="file-preview__dir-icon" aria-hidden="true">{e.kind === 'directory' ? '📁' : '📄'}</span>
+          <span className="file-preview__dir-name">{e.name}</span>
+          <span className="file-preview__dir-size">{e.kind === 'file' && typeof e.size === 'number' ? humanSize(e.size) : ''}</span>
+        </button>
+      ))}
+      {data.truncated && <div className="file-preview__truncated">条目过多，仅显示前 500 项</div>}
+    </div>
+  )
+}
+
 /** 预览主体（FileDock 各 tab 复用）：错误态 / 渲染·源码切换 / 按格式分发 */
 export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloadUrl: string }) {
   const [showSource, setShowSource] = useState(false)
@@ -184,6 +247,9 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
       break
     case 'docx':
       body = <DocxView url={downloadUrl} />
+      break
+    case 'directory':
+      body = <DirectoryListing data={data} />
       break
     case 'image':
       body = <div className="file-preview__image"><img src={downloadUrl} alt={data.filename} /></div>

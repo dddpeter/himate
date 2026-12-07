@@ -17,11 +17,15 @@ import top.dddpeter.himate.tools.FileTools;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
+import java.util.stream.Stream;
 
 /**
  * 文件预览端点：按绝对路径返回文件原始字节 + 分类头，前端据此选择渲染器
- * （markdown 渲染/html iframe 沙箱/svg 内联/docx-preview/代码高亮/图片/下载卡）。
+ * （markdown 渲染/html iframe 沙箱/svg 内联/docx-preview/代码高亮/图片/下载卡；
+ * 目录则返回 X-File-Kind: directory 的 JSON 清单，前端渲染可点击的目录列表）。
  *
  * <p>安全口径与读类文件工具完全一致（{@link FileTools#resolveForPreview}）：
  * 真实路径解析 + 允许目录白名单（用户配置 ∪ 项目目录），LocalOnlyFilter 再挡一层来源。
@@ -52,6 +56,10 @@ public class FilePreviewController {
         } catch (IllegalArgumentException e) {
             log.info("文件预览拒绝: {}", e.getMessage());
             return jsonError(HttpStatus.FORBIDDEN, e.getMessage());
+        }
+        // 目录：返回 X-File-Kind: directory 的 JSON 清单（区分文件/目录，目录可继续点进去）
+        if (Files.isDirectory(file)) {
+            return directoryListing(file);
         }
         if (!Files.isRegularFile(file)) {
             return jsonError(HttpStatus.NOT_FOUND, "文件不存在：" + file);
@@ -90,6 +98,74 @@ public class FilePreviewController {
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(("{\"error\":\"" + message.replace("\"", "'") + "\"}")
                         .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** 目录清单条目上限：预览面板滚动列表够用，超出截断并打标 */
+    private static final int MAX_LIST_ENTRIES = 500;
+
+    /**
+     * 目录清单：X-File-Kind: directory + JSON（path/entries/truncated）。
+     * 条目分目录在前、文件在后（与 list_dir 工具人话输出同款次序），文件带字节大小；
+     * 前端点条目再走本端点——子目录嵌套进下一层清单，文件进常规预览，白名单逐层把关。
+     */
+    private static ResponseEntity<byte[]> directoryListing(Path dir) {
+        List<String> dirs = new ArrayList<>();
+        List<String> files = new ArrayList<>();
+        int truncated = 0;
+        try (Stream<Path> children = Files.list(dir)) {
+            for (Path c : (Iterable<Path>) children.sorted()::iterator) {
+                boolean isDir = Files.isDirectory(c);
+                if (dirs.size() + files.size() >= MAX_LIST_ENTRIES) {
+                    truncated++;
+                    continue;
+                }
+                String name = c.getFileName() == null ? c.toString() : c.getFileName().toString();
+                if (isDir) {
+                    dirs.add("{\"name\":\"" + jsonEscape(name) + "\",\"kind\":\"directory\"}");
+                } else {
+                    files.add("{\"name\":\"" + jsonEscape(name) + "\",\"kind\":\"file\",\"size\":"
+                            + Files.size(c) + "}");
+                }
+            }
+        } catch (Exception e) {
+            return jsonError(HttpStatus.INTERNAL_SERVER_ERROR, "读取目录失败：" + e.getMessage());
+        }
+        String dirName = dir.getFileName() == null ? "directory" : dir.getFileName().toString();
+        String encodedName = java.net.URLEncoder.encode(dirName, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        String body = "{\"kind\":\"directory\",\"path\":\"" + jsonEscape(dir.toString())
+                + "\",\"entries\":[" + String.join(",", dirs) + (dirs.isEmpty() || files.isEmpty() ? "" : ",")
+                + String.join(",", files) + "],\"truncated\":" + (truncated > 0) + "}";
+        return ResponseEntity.ok()
+                .header("X-File-Kind", "directory")
+                .header("X-File-Name", encodedName)
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /** JSON 字符串转义：反斜杠/引号/控制字符（文件名可含任意合法字符） */
+    private static String jsonEscape(String s) {
+        StringBuilder sb = new StringBuilder(s.length() + 8);
+        for (int i = 0; i < s.length(); i++) {
+            char ch = s.charAt(i);
+            switch (ch) {
+                case '\\' -> sb.append("\\\\");
+                case '"' -> sb.append("\\\"");
+                case '\b' -> sb.append("\\b");
+                case '\f' -> sb.append("\\f");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (ch < 0x20) {
+                        sb.append(String.format("\\u%04x", (int) ch));
+                    } else {
+                        sb.append(ch);
+                    }
+                }
+            }
+        }
+        return sb.toString();
     }
 
     /** 兼容两种 path 形态：绝对路径（agent 写的项目文件）/ 存储相对路径（上传附件，如 abc.docx）。 */
