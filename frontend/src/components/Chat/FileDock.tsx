@@ -38,7 +38,10 @@ function DockFileView({ path, filename }: { path: string; filename: string }) {
       .catch((err) => {
         // 评审 A4：网络异常/请求抛错（区别于 HTTP 非 2xx，那条路已返回 error 结构）
         // 不兜底会变 unhandled rejection，tab 永久停在「加载中…」
-        if (!cancelled) setData({ kind: 'binary', filename, error: String(err) })
+        if (!cancelled) {
+          setDownloadUrl(previewEndpointUrl(path)) // 错误态也填下载锚点，避免 href='' 点击刷新页面
+          setData({ kind: 'binary', filename, error: String(err) })
+        }
       })
     return () => {
       cancelled = true

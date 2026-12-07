@@ -115,6 +115,14 @@ public class CronManager {
         }
         long started = System.currentTimeMillis();
         deliveryPool.execute(() -> {
+            // 出队后复核 job 行仍在（评审黄2）：投递池排队期间用户可能 deleteSession
+            // 触发 cancelBySession 删行——此时直接放弃投递，防止 chat 的 ensureSession
+            // 复活已删会话烧 token 写副本（R1 意图豁口）
+            if (jobStore.findById(jobId) == null) {
+                inFlight.remove(jobId);
+                log.info("cron 任务在排队期间已被删除，放弃投递: job={}", jobId);
+                return;
+            }
             CronDelivery.Result result;
             try {
                 result = delivery.deliver(job);
@@ -149,7 +157,18 @@ public class CronManager {
             }
         } catch (Exception e) {
             inFlight.remove(jobId);
-            log.warn("cron 投递收尾失败（已摘 inFlight 标记防卡死）: job={} error={}", jobId, e.getMessage());
+            log.warn("cron 投递收尾失败（已摘 inFlight 标记）: job={} error={}", jobId, e.getMessage());
+            // 补偿重排（评审黄1）：循环任务 handle 已消费，收尾任何一步抛异常若不重排
+            // 任务会静默停摆到重启。best-effort 再排一次，仍失败只能告警
+            try {
+                CronJobStore.CronJob latest = jobStore.findById(jobId);
+                if (latest != null && latest.enabled()) {
+                    schedule(latest);
+                    log.info("cron 任务已补偿重排: job={}", jobId);
+                }
+            } catch (Exception ex) {
+                log.error("cron 任务补偿重排也失败，任务停摆待人工介入: job={} error={}", jobId, ex.getMessage());
+            }
         }
     }
 

@@ -7,8 +7,11 @@ const http = axios.create({
   timeout: 120_000,
 })
 
-/** token 存取（AuthGate 持久化在 localStorage，这里只读） */
-const AUTH_EXEMPT = (url?: string) => !!url && url.includes('/auth/')
+/** token 存取（AuthGate 持久化在 localStorage，这里只读）。
+ * 精确白名单而非 /auth/ 子串：PUT /auth/password（改密码）等认证后端点必须带 token；
+ * 子串匹配还会误伤路径含 /auth/ 的业务接口（如 sessionId 恰为 auth）。 */
+const AUTH_EXEMPT = (url?: string) =>
+  !!url && ['/auth/setup', '/auth/login', '/auth/status'].some((p) => url.endsWith(p))
 http.interceptors.request.use((config) => {
   const token = localStorage.getItem('himate.auth.token')
   if (token && !AUTH_EXEMPT(config.url)) {

@@ -47,9 +47,19 @@ public class AuthController {
         return m;
     }
 
-    /** 首次设置密码；已初始化 / 密码不合规返回 fail。 */
+    /** 首次设置密码；已初始化 / 密码不合规返回 fail。仅允许本机发起——局域网模式下
+     * 未初始化的存量升级窗口（旧库已绑 0.0.0.0 但 auth_credential 无记录）若不设防，
+     * 局域网先到者可抢占设密码、接管含 shell/exec 的整个实例。 */
     @PostMapping("/setup")
-    public Map<String, Object> setup(@RequestBody Map<String, Object> body) {
+    public Map<String, Object> setup(jakarta.servlet.http.HttpServletRequest req,
+                                     @RequestBody Map<String, Object> body) {
+        try {
+            if (!RequestSource.remoteOf(req).isLoopbackAddress()) {
+                return Map.of("ok", false, "error", "请在桌面端（本机）完成初始密码设置");
+            }
+        } catch (Exception e) {
+            return Map.of("ok", false, "error", "无法识别请求来源，已拒绝设置");
+        }
         String password = str(body, "password");
         var result = authService.setup(password);
         if (!result.ok()) {
