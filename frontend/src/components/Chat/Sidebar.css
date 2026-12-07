@@ -577,6 +577,19 @@
   cursor: default;
   opacity: 0.7;
 }
+/* 行内重命名输入框：与标题按钮同占位同字号，主色描边标识编辑态 */
+.sidebar__session-rename {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  font-size: 13px;
+  font-family: inherit;
+  color: var(--color-text);
+  background: none;
+  border: 1px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
+  border-radius: 8px;
+  outline: none;
+}
 .sidebar__session-title-wrap {
   display: flex;
   align-items: center;

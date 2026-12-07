@@ -280,7 +280,7 @@ function readCollapsedProjects(): Set<string> {
 export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const {
     newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams, dismissedStreams,
-    projects, loadProjects, removeProject, assignSession, draft,
+    projects, loadProjects, removeProject, assignSession, draft, renameSession,
   } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
   /** 后端应用版本（侧边栏底部展示 + 关于弹窗入口）；取不到时不显示假版本 */
@@ -291,6 +291,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
   const [moveMenu, setMoveMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
+  /** 行内重命名中的会话：id + 当前输入值（Enter/失焦提交，Esc 取消） */
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
   const [editingProject, setEditingProject] = useState<ProjectDto | null>(null)
   /** rail 态弹出菜单：'projects'=项目清单 / 'history'=会话清单；top=锚定按钮的视口 Y（fixed 定位防裁剪） */
@@ -404,23 +406,44 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
 
   /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
-  const renderSession = (s: SessionMeta) => (
-    <div
-      key={s.id}
-      data-session-id={s.id}
-      className={`sidebar__session ${s.id === sessionId ? 'sidebar__session--active' : ''}`}
-    >
-      <button
-        type="button"
-        className="sidebar__session-btn"
-        onClick={() => { switchSession(s.id); goChat() }}
-        title={tooltipOf(s)}
+  const renderSession = (s: SessionMeta) => {
+    const editing = renaming?.id === s.id ? renaming : null
+    return (
+      <div
+        key={s.id}
+        data-session-id={s.id}
+        className={`sidebar__session ${s.id === sessionId ? 'sidebar__session--active' : ''}`}
       >
-        <span className="sidebar__session-title-wrap">
-          <LiveIndicator on={liveSessionIds.has(s.id)} />
-          <span className="sidebar__session-title">{s.title}</span>
-        </span>
-      </button>
+        {editing ? (
+          <input
+            className="sidebar__session-rename"
+            autoFocus
+            aria-label="重命名会话"
+            value={editing.value}
+            onChange={(e) => setRenaming({ id: s.id, value: e.target.value })}
+            onBlur={() => { renameSession(s.id, editing.value); setRenaming(null) }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                renameSession(s.id, editing.value)
+                setRenaming(null)
+              } else if (e.key === 'Escape') {
+                setRenaming(null)
+              }
+            }}
+          />
+        ) : (
+          <button
+            type="button"
+            className="sidebar__session-btn"
+            onClick={() => { switchSession(s.id); goChat() }}
+            title={tooltipOf(s)}
+          >
+            <span className="sidebar__session-title-wrap">
+              <LiveIndicator on={liveSessionIds.has(s.id)} />
+              <span className="sidebar__session-title">{s.title}</span>
+            </span>
+          </button>
+        )}
       {moveMenu?.sessionId === s.id && (
         <div
           className="sidebar__move-menu"
@@ -458,6 +481,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
             </button>
           )}
         </div>
+      )}
+      {!editing && (
+        <button
+          type="button"
+          className="sidebar__session-del"
+          onClick={() => setRenaming({ id: s.id, value: s.title })}
+          title="重命名会话"
+        >
+          <Icon.Pencil />
+        </button>
       )}
       {visibleSessions.length > 1 && (
         confirmArchive === s.id ? (
@@ -499,8 +532,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           </>
         )
       )}
-    </div>
-  )
+      </div>
+    )
+  }
 
   /** 已归档会话行（宽栏已归档分区/浮层归档组共用）：恢复入口，点击也可直接打开聊 */
   const renderArchivedSession = (s: SessionMeta) => (

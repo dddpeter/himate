@@ -236,6 +236,8 @@ interface ChatState {
   refreshActiveStreams: () => Promise<void>
   /** 用首条用户消息更新会话标题 */
   touchSession: (userText: string) => void
+  /** 用户重命名会话标题（titleSource=user，最高优先，不再被 LLM 标题覆盖） */
+  renameSession: (sessionId: string, title: string) => void
   /** 首轮对话后让服务端 LLM 生成语义化标题并回填（每会话只试一次） */
   upgradeSessionTitle: (sessionId: string) => void
   /** 新建会话；projectId 可选——在项目下创建时自动归属该项目 */
@@ -860,6 +862,23 @@ export const useChatStore = create<ChatState>((set, get) => {
         meta?.titleSource ?? 'auto',
         promoted ? promoted.projectId ?? undefined : undefined,
       )
+    },
+
+    /** 用户重命名会话标题：titleSource=user 单向最高优先，服务端不再被 auto/semantic 覆盖 */
+    renameSession: (sessionId, title) => {
+      const t = title.trim()
+      if (!t) return
+      const meta = get().sessions.find((s) => s.id === sessionId)
+      // 与现标题相同视为取消（Enter/失焦的空操作）：不置 user、不发 PUT，
+      // 否则一次误触就把 titleSource 锁死为 user，semantic 标题升级被永久阻断
+      if (!meta || meta.title === t) return
+      const now = Date.now()
+      const list = get().sessions.map((s) =>
+        s.id === sessionId ? { ...s, title: t, updatedAt: now, titleSource: 'user' as const } : s,
+      )
+      set({ sessions: list })
+      lsSet(SESSIONS_KEY, { list, activeId: get().sessionId })
+      void putSessionMeta(sessionId, t, now, meta.createdAt ?? now, 'user')
     },
 
     /**
