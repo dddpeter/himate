@@ -358,22 +358,41 @@
   max-width: 180px;
 }
 
-/* 会话级推理强度下拉：与模型触发器同高同风格 */
+/* 会话级档位下拉（确认/模式/强度）：与快捷芯片同款胶囊，去原生外观 + 自绘箭头 */
 .input-area__effort {
   height: 28px;
+  appearance: none;
+  -webkit-appearance: none;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
-  background: var(--color-surface-2);
+  border-radius: var(--radius-full, 999px);
+  background-color: var(--color-surface);
+  /* 自绘下拉箭头（固定中性灰，明暗主题都协调）+ 右侧留出箭头位 */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%238a94a6' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
   color: var(--color-text-secondary);
   font-size: 11.5px;
-  padding: 0 4px;
+  padding: 0 24px 0 11px;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .input-area__effort:hover {
-  background: var(--color-primary-lighter);
   border-color: var(--color-primary);
+  color: var(--color-primary);
+  background-color: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
+}
+
+.input-area__effort:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 22%, transparent);
+}
+
+/* 下拉展开的选项列表跟随主题底色（Chromium/WebView2 生效，其他引擎安全忽略） */
+.input-area__effort option {
+  background: var(--color-surface);
+  color: var(--color-text);
 }
 
 /* 上下文环：svg 收到 15px，标签字号随行高 */
