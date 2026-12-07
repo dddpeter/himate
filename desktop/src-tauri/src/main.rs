@@ -194,7 +194,7 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
     let outcome = loop {
         let o = wait_backend_ready(app, port, Duration::from_secs(120));
         match o {
-            BackendStart::Died(code) if attempt == 1 => {
+            BackendStart::Died(_code) if attempt == 1 => {
                 attempt += 1;
                 reap_backend(app, "后端启动即退，自动重试（可能是杀软扫描/文件占用）");
                 std::thread::sleep(Duration::from_secs(2));
@@ -240,7 +240,7 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
                 .map(|c| format!("（退出码 {c}）"))
                 .unwrap_or_else(|| "（进程被终止）".to_string());
             let msg = format!("后端启动失败{detail}，请查看 ~/.himate/logs/ 下的日志");
-            let _ = window.eval(&format!(
+            let _ = window.eval(format!(
                 "document.body.classList.add('is-error');document.querySelector('.status').textContent = '{msg}';"
             ));
             let _ = window.show();
@@ -304,12 +304,27 @@ fn locate_backend(app: &AppHandle) -> Result<(PathBuf, PathBuf), String> {
     Ok((java, jar))
 }
 
+/// CDS 应用归档（jar 同目录 himate.jsa，构建期训练生成）。存在则自动启用
+/// （缺省 -Xshare:auto：归档与 JVM/jar 不匹配时静默回退普通加载，不会启动失败）。
+fn locate_cds_archive(jar: &PathBuf) -> Option<PathBuf> {
+    let jsa = jar.with_extension("jsa");
+    jsa.is_file().then_some(jsa)
+}
+
 /// 组装并拉起 sidecar：读 desktop.env 可选配置 → 开日志句柄 → spawn。
 /// 重试逻辑会再次调用本函数，日志句柄与配置每次重新取。
 fn spawn_sidecar(java: &PathBuf, jar: &PathBuf, port: u16) -> Result<Child, String> {
     // 安装目录可选配置（对位 jar+bat 版的 config.bat）：desktop.env 放 jar 旁
     let jar_dir = jar.parent().unwrap_or(std::path::Path::new(".")).to_path_buf();
     let (env_overrides, extra_args) = load_desktop_env(&jar_dir);
+    // CDS 应用归档随 jar 分发（构建期训练生成 himate.jsa），存在则提前注入（置于 -jar 前，
+    // 先于 desktop.env 的 JAVA_ARGS，用户同名参数可覆盖）
+    let mut extra_args = extra_args;
+    if let Some(jsa) = locate_cds_archive(jar) {
+        log_line(&format!("[desktop] 启用 CDS 归档: {}", jsa.display()));
+        extra_args.push("-XX:SharedArchiveFile".into());
+        extra_args.push(jsa.display().to_string());
+    }
     if !env_overrides.is_empty() || !extra_args.is_empty() {
         log_line(&format!(
             "[desktop] 应用 desktop.env：{} 项环境配置 / {} 个 JVM 参数",

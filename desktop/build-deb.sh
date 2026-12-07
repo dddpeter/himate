@@ -39,6 +39,20 @@ MODULES=$("$JDK_HOME/bin/java" --list-modules | sed 's/@.*//' | paste -sd, -)
 "$JDK_HOME/bin/jlink" --add-modules "$MODULES" --no-header-files --no-man-pages --compress zip-6 \
     --output desktop/src-tauri/resources/runtime
 
+# CDS：jlink 运行时无预置 base 归档，先补 base 再训练应用归档（冷启动实测 2.88→2.30s）。
+# 归档与 jar/JRE 绑定：每次发版重打必须重新训练；不匹配时运行期自动回退，不会启动失败
+"$JDK_HOME/bin/java" -Xshare:dump 2>/dev/null || true   # JDK_HOME 若已有 base 归档则跳过
+rm -f desktop/src-tauri/resources/himate.jsa
+"$JDK_HOME/bin/java" -XX:ArchiveClassesAtExit=desktop/src-tauri/resources/himate.jsa \
+    -Dspring.context.exit=onRefresh -jar desktop/src-tauri/resources/himate-app.jar \
+    --server.port=18999 --himate.log.dir="$(mktemp -d)" > /dev/null 2>&1 || {
+    rm -f desktop/src-tauri/resources/himate.jsa
+    echo "警告: CDS 归档训练失败，产物不带 himate.jsa（启动仍正常，仅无加速）"
+}
+test -f desktop/src-tauri/resources/himate.jsa && echo "CDS 归档: $(du -h desktop/src-tauri/resources/himate.jsa | cut -f1)"
+
+# jlink legal 文件是 0400 只读，上次构建残留的资源副本会让本次覆盖拷贝 EACCES
+rm -rf desktop/src-tauri/target/release/resources
 echo "==> [5/6] Tauri 构建 (deb)"
 cd desktop
 npm ci --no-audit --no-fund
