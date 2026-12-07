@@ -16,7 +16,7 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
@@ -99,10 +99,10 @@ class McpFirstToolProviderTest {
 
         Map<String, AiServiceTool> tools = byName(provider.provideTools(request()));
 
-        // read_file 同名：只出现一次，规格与执行器都来自 MCP
+        // read_file 同名：只出现一次，规格来自 MCP，执行器被 McpToolGuard 包住（见包装测试）
         assertEquals(3, tools.size());
         assertEquals("MCP 版读取文件", tools.get("read_file").toolSpecification().description());
-        assertSame(mcpExecutor, tools.get("read_file").toolExecutor());
+        assertInstanceOf(McpToolGuard.class, tools.get("read_file").toolExecutor());
         // write_file 内置独有：保留
         assertEquals("内置版写文件", tools.get("write_file").toolSpecification().description());
     }

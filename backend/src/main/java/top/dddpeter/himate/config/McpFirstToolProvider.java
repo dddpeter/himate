@@ -56,7 +56,13 @@ public class McpFirstToolProvider implements ToolProvider {
         if (current != null) {
             ToolProviderResult mcpResult = current.provideTools(request);
             if (mcpResult != null) {
-                tools.addAll(mcpResult.aiServiceTools());
+                for (AiServiceTool tool : mcpResult.aiServiceTools()) {
+                    // MCP 工具全部包一层失败守卫：异常/超时改写成带重试指引的结构化错误，
+                    // 避免「裸异常喂回模型 → 模型直接放弃」。见 McpToolGuard 类注释。
+                    tools.add(tool.toBuilder()
+                            .toolExecutor(new McpToolGuard(tool.name(), tool.toolExecutor()))
+                            .build());
+                }
             }
         }
         Set<String> mcpNames = new HashSet<>();

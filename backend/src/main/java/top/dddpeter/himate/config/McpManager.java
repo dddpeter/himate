@@ -198,6 +198,8 @@ public class McpManager implements AutoCloseable {
                 .protocolVersion("2025-11-25")
                 .transport(transport)
                 .toolExecutionTimeout(def.timeout())
+                // 超时结果文本用私有标记：McpToolGuard 据此把 isError=false 的超时改写为显式错误
+                .toolExecutionTimeoutErrorMessage(McpToolGuard.TIMEOUT_MARKER)
                 .build();
     }
 }
