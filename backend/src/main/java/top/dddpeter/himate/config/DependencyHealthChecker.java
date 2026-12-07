@@ -101,7 +101,11 @@ public class DependencyHealthChecker {
             return true;
         } catch (Exception e) {
             log.warn("SearXNG 探活失败: {}", e.getMessage());
-            components.put("searxng", Map.of("status", "DOWN", "detail", shortMsg(e)));
+            components.put("searxng", Map.of(
+                    "status", "DOWN",
+                    "detail", shortMsg(e),
+                    // 易用性：诊断书变处方——给可执行动作而非裸错误
+                    "hint", "仓库根目录执行 docker compose up -d 可一键部署；或配置 Tavily key 兜底（设置 → 联网）。确定不用可在设置停用 SearXNG"));
             return false;
         }
     }
@@ -113,12 +117,24 @@ public class DependencyHealthChecker {
         }
         var client = openVikingProvider.getIfAvailable();
         if (client == null) {
-            components.put("openviking", Map.of("status", "DOWN", "detail", "enabled 但客户端未注入"));
+            components.put("openviking", Map.of(
+                    "status", "DOWN", "detail", "enabled 但客户端未注入",
+                    "hint", "重启服务；持续出现请检查 OpenViking 客户端配置（设置 → 记忆）"));
             return false;
         }
-        List<?> hits = client.search("健康检查");
-        components.put("openviking", Map.of("status", "UP", "detail", "检索可达（返回 " + hits.size() + " 条）"));
-        return true;
+        try {
+            List<?> hits = client.search("健康检查");
+            components.put("openviking", Map.of("status", "UP", "detail", "检索可达（返回 " + hits.size() + " 条）"));
+            return true;
+        } catch (Exception e) {
+            // 易用性：探活异常不再炸穿 /health/deep，错误信息转人话（原始异常对用户无信息量）
+            log.warn("OpenViking 探活失败: {}", e.getMessage());
+            components.put("openviking", Map.of(
+                    "status", "DOWN",
+                    "detail", "无法连接 OpenViking 服务",
+                    "hint", "检查服务地址与网络（设置 → 记忆 → 测试连接）；暂不用共享记忆可在设置关闭"));
+            return false;
+        }
     }
 
     /**

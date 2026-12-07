@@ -82,6 +82,22 @@ export async function health(): Promise<boolean> {
   }
 }
 
+export interface DependencyComponent {
+  status: 'UP' | 'DOWN' | 'DISABLED'
+  detail?: string
+  hint?: string
+}
+
+/** 深度自检：各依赖独立探活（后端 DependencyHealthChecker） */
+export async function fetchDependencyHealth(): Promise<Record<string, DependencyComponent> | null> {
+  try {
+    const { data } = await http.get<{ components: Record<string, DependencyComponent> }>('/health/deep')
+    return data.components ?? null
+  } catch {
+    return null
+  }
+}
+
 export interface ActiveStream {
   sessionId: string
   startedAt: number

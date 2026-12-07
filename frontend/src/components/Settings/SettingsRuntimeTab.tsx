@@ -2,14 +2,93 @@ import { useCallback, useEffect, useState } from 'react'
 import {
   fetchAgentTuning,
   fetchAutoStartStatus,
+  fetchDependencyHealth,
   fetchNetworkStatus,
   fetchRuntimeInfo,
   putAgentTuning,
   setAutoStartEnabled,
   setLogDir,
   setNetworkMode,
+  type DependencyComponent,
 } from '../../api/client'
 import type { AgentTuningDto, AutoStartStatus, NetworkStatus, PathEntry, RuntimeInfo } from '../../types'
+
+const DEP_LABELS: Record<string, string> = {
+  llm: '模型接入',
+  searxng: 'SearXNG 搜索',
+  openviking: '共享记忆',
+  mcp: 'MCP 工具',
+  coupon: '领券',
+}
+
+function loadDismissed(): string[] {
+  try { return JSON.parse(localStorage.getItem('himate.dep.dismissed') || '[]') } catch { return [] }
+}
+
+/** 依赖健康卡片（易用性）：深度自检结果可视 + DOWN 项给修复指引 + 「不再提醒」 */
+function DependencyHealthCard() {
+  const [deps, setDeps] = useState<Record<string, DependencyComponent> | null>(null)
+  const [dismissed, setDismissed] = useState<string[]>(loadDismissed)
+
+  useEffect(() => {
+    void fetchDependencyHealth().then(setDeps)
+  }, [])
+
+  const dismiss = (key: string) => {
+    const next = [...new Set([...loadDismissed(), key])]
+    localStorage.setItem('himate.dep.dismissed', JSON.stringify(next))
+    setDismissed(next)
+  }
+
+  const restore = (key: string) => {
+    const next = loadDismissed().filter((k) => k !== key)
+    localStorage.setItem('himate.dep.dismissed', JSON.stringify(next))
+    setDismissed(next)
+  }
+
+  if (!deps) return null
+  const entries = Object.entries(deps)
+  const problem = entries.filter(([k, c]) => c.status === 'DOWN' && !dismissed.includes(k))
+  if (!problem.length) return null
+
+  return (
+    <div className="settings-memory__card">
+      <div className="settings-memory__head">
+        <span className="settings-memory__title">依赖健康</span>
+        <span className="settings-memory__meta">{problem.length} 项异常</span>
+      </div>
+      {entries.map(([key, c]) => {
+        const hidden = c.status === 'DOWN' && dismissed.includes(key)
+        if (hidden) {
+          return (
+            <p key={key} className="settings-runtime__line" style={{ opacity: 0.5 }}>
+              {DEP_LABELS[key] ?? key}：异常已忽略
+              <button className="settings-btn" style={{ marginLeft: '0.5em', fontSize: '0.85em' }} onClick={() => restore(key)}>
+                恢复提醒
+              </button>
+            </p>
+          )
+        }
+        return (
+          <div key={key} className="settings-runtime__line">
+            <span style={{ color: c.status === 'UP' ? 'var(--ok, #22a06b)' : c.status === 'DOWN' ? '#d64545' : 'inherit' }}>
+              {c.status === 'UP' ? '●' : c.status === 'DOWN' ? '▲' : '○'}
+            </span>{' '}
+            <strong>{DEP_LABELS[key] ?? key}</strong>：{c.detail}
+            {c.hint && (
+              <p style={{ margin: '4px 0 0 1.2em', fontSize: '0.9em', opacity: 0.75 }}>→ {c.hint}</p>
+            )}
+            {c.status === 'DOWN' && (
+              <button className="settings-btn" style={{ marginLeft: '0.5em', fontSize: '0.85em' }} onClick={() => dismiss(key)}>
+                不再提醒
+              </button>
+            )}
+          </div>
+        )
+      })}
+    </div>
+  )
+}
 
 function formatBytes(n?: number): string {
   if (!n || n <= 0) return '0B'
@@ -251,6 +330,8 @@ export default function SettingsRuntimeTab() {
           {app.buildTime ? `构建时间 ${app.buildTime}` : '源码运行（未打包，版本为占位值）'}
         </p>
       </div>
+
+      <DependencyHealthCard />
 
       <div className="settings-memory__card">
         <div className="settings-memory__head">
