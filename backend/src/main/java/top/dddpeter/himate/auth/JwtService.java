@@ -3,6 +3,7 @@ package top.dddpeter.himate.auth;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import top.dddpeter.himate.db.AuthCredentialStore;
@@ -41,6 +42,7 @@ public class JwtService {
         void save(String base64Secret);
     }
 
+    @Autowired  // 两个构造器并存时 Spring 不会自动选择，必须显式标注装配入口
     public JwtService(AuthCredentialStore store) {
         this.secretSource = new AuthSecretSource() {
             @Override

@@ -2,6 +2,7 @@ package top.dddpeter.himate.media;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.config.MediaProperties;
 import top.dddpeter.himate.db.MediaProviderStore;
@@ -35,6 +36,7 @@ public class MediaEnvMigrator {
 
     private java.util.function.Function<String, String> envLookup = System::getenv;
 
+    @Autowired  // 两个构造器并存时 Spring 不会自动选择，必须显式标注装配入口
     public MediaEnvMigrator(MediaProviderStore store,
                             SessionMetaStore metaStore,
                             MediaProperties properties) {
