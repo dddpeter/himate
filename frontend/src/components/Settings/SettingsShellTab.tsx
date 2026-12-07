@@ -441,7 +441,7 @@ export default function SettingsShellTab() {
                 <ul className="settings-skill__list">
                   {status.projectDirs.map((dir) => (
                     <li key={dir} className="settings-skill__item">
-                      <div className="settings-skill__main">
+                      <div className="settings-skill__head">
                         <code className="settings-shell__cmd">{dir}</code>
                         <span className="settings-mcp__badge settings-mcp__badge--on">项目</span>
                       </div>

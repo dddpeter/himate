@@ -483,6 +483,10 @@
 
 .settings-skill__item--off { opacity: 0.62; }
 
+/* main 列（86cff6b 误删）：ShellTab 目录/待确认/历史与 McpTab server 行的主内容块，
+   flex:1 撑满剩余宽度，内部垂直堆叠 */
+.settings-skill__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+
 /* 名称行：名称 + 来源 + 尾部小型开关（描述已收进整行 hover tooltip，不再内联铺开） */
 .settings-skill__head { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 
