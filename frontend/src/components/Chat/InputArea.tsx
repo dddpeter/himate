@@ -368,6 +368,8 @@ export default function InputArea() {
   // send/currentBusy 每渲染重建，经 ref 中转让监听只注册一次
   const sendRef = useRef(send)
   sendRef.current = send
+  const streamChatRef = useRef(streamChat)
+  streamChatRef.current = streamChat
   const currentBusyRef = useRef(currentBusy)
   currentBusyRef.current = currentBusy
   useEffect(() => {
@@ -383,8 +385,15 @@ export default function InputArea() {
       // 与手动发送区分展示。resumeGoal 来自 BUDGET_EXHAUSTED 载荷——续跑消息直接带上
       // 原始目标（进 ChatMemory，模型立刻看得见），不再发裸「继续」让模型从海量
       // 工具输出里自己猜任务（时间线图事故：裸「继续」→ turn2 把绘图目标漂移成文档摘要）
-      const { seg, goal } = (e as CustomEvent<{ seg: number; goal?: string }>).detail
+      const { seg, goal, sid } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string }>).detail
       const message = goal ? `继续当前任务：${goal}` : '继续'
+      // 评审 A2：预算耗尽的会话不是当前浏览的会话（长任务用户切走了）——绕过面向当前
+      // 会话的 send()，用户气泡与请求都路由回原会话
+      if (sid && sid !== useChatStore.getState().sessionId) {
+        useChatStore.getState().addMessage({ id: uid(), role: 'user', content: message, type: 'text' }, sid)
+        void streamChatRef.current({ message, autoResumeSegment: seg, sessionId: sid }, sid)
+        return
+      }
       void sendRef.current(message, { autoResumeSegment: seg })
     }
     const resumeTurnHandler = (e: Event) => {

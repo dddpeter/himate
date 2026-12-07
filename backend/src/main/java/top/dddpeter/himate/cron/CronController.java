@@ -40,10 +40,18 @@ public class CronController {
     @PostMapping("/cron/jobs")
     public Map<String, Object> create(@RequestBody Map<String, Object> body) {
         try {
+            // 评审 C1：REST 面此前直调 store，缺参撞 NOT NULL 变 500、非法 spec 入库后仍返回 ok:true
+            String name = str(body, "name");
+            String spec = str(body, "scheduleSpec");
+            String sessionId = str(body, "sessionId");
+            CronTools.validateCommon(name, spec, str(body, "taskType"), str(body, "prompt"));
+            if (sessionId == null || sessionId.isBlank()) {
+                return Map.of("ok", false, "error", "sessionId 不能为空");
+            }
             CronJobStore.CronJob job = jobStore.create(
-                    str(body, "name"),
-                    str(body, "scheduleSpec"),
-                    str(body, "sessionId"),
+                    name,
+                    spec,
+                    sessionId,
                     str(body, "prompt"),
                     str(body, "taskType"),
                     body.get("modelId") == null ? null : str(body, "modelId"));
@@ -62,6 +70,8 @@ public class CronController {
             return Map.of("ok", false, "error", "任务不存在：" + id);
         }
         try {
+            CronTools.validateCommon(str(body, "name"), str(body, "scheduleSpec"),
+                    str(body, "taskType"), str(body, "prompt"));
             CronJobStore.CronJob updated = jobStore.update(id,
                     str(body, "name"),
                     str(body, "scheduleSpec"),

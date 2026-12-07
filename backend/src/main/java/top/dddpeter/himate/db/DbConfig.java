@@ -98,6 +98,14 @@ public class DbConfig {
                     updated_at INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS auth_credential (
+                    id            INTEGER PRIMARY KEY CHECK (id = 1),  -- 单用户：永远只有一行
+                    password_hash TEXT NOT NULL,                        -- BCrypt(strength 10)
+                    token_version INTEGER NOT NULL DEFAULT 1,           -- 改密码 +1，旧 JWT 全失效
+                    created_at    INTEGER NOT NULL DEFAULT 0,
+                    updated_at    INTEGER NOT NULL DEFAULT 0
+                )""");
+        jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS model_providers (
                     id          TEXT PRIMARY KEY,
                     name        TEXT NOT NULL,

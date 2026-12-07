@@ -220,6 +220,28 @@ class FileToolsTest {
     }
 
     @Test
+    void 预算截断后按提示续读不被拦截() throws Exception {
+        // 评审 R2：markRead 此前记录请求区间而非实际展示区间——预算截断后按工具自己的
+        // start_line 提示续读会被 repeatBlock 硬拦截（文件 ≤4000 行时 100% 触发）
+        StringBuilder sb = new StringBuilder();
+        for (int i = 1; i <= 10; i++) {
+            sb.append("MARKER-").append(i).append("-").append("x".repeat(20_000)).append('\n');
+        }
+        Path f = file("long-lines.txt", sb.toString());
+        String first = tools.readFile(f.toString(), null, null, "s-trunc");
+        assertTrue(first.contains("已达单次读取上限"), "长文件首读应触发预算截断: " + first.length());
+
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("start_line=(\\d+)").matcher(first);
+        assertTrue(m.find(), "截断输出应带续读提示");
+        int resume = Integer.parseInt(m.group(1));
+
+        String second = tools.readFile(f.toString(), resume, null, "s-trunc");
+        assertTrue(second.contains("MARKER-" + resume + "-"),
+                "按提示续读应返回未展示内容而非被拦截: " + second.substring(0, Math.min(300, second.length())));
+    }
+
+    @Test
     void 文件被修改或换会话后重读不提示() throws Exception {
         Path f = file("mtime.txt", "one\n");
         tools.readFile(f.toString(), null, null, "s-mtime");

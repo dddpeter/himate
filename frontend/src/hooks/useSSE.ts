@@ -357,9 +357,14 @@ export function useSSE() {
             // GuardedSearchTool/WebFetchTools 的会话级硬约束兜底
             if (seg <= 20) {
               const goal = typeof payload.resumeGoal === 'string' ? payload.resumeGoal : undefined
+              // 评审 A1：按段数指数退避（1s/2s/4s…封顶 30s）——上游持续 5xx 时固定 800ms
+              // 会在数秒内连发 20 段失败风暴；评审 A2：事件带 sid，续跑必须落回原会话
+              // （长任务正是用户切走会话的高发场景，无 sid 会错投进当前浏览的会话）
+              if (!goal) return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
+              const delayMs = Math.min(30_000, 1000 * 2 ** (seg - 1))
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal } }))
-              }, 800)
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid } }))
+              }, delayMs)
             }
           }
           // 会话忙（停止后的余热收尾 / 媒体生成占锁 / 跨窗口并发）：一律自动排队等收尾
@@ -435,11 +440,18 @@ export function useSSE() {
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
+            ...(localStorage.getItem('himate.auth.token')
+              ? { Authorization: `Bearer ${localStorage.getItem('himate.auth.token')}` }
+              : {}),
           },
           body: JSON.stringify({ sessionId: targetSessionId }),
           signal: controller.signal,
         })
         if (!resp.ok || !resp.body) {
+          if (resp.status === 401) {
+            localStorage.removeItem('himate.auth.token')
+            window.dispatchEvent(new CustomEvent('himate:unauthorized'))
+          }
           throw new Error(`SSE 连接失败: ${resp.status}`)
         }
         await consumeSSE(resp, targetSessionId, ids, (payload) => {
@@ -579,12 +591,19 @@ export function useSSE() {
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
+            ...(localStorage.getItem('himate.auth.token')
+              ? { Authorization: `Bearer ${localStorage.getItem('himate.auth.token')}` }
+              : {}),
           },
           body: JSON.stringify({ ...req, sessionId: sid, clientAssistantId: assistantId }),
           signal: controller.signal,
         })
 
         if (!resp.ok || !resp.body) {
+          if (resp.status === 401) {
+            localStorage.removeItem('himate.auth.token')
+            window.dispatchEvent(new CustomEvent('himate:unauthorized'))
+          }
           throw new Error(`SSE 连接失败: ${resp.status}`)
         }
 
@@ -648,8 +667,18 @@ export function useSSE() {
         watchRetries.current.delete(sid)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          // 用户主动取消：关闭流式标记但保留已生成的部分内容，不显示错误
-          updateMessage(assistantId, { isStreaming: false }, sid)
+          // 用户主动取消：保留已生成的部分内容；产出为空（无文本/工具轨迹）时撤除气泡。
+          // 评审 A3：abort 立即 reject，主路径走的是这里——62de866 的兜底块基本不可达，
+          // 产出前点停止若只关流式标记，MessageItem 会把空气泡渲染成「(回复为空)」
+          const st = useChatStore.getState()
+          const src = sid === st.sessionId ? st.messages : (st.messagesBySession[sid] ?? [])
+          const bubble = src.find((m) => m.id === assistantId)
+          const hasOutput = !!bubble && (!!bubble.content?.trim() || (bubble.toolCalls?.length ?? 0) > 0)
+          if (hasOutput) {
+            updateMessage(assistantId, { isStreaming: false }, sid)
+          } else {
+            dropMessage(assistantId, sid)
+          }
         } else {
           updateMessage(assistantId, {
             isStreaming: false,

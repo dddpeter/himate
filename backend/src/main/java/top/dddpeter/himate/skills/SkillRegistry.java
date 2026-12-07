@@ -170,10 +170,8 @@ public class SkillRegistry {
         if (pruned) {
             persistDisabled();
         }
-        // 默认技能名单同步修剪：已卸载的技能不再作为默认（持久化名单保留原项，与禁用名单同口径）
-        Set<String> effectiveDefaults = new LinkedHashSet<>(defaultSkills);
-        effectiveDefaults.retainAll(names);
-        this.defaultSkills = Set.copyOf(effectiveDefaults);
+        // 默认技能名单不随重扫修剪（评审 D2）：修剪只改内存不回写，目录抖动会让默认技能
+        // 静默失效直到重启。持久化名单保持权威；注入时按现存技能名过滤，卸载的自动回落
         log.info("技能重扫完成：共 {} 个（启用 {}）{}", rescanned.size(), active().size(),
                 rescanned.stream().map(Skill::name).toList());
         return rescanned;

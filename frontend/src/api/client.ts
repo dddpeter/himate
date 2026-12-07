@@ -7,6 +7,16 @@ const http = axios.create({
   timeout: 120_000,
 })
 
+/** token 存取（AuthGate 持久化在 localStorage，这里只读） */
+const AUTH_EXEMPT = (url?: string) => !!url && url.includes('/auth/')
+http.interceptors.request.use((config) => {
+  const token = localStorage.getItem('himate.auth.token')
+  if (token && !AUTH_EXEMPT(config.url)) {
+    config.headers.Authorization = `Bearer ${token}`
+  }
+  return config
+})
+
 /** 统一错误信息提取：优先服务端 {error:"..."} 结构，回退 HTTP 状态/网络描述。 */
 http.interceptors.response.use(
   (resp) => resp,
@@ -18,6 +28,11 @@ http.interceptors.response.use(
       err.message = '请求超时'
     } else if (!err?.response) {
       err.message = '无法连接服务'
+    }
+    // 401 = token 缺失/过期/被撤销（改密码）：清本地态并广播给 AuthGate 回登录页
+    if (err?.response?.status === 401) {
+      localStorage.removeItem('himate.auth.token')
+      window.dispatchEvent(new CustomEvent('himate:unauthorized'))
     }
     return Promise.reject(err)
   },
@@ -130,9 +145,13 @@ export async function pushSessionMessages(sessionId: string, messages: unknown[]
 /** 页面卸载时的推送（fetch keepalive：axios 在卸载中会被中断）。不等待结果。 */
 export function pushSessionMessagesBeacon(sessionId: string, messages: unknown[]): void {
   try {
+    const token = localStorage.getItem('himate.auth.token')
     void fetch(`/api/v1/himate/sessions/${encodeURIComponent(sessionId)}/messages`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
       body: JSON.stringify({ messages }),
       keepalive: true,
     })

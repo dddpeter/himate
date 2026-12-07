@@ -56,8 +56,8 @@ export function editDiffPairsOf(name: string, input?: string): EditPair[] {
 }
 
 /** 逐行着色的 diff 块：旧内容红删、新内容绿加 */
-export function EditDiff({ input }: { input?: string }) {
-  const pairs = editDiffPairsOf('', input)
+export function EditDiff({ name, input }: { name?: string; input?: string }) {
+  const pairs = editDiffPairsOf(name ?? '', input)
   return (
     <div className="turn-process__diff" aria-label="修改内容 diff">
       {pairs.map((pair, i) => (

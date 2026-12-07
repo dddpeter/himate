@@ -8,6 +8,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
+import top.dddpeter.himate.auth.AuthService;
 import top.dddpeter.himate.config.NetworkSettings;
 
 import java.util.LinkedHashMap;
@@ -18,8 +19,8 @@ import java.util.Map;
  *
  * <p>照 AutoStartController 模式：Map 进出 + {@code ok/error}。实际绑定由
  * {@link NetworkSettings} 在容器创建期套用（db 优先于 env/yml），运行中改绑定
- * 地址做不到，保存后提示重启。端点仅回环可达（LocalOnlyFilter）；切到局域网
- * 模式后本端点对外部来源也放开——无鉴权版本只应出现在可信网络。
+ * 地址做不到，保存后提示重启。切局域网模式强制要求已设置访问密码
+ * （PLAN-AUTH §4 安全联动）。
  */
 @RestController
 @RequestMapping("/api/v1/himate")
@@ -29,10 +30,12 @@ public class NetworkController {
 
     private final NetworkSettings networkSettings;
     private final Environment env;
+    private final AuthService authService;
 
-    public NetworkController(NetworkSettings networkSettings, Environment env) {
+    public NetworkController(NetworkSettings networkSettings, Environment env, AuthService authService) {
         this.networkSettings = networkSettings;
         this.env = env;
+        this.authService = authService;
     }
 
     /** 监听状态：期望模式 / 本进程生效模式 / 端口 / 是否需重启。 */
@@ -57,6 +60,11 @@ public class NetworkController {
         Object raw = body == null ? null : body.get("mode");
         if (raw == null) {
             return Map.of("ok", false, "error", "缺少 mode 参数");
+        }
+        // 安全联动（PLAN-AUTH §4）：无密码不开局域网——把「无鉴权开放」状态从流程上消灭
+        if (NetworkSettings.MODE_LAN.equals(String.valueOf(raw)) && !authService.isInitialized()) {
+            return Map.of("ok", false, "error",
+                    "请先在安全设置中设置访问密码，再开放局域网访问");
         }
         String next;
         try {

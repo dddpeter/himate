@@ -66,13 +66,13 @@ public class CronDelivery {
         }
     }
 
-    /** AGENT 型：强制简单聊天链路跑一轮，落用户/助手消息副本；执行期 HITL 强制 ask。 */
+    /** AGENT 型：强制简单聊天链路跑一轮，落用户/助手消息副本；执行期 HITL 强制 ask。
+     *  评审 C2：先跑 chat 再落副本——会话忙等失败时不残留无回复的孤儿用户气泡。 */
     private Result deliverAgent(CronJobStore.CronJob job) {
         HitlPolicyService.Policy previous = hitlPolicyService.policyOf(job.sessionId());
         try {
             hitlPolicyService.setPolicy(job.sessionId(), HitlPolicyService.ASK, null);
             String message = "【定时任务 · " + job.name() + "】\n" + job.prompt();
-            appendMessage(job.sessionId(), "user", message);
             ChatRequest request = new ChatRequest();
             request.setMessage(message);
             request.setSessionId(job.sessionId());
@@ -83,6 +83,7 @@ public class CronDelivery {
                 return new Result(false, response.getContent());
             }
             String answer = response == null ? "" : response.getContent();
+            appendMessage(job.sessionId(), "user", message);
             appendMessage(job.sessionId(), "assistant",
                     answer == null || answer.isBlank() ? "（本轮定时任务没有产出可见回复）" : answer);
             if (answer == null || answer.isBlank()) {

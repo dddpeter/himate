@@ -1,0 +1,95 @@
+package top.dddpeter.himate.config;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.annotation.Order;
+import org.springframework.http.MediaType;
+import org.springframework.stereotype.Component;
+
+import top.dddpeter.himate.auth.AuthService;
+
+import jakarta.servlet.Filter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.ServletRequest;
+import jakarta.servlet.ServletResponse;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+
+/**
+ * 接口鉴权过滤（PLAN-AUTH）：全来源强制 token（2026-12-07 拍板，本机不豁免）。
+ *
+ * <p>排在 {@link LocalOnlyFilter}（@Order(1)）之后：先做来源限制，再做身份校验。
+ * 校验规则：{@code Authorization: Bearer <JWT>}，签名/过期/ver 三者全对才放行；
+ * 失败统一 401 + JSON，前端据此跳登录页。
+ *
+ * <p>豁免白名单（不鉴权否则死锁或无法到达登录页）：
+ * ① 非 /api/ 路径（SPA 静态资源，登录页本身的载体）；
+ * ② /api/v1/himate/auth/**（登录体系自身）；
+ * ③ /api/v1/himate/runtime/ready（Tauri 壳轮询端点，壳不参与鉴权）。
+ * SSE 流式端点为 POST + fetch，标准 header 鉴权可用，不在豁免之列。
+ */
+@Component
+@Order(2)
+public class AuthFilter implements Filter {
+
+    private static final Logger log = LoggerFactory.getLogger(AuthFilter.class);
+
+    static final String READY_PATH = "/api/v1/himate/runtime/ready";
+    static final String AUTH_PREFIX = "/api/v1/himate/auth/";
+
+    private final AuthService authService;
+
+    public AuthFilter(AuthService authService) {
+        this.authService = authService;
+    }
+
+    @Override
+    public void doFilter(ServletRequest request, ServletResponse response, FilterChain chain)
+            throws IOException, ServletException {
+        if (!(request instanceof HttpServletRequest req) || !(response instanceof HttpServletResponse res)) {
+            chain.doFilter(request, response);
+            return;
+        }
+        String uri = req.getRequestURI();
+        String token = bearerOf(req.getHeader("Authorization"));
+        if (isExempt(uri)) {
+            // 豁免 = 不强制，但带有效 token 仍标真——/auth/status 要对已登录用户
+            // 返回 authenticated=true，否则每次刷新都掉回登录页（diff 自审修）
+            req.setAttribute(RequestSource.ATTR_AUTHENTICATED, authService.verifyToken(token));
+            chain.doFilter(request, response);
+            return;
+        }
+        boolean authenticated = authService.verifyToken(token);
+        req.setAttribute(RequestSource.ATTR_AUTHENTICATED, authenticated);
+        if (!authenticated) {
+            log.info("拒绝未认证请求: remote={} uri={}", RequestSource.remoteOf(req), uri);
+            res.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+            res.setContentType(MediaType.APPLICATION_JSON_VALUE);
+            res.setCharacterEncoding(StandardCharsets.UTF_8.name());
+            res.getWriter().write("{\"ok\":false,\"error\":\"unauthorized\"}");
+            return;
+        }
+        chain.doFilter(request, response);
+    }
+
+    /** 白名单：SPA 静态资源 / 登录体系自身 / 壳轮询端点。 */
+    static boolean isExempt(String uri) {
+        return uri == null || !uri.startsWith("/api/")
+                || uri.startsWith(AUTH_PREFIX)
+                || READY_PATH.equals(uri);
+    }
+
+    /** 解析 Bearer 头；格式不符返回 null。 */
+    static String bearerOf(String header) {
+        if (header == null || header.isBlank()) {
+            return null;
+        }
+        String trimmed = header.trim();
+        return trimmed.regionMatches(true, 0, "Bearer ", 0, 7)
+                ? trimmed.substring(7).trim()
+                : null;
+    }
+}

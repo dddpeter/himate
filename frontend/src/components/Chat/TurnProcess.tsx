@@ -247,7 +247,7 @@ function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?
           {hasDiff ? (
             /* editFile/editFileBatch：替换对以红绿 diff 展示（diff 只进 UI，回喂模型的是精简回执） */
             <>
-              <EditDiff input={tc.input} />
+              <EditDiff name={tc.name} input={tc.input} />
               {tc.confirm && tc.status === 'running' && (
                 <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
               )}
