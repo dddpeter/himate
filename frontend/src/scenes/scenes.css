@@ -239,6 +239,21 @@
   transform: scale(0.97);
 }
 
+/* 券面板「去聊天领券」：圆角方块（非胶囊）+ 反色底——任意主题下文字都可读，
+   黄/橙渐变 accent 上叠白字在暖色主题里对比度不足 */
+.scene-panel__go-chat {
+  align-self: flex-start;
+  border-radius: 12px;
+  padding: 9px 18px;
+  font-size: 13px;
+  color: var(--color-bg);
+  background: var(--color-text);
+}
+.scene-panel__go-chat:hover {
+  filter: none;
+  opacity: 0.88;
+}
+
 /* 券场景内的链接与 info 徽章转暖（避免青蓝跳色） */
 .scene-card--coupon .scene-card__link {
   color: var(--warm-amber);

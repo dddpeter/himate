@@ -102,10 +102,6 @@ export default function CouponPanel() {
               <span className="scene-stat__value">{records.length} 条</span>
             </div>
           </div>
-
-          <button type="button" className="scene-card__cta" onClick={goChat}>
-            <MeituanLogo /> 去聊天领券
-          </button>
           <div className="scene-panel__hint">
             每账号每天只发一个领券码，由聊天触发执行；也可以直接对 HiMate 说「帮我领美团券」。
           </div>
@@ -140,6 +136,13 @@ export default function CouponPanel() {
           ))
         )}
       </div>
+
+      {/* 去聊天领券：放在记录之后，圆角方块（反色底保证任意主题下文字可读） */}
+      {status?.enabled && (
+        <button type="button" className="scene-card__cta scene-panel__go-chat" onClick={goChat}>
+          <MeituanLogo /> 去聊天领券
+        </button>
+      )}
     </div>
   )
 }
