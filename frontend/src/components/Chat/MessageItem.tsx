@@ -356,9 +356,9 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
-        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息） */}
+        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息；停止且无正文同理，时间线组头已带「已停止」） */}
         {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
-          && !(message.error && !message.content) && (
+          && !(message.error && !message.content) && !(message.stopped && !message.content) && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
@@ -367,7 +367,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
               /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
               <MarkdownContent text={message.content} className="message-text" />
             ) : (
-              /* 已结束但内容为空时显示占位（覆盖历史空消息/被取消的流） */
+              /* 已结束但内容为空时显示占位（覆盖历史空消息；停止场景已在外层排除） */
               <div className="message-text">
                 {!message.isStreaming && !message.error && EMPTY_REPLY}
               </div>

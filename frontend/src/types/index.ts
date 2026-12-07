@@ -170,6 +170,8 @@ export interface Message {
   interjectionUndelivered?: boolean
   /** 自动续跑段号（BUDGET_EXHAUSTED 后自动补发「继续」的消息；用户气泡带弱样式段号标签） */
   autoResumeSegment?: number
+  /** 用户停止（AbortError 收尾置位；TurnProcess 头部显示「已停止」，随消息持久化） */
+  stopped?: boolean
 }
 
 /** 模型档案协议 */

@@ -677,6 +677,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         interjectedRound: msg.interjectedRound,
         interjectionUndelivered: msg.interjectionUndelivered,
         autoResumeSegment: msg.autoResumeSegment,
+        stopped: msg.stopped,
       }
       const sid = targetSessionId ?? get().sessionId
       if (sid === get().sessionId) {

@@ -84,6 +84,9 @@ export function useSSE() {
     onWatching?: (payload: SsePayload) => void,
     isAborted?: () => boolean,
     onBusyStopped?: () => void,
+    /** 主流标记：streamChat 传 true——流结束感知 abort（done/abort 竞态窗）时标 stopped 保留
+     *  气泡；观看流（watchSession）不传，维持原行为（关窗撤除本地影子气泡） */
+    markStoppedOnCancel?: boolean,
   ): Promise<boolean> => {
     if (!resp.body) return false
     const reader = resp.body.getReader()
@@ -405,9 +408,14 @@ export function useSSE() {
       updateMessage(ids.assistantId, { isStreaming: false }, sid)
       const cancelled = isAborted?.() ?? false
       if (!watching && cancelled) {
-        // 用户叫停：占位气泡无条件撤掉——不管底层产出多少（停止的余热产出不归本次气泡），
-        // 也不落「回复为空」噪音（2026-12-06 用户反馈：停止不该显示为空回复）
-        dropMessage(ids.assistantId, sid)
+        if (markStoppedOnCancel) {
+          // 用户叫停（done/abort 竞态窗：done 先到而停止信号也已置位）：保留气泡标 stopped，
+          // 已发生的思考/工具时间线不蒸发（与 streamChat catch 的 AbortError 分支同语义）
+          updateMessage(ids.assistantId, { stopped: true }, sid)
+        } else {
+          // 观看流关闭：撤掉本地影子气泡（原行为；真实气泡由发起窗口权威推送）
+          dropMessage(ids.assistantId, sid)
+        }
       } else if (!watching && !raw.trim() && !errored && !hasMedia && !hasScene) {
         // 空回复兜底：模型没有产出任何文本（且无媒体附件/错误块）时显示占位文案；
         // 观看模式不显示占位（真正的内容属于被观看的那条消息）
@@ -579,7 +587,7 @@ export function useSSE() {
         }
 
         watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted,
-          () => silentRetryAfterStop(sid, req, assistantId))
+          () => silentRetryAfterStop(sid, req, assistantId), true)
         if (watching) {
           // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。真停止语义下旧流
           // 秒级死亡（工具边界自杀 / token 尾流流完），撤掉占位气泡后静默重发即可——
@@ -594,18 +602,11 @@ export function useSSE() {
         watchRetries.current.delete(`${sid}:${assistantId}`)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
-          // 用户主动取消：保留已生成的部分内容；产出为空（无文本/工具轨迹）时撤除气泡。
-          // 评审 A3：abort 立即 reject，主路径走的是这里——62de866 的兜底块基本不可达，
-          // 产出前点停止若只关流式标记，MessageItem 会把空气泡渲染成「(回复为空)」
-          const st = useChatStore.getState()
-          const src = sid === st.sessionId ? st.messages : (st.messagesBySession[sid] ?? [])
-          const bubble = src.find((m) => m.id === assistantId)
-          const hasOutput = !!bubble && (!!bubble.content?.trim() || (bubble.toolCalls?.length ?? 0) > 0)
-          if (hasOutput) {
-            updateMessage(assistantId, { isStreaming: false }, sid)
-          } else {
-            dropMessage(assistantId, sid)
-          }
+          // 用户主动取消（真停止语义）：气泡无条件保留并标 stopped——已发生的思考/工具调用
+          // 是真实过程，不该因撤除凭空蒸发；此前 hasOutput 判断存在竞态（abort 时刻最后的
+          // toolCall SSE 帧可能未消费，本地误判无产出而撤气泡）。 TurnProcess 头部据 stopped
+          // 显示「已停止」，正文为空时不渲染「(回复为空)」占位
+          updateMessage(assistantId, { isStreaming: false, stopped: true }, sid)
         } else {
           updateMessage(assistantId, {
             isStreaming: false,

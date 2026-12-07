@@ -30,7 +30,14 @@ export default function TurnProcess({ message }: { message: Message }) {
   const elapsedText = streaming
     ? formatElapsedShort(Math.max(0, Date.now() - message.timestamp))
     : formatElapsedSentence(message.usage?.durationMs)
-  const stateText = streaming ? '正在处理' : (message.error ? '处理失败' : '已处理')
+  // 停止收尾（stopped）优先于错误：用户主动停不是失败；无 usage 时耗时无权威值，不再估
+  const stateText = streaming
+    ? '正在处理'
+    : message.stopped
+      ? '已停止'
+      : message.error
+        ? '处理失败'
+        : '已处理'
 
   return (
     <div className="turn-process">
