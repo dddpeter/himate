@@ -131,6 +131,9 @@ function AuthCard({ mode, initialError, onAuthed }: {
   const [confirm, setConfirm] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(initialError)
+  // 易用性：非本机访问时 setup 必被后端拒（仅 loopback）——提交前就告知下一步动作
+  const remoteSetup = mode === 'setup'
+    && !/^(localhost|127\.|::1|\[::1\])/.test(window.location.hostname)
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -165,7 +168,9 @@ function AuthCard({ mode, initialError, onAuthed }: {
     <form className="auth-card" onSubmit={submit}>
       <div className="auth-title">HiMate</div>
       <div className="auth-hint">
-        {mode === 'setup' ? '首次使用，请设置访问密码（至少 8 位）' : '请输入访问密码'}
+        {remoteSetup
+          ? '初始密码设置仅限本机操作——请在服务所在电脑的浏览器打开同一地址（http://localhost:端口）完成设置'
+          : mode === 'setup' ? '首次使用，请设置访问密码（至少 8 位）' : '请输入访问密码'}
       </div>
       <input
         className="auth-input"

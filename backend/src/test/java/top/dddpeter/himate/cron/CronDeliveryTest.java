@@ -11,6 +11,7 @@ import top.dddpeter.himate.service.HiMateService;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -19,6 +20,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -30,7 +32,7 @@ class CronDeliveryTest {
     }
 
     @Test
-    void chat失败不落任何消息副本() {
+    void chat失败落一条失败通知气泡() {
         SessionMessageStore ms = Mockito.mock(SessionMessageStore.class);
         HiMateService hs = Mockito.mock(HiMateService.class);
         HitlPolicyService hp = Mockito.mock(HitlPolicyService.class);
@@ -42,7 +44,17 @@ class CronDeliveryTest {
         CronDelivery.Result r = d.deliver(agentJob());
 
         assertFalse(r.ok());
-        verify(ms, never()).save(eq("s1"), any());
+        // 评审 C2：不落孤儿用户气泡；易用性：落一条独立的失败通知（role=assistant）
+        org.mockito.ArgumentCaptor<List<Object>> captor = org.mockito.ArgumentCaptor.forClass(List.class);
+        verify(ms, times(1)).save(eq("s1"), captor.capture());
+        Map<String, Object> notice = lastMessage(captor.getValue());
+        assertEquals("assistant", notice.get("role"));
+        assertTrue(String.valueOf(notice.get("content")).contains("失败"));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> lastMessage(List<Object> messages) {
+        return (Map<String, Object>) messages.get(messages.size() - 1);
     }
 
     @Test

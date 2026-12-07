@@ -54,8 +54,11 @@ public class AuthController {
     public Map<String, Object> setup(jakarta.servlet.http.HttpServletRequest req,
                                      @RequestBody Map<String, Object> body) {
         try {
-            if (!RequestSource.remoteOf(req).isLoopbackAddress()) {
-                return Map.of("ok", false, "error", "请在桌面端（本机）完成初始密码设置");
+            // 复用 LocalOnlyFilter.isLoopback（String addr → InetAddress 判定）
+            if (!top.dddpeter.himate.config.LocalOnlyFilter.isLoopback(RequestSource.remoteOf(req))) {
+                // 易用性：给出可执行的下一步（端口取实际监听值，桌面版可能顺延非 18089）
+                return Map.of("ok", false, "error", "初始密码设置仅限本机操作——请在服务所在电脑的浏览器打开 http://localhost:"
+                        + req.getLocalPort() + " 完成设置");
             }
         } catch (Exception e) {
             return Map.of("ok", false, "error", "无法识别请求来源，已拒绝设置");

@@ -38,9 +38,13 @@ function DockFileView({ path, filename }: { path: string; filename: string }) {
       .catch((err) => {
         // 评审 A4：网络异常/请求抛错（区别于 HTTP 非 2xx，那条路已返回 error 结构）
         // 不兜底会变 unhandled rejection，tab 永久停在「加载中…」
+        // 易用性：原始异常字符串（如 "TypeError: Failed to fetch"）对用户无信息量，转人话
         if (!cancelled) {
-          setDownloadUrl(previewEndpointUrl(path)) // 错误态也填下载锚点，避免 href='' 点击刷新页面
-          setData({ kind: 'binary', filename, error: String(err) })
+          const msg = err instanceof TypeError
+            ? '无法连接后端服务，请确认 HiMate 已启动'
+            : String(err)
+          setDownloadUrl(previewEndpointUrl(path))
+          setData({ kind: 'binary', filename, error: msg })
         }
       })
     return () => {

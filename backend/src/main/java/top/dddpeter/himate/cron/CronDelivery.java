@@ -52,7 +52,23 @@ public class CronDelivery {
     }
 
     public Result deliver(CronJobStore.CronJob job) {
-        return "AGENT".equalsIgnoreCase(job.taskType()) ? deliverAgent(job) : deliverText(job);
+        Result r = "AGENT".equalsIgnoreCase(job.taskType()) ? deliverAgent(job) : deliverText(job);
+        if (!r.ok()) {
+            notifyFailure(job, r.error());
+        }
+        return r;
+    }
+
+    /** 失败通知落会话（易用性：失败不再只进日志和设置页，用户在会话里直接看见）。
+     *  与评审 C2 不冲突——C2 消灭的是「孤儿用户气泡」，这里是独立的通知气泡。 */
+    private void notifyFailure(CronJobStore.CronJob job, String error) {
+        try {
+            appendMessage(job.sessionId(), "assistant",
+                    "⛔ 定时任务《" + job.name() + "》本轮失败：" + (error == null || error.isBlank() ? "原因未知" : error)
+                            + "\n下次触发与运行记录见 设置 → 定时任务");
+        } catch (Exception e) {
+            log.warn("cron 失败通知落库失败: job={} error={}", job.id(), e.getMessage());
+        }
     }
 
     /** TEXT 型：prompt 作为 assistant 消息直写会话副本。 */

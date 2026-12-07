@@ -61,7 +61,7 @@ public class LocalOnlyFilter implements Filter {
         chain.doFilter(request, response);
     }
 
-    static boolean isLoopback(String addr) {
+    public static boolean isLoopback(String addr) {
         if (addr == null || addr.isBlank()) {
             return false;
         }
