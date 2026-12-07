@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import top.dddpeter.himate.config.McpConfigStore;
 import top.dddpeter.himate.config.McpManager;
 
+import com.fasterxml.jackson.databind.JsonNode;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -119,6 +120,37 @@ public class McpController {
         m.put("loadedAt", snap.get("loadedAt"));
         m.put("message", "已导入 " + (result.addCount() + result.replaceCount()) + " 个 server，"
                 + result.skipCount() + " 个跳过。" + reloadMessage);
+        return m;
+    }
+
+    /**
+     * 读取 server 的原始 JSON 定义（管理界面「编辑」预填用）。
+     * {@code target=user|project}（默认 user）；条目不在目标文件时返回 ok=false。
+     */
+    @GetMapping("/mcp/servers/{name}/raw")
+    public Map<String, Object> raw(@PathVariable String name,
+                                   @RequestParam(value = "target", required = false) String target) {
+        McpConfigStore.Target t;
+        try {
+            t = McpConfigStore.Target.parse(target);
+        } catch (IllegalArgumentException e) {
+            return fail(e.getMessage());
+        }
+        JsonNode config;
+        try {
+            config = store.readServer(name, t);
+        } catch (IllegalStateException e) {
+            return fail(e.getMessage());
+        }
+        if (config == null) {
+            return fail("在" + (t == McpConfigStore.Target.USER ? "用户级" : "项目级")
+                    + "配置中未找到 server「" + name + "」");
+        }
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("ok", true);
+        m.put("name", name);
+        m.put("target", t.name().toLowerCase());
+        m.put("config", config);
         return m;
     }
 

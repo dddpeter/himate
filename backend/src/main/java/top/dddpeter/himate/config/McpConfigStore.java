@@ -321,6 +321,19 @@ public class McpConfigStore {
         return serversNode(readFileRoot(target)).has(name);
     }
 
+    /**
+     * 读取指定层级配置里 server 的原始 JSON 定义（供管理界面「编辑」预填）。
+     *
+     * @return 该条目的完整配置节点；目标文件里不存在或不是对象时返回 null
+     */
+    public JsonNode readServer(String name, Target target) {
+        if (name == null || name.isBlank()) {
+            return null;
+        }
+        JsonNode node = serversNode(readFileRoot(target)).get(name);
+        return node != null && node.isObject() ? node.deepCopy() : null;
+    }
+
     // ==================== 内部 ====================
 
     private static String extractUrl(JsonNode node) {

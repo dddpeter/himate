@@ -1,15 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { deleteMcpServer, fetchMcp, importMcpServers, reloadMcp, setMcpEnabled } from '../../api/client'
+import { deleteMcpServer, fetchMcp, fetchMcpServerRaw, importMcpServers, reloadMcp, setMcpEnabled } from '../../api/client'
 import type { McpImportEntry, McpImportResult, McpOverview, McpServer } from '../../types'
 
 /**
  * MCP Tab（PLAN-V3 R3）：展示 mcp.json 中的 server、连接状态与工具清单。
  *
- * <p>支持三类写操作：
+ * <p>支持四类写操作：
  * <ul>
  *   <li>重新加载：重读三级配置并重建客户端；</li>
  *   <li>粘贴导入：解析 Claude Desktop 风格片段 → 预览 add/replace/skip → 批量写入用户级/项目级
  *       mcp.json（支持 http / sse / stdio 三类条目，带 command 的自动按 stdio 识别）；</li>
+ *   <li>编辑：取回该 server 的原始 JSON 预填导入面板（完整保留 args/env/headers），
+ *       改完走同一导入管线按「覆盖同名」替换；</li>
  *   <li>删除：按 server 的配置来源（user/project）移除条目。</li>
  * </ul>
  * 重载后已缓存的 assistant 也会用上新工具（后端 DelegatingMcpToolProvider 动态委托）。
@@ -28,6 +30,7 @@ export default function SettingsMcpTab() {
   const [overwrite, setOverwrite] = useState(false)
   const [importing, setImporting] = useState(false)
   const [preview, setPreview] = useState<McpImportResult | null>(null)
+  const [editing, setEditing] = useState<string | null>(null)
   const importRef = useRef<HTMLTextAreaElement | null>(null)
 
   const load = useCallback(async () => {
@@ -102,7 +105,35 @@ export default function SettingsMcpTab() {
     setMsg(r.message || '已导入')
     setImportText('')
     setPreview(null)
+    setEditing(null)
     setImportOpen(false)
+  }
+
+  /**
+   * 编辑 server：取回目标配置文件里的原始 JSON 预填导入面板（完整保留 args/env/headers），
+   * 用户改完点「导入」按覆盖同名替换，走同一校验/预览/写入管线。
+   */
+  const startEdit = async (server: McpServer) => {
+    const source = sourceTarget(server, data)
+    if (!source || importing) {
+      if (!source) setError(`无法确定「${server.name}」的来源（可能来自 application.yml），请在配置文件中手动编辑`)
+      return
+    }
+    setError(null)
+    setMsg(null)
+    const r = await fetchMcpServerRaw(server.name, source)
+    if (!r || !r.ok || !r.config) {
+      setError(r?.error || `读取「${server.name}」当前配置失败`)
+      return
+    }
+    const wrapped = { mcpServers: { [server.name]: r.config } }
+    setImportText(JSON.stringify(wrapped, null, 2))
+    setTarget(source)
+    setOverwrite(true)
+    setEditing(server.name)
+    setPreview(null)
+    setImportOpen(true)
+    setTimeout(() => importRef.current?.focus(), 0)
   }
 
   const toggle = async (server: McpServer) => {
@@ -164,6 +195,7 @@ export default function SettingsMcpTab() {
             onClick={() => {
               setImportOpen((v) => !v)
               setPreview(null)
+              setEditing(null)
               setTimeout(() => importRef.current?.focus(), 0)
             }}
           >
@@ -181,6 +213,11 @@ export default function SettingsMcpTab() {
 
       {importOpen && (
         <div className="settings-mcp__import">
+          {editing && (
+            <p className="settings-ok">
+              正在编辑「{editing}」：已预填当前完整配置（含 args/env），改完点「导入」覆盖同名替换。
+            </p>
+          )}
           <textarea
             ref={importRef}
             className="settings-mcp__textarea"
@@ -279,6 +316,15 @@ export default function SettingsMcpTab() {
                   <span className="settings-switch__label">
                     {toggling === s.name ? '…' : s.enabled ? '启用' : '禁用'}
                   </span>
+                </button>
+                <button
+                  type="button"
+                  className="settings-btn"
+                  disabled={!source || importing || busy}
+                  title={source ? '取回当前配置到导入面板编辑' : '来源为 application.yml，请手动编辑'}
+                  onClick={() => void startEdit(s)}
+                >
+                  编辑
                 </button>
                 <button
                   type="button"

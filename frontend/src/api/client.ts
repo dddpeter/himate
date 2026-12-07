@@ -594,6 +594,22 @@ export async function deleteMcpServer(
   }
 }
 
+/** 读取 server 的原始 JSON 定义（编辑预填用，含 args/env/headers 完整字段）；不抛错 */
+export async function fetchMcpServerRaw(
+  name: string,
+  target: 'user' | 'project',
+): Promise<{ ok: boolean; config?: Record<string, unknown>; error?: string } | null> {
+  try {
+    const { data } = await http.get<{ ok: boolean; config?: Record<string, unknown>; error?: string }>(
+      `/mcp/servers/${encodeURIComponent(name)}/raw`,
+      { params: { target } },
+    )
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '读取失败' }
+  }
+}
+
 /** 重载 MCP 配置（重读 mcp.json 并重建客户端）；不抛错 */
 export async function reloadMcp(): Promise<McpOverview> {
   try {
