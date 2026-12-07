@@ -5,6 +5,24 @@
  *
  * 消费方：DiagramBlock 的 ```svg 代码块、FilePreview 的 .svg 文件预览。
  */
+/** URL 属性值归一化（复审红2）：渲染走 dangerouslySetInnerHTML，HTML 解析器会先解码
+ * 字符引用、URL 解析器会剥 tab/LF/CR——判定前必须先做同样归一化，否则
+ * jav&#x61;script: / java&#9;script: / 字面 tab 均可绕过 startsWith 判定。 */
+function normalizeUrlVal(raw: string): string {
+  return raw
+    .replace(/^["']|["']$/g, '')
+    .replace(/&#x([0-9a-f]+);?/gi, (_, h: string) => String.fromCodePoint(parseInt(h, 16)))
+    .replace(/&#(\d+);?/g, (_, d: string) => String.fromCodePoint(parseInt(d, 10)))
+    .replace(/&colon;/gi, ':')
+    .replace(/[\t\n\r]/g, '')
+    .trim()
+    .toLowerCase()
+}
+
+function isScriptUrl(val: string): boolean {
+  return val.startsWith('javascript:') || (val.startsWith('data:') && !val.startsWith('data:image/'))
+}
+
 export function sanitizeSvg(code: string): string {
   return code
     .replace(/<script[\s\S]*?<\/script>/gi, '')
@@ -14,17 +32,17 @@ export function sanitizeSvg(code: string): string {
     // 写法可绕过；data: 一并剥（data:text/html 可内嵌脚本），data:image/ 放行
     .replace(
       /(href|xlink:href)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
-      (m, _attr: string, raw: string) => {
-        const val = raw.replace(/^["']|["']$/g, '').trim().toLowerCase()
-        if (val.startsWith('javascript:') || (val.startsWith('data:') && !val.startsWith('data:image/'))) {
-          return ''
-        }
-        return m
-      },
+      (m, _attr: string, raw: string) => (isScriptUrl(normalizeUrlVal(raw)) ? '' : m),
     )
-    // <animate attributeName="href" values="javascript:..."> 在动画帧里换 href（评审 S1）
+    // <animate|set attributeName=href> 在动画/永久赋值里换 href（评审 S1 + 复审黄：
+    // 补 <set> 与 xlink:href；引号可选；values/from/to 任一含 javascript:/data: 即整元素移除）。
+    // ponytail: 正则兜底天花板——属性值内 > 截断、嵌套实体对抗仍可能逃过，
+    // 威胁模型升级时引 DOMPurify 整体替换
     .replace(
-      /<animate[^>]*attributeName\s*=\s*(["']?)href\1[^>]*>/gi,
-      (m) => (/\b(values|from|to)\s*=\s*["'][^"']*(javascript:|data:)/i.test(m) ? '' : m),
+      /<(animate|set)\b[^>]*attributeName\s*=\s*["']?(xlink:)?href\b[^>]*>/gi,
+      (m) => {
+        const val = m.match(/\b(values|from|to)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/i)
+        return val && isScriptUrl(normalizeUrlVal(val[2])) ? '' : m
+      },
     )
 }
