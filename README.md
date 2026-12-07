@@ -101,16 +101,16 @@ services:
 
 | Artifact | 内含产物 | 安装方式 |
 |---|---|---|
-| `himate-desktop-windows-latest` | `HiMate_0.1.0_x64_en-US.msi` | 双击安装。**未签名**：SmartScreen 弹窗时点「更多信息 → 仍要运行」 |
-| `himate-desktop-macos-latest` | `HiMate_0.1.0_aarch64.dmg` | 挂载后拖入 Applications（Apple Silicon，Intel Mac v1 未覆盖）。**未签名**：首启右键 →「打开」，或终端 `xattr -cr /Applications/HiMate.app` |
-| `himate-desktop-ubuntu-22.04` | `himate_0.1.0_amd64.deb` 与 `himate_0.1.0_amd64.AppImage` | deb：`sudo apt install ./himate_*.deb`（apt 解析依赖；裸 `dpkg -i` 缺 webkit 依赖会报错）；AppImage：`chmod +x` 后直接运行，报 FUSE 错误时 `sudo apt install libfuse2` |
+| `himate-desktop-windows-latest` | `HiMate_0.2.29_x64_en-US.msi` | 双击安装。**未签名**：SmartScreen 弹窗时点「更多信息 → 仍要运行」 |
+| `himate-desktop-macos-latest` | `HiMate_0.2.29_aarch64.dmg` | 挂载后拖入 Applications（Apple Silicon，Intel Mac v1 未覆盖）。**未签名**：首启右键 →「打开」，或终端 `xattr -cr /Applications/HiMate.app` |
+| `himate-desktop-ubuntu-22.04` | `himate_0.2.29_amd64.deb` 与 `himate_0.2.29_amd64.AppImage` | deb：`sudo apt install ./himate_*.deb`（apt 解析依赖；裸 `dpkg -i` 缺 webkit 依赖会报错）；AppImage：`chmod +x` 后直接运行，报 FUSE 错误时 `sudo apt install libfuse2` |
 
 运行要点：
 
 - 后端监听 `18089` 起的端口（被其他程序占用时壳顺延探测 18089+N，首个可用即用；段内全占启动失败并弹系统通知），默认仅绑 `127.0.0.1` 且叠加回环来源过滤（`LocalOnlyFilter` + 回环绑定双层锁）；「设置 → 运行环境 · 服务监听」可切换为允许局域网访问（绑定 `0.0.0.0`，重启生效，为 A2A 协作 / metric 采集等外部集成预留）；**点 X/Alt+F4 最小化到系统托盘**，后端在后台继续运行（首次隐藏弹一条系统通知提示），托盘左键单击回到窗口，右键菜单「显示 / 退出 HiMate」——退出才会真正停掉后端
 - 启动画面轮询 `/runtime/ready`（120s 超时）；后端秒退自动重试一次（安装后首次运行可能被杀软全量扫描打断），仍失败则带退出码报错
 - 日志：sidecar 启动命令与应用日志都在 `~/.himate/logs/` 与安装目录 `logs/` 下（`desktop-sidecar.log` / `himate.log`，后者 20MB×14 天轮转）
-- **与旧 jar+bat 安装共存、共用数据**：MSI 可装进既有安装目录（静默装：`msiexec /i HiMate_0.1.0_x64_en-US.msi INSTALLDIR=D:\apps\himate`，或安装向导改目录）；在安装目录 `resources\desktop.env` 写 `HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db` 等条目（对位旧 config.bat，见 ARCHITECTURE 2.1）即可指回原数据目录，会话/设置/记忆零迁移。**同一数据库不要两实例同时写**——若仍在用旧安装的 start.bat 实例，切桌面版前先停掉它
+- **与旧 jar+bat 安装共存、共用数据**：MSI 可装进既有安装目录（静默装：`msiexec /i HiMate_0.2.29_x64_en-US.msi INSTALLDIR=D:\apps\himate`，或安装向导改目录）；在安装目录 `resources\desktop.env` 写 `HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db` 等条目（对位旧 config.bat，见 ARCHITECTURE 2.1）即可指回原数据目录，会话/设置/记忆零迁移。**同一数据库不要两实例同时写**——若仍在用旧安装的 start.bat 实例，切桌面版前先停掉它
 - 卸载走系统正常流程，`~/.himate` 数据目录保留不动
 
 本机开发与打包前置（rustup + MSVC、国内镜像、`cargo run`）见 ARCHITECTURE 2.1；桌面化决策与边界见 `docs/plans/2026-12-05-PLAN-DESKTOP.md`。
@@ -214,7 +214,7 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 ## 测试
 
 ```bash
-cd backend && mvn test   # 544 用例全绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错/网页抓取全链路(SSRF/GBK/降级)/搜索引擎路由等
+cd backend && mvn test   # 全量绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错/网页抓取全链路(SSRF/GBK/降级)/搜索引擎路由等
 ```
 
 ## 架构速览
