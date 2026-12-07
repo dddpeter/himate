@@ -18,6 +18,7 @@ export default function SettingsSkillTab() {
   const [installing, setInstalling] = useState(false)
   const [installRoot, setInstallRoot] = useState<string | null>(null)
   const [defaults, setDefaults] = useState<string[]>([])
+  const [defaultQuery, setDefaultQuery] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
 
   const load = useCallback(async () => {
@@ -93,6 +94,14 @@ export default function SettingsSkillTab() {
 
   const activeCount = (skills || []).filter((s) => s.enabled).length
 
+  /** 搜索过滤：名称或描述包含关键字（不区分大小写）的启用技能 */
+  const enabledSkills = (skills || []).filter((s) => s.enabled)
+  const q = defaultQuery.trim().toLowerCase()
+  const filteredSkills = q
+    ? enabledSkills.filter((s) =>
+        s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q))
+    : enabledSkills
+
   /** 勾选/取消默认技能：即时保存（服务端持久化，下一轮对话生效） */
   const toggleDefault = async (name: string) => {
     if (busy) return
@@ -132,13 +141,38 @@ export default function SettingsSkillTab() {
       </p>
 
       <div className="settings-skill__defaults">
-        <p className="settings-skill__defaults-title">默认技能（新会话自动套用）</p>
+        <p className="settings-skill__defaults-title">
+          默认技能（新会话自动套用）{defaults.length > 0 && ` · 已选 ${defaults.length}`}
+        </p>
         <p className="settings-hint">
           勾选后，用户发送消息<b>未指定技能</b>时自动注入这些技能全文；用户显式指定技能时以指定为准。
           勾选即时保存，下一轮对话生效。
         </p>
+        {defaults.length > 0 && (
+          <div className="settings-skill__defaults-selected">
+            {defaults.map((name) => (
+              <button
+                key={name}
+                type="button"
+                className="settings-mcp__badge settings-mcp__badge--on"
+                title="点击移除该默认技能"
+                disabled={busy !== null}
+                onClick={() => void toggleDefault(name)}
+              >
+                {name} ✕
+              </button>
+            ))}
+          </div>
+        )}
+        <input
+          type="search"
+          className="settings-skill__defaults-search"
+          placeholder="搜索技能名称或描述…"
+          value={defaultQuery}
+          onChange={(e) => setDefaultQuery(e.target.value)}
+        />
         <div className="settings-skill__defaults-list">
-          {(skills || []).filter((s) => s.enabled).map((s) => (
+          {filteredSkills.map((s) => (
             <label key={s.name} className="settings-mcp__check">
               <input
                 type="checkbox"
@@ -149,7 +183,10 @@ export default function SettingsSkillTab() {
               {s.name}
             </label>
           ))}
-          {skills && !skills.filter((s) => s.enabled).length && (
+          {skills && enabledSkills.length > 0 && !filteredSkills.length && (
+            <span className="settings-hint">没有匹配「{defaultQuery.trim()}」的启用技能。</span>
+          )}
+          {skills && !enabledSkills.length && (
             <span className="settings-hint">暂无启用中的技能可勾选。</span>
           )}
         </div>
