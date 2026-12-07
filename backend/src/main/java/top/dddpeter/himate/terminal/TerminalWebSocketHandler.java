@@ -4,6 +4,7 @@ import com.alibaba.fastjson2.JSON;
 import com.alibaba.fastjson2.JSONObject;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
 import org.springframework.web.socket.CloseStatus;
 import org.springframework.web.socket.TextMessage;
 import org.springframework.web.socket.WebSocketSession;
@@ -39,6 +40,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 关闭，且除 auth 外的任何消息直接拒绝；鉴权失败立即关闭。局域网模式（local-only
  * 关闭）下即便外部设备连上 WS，没有有效 JWT 依旧拿不到 shell。
  */
+@Component
 public class TerminalWebSocketHandler extends TextWebSocketHandler {
 
     private static final Logger log = LoggerFactory.getLogger(TerminalWebSocketHandler.class);
