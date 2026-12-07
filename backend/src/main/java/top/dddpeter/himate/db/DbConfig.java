@@ -301,6 +301,8 @@ public class DbConfig {
                             protocol    TEXT NOT NULL,
                             base_url    TEXT,
                             api_key     TEXT,
+                            key_id      TEXT,
+                            secret_key  TEXT,
                             model       TEXT,
                             max_tokens  INTEGER,
                             streaming   INTEGER NOT NULL DEFAULT 1,
@@ -313,9 +315,9 @@ public class DbConfig {
                         )""");
                 copied[0] = st.executeUpdate("""
                         INSERT INTO model_providers
-                            (id, name, protocol, base_url, api_key, model, max_tokens, streaming,
+                            (id, name, protocol, base_url, api_key, key_id, secret_key, model, max_tokens, streaming,
                              reasoning, vision, enabled, context_window, created_at, updated_at)
-                        SELECT id, name, protocol, base_url, api_key, model, max_tokens, streaming,
+                        SELECT id, name, protocol, base_url, api_key, key_id, secret_key, model, max_tokens, streaming,
                                reasoning,
                                CASE WHEN vision = 0 THEN NULL ELSE vision END,
                                enabled, context_window, created_at, updated_at
