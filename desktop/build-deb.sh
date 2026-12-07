@@ -42,8 +42,11 @@ MODULES=$("$JDK_HOME/bin/java" --list-modules | sed 's/@.*//' | paste -sd, -)
 # CDS：jlink 运行时无预置 base 归档，先补 base 再训练应用归档（冷启动实测 2.88→2.30s）。
 # 归档与 jar/JRE 绑定：每次发版重打必须重新训练；不匹配时运行期自动回退，不会启动失败
 "$JDK_HOME/bin/java" -Xshare:dump 2>/dev/null || true   # JDK_HOME 若已有 base 归档则跳过
+# 应用归档必须由随包分发的 jlink runtime 训练（同 JVM 同字节码）；该 runtime 无预置 base
+# 归档，先对它补齐（写进打包源目录，随包分发后全新机器也有）
+"desktop/src-tauri/resources/runtime/bin/java" -Xshare:dump > /dev/null 2>&1 || true
 rm -f desktop/src-tauri/resources/himate.jsa
-"$JDK_HOME/bin/java" -XX:ArchiveClassesAtExit=desktop/src-tauri/resources/himate.jsa \
+"desktop/src-tauri/resources/runtime/bin/java" -XX:ArchiveClassesAtExit=desktop/src-tauri/resources/himate.jsa \
     -Dspring.context.exit=onRefresh -jar desktop/src-tauri/resources/himate-app.jar \
     --server.port=18999 --himate.log.dir="$(mktemp -d)" > /dev/null 2>&1 || {
     rm -f desktop/src-tauri/resources/himate.jsa
