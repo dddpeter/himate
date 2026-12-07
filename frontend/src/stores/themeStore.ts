@@ -3,19 +3,21 @@ import { create } from 'zustand'
 /** 主题偏好：system=跟随系统深浅色（色系取默认克莱因蓝），其余为显式主题 */
 export type ThemePref =
   | 'system'
-  | 'dark-klein' | 'dark-warm' | 'dark-green'
-  | 'light-klein' | 'light-warm' | 'light-green'
+  | 'dark-klein' | 'dark-warm' | 'dark-green' | 'dark-pink' | 'dark-purple'
+  | 'light-klein' | 'light-warm' | 'light-green' | 'light-pink' | 'light-purple'
 
 /** 显式主题（data-theme 属性值）；system 不直接对应属性，解析后落其中之一 */
 export type ResolvedTheme =
-  | 'dark-klein' | 'dark-warm' | 'dark-green'
-  | 'light-klein' | 'light-warm' | 'light-green'
+  | 'dark-klein' | 'dark-warm' | 'dark-green' | 'dark-pink' | 'dark-purple'
+  | 'light-klein' | 'light-warm' | 'light-green' | 'light-pink' | 'light-purple'
 
 export const THEME_KEY = 'himate-theme'
 
 const isThemePref = (v: unknown): v is ThemePref =>
   v === 'system' || v === 'dark-klein' || v === 'dark-warm' || v === 'dark-green' ||
-  v === 'light-klein' || v === 'light-warm' || v === 'light-green'
+  v === 'dark-pink' || v === 'dark-purple' ||
+  v === 'light-klein' || v === 'light-warm' || v === 'light-green' ||
+  v === 'light-pink' || v === 'light-purple'
 
 /** localStorage 安全读写（同 chatStore 模式：隐私模式降级内存态） */
 function lsGet(key: string, fallback: ThemePref): ThemePref {

@@ -11,9 +11,13 @@ const THEME_LABEL: Record<ThemePref, string> = {
   'dark-klein': '深色 · 克莱因蓝',
   'dark-warm': '深色 · 暖色',
   'dark-green': '深色 · 绿色',
+  'dark-pink': '深色 · 樱粉',
+  'dark-purple': '深色 · 紫罗兰',
   'light-klein': '浅色 · 克莱因蓝',
   'light-warm': '浅色 · 暖色',
   'light-green': '浅色 · 绿色',
+  'light-pink': '浅色 · 樱粉',
+  'light-purple': '浅色 · 紫罗兰',
 }
 
 /**

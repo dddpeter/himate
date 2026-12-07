@@ -7,9 +7,13 @@ const ACCENT_SWATCH: Record<Exclude<ThemePref, 'system'>, string> = {
   'dark-klein': 'linear-gradient(135deg, #4d7cff, #22d3ee)',
   'dark-warm': 'linear-gradient(135deg, #fa6125, #fbbf24)',
   'dark-green': 'linear-gradient(135deg, #34d399, #2dd4bf)',
+  'dark-pink': 'linear-gradient(135deg, #f472b6, #e879f9)',
+  'dark-purple': 'linear-gradient(135deg, #a78bfa, #818cf8)',
   'light-klein': 'linear-gradient(135deg, #3b5bd9, #0891b2)',
   'light-warm': 'linear-gradient(135deg, #e0561f, #d97706)',
   'light-green': 'linear-gradient(135deg, #059669, #0d9488)',
+  'light-pink': 'linear-gradient(135deg, #db2777, #be185d)',
+  'light-purple': 'linear-gradient(135deg, #9333ea, #c026d3)',
 }
 
 const OPTIONS: Array<{ key: ThemePref; label: string }> = [
@@ -17,12 +21,16 @@ const OPTIONS: Array<{ key: ThemePref; label: string }> = [
   { key: 'dark-klein', label: '暗色 · 克莱因蓝' },
   { key: 'dark-warm', label: '暗色 · 暖橙' },
   { key: 'dark-green', label: '暗色 · 翠绿' },
+  { key: 'dark-pink', label: '暗色 · 樱粉' },
+  { key: 'dark-purple', label: '暗色 · 紫罗兰' },
   { key: 'light-klein', label: '亮色 · 克莱因蓝' },
   { key: 'light-warm', label: '亮色 · 暖橙' },
   { key: 'light-green', label: '亮色 · 翠绿' },
+  { key: 'light-pink', label: '亮色 · 樱粉' },
+  { key: 'light-purple', label: '亮色 · 紫罗兰' },
 ]
 
-/** 顶栏主题快捷切换：按钮反映当前生效明暗，点击弹出 7 项菜单（跟随系统 + 6 主题） */
+/** 顶栏主题快捷切换：按钮反映当前生效明暗，点击弹出 11 项菜单（跟随系统 + 10 主题） */
 export default function ThemePicker() {
   const themePref = useThemeStore((s) => s.themePref)
   const systemDark = useThemeStore((s) => s.systemDark)
