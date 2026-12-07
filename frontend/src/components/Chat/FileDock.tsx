@@ -24,16 +24,22 @@ function DockFileView({ path, filename }: { path: string; filename: string }) {
     let cancelled = false
     setData(null)
     setDownloadUrl('')
-    fetchPreview(path, filename).then((d) => {
-      if (cancelled) {
-        if (d.objectUrl) URL.revokeObjectURL(d.objectUrl)
-        return
-      }
-      if (d.objectUrl) blobUrlRef.current = d.objectUrl
-      // 下载与 docx/image 取字节统一走对象 URL（有），否则直连预览端点（文本类下载用）
-      setDownloadUrl(d.objectUrl ?? previewEndpointUrl(path))
-      setData(d)
-    })
+    fetchPreview(path, filename)
+      .then((d) => {
+        if (cancelled) {
+          if (d.objectUrl) URL.revokeObjectURL(d.objectUrl)
+          return
+        }
+        if (d.objectUrl) blobUrlRef.current = d.objectUrl
+        // 下载与 docx/image 取字节统一走对象 URL（有），否则直连预览端点（文本类下载用）
+        setDownloadUrl(d.objectUrl ?? previewEndpointUrl(path))
+        setData(d)
+      })
+      .catch((err) => {
+        // 评审 A4：网络异常/请求抛错（区别于 HTTP 非 2xx，那条路已返回 error 结构）
+        // 不兜底会变 unhandled rejection，tab 永久停在「加载中…」
+        if (!cancelled) setData({ kind: 'binary', filename, error: String(err) })
+      })
     return () => {
       cancelled = true
       if (blobUrlRef.current) {
@@ -142,16 +148,30 @@ export default function FileDock() {
       if (!draggingRef.current || !asideRef.current) return
       asideRef.current.style.width = `${startW + (startX - ev.clientX)}px`
     }
-    const onUp = () => {
+    const cleanup = () => {
       draggingRef.current = false
       asideRef.current?.removeAttribute('data-dock-resizing')
       window.removeEventListener('pointermove', onMove)
       window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+    }
+    const onCancel = () => {
+      // 评审 A4：触摸/系统打断拖拽时清理监听与状态，避免悬挂到下一次 pointerup
+      cleanup()
+    }
+    const onUp = () => {
+      cleanup()
       const w = asideRef.current?.getBoundingClientRect().width
-      if (w) usePreviewStore.getState().setDockWidth(w)
+      if (w) {
+        const clamped = Math.min(Math.max(Math.round(w), 280), 1200)
+        usePreviewStore.getState().setDockWidth(w)
+        // 评审 A4：钳制值回写 DOM——否则越界宽度在本会话内一直生效，刷新才被读档纠正
+        asideRef.current!.style.width = `${clamped}px`
+      }
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
   }
 
   if (!open) return null
