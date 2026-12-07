@@ -19,10 +19,17 @@ import { MermaidBlock, SvgBlock } from './DiagramBlock'
 // 点击没有任何反应；这里在 remark 阶段把文本节点里的本地路径切成可点击链接，
 // 点击走 openFilePreview 直开预览模态（后端端点负责白名单校验与格式分发）。
 
-/** 本地绝对路径识别：盘符路径 / UNC / 常见 POSIX 前缀（限目录降低误伤，如 /data/... /home/...）。
- *  路径字符排除空白、引号与中英文标点（中文无空格，不排除标点会把整句话吞进路径）；
- *  允许 CJK 普通字符——中文文件名合法。 */
-const LOCAL_PATH_RE = /(?:[A-Za-z]:[\\/][^\s"'`<>|，。；：！？（）【】《》「」『’“、…]+|\\\\[^\s"'`<>|，。；：！？（）【】《》「」『’“、…]+|\/(?:Users|home|data|tmp|opt|var|mnt|srv|workspace)\/[^\s"'<>|，。；：！？（）【】《》「」『’“、…]+)/g
+/** 本地绝对路径识别：盘符路径 / UNC / POSIX 绝对路径（任意前缀，至少两级目录）。
+ *  POSIX 分支带 lookbehind：斜杠前面是词字符/冒号/斜杠/点时不认（URL 内部路径、
+ *  「1/2/3」日期分数、./相对路径 都不误伤）。路径字符排除空白、引号与中英文标点
+ *  （中文无空格，不排除标点会把整句话吞进路径）；允许 CJK 普通字符——中文文件名合法。 */
+const LOCAL_PATH_RE = /(?:[A-Za-z]:[\\/][^\s"'`<>|，。；：！？（）【】《》「」『’“、…]+|\\\\[^\s"'`<>|，。；：！？（）【】《》「」『’“、…]+|(?<![\w:\/.])\/[^\s"'`<>|，。；：！？（）【】《》「」『’“、…]+\/[^\s"'`<>|，。；：！？（）【】《》「」『’“、…]+)/g
+
+/** POSIX 分支防误伤的兜底：匹配段必须含 ASCII 字母或数字——真路径必含 /home /data 等
+ *  系统级 ASCII 目录，纯中文的「启停/手跑/删除」这类顿号斜杠不算路径 */
+function posixPlausible(v: string): boolean {
+  return !v.startsWith('/') || /[A-Za-z0-9]/.test(v)
+}
 
 /** 路径尾部再削掉的 ASCII 标点（紧跟路径结尾的句号/括号等不算路径一部分） */
 const TRAILING_PUNCT_RE = /[.,;:!?"')\]}>】）」』]+$/
@@ -32,7 +39,7 @@ export function localPathOf(text: string): string | null {
   const trimmed = text.trim().replace(TRAILING_PUNCT_RE, '')
   if (!trimmed || trimmed.length > 500) return null
   const m = trimmed.match(new RegExp(`^(?:${LOCAL_PATH_RE.source})$`))
-  return m ? trimmed : null
+  return m && posixPlausible(trimmed) ? trimmed : null
 }
 
 /** 从 markdown 链接的 href 还原本地路径（file:/// 与裸路径两种写法） */
@@ -59,6 +66,7 @@ function remarkLocalFileLinks() {
         let last = 0
         for (const m of child.value.matchAll(LOCAL_PATH_RE)) {
           const value = m[0].replace(TRAILING_PUNCT_RE, '')
+          if (!posixPlausible(value)) continue
           const start = m.index ?? 0
           const end = start + value.length
           if (end <= start || end <= last) continue
