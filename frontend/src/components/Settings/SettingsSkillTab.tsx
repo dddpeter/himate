@@ -21,6 +21,9 @@ export default function SettingsSkillTab() {
   const [defaultQuery, setDefaultQuery] = useState('')
   const fileRef = useRef<HTMLInputElement | null>(null)
 
+  /** 默认技能列表未搜索时的预览条数（全量列表太长，靠搜索触达其余） */
+  const DEFAULTS_PREVIEW_LIMIT = 12
+
   const load = useCallback(async () => {
     const data = await fetchSkills()
     if (!data) {
@@ -101,6 +104,9 @@ export default function SettingsSkillTab() {
     ? enabledSkills.filter((s) =>
         s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q))
     : enabledSkills
+  // 未搜索时只预览前一段，技能太多避免整屏铺满；其余靠搜索触达
+  const previewSkills = q ? filteredSkills : filteredSkills.slice(0, DEFAULTS_PREVIEW_LIMIT)
+  const hiddenCount = filteredSkills.length - previewSkills.length
 
   /** 勾选/取消默认技能：即时保存（服务端持久化，下一轮对话生效） */
   const toggleDefault = async (name: string) => {
@@ -172,19 +178,31 @@ export default function SettingsSkillTab() {
           onChange={(e) => setDefaultQuery(e.target.value)}
         />
         <div className="settings-skill__defaults-list">
-          {filteredSkills.map((s) => (
-            <label key={s.name} className="settings-mcp__check">
-              <input
-                type="checkbox"
-                checked={defaults.includes(s.name)}
+          {previewSkills.map((s) => {
+            const on = defaults.includes(s.name)
+            return (
+              <button
+                key={s.name}
+                type="button"
+                className={`settings-skill__item${on ? ' settings-skill__item--on' : ''}`}
+                title={s.description || s.name}
                 disabled={busy !== null}
-                onChange={() => void toggleDefault(s.name)}
-              />
-              {s.name}
-            </label>
-          ))}
+                onClick={() => void toggleDefault(s.name)}
+              >
+                <span className="settings-skill__item-name">{on && '✓ '}{s.name}</span>
+                {s.description && (
+                  <span className="settings-skill__item-desc">{s.description}</span>
+                )}
+              </button>
+            )
+          })}
           {skills && enabledSkills.length > 0 && !filteredSkills.length && (
             <span className="settings-hint">没有匹配「{defaultQuery.trim()}」的启用技能。</span>
+          )}
+          {hiddenCount > 0 && (
+            <span className="settings-hint settings-skill__defaults-more">
+              还有 {hiddenCount} 个技能未展示，输入关键字搜索…
+            </span>
           )}
           {skills && !enabledSkills.length && (
             <span className="settings-hint">暂无启用中的技能可勾选。</span>
