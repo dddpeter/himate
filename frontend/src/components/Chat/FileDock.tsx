@@ -171,8 +171,8 @@ export default function FileDock() {
       const w = asideRef.current?.getBoundingClientRect().width
       if (w) {
         const clamped = Math.min(Math.max(Math.round(w), 280), 1200)
-        usePreviewStore.getState().setDockWidth(w)
-        // 评审 A4：钳制值回写 DOM——否则越界宽度在本会话内一直生效，刷新才被读档纠正
+        // 评审 P2-1：state 与 DOM 存同一钳制值，不再依赖读档壳底
+        usePreviewStore.getState().setDockWidth(clamped)
         asideRef.current!.style.width = `${clamped}px`
       }
     }

@@ -48,7 +48,8 @@ MODULES=$("$JDK_HOME/bin/java" --list-modules | sed 's/@.*//' | paste -sd, -)
 rm -f desktop/src-tauri/resources/himate.jsa
 "desktop/src-tauri/resources/runtime/bin/java" -XX:ArchiveClassesAtExit=desktop/src-tauri/resources/himate.jsa \
     -Dspring.context.exit=onRefresh -jar desktop/src-tauri/resources/himate-app.jar \
-    --server.port=18999 --himate.log.dir="$(mktemp -d)" > /dev/null 2>&1 || {
+    --server.port=18999 --himate.log.dir="$(mktemp -d)" \
+    --himate.db.path="$(mktemp -d)/train.db" > /dev/null 2>&1 || {
     rm -f desktop/src-tauri/resources/himate.jsa
     echo "警告: CDS 归档训练失败，产物不带 himate.jsa（启动仍正常，仅无加速）"
 }
