@@ -20,6 +20,10 @@
 /* ===== 顶栏：玻璃拟态 ===== */
 .chat-header {
   position: relative;
+  /* backdrop-filter 会创建层叠上下文，主题/模型下拉的 z-index 被困在其中；
+     这里显式抬高层级，压过消息区（DOM 在后、气泡 position:relative 会盖住 auto 层），
+     同时仍低于侧栏覆盖层(40/50)与各类模态(60+) */
+  z-index: 30;
   display: flex;
   align-items: center;
   gap: var(--space-3);
