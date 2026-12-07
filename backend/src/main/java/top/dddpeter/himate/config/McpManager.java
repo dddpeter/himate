@@ -18,6 +18,10 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 
 /**
  * MCP 客户端管理器（PLAN-V3 R3）：持有当前生效的客户端集合与工具提供方，支持热重载。
@@ -55,12 +59,131 @@ public class McpManager implements AutoCloseable {
     private final McpServerLoader loader;
     private final SubprocessEnv subprocessEnv;
     private volatile Snapshot snapshot;
+    /** 最近一次加载的 server 定义（自愈重建客户端时需要） */
+    private volatile Map<String, McpServerLoader.ServerDef> lastDefs = Map.of();
+    /** 每个 http/sse server 的连续健康失败计数（自愈阈值判定） */
+    private final ConcurrentHashMap<String, Integer> healFailures = new ConcurrentHashMap<>();
+    /** 每个 server 上次自愈重建时刻（去抖：同一 server 60s 内不重复重建） */
+    private final ConcurrentHashMap<String, Long> lastRebuildAt = new ConcurrentHashMap<>();
+    /** 自愈巡检调度器（单守护线程足够；探测本身是轻量 ping） */
+    private final ScheduledExecutorService selfHealExecutor = Executors.newSingleThreadScheduledExecutor(
+            r -> {
+                Thread t = new Thread(r, "mcp-self-heal");
+                t.setDaemon(true);
+                return t;
+            });
 
     public McpManager(ObjectMapper objectMapper, org.springframework.core.env.Environment env,
                       SubprocessEnv subprocessEnv) {
         this.loader = new McpServerLoader(objectMapper, env);
         this.subprocessEnv = subprocessEnv;
         this.snapshot = load();
+        // 自愈巡检（真因：langchain4j 1.18-beta28 内置重连在 Streamable HTTP 回传 SSE 通道
+        // 坏掉时同样超时失败——initialize 响应走同一坏通道，陷入 ping 超时→reconnect 超时
+        // 死循环。确定性自愈：连续 ping 失败即整体重建客户端，新连接+新会话绕开坏通道）
+        selfHealExecutor.scheduleWithFixedDelay(this::healCycle, 60, 60, TimeUnit.SECONDS);
+    }
+
+    /**
+     * 自愈巡检：对快照里启用的 http/sse 客户端发 ping，连续失败 ≥2 次即整体重建该客户端。
+     * langchain4j 内置 autoHealthCheck 与本巡检并行不冲突（ping 幂等）；本巡检的价值在于
+     * 内置重连（triggerReconnection）自身也会卡在坏通道上，此时只有重建能救。
+     */
+    void healCycle() {
+        try {
+            Snapshot cur = snapshot;
+            for (McpClient client : cur.clients().list()) {
+                String name = keyOf(client);
+                McpServerLoader.ServerDef def = lastDefs.get(name);
+                if (def == null || !("http".equals(def.type()) || "sse".equals(def.type()))) {
+                    continue;
+                }
+                try {
+                    client.checkHealth();
+                    healFailures.remove(name);
+                } catch (Exception e) {
+                    int failures = healFailures.merge(name, 1, Integer::sum);
+                    log.warn("MCP 自愈巡检：[{}] 健康检查失败（连续 {} 次）: {}", name, failures,
+                            describe(e));
+                    if (failures >= 2) {
+                        rebuildIfDue(name, def, failures);
+                    }
+                }
+            }
+        } catch (Exception e) {
+            // 巡检自身异常绝不能杀掉调度线程
+            log.warn("MCP 自愈巡检异常（忽略）: {}", e.getMessage());
+        }
+    }
+
+    /** 取客户端 key（构建时传入的 server 名）。 */
+    private static String keyOf(McpClient client) {
+        return client.key();
+    }
+
+    /**
+     * 整体重建单个客户端：新 transport + 新 initialize + 新会话，替换快照后关闭旧客户端。
+     * 60s 去抖：看门狗若还在走老路（重建后立即又失败），避免每分钟都重建打爆服务端。
+     */
+    private synchronized void rebuildIfDue(String name, McpServerLoader.ServerDef def, int failures) {
+        long now = System.currentTimeMillis();
+        Long last = lastRebuildAt.get(name);
+        if (last != null && now - last < 60_000L) {
+            return;
+        }
+        lastRebuildAt.put(name, now);
+        log.info("MCP 自愈：[{}] 连续 {} 次健康检查失败，整体重建客户端（新连接+新会话）", name, failures);
+        try {
+            McpClient fresh = buildClient(def);
+            List<String> tools = listToolNames(fresh);
+            Snapshot cur = snapshot;
+            List<McpClient> newClients = new ArrayList<>();
+            boolean replaced = false;
+            for (McpClient old : cur.clients().list()) {
+                newClients.add(matchesName(old, name) ? fresh : old);
+                replaced = replaced || matchesName(old, name);
+            }
+            if (!replaced) {
+                // 快照里已无此 server（期间被 reload 替换）：弃用新客户端，直接关闭
+                try {
+                    fresh.close();
+                } catch (Exception ignored) {}
+                return;
+            }
+            ToolProvider provider = McpToolProvider.builder()
+                    .mcpClients(newClients)
+                    .failIfOneServerFails(false)
+                    .build();
+            List<ServerStatus> newStatuses = cur.statuses().stream()
+                    .map(s -> s.name().equals(name)
+                            ? new ServerStatus(name, s.type(), s.url(), s.commandSummary(),
+                                    true, true, tools.size(), tools,
+                                    "自愈重建于 " + java.time.LocalTime.now()
+                                            .withNano(0).toString(), s.source())
+                            : s)
+                    .toList();
+            McpClient stale = cur.clients().list().stream()
+                    .filter(c -> matchesName(c, name))
+                    .findFirst().orElse(null);
+            snapshot = new Snapshot(new McpClients(newClients), provider, newStatuses,
+                    System.currentTimeMillis());
+            healFailures.remove(name);
+            if (stale != null) {
+                try {
+                    stale.close();
+                } catch (Exception e) {
+                    log.warn("MCP 自愈：旧客户端 [{}] 关闭异常（忽略）: {}", name, e.getMessage());
+                }
+            }
+            log.info("MCP 自愈：[{}] 客户端已重建，工具 {} 个", name, tools.size());
+        } catch (Exception e) {
+            log.warn("MCP 自愈：[{}] 客户端重建失败（下轮巡检重试）: {}", name, describe(e));
+        }
+    }
+
+    /** 客户端名匹配：key 即构建时传入的 server 名。 */
+    private static boolean matchesName(McpClient client, String name) {
+        return client != null && name.equals(client.key());
     }
 
     /** 重新加载配置（新增/修改 mcp.json 后调用）。返回本次的 server 状态列表。 */
@@ -105,6 +228,7 @@ public class McpManager implements AutoCloseable {
 
     @Override
     public void close() {
+        selfHealExecutor.shutdownNow();
         snapshot.clients().close();
     }
 
@@ -112,6 +236,7 @@ public class McpManager implements AutoCloseable {
 
     private Snapshot load() {
         LinkedHashMap<String, McpServerLoader.ServerDef> defs = loader.load();
+        lastDefs = defs;
         List<McpClient> clients = new ArrayList<>();
         List<ServerStatus> statuses = new ArrayList<>();
 
