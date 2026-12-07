@@ -12,6 +12,7 @@ import SceneCenterPage from '../Scenes/SceneCenterPage'
 import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
 import FileDock from './FileDock'
+import TerminalPanel from './TerminalPanel'
 import { usePreviewStore } from '../../stores/previewStore'
 import './ChatWindow.css'
 
@@ -36,8 +37,23 @@ export default function ChatWindow() {
   const [drawerOpen, setDrawerOpen] = useState(false)
   // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
   const view = useUiStore((s) => s.view)
+  // 内嵌终端面板开关（持久化；后端总闸默认关，未启用时连接会被拒绝并提示）
+  const terminalOpen = useUiStore((s) => s.terminalOpen)
+  const setTerminalOpen = useUiStore((s) => s.setTerminalOpen)
   // hash 同步依赖草稿变化（#/new ↔ #/new/:projectId），订阅之
   const draft = useChatStore((s) => s.draft)
+
+  // Ctrl+` 切换内嵌终端（capture 阶段拦截，避免被输入框当成普通字符）
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '`' || e.code === 'Backquote')) {
+        e.preventDefault()
+        useUiStore.getState().setTerminalOpen(!useUiStore.getState().terminalOpen)
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [])
 
   // ===== hash 路由：#/chat/:sessionId、#/new[/:projectId]、#/scenes =====
   // 读：首次挂载 + hashchange（刷新/直链/前进后退都恢复视图与会话上下文）
@@ -201,6 +217,19 @@ export default function ChatWindow() {
           <button
             type="button"
             className="chat-header__settings"
+            onClick={() => setTerminalOpen(!terminalOpen)}
+            title={terminalOpen ? '关闭终端 (Ctrl+`)' : '打开终端 (Ctrl+`)'}
+            aria-label="切换终端"
+            aria-pressed={terminalOpen}
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="4 17 10 11 4 5" />
+              <line x1="12" y1="19" x2="20" y2="19" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="chat-header__settings"
             onClick={() => setDrawerOpen(true)}
             title="设置"
             aria-label="设置"
@@ -228,6 +257,9 @@ export default function ChatWindow() {
               </div>
               <FileDock />
             </div>
+
+            {/* 内嵌终端面板（拍板 Q1=B 底部固定高度）：WS 断开即杀 PTY，关闭面板结束进程 */}
+            {terminalOpen && <TerminalPanel sessionId={sessionId} />}
           </>
         )}
       </main>

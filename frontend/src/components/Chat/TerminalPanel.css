@@ -1,0 +1,47 @@
+/* 内嵌终端面板（PLAN-TERMINAL）：主窗口底部固定高度折叠区，配色沿用主题 token */
+
+.terminal-panel {
+  display: flex;
+  flex-direction: column;
+  height: 300px;
+  min-height: 0;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg);
+}
+
+.terminal-panel__bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  border-bottom: 1px solid var(--color-border);
+  flex-shrink: 0;
+}
+
+.terminal-panel__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.terminal-panel__hint {
+  font-size: 11px;
+  color: var(--color-text-secondary, var(--color-text));
+  opacity: 0.65;
+}
+
+.terminal-panel__error {
+  font-size: 11px;
+  color: #e5484d;
+}
+
+/* 连接中/已结束时终端区压暗，避免空黑框误导用户以为卡死 */
+.terminal-panel__host {
+  flex: 1;
+  min-height: 0;
+  padding: 2px 6px;
+}
+
+.terminal-panel__host--dim {
+  opacity: 0.35;
+}

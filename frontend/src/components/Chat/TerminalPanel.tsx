@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState } from 'react'
+import { Terminal } from '@xterm/xterm'
+import { FitAddon } from '@xterm/addon-fit'
+import { WebglAddon } from '@xterm/addon-webgl'
+import '@xterm/xterm/css/xterm.css'
+import { resolveTheme, useThemeStore } from '../../stores/themeStore'
+import './TerminalPanel.css'
+
+/** 从当前主题 token 读 xterm 配色（ANSI 16 色先用 xterm 默认，逐主题精调属后续打磨）。 */
+function readTerminalTheme(): Record<string, string> {
+  const css = getComputedStyle(document.documentElement)
+  const v = (name: string, fallback: string) => css.getPropertyValue(name).trim() || fallback
+  return {
+    background: v('--color-bg', '#101418'),
+    foreground: v('--color-text', '#e6e9ef'),
+    cursor: v('--color-primary', '#4a7dff'),
+    selectionBackground: v('--color-primary', '#4a7dff') + '55',
+  }
+}
+
+type Phase = 'connecting' | 'ready' | 'exited' | 'error'
+
+interface TerminalPanelProps {
+  /** 当前会话 id：后端据此把 shell 落在会话归属项目的工作目录（无项目则全局默认） */
+  sessionId: string
+}
+
+/**
+ * 底部内嵌终端面板（PLAN-TERMINAL，拍板 Q1=B 底部折叠面板）。
+ *
+ * <p>一条 WS 连接对应一个 PTY 会话：面板关闭/组件卸载即断开（后端同步杀 shell，
+ * 不留孤儿进程）。xterm 键盘输入 → WS input 帧；PTY 输出 → data 帧增量写入；
+ * 面板尺寸变化 debounce 后 fit 并同步 PTY winSize。鉴权走首条 auth 帧（浏览器
+ * WS API 无法带 Authorization header，token 从 localStorage 取）。
+ */
+export default function TerminalPanel({ sessionId }: TerminalPanelProps) {
+  const hostRef = useRef<HTMLDivElement | null>(null)
+  const termRef = useRef<Terminal | null>(null)
+  const wsRef = useRef<WebSocket | null>(null)
+  const sessionRef = useRef(sessionId)
+  sessionRef.current = sessionId
+  const [phase, setPhase] = useState<Phase>('connecting')
+  const [errorText, setErrorText] = useState('')
+  /** 会话代次：重启 = runId+1 → effect 重跑，旧 WS/终端由 cleanup 完整回收 */
+  const [runId, setRunId] = useState(0)
+
+  useEffect(() => {
+    const host = hostRef.current
+    if (!host) return
+    setPhase('connecting')
+    setErrorText('')
+
+    const term = new Terminal({
+      fontFamily: "'JetBrains Mono', 'Cascadia Code', Consolas, 'Courier New', monospace",
+      fontSize: 13,
+      cursorBlink: true,
+      scrollback: 5000,
+      theme: readTerminalTheme(),
+    })
+    termRef.current = term
+    const fit = new FitAddon()
+    term.loadAddon(fit)
+    term.open(host)
+    // webgl 加速渲染；WebGL 上下文丢失（驱动重置/省电）时释放回退 canvas 渲染
+    try {
+      const webgl = new WebglAddon()
+      webgl.onContextLoss(() => webgl.dispose())
+      term.loadAddon(webgl)
+    } catch {
+      // 环境不支持 webgl 时 xterm 自动用 canvas/dom 渲染，无需处理
+    }
+    try {
+      fit.fit()
+    } catch {
+      // 容器尺寸未就绪（首帧）时跳过，ResizeObserver 会再触发
+    }
+    term.onData((data) => {
+      const ws = wsRef.current
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'input', data }))
+      }
+    })
+
+    const proto = location.protocol === 'https:' ? 'wss' : 'ws'
+    const ws = new WebSocket(`${proto}://${location.host}/api/v1/himate/terminal/ws`)
+    wsRef.current = ws
+
+    let cols = 80
+    let rows = 24
+    const syncSize = () => {
+      try {
+        fit.fit()
+      } catch {
+        return
+      }
+      if (term.cols === cols && term.rows === rows) return
+      cols = term.cols
+      rows = term.rows
+      if (ws.readyState === WebSocket.OPEN) {
+        ws.send(JSON.stringify({ type: 'resize', cols, rows }))
+      }
+    }
+    // 拖拽窗口/折叠侧栏时高频触发，合并到动画帧执行
+    const ro = new ResizeObserver(() => requestAnimationFrame(syncSize))
+    ro.observe(host)
+
+    ws.onopen = () => {
+      ws.send(JSON.stringify({
+        type: 'auth',
+        token: localStorage.getItem('himate.auth.token'),
+        sessionId: sessionRef.current,
+      }))
+    }
+    ws.onmessage = (ev) => {
+      let frame: { type?: string; data?: string; ok?: boolean; error?: string }
+      try {
+        frame = JSON.parse(ev.data as string)
+      } catch {
+        return
+      }
+      if (frame.type === 'auth') {
+        if (frame.ok) {
+          setPhase('ready')
+          term.focus()
+          // ack 后再同步一次真实尺寸（open 时容器可能还没排版完）
+          syncSize()
+        } else {
+          setPhase('error')
+          setErrorText(frame.error || '终端连接被拒绝')
+          ws.close()
+        }
+      } else if (frame.type === 'data' && frame.data != null) {
+        term.write(frame.data)
+      } else if (frame.type === 'exit') {
+        setPhase('exited')
+      }
+    }
+    ws.onclose = () => {
+      // 正常退出或连接断开都置为已结束；error 态（鉴权失败）不被 onclose 覆盖
+      setPhase((prev) => (prev === 'error' ? prev : 'exited'))
+    }
+
+    return () => {
+      ro.disconnect()
+      ws.onclose = null
+      ws.close()
+      term.dispose()
+      termRef.current = null
+      wsRef.current = null
+    }
+  }, [runId])
+
+  // 主题切换时只重映射 xterm 配色，不断开 PTY 会话（resolved 主题由 pref+系统深浅色推导）
+  const themePref = useThemeStore((s) => s.themePref)
+  const systemDark = useThemeStore((s) => s.systemDark)
+  const resolvedTheme = resolveTheme(themePref, systemDark)
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme = readTerminalTheme()
+    }
+  }, [resolvedTheme])
+
+  return (
+    <section className="terminal-panel" aria-label="内嵌终端">
+      <div className="terminal-panel__bar">
+        <span className="terminal-panel__title">终端</span>
+        {phase === 'exited' && (
+          <button type="button" className="settings-btn" onClick={() => setRunId((n) => n + 1)}>
+            重新连接
+          </button>
+        )}
+        {phase === 'error' && <span className="terminal-panel__error">{errorText}</span>}
+        {phase === 'ready' && <span className="terminal-panel__hint">会话运行中 · 关闭面板即结束进程</span>}
+      </div>
+      <div ref={hostRef} className={`terminal-panel__host ${phase === 'ready' ? '' : 'terminal-panel__host--dim'}`} />
+    </section>
+  )
+}

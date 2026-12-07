@@ -70,6 +70,19 @@
             <version>3.46.1.3</version>
         </dependency>
 
+        <!-- 内嵌终端（PLAN-TERMINAL）：WS 端点 + pty4j 伪终端（JetBrains 终端同款，
+             ConPTY/Unix PTY 原生库内置 jar，win/linux/mac 免安装）；壳不开 Tauri IPC，
+             数据面走同源 WS，鉴权复用 JWT（WS 握手无法带 header，采用首条消息鉴权） -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-websocket</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.jetbrains.pty4j</groupId>
+            <artifactId>pty4j</artifactId>
+            <version>0.14.0</version>
+        </dependency>
+
         <!-- LangChain4j core + OpenAI-compatible provider + native MCP -->
         <dependency>
             <groupId>dev.langchain4j</groupId>

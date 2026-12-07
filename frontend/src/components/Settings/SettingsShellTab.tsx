@@ -3,10 +3,12 @@ import {
   clearShellHistory,
   fetchShellHistory,
   fetchShellStatus,
+  fetchTerminalStatus,
   setShellChoice,
   setShellDirs,
   setShellEnabled,
   setShellMode,
+  setTerminalEnabled,
   settleShellConfirm,
 } from '../../api/client'
 import type { ShellHistoryItem, ShellStatus } from '../../types'
@@ -42,6 +44,8 @@ export default function SettingsShellTab() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
+  // 内嵌终端总闸（拍板 Q2=默认关）：独立于本地命令总闸，同存后端 SQLite
+  const [terminalEnabled, setTerminalEnabledState] = useState<boolean | null>(null)
 
   // 允许目录的编辑态（baseline = 服务端已保存，draft = 编辑中）。
   // ref 镜像供 load() 判断「草稿是否有未保存改动」——confirm 模式下 2s 轮询会反复走 load()，
@@ -84,6 +88,7 @@ export default function SettingsShellTab() {
   useEffect(() => {
     void load()
     void loadHistory()
+    void fetchTerminalStatus().then((t) => setTerminalEnabledState(t ? t.enabled : null))
   }, [load, loadHistory])
 
   // confirm 模式下轮询待确认项（工具侧正在等待回执）
@@ -135,6 +140,21 @@ export default function SettingsShellTab() {
     }
     flash(next ? '总闸已开启，模型下一轮对话即可使用本地命令' : '总闸已关闭，模型调用会被拒绝')
     await load()
+  }
+
+  /** 切内嵌终端总闸（拍板 Q2=默认关）：即时生效，关闭后新建终端连接被拒。 */
+  const toggleTerminal = async () => {
+    if (busy || terminalEnabled === null) return
+    setBusy(true)
+    const next = !terminalEnabled
+    const r = await setTerminalEnabled(next)
+    setBusy(false)
+    if (!r.ok) {
+      fail(r.error || '切换失败')
+      return
+    }
+    setTerminalEnabledState(next)
+    flash(next ? '内嵌终端已启用，顶栏终端按钮可用' : '内嵌终端已关闭，新建终端连接会被拒绝')
   }
 
   const changeShell = async (shell: string) => {
@@ -243,9 +263,35 @@ export default function SettingsShellTab() {
                 : '总闸已关闭（模型不可执行命令）'}
           </span>
         </div>
-        <button type="button" className="settings-btn" onClick={() => { void load(); void loadHistory() }}>
+        <button type="button" className="settings-btn" onClick={() => { void load(); void loadHistory(); void fetchTerminalStatus().then((t) => setTerminalEnabledState(t ? t.enabled : null)) }}>
           刷新
         </button>
+      </div>
+
+      {/* 内嵌终端总闸（拍板 Q2=默认关，独立于本地命令总闸） */}
+      <div className="settings-skill__bar">
+        <div className="settings-shell__switch-row">
+          <button
+            type="button"
+            role="switch"
+            aria-checked={terminalEnabled === true}
+            aria-label="启用内嵌终端"
+            className={`settings-switch ${terminalEnabled ? 'settings-switch--on' : ''}`}
+            disabled={busy || terminalEnabled === null}
+            onClick={() => void toggleTerminal()}
+          >
+            <span className="settings-switch__track">
+              <span className="settings-switch__thumb" />
+            </span>
+          </button>
+          <span className="settings-memory__meta">
+            {terminalEnabled === null
+              ? '加载中…'
+              : terminalEnabled
+                ? '内嵌终端已启用 · 顶栏终端按钮可用'
+                : '内嵌终端已关闭（默认关闭，手动开启）'}
+          </span>
+        </div>
       </div>
 
       {loadError && (

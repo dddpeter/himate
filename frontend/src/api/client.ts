@@ -607,6 +607,34 @@ export async function reloadMcp(): Promise<McpOverview> {
   }
 }
 
+// ==================== 内嵌终端（PLAN-TERMINAL） ====================
+
+/** 终端设置状态（失败返回 null） */
+export interface TerminalStatusResult {
+  ok: boolean
+  enabled: boolean
+}
+
+/** 终端设置状态（失败返回 null） */
+export async function fetchTerminalStatus(): Promise<TerminalStatusResult | null> {
+  try {
+    const { data } = await http.get<TerminalStatusResult>('/terminal/status')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 开关内嵌终端总闸（即时生效：关闭后新建 WS 连接被拒）；不抛错 */
+export async function setTerminalEnabled(enabled: boolean): Promise<ShellResult> {
+  try {
+    const { data } = await http.put<ShellResult>('/terminal/enabled', { enabled })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
 // ==================== 本地命令（本地工具） ====================
 
 /** 本地命令状态（失败返回 null） */

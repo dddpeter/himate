@@ -23,6 +23,17 @@ function readSidebarMode(): SidebarMode {
   }
 }
 
+/** 内嵌终端面板开关持久化键：'1' 开 / 缺失或其它关（拍板 Q2=默认关） */
+const TERMINAL_OPEN_KEY = 'himate.terminal.open'
+
+function readTerminalOpen(): boolean {
+  try {
+    return localStorage.getItem(TERMINAL_OPEN_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 interface UiState {
   view: MainView
   setView: (view: MainView) => void
@@ -34,6 +45,9 @@ interface UiState {
   composerEdit: { text: string; nonce: number } | null
   requestComposerEdit: (text: string) => void
   clearComposerEdit: () => void
+  /** 内嵌终端面板开关（持久化；后端总闸默认关，见 TerminalSettings） */
+  terminalOpen: boolean
+  setTerminalOpen: (open: boolean) => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -47,4 +61,9 @@ export const useUiStore = create<UiState>((set) => ({
   composerEdit: null,
   requestComposerEdit: (text) => set({ composerEdit: { text, nonce: Date.now() } }),
   clearComposerEdit: () => set({ composerEdit: null }),
+  terminalOpen: readTerminalOpen(),
+  setTerminalOpen: (open) => {
+    try { localStorage.setItem(TERMINAL_OPEN_KEY, open ? '1' : '0') } catch { /* ignore */ }
+    set({ terminalOpen: open })
+  },
 }))
