@@ -119,7 +119,7 @@ public class FileTools {
      * fileMtime 用于重读时判定「文件是否变过」（对比当前 mtime，精确不受时间戳粒度影响）；
      * 区间空 = 经写路径标记（防盲写用），重复读取提示对它不生效。
      */
-    record ReadMark(long at, long fileMtime, List<long[]> ranges) {}
+    record ReadMark(long at, java.nio.file.attribute.FileTime fileMtime, List<long[]> ranges) {}
 
     private final ShellSettings settings;
     private final ShellConfirmService confirmService;
@@ -878,21 +878,21 @@ public class FileTools {
     }
 
     private void markRead(Object memoryId, Path file) {
-        markRead(memoryId, file, List.of(), -1);
+        markRead(memoryId, file, List.of(), (java.nio.file.attribute.FileTime) null);
     }
 
     /** 记录一次带区间的读取（重复读取提示用）；区间按文件合并，封顶 {@link #MAX_READ_RANGES}。 */
     private void markRead(Object memoryId, Path file, int from, int to) {
-        long mtime;
+        java.nio.file.attribute.FileTime mtime;
         try {
-            mtime = Files.getLastModifiedTime(file).toMillis();
+            mtime = Files.getLastModifiedTime(file);
         } catch (Exception e) {
-            mtime = System.currentTimeMillis();
+            mtime = java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis());
         }
         markRead(memoryId, file, List.of(new long[]{from, to}), mtime);
     }
 
-    private void markRead(Object memoryId, Path file, List<long[]> ranges, long fileMtime) {
+    private void markRead(Object memoryId, Path file, List<long[]> ranges, java.nio.file.attribute.FileTime fileMtime) {
         String sid = sessionIdOf(memoryId);
         if (sid != null) {
             long now = System.currentTimeMillis();
@@ -933,8 +933,9 @@ public class FileTools {
             return null;
         }
         try {
-            // 与「读取时刻的 mtime」精确对比：不变=完全相等；粒度再粗也不误伤「读后立即重读」
-            if (Files.getLastModifiedTime(file).toMillis() != mark.fileMtime()) {
+            // 与「读取时刻的 mtime」完整精度比较：ext4 纳秒/NTFS 100ns 级粒度远细于毫秒，
+            // 同毫秒内连续写入也能判定出变化（截断到毫秒会在虚拟线程压进同一毫秒时误拦）
+            if (!Files.getLastModifiedTime(file).equals(mark.fileMtime())) {
                 return null;   // 读取后文件被改过：上下文里的旧内容不可信，不提示
             }
         } catch (Exception e) {
@@ -977,7 +978,7 @@ public class FileTools {
             return null;
         }
         try {
-            if (Files.getLastModifiedTime(file).toMillis() != mark.fileMtime()) {
+            if (!Files.getLastModifiedTime(file).equals(mark.fileMtime())) {
                 return null;
             }
         } catch (Exception e) {
