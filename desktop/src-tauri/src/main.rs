@@ -221,7 +221,7 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
                 reap_backend(app, "导航失败");
                 // 别把用户晾在看不见的隐藏窗口里：给出错误文案再亮窗
                 let _ = window.eval(
-                    "document.querySelector('.status').textContent = '主窗口加载失败，请查看 ~/.himate/logs/ 下的日志';",
+                    "document.body.classList.add('is-error');document.querySelector('.status').textContent = '主窗口加载失败，请查看 ~/.himate/logs/ 下的日志';",
                 );
                 let _ = window.show();
                 return Err(format!("导航失败: {e}"));
@@ -241,7 +241,7 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
                 .unwrap_or_else(|| "（进程被终止）".to_string());
             let msg = format!("后端启动失败{detail}，请查看 ~/.himate/logs/ 下的日志");
             let _ = window.eval(&format!(
-                "document.querySelector('.status').textContent = '{msg}';"
+                "document.body.classList.add('is-error');document.querySelector('.status').textContent = '{msg}';"
             ));
             let _ = window.show();
             reap_backend(app, "后端进程提前退出");
@@ -250,7 +250,7 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
         BackendStart::TimedOut => {
             reap_backend(app, "后端 120 秒未就绪");
             let _ = window.eval(
-                "document.querySelector('.status').textContent = '后端 120 秒内未就绪，请查看 ~/.himate/logs/ 下的日志';",
+                "document.body.classList.add('is-error');document.querySelector('.status').textContent = '后端 120 秒内未就绪，请查看 ~/.himate/logs/ 下的日志';",
             );
             let _ = window.show();
             Err(format!("后端未就绪（端口 {port}）"))
