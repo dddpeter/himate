@@ -475,7 +475,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 9px 11px;
+  padding: 7px 11px;
   background: var(--color-bg);
   border: 1px solid var(--color-border-light);
   border-radius: 10px;
@@ -483,24 +483,24 @@
 
 .settings-skill__item--off { opacity: 0.62; }
 
-.settings-skill__main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+/* 名称行：名称 + 来源 + 尾部小型开关（描述已收进整行 hover tooltip，不再内联铺开） */
+.settings-skill__head { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; }
 
-.settings-skill__head { display: flex; align-items: baseline; gap: 8px; }
+.settings-skill__name { font-size: 13px; font-weight: 600; color: var(--color-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-.settings-skill__name { font-size: 13px; font-weight: 600; color: var(--color-text); }
+.settings-skill__source { font-size: 10.5px; color: var(--color-faint); flex: none; }
 
-.settings-skill__source { font-size: 10.5px; color: var(--color-faint); }
+.settings-skill__head .settings-switch { margin-left: auto; }
 
-.settings-skill__desc {
-  margin: 0;
-  font-size: 12px;
-  color: var(--color-muted);
-  line-height: 1.5;
-  word-break: break-word;
-}
+/* 小型开关：轨道/滑块缩小，名称行尾部用 */
+.settings-switch--sm { gap: 6px; padding: 1px 0; }
+.settings-switch--sm .settings-switch__track { width: 26px; height: 15px; }
+.settings-switch--sm .settings-switch__thumb { width: 11px; height: 11px; top: 2px; left: 2px; }
+.settings-switch--sm.settings-switch--on .settings-switch__thumb { transform: translateX(11px); }
+.settings-switch--sm .settings-switch__label { font-size: 10.5px; }
 
 @media (max-width: 768px) {
-  .settings-skill__item { padding: 9px 10px; }
+  .settings-skill__item { padding: 7px 10px; }
   .settings-skill__source { display: none; }
 }
 
@@ -652,8 +652,8 @@
   margin-top: 8px;
 }
 
-/* 技能卡片：名称 + 一行截断的描述，选中态高亮描边 */
-.settings-skill__item {
+/* 技能卡片：名称 + 一行截断的描述，选中态高亮描边（类名带 card 后缀，避免与启停列表 .settings-skill__item 撞名） */
+.settings-skill-card {
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -668,13 +668,13 @@
   cursor: pointer;
   transition: border-color 0.15s ease, background 0.15s ease;
 }
-.settings-skill__item:hover:not(:disabled) { border-color: var(--color-primary); }
-.settings-skill__item:disabled { cursor: default; opacity: 0.6; }
-.settings-skill__item--on {
+.settings-skill-card:hover:not(:disabled) { border-color: var(--color-primary); }
+.settings-skill-card:disabled { cursor: default; opacity: 0.6; }
+.settings-skill-card--on {
   border-color: color-mix(in oklch, var(--color-role-ai) 45%, transparent);
   background: color-mix(in oklch, var(--color-role-ai) 10%, var(--color-surface));
 }
-.settings-skill__item-name {
+.settings-skill-card__name {
   font-weight: 600;
   font-size: 12.5px;
   color: var(--color-text);
@@ -682,8 +682,8 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.settings-skill__item--on .settings-skill__item-name { color: var(--color-role-ai); }
-.settings-skill__item-desc {
+.settings-skill-card--on .settings-skill-card__name { color: var(--color-role-ai); }
+.settings-skill-card__desc {
   font-size: 11px;
   line-height: 1.4;
   color: var(--color-muted);

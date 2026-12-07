@@ -184,14 +184,14 @@ export default function SettingsSkillTab() {
               <button
                 key={s.name}
                 type="button"
-                className={`settings-skill__item${on ? ' settings-skill__item--on' : ''}`}
+                className={`settings-skill-card${on ? ' settings-skill-card--on' : ''}`}
                 title={s.description || s.name}
                 disabled={busy !== null}
                 onClick={() => void toggleDefault(s.name)}
               >
-                <span className="settings-skill__item-name">{on && '✓ '}{s.name}</span>
+                <span className="settings-skill-card__name">{on && '✓ '}{s.name}</span>
                 {s.description && (
-                  <span className="settings-skill__item-desc">{s.description}</span>
+                  <span className="settings-skill-card__desc">{s.description}</span>
                 )}
               </button>
             )
@@ -253,30 +253,32 @@ export default function SettingsSkillTab() {
 
       <ul className="settings-skill__list">
         {(skills || []).map((s) => (
-          <li key={s.name} className={`settings-skill__item ${s.enabled ? '' : 'settings-skill__item--off'}`}>
-            <div className="settings-skill__main">
-              <div className="settings-skill__head">
-                <span className="settings-skill__name">{s.name}</span>
-                <span className="settings-skill__source">{s.source}</span>
-              </div>
-              <p className="settings-skill__desc">{s.description || '（无描述）'}</p>
+          // 描述不再内联铺开（太长）：整行 hover 由 title tooltip 显示全文
+          <li
+            key={s.name}
+            className={`settings-skill__item ${s.enabled ? '' : 'settings-skill__item--off'}`}
+            title={s.description || '（无描述）'}
+          >
+            <div className="settings-skill__head">
+              <span className="settings-skill__name">{s.name}</span>
+              <span className="settings-skill__source">{s.source}</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={s.enabled}
+                aria-label={`${s.name} 技能开关`}
+                className={`settings-switch settings-switch--sm ${s.enabled ? 'settings-switch--on' : ''}`}
+                disabled={busy !== null}
+                onClick={() => void toggle(s)}
+              >
+                <span className="settings-switch__track">
+                  <span className="settings-switch__thumb" />
+                </span>
+                <span className="settings-switch__label">
+                  {busy === s.name ? '…' : s.enabled ? '启用' : '禁用'}
+                </span>
+              </button>
             </div>
-            <button
-              type="button"
-              role="switch"
-              aria-checked={s.enabled}
-              aria-label={`${s.name} 技能开关`}
-              className={`settings-switch ${s.enabled ? 'settings-switch--on' : ''}`}
-              disabled={busy !== null}
-              onClick={() => void toggle(s)}
-            >
-              <span className="settings-switch__track">
-                <span className="settings-switch__thumb" />
-              </span>
-              <span className="settings-switch__label">
-                {busy === s.name ? '…' : s.enabled ? '启用' : '禁用'}
-              </span>
-            </button>
           </li>
         ))}
         {skills && !skills.length && !loadError && (
