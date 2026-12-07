@@ -190,7 +190,8 @@
 }
 
 .message-bubble {
-  font-size: 13.5px;
+  /* 聊天字号基准：设置 → 界面可调，经 .chat-body 上的 --chat-font-size 注入 */
+  font-size: var(--chat-font-size, 13.5px);
   line-height: 1.6;
   word-break: break-word;
   white-space: pre-wrap;
@@ -262,10 +263,11 @@
   color: color-mix(in srgb, var(--color-primary) 34%, var(--color-text));
 }
 
-.message-text h1 { font-size: 19px; }
-.message-text h2 { font-size: 17px; }
-.message-text h3 { font-size: 15px; }
-.message-text h4 { font-size: 14px; }
+/* 标题随正文基准相对缩放（13.5px 基准时约 19/17/15/14px） */
+.message-text h1 { font-size: 1.41em; }
+.message-text h2 { font-size: 1.26em; }
+.message-text h3 { font-size: 1.11em; }
+.message-text h4 { font-size: 1.04em; }
 
 /* 链接：主色 + 弱化下划线，悬停加深（原先无样式，UA 默认蓝与主题打架） */
 .message-text a {

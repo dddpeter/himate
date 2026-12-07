@@ -615,6 +615,7 @@ export function useSSE() {
           const retried = watchRetries.current.get(sid) ?? 0
           if (retried >= 3) {
             watchRetries.current.delete(sid)
+            useChatStore.getState().setSessionQueued(sid, false)
             updateMessage(assistantId, {
               isStreaming: false,
               error: '该会话仍在生成，本条消息未能排队发送，请稍候再试。',
@@ -622,8 +623,11 @@ export function useSSE() {
             }, sid)
             return
           }
-          // 占位气泡退掉：本次没有真正发出，真正的内容属于被观看的那条消息
+          // 占位气泡退掉：本次没有真正发出，真正的内容属于被观看的那条消息。
+          // 排队等待改用列表尾部的稳定「排队 loading」提示条（queuedSessions），
+          // 不再反复增删气泡——那正是停止后发「继续」页面抖动几次的来源
           dropMessage(assistantId, sid)
+          useChatStore.getState().setSessionQueued(sid, true)
           watchRetries.current.set(sid, retried + 1)
           // 轮询服务端活跃流，等它结束后再重发；最多等 90 秒，超时也重发（由服务端再判定）。
           // 等待期间用户点了停止（dismissedStreams 有**晚于进队时刻**的记录）→ 放弃重发（旧口径
@@ -640,6 +644,7 @@ export function useSSE() {
               await new Promise((r) => setTimeout(r, 1000))
               if (stoppedDuringWait()) {
                 // 占位气泡已在进队时退掉：补一条独立的取消提示气泡
+                useChatStore.getState().setSessionQueued(sid, false)
                 useChatStore.getState().addMessage({
                   id: uid(),
                   role: 'assistant',
@@ -658,8 +663,11 @@ export function useSSE() {
             }
             if (stoppedDuringWait()) {
               watchRetries.current.delete(sid)
+              useChatStore.getState().setSessionQueued(sid, false)
               return
             }
+            // 退出排队：占位气泡由重发的 streamChat 自己补（此时旧流已结束，请求会被真正受理）
+            useChatStore.getState().setSessionQueued(sid, false)
             void streamChatRef.current?.(req, sid)
           })()
           return

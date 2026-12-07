@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import Sidebar from './Sidebar'
@@ -40,6 +40,8 @@ export default function ChatWindow() {
   // 内嵌终端面板开关（持久化；后端总闸默认关，未启用时连接会被拒绝并提示）
   const terminalOpen = useUiStore((s) => s.terminalOpen)
   const setTerminalOpen = useUiStore((s) => s.setTerminalOpen)
+  // 聊天正文字号：经 CSS 变量注入消息区（气泡正文/标题相对缩放），设置 → 界面可调
+  const chatFontSize = useUiStore((s) => s.chatFontSize)
   // hash 同步依赖草稿变化（#/new ↔ #/new/:projectId），订阅之
   const draft = useChatStore((s) => s.draft)
 
@@ -245,7 +247,8 @@ export default function ChatWindow() {
             <div className={`chat-dock-layout ${dockMode === 'bottom' ? 'chat-dock-layout--bottom' : ''}`}>
               <div className="chat-flow">
                 {/* 消息列表 */}
-                <div className="chat-body">
+                {/* 消息列表（--chat-font-size 注入气泡正文与标题的相对缩放基准） */}
+                <div className="chat-body" style={{ '--chat-font-size': `${chatFontSize}px` } as CSSProperties}>
                   <MessageList />
                 </div>
 

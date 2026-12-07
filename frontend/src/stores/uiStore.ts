@@ -34,6 +34,24 @@ function readTerminalOpen(): boolean {
   }
 }
 
+/** 聊天字号持久化键；合法档位 12–20px，越界/缺失回退 13.5（历史默认值） */
+const CHAT_FONT_SIZE_KEY = 'himate.chat.font-size'
+
+export const CHAT_FONT_SIZE_MIN = 12
+export const CHAT_FONT_SIZE_MAX = 20
+export const CHAT_FONT_SIZE_DEFAULT = 13.5
+
+function readChatFontSize(): number {
+  try {
+    const raw = Number(localStorage.getItem(CHAT_FONT_SIZE_KEY))
+    return Number.isFinite(raw) && raw >= CHAT_FONT_SIZE_MIN && raw <= CHAT_FONT_SIZE_MAX
+      ? raw
+      : CHAT_FONT_SIZE_DEFAULT
+  } catch {
+    return CHAT_FONT_SIZE_DEFAULT
+  }
+}
+
 interface UiState {
   view: MainView
   setView: (view: MainView) => void
@@ -48,6 +66,9 @@ interface UiState {
   /** 内嵌终端面板开关（持久化；后端总闸默认关，见 TerminalSettings） */
   terminalOpen: boolean
   setTerminalOpen: (open: boolean) => void
+  /** 聊天窗口正文字号（px，持久化；经 --chat-font-size 变量注入消息区） */
+  chatFontSize: number
+  setChatFontSize: (px: number) => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -65,5 +86,11 @@ export const useUiStore = create<UiState>((set) => ({
   setTerminalOpen: (open) => {
     try { localStorage.setItem(TERMINAL_OPEN_KEY, open ? '1' : '0') } catch { /* ignore */ }
     set({ terminalOpen: open })
+  },
+  chatFontSize: readChatFontSize(),
+  setChatFontSize: (px) => {
+    const v = Math.min(CHAT_FONT_SIZE_MAX, Math.max(CHAT_FONT_SIZE_MIN, px))
+    try { localStorage.setItem(CHAT_FONT_SIZE_KEY, String(v)) } catch { /* ignore */ }
+    set({ chatFontSize: v })
   },
 }))

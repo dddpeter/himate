@@ -1,10 +1,17 @@
-import { useUiStore, type SidebarMode } from '../../stores/uiStore'
+import { useUiStore,
+  CHAT_FONT_SIZE_MIN,
+  CHAT_FONT_SIZE_MAX,
+  CHAT_FONT_SIZE_DEFAULT,
+  type SidebarMode } from '../../stores/uiStore'
 import { useThemeStore, type ThemePref } from '../../stores/themeStore'
 
 const MODES: Array<{ value: SidebarMode; label: string }> = [
   { value: 'wide', label: '宽侧边（默认）' },
   { value: 'rail', label: '窄侧边（图标栏）' },
 ]
+
+/** 聊天字号档位：13.5 为历史默认基准，其余按需微调 */
+const FONT_SIZES: number[] = [12, 13, 13.5, 14, 15, 16, 18, 20]
 
 const THEME_LABEL: Record<ThemePref, string> = {
   system: '跟随系统',
@@ -29,6 +36,8 @@ const THEME_LABEL: Record<ThemePref, string> = {
 export default function SettingsInterfaceTab() {
   const sidebarMode = useUiStore((s) => s.sidebarMode)
   const setSidebarMode = useUiStore((s) => s.setSidebarMode)
+  const chatFontSize = useUiStore((s) => s.chatFontSize)
+  const setChatFontSize = useUiStore((s) => s.setChatFontSize)
   const themePref = useThemeStore((s) => s.themePref)
 
   return (
@@ -55,6 +64,31 @@ export default function SettingsInterfaceTab() {
           即启动时的默认布局：宽侧边显示会话列表，窄侧边只留图标栏。
           窄屏（≤768px）下侧边栏始终为覆盖层，不受此设置影响。
           顶栏汉堡键与侧栏收起键的切换同样会记住。
+        </p>
+      </section>
+
+      <section className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">聊天字号</span>
+          <span className="settings-memory__meta">
+            当前：{chatFontSize === CHAT_FONT_SIZE_DEFAULT ? `${chatFontSize}px（默认）` : `${chatFontSize}px`}
+          </span>
+        </div>
+        <div className="settings-interface__modes">
+          {FONT_SIZES.filter((n) => n >= CHAT_FONT_SIZE_MIN && n <= CHAT_FONT_SIZE_MAX).map((n) => (
+            <button
+              key={n}
+              type="button"
+              className={`settings-btn ${chatFontSize === n ? 'settings-btn--primary' : ''}`}
+              disabled={chatFontSize === n}
+              onClick={() => setChatFontSize(n)}
+            >
+              {n === CHAT_FONT_SIZE_DEFAULT ? `${n}px（默认）` : `${n}px`}
+            </button>
+          ))}
+        </div>
+        <p className="settings-hint">
+          消息正文与标题按此基准缩放，立即生效并记住；输入框与侧栏等界面文字不受影响。
         </p>
       </section>
 

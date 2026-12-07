@@ -33,6 +33,9 @@ function DraftOwnerPicker() {
 export default function MessageList() {
   const { messages, streamingSessions, sessionId, requestRetry } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
+  // 排队 loading：发送撞上服务端仍在生成（如停止后台跑到自然结束的旧流）时，
+  // 列表尾部显示稳定提示条——不再反复增删占位气泡，消除页面抖动
+  const queued = !!useChatStore((s) => s.queuedSessions[sessionId])
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
 
@@ -86,6 +89,14 @@ export default function MessageList() {
           }
         />
       ))}
+      {queued && (
+        <div className="queue-hint" role="status">
+          <span className="queue-hint__dots" aria-hidden="true">
+            <i /><i /><i />
+          </span>
+          <span className="queue-hint__text">排队中 · 当前回复结束后自动发送</span>
+        </div>
+      )}
       <div ref={bottomRef} />
     </div>
   )
