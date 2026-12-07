@@ -616,7 +616,13 @@ export function useSSE() {
           if (retried >= 3) {
             watchRetries.current.delete(sid)
             useChatStore.getState().setSessionQueued(sid, false)
-            updateMessage(assistantId, {
+            // 占位气泡已在首次进队时被 dropMessage 删除，updateMessage 会空转——
+            // 改用独立错误气泡补反馈（与下方取消提示气泡同款）
+            useChatStore.getState().addMessage({
+              id: uid(),
+              role: 'assistant',
+              type: 'text',
+              content: '',
               isStreaming: false,
               error: '该会话仍在生成，本条消息未能排队发送，请稍候再试。',
               errorCode: 'SESSION_BUSY',
