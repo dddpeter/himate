@@ -197,17 +197,21 @@
   position: relative;
 }
 
-/* ---- 气泡悬浮动作条：复制 / 从此处编辑，hover 才浮现，不占排版空间 ---- */
+/* ---- 气泡动作条：复制 / 从此处编辑，悬停气泡所在消息行才浮现；
+      置于气泡外部右下角（锚在气泡下沿），不遮内容 ---- */
 .message-bubble__actions {
   position: absolute;
-  top: 4px;
-  right: 6px;
+  top: 100%;
+  right: 0;
+  margin-top: 3px;
   display: flex;
   gap: 2px;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
-.message-bubble:hover .message-bubble__actions { opacity: 1; }
+/* 悬停整条消息（含气泡下方动作区自身）保持可见 */
+.message-item:hover .message-bubble__actions,
+.message-bubble__actions:hover { opacity: 1; }
 .message-bubble__action {
   display: inline-flex;
   align-items: center;
@@ -217,19 +221,18 @@
   padding: 0 6px;
   font-size: 10.5px;
   font-family: inherit;
-  color: var(--color-muted);
-  background: color-mix(in srgb, var(--color-surface) 82%, transparent);
-  border: 1px solid var(--color-border-light);
-  border-radius: 6px;
+  /* 无底无边的轻量图标：主题色稍浅（75% 不显突兀），hover 回到全饱和 */
+  color: var(--color-primary);
+  opacity: 0.75;
+  background: transparent;
+  border: none;
   cursor: pointer;
-  backdrop-filter: blur(4px);
 }
 .message-bubble__action:hover {
-  color: var(--color-text);
-  border-color: var(--color-primary);
+  opacity: 1;
 }
-/* 用户气泡靠右排：动作条放左上角，避免压住文字结尾 */
-.message-item--user .message-bubble__actions { right: auto; left: 6px; }
+/* 「已复制」文字反馈随图标同色 */
+.message-bubble__action:disabled { cursor: default; opacity: 0.9; }
 
 /* ---- markdown 排版（pi-chat 密度）---- */
 .message-item--assistant .message-text :global(*) {
