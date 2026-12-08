@@ -234,6 +234,8 @@ interface ChatState {
   setSessionStreaming: (sessionId: string, streaming: boolean) => void
   /** 轮询服务端活跃流列表（跨浏览器动效数据源） */
   refreshActiveStreams: () => Promise<void>
+  /** 登录后补拉：合并服务端历史会话并定位上次活跃会话（登录前的首拉拿不到 token） */
+  syncFromServer: () => Promise<void>
   /** 用首条用户消息更新会话标题 */
   touchSession: (userText: string) => void
   /** 用户重命名会话标题（titleSource=user，最高优先，不再被 LLM 标题覆盖） */
@@ -397,9 +399,15 @@ export const useChatStore = create<ChatState>((set, get) => {
   }
   void hydrateFromServer(init.activeId)
 
-  // 服务端历史会话合并（SQLite）：union by id 取较新版本，按更新时间倒序；
-  // 并采纳服务端记录的最近活跃会话（跨浏览器打开时定位到上次聊天的会话）
-  void (async () => {
+  /**
+   * 服务端历史会话合并（SQLite）：union by id 取较新版本，按更新时间倒序；
+   * 并采纳服务端记录的最近活跃会话（跨浏览器打开时定位到上次聊天的会话）。
+   *
+   * <p>可重复调用：登录前 store 创建时的首次调用没有 token（401 → 空列表），
+   * 登录成功后 AuthGate 放行、ChatWindow 挂载时再调一次才能把服务端历史合并进来
+   * （否则要等手动刷新页面才看得到历史，像丢失了一样）。合并幂等，多次调用无害。
+   */
+  async function syncServerSessions() {
     const remote = await fetchServerSessions()
     let merged = get().sessions
     if (remote.length > 0) {
@@ -440,7 +448,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       lsSet(SESSIONS_KEY, { list: merged, activeId: serverActive })
       void hydrateFromServer(serverActive)
     }
-  })()
+  }
+  void syncServerSessions()
 
   return {
     messages: loadMessages(init.activeId),
@@ -587,6 +596,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       const streams = await fetchActiveStreams()
       set({ activeStreams: streams })
     },
+
+    syncFromServer: () => syncServerSessions(),
 
     dismissStream: (sessionId) => {
       if (!sessionId) return

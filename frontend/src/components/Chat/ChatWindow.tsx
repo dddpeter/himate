@@ -23,6 +23,10 @@ import './ChatWindow.css'
  */
 export default function ChatWindow() {
   const { isProcessing, busySessions, streamingSessions, activeStreams, dismissedStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
+  // 登录通过后才挂载：补拉服务端历史会话（store 创建于登录页时首拉没有 token，401 空列表）
+  useEffect(() => {
+    void useChatStore.getState().syncFromServer()
+  }, [])
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
