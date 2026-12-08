@@ -78,11 +78,83 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
 
     @Override
     public void onMessage(InboundMessage msg) {
+        // 频道命令内联执行（对齐 Pi：stop 必须能打断进行中的 turn，绝不排队）。
+        // 线程纪律不破：cancelStream/activeStreams 是内存级快操作，出站一条 REST 发送可接受；
+        // 真正进聊天链路的活仍然只在下方有界池里干。
+        String command = parseCommand(msg.text());
+        if (command != null) {
+            if (allowed(msg)) {
+                executeCommand(msg, command);
+            }
+            return;
+        }
         try {
             executor.execute(() -> dispatch(msg));
         } catch (java.util.concurrent.RejectedExecutionException e) {
-            channels.sendText(msg.channelType(), msg.chatId(), "忙：已有任务在处理，稍后再发。");
+            channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), "忙：已有任务在处理，稍后再发。");
         }
+    }
+
+    /**
+     * 频道命令解析（对齐 Pi COMMANDS）：{@code 停止/stop}、{@code 状态/status}，可带 {@code /} 前缀，
+     * 大小写不敏感；整条消息命中才算命令，非命令返回 null。
+     */
+    static String parseCommand(String text) {
+        if (text == null) {
+            return null;
+        }
+        String t = text.trim().toLowerCase().replaceFirst("^/", "").trim();
+        return switch (t) {
+            case "停止", "stop" -> "stop";
+            case "状态", "status" -> "status";
+            default -> null;
+        };
+    }
+
+    /** 执行频道命令（快操作，WS 回调线程内联）：stop 映射 {@link HiMateService#cancelStream}（PLAN-CHANNEL-GATEWAY §三预留）。 */
+    private void executeCommand(InboundMessage msg, String command) {
+        try {
+            String sessionId = bindings.resolve(msg.channelType(), msg.chatId()).orElse(null);
+            boolean streaming = sessionId != null && isStreaming(sessionId);
+            String reply;
+            if ("stop".equals(command)) {
+                if (!streaming) {
+                    reply = "当前没有正在生成的任务。";
+                } else {
+                    hiMateService.cancelStream(sessionId);
+                    reply = "已叫停当前任务。";
+                }
+            } else {
+                if (sessionId == null) {
+                    reply = "尚未绑定会话：发任意消息即自动创建。";
+                } else if (streaming) {
+                    String head = activeUserMessage(sessionId);
+                    reply = "生成中：" + (head == null ? "（任务摘要获取失败）" : head);
+                } else {
+                    reply = "空闲（会话 " + sessionId.substring(0, Math.min(8, sessionId.length())) + "）";
+                }
+            }
+            channels.sendText(msg.channelType(), msg.chatId(), reply);
+        } catch (Exception e) {
+            // 命令失败只留日志（多为瞬时发送失败），不影响后续消息
+            log.warn("渠道命令执行失败: cmd={} chat={} {}", command, msg.chatId(), e.getMessage());
+        }
+    }
+
+    /** 绑定会话当前是否有流在生成。 */
+    private boolean isStreaming(String sessionId) {
+        return hiMateService.activeStreams().stream()
+                .anyMatch(m -> sessionId.equals(String.valueOf(m.get("sessionId"))));
+    }
+
+    /** 生成中任务的起始消息摘要（截 40 字），无则 null。 */
+    private String activeUserMessage(String sessionId) {
+        return hiMateService.activeStreams().stream()
+                .filter(m -> sessionId.equals(String.valueOf(m.get("sessionId"))))
+                .map(m -> String.valueOf(m.get("userMessage")))
+                .findFirst()
+                .map(s -> s.length() > 40 ? s.substring(0, 40) + "…" : s)
+                .orElse(null);
     }
 
     private void dispatch(InboundMessage msg) {
@@ -116,11 +188,11 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
                 reply = response.getContent() == null || response.getContent().isBlank()
                         ? "（本轮没有产出可见回复）" : response.getContent();
             }
-            channels.sendText(msg.channelType(), msg.chatId(), reply);
+            channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), reply);
         } catch (Exception e) {
             log.warn("渠道消息派发失败: type={} chat={} {}", msg.channelType(), msg.chatId(), e.getMessage());
             try {
-                channels.sendText(msg.channelType(), msg.chatId(), "处理失败：" + e.getMessage());
+                channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), "处理失败：" + e.getMessage());
             } catch (Exception ignore) {
                 // 回执失败只留日志
             }

@@ -41,19 +41,77 @@ class FeishuChannelTest {
         assertEquals("", FeishuChannel.extractText(null));
     }
 
-    // ==================== truncate / jsonEscape ====================
+    // ==================== extractText：post 富文本 ====================
 
     @Test
-    void 超长文本截断带尾注() {
-        String out = FeishuChannel.truncate("x".repeat(5000));
-        assertTrue(out.length() < 5000, "应截断到上限内: " + out.length());
-        assertTrue(out.endsWith("（内容过长已截断，完整结果见 HiMate 界面）"));
+    void post富文本递归取文本() {
+        String content = """
+                {"title":"周报","post":{"zh-cn":{"content":[[
+                    {"tag":"text","text":"第一段"},
+                    {"tag":"a","text":"链接","href":"https://x"}
+                ],[
+                    {"tag":"text","text":"第二段"}
+                ]]}}}
+                """;
+        assertEquals("周报\n第一段链接\n第二段", FeishuChannel.extractText(content).strip());
     }
 
     @Test
-    void 不超长不截断() {
-        assertEquals("短文本", FeishuChannel.truncate("短文本"));
+    void post无标题前置不带空行() {
+        String content = """
+                {"post":{"en_us":{"content":[[{"tag":"text","text":"hello"}]]}}}
+                """;
+        assertEquals("hello", FeishuChannel.extractText(content));
     }
+
+    @Test
+    void post结构损坏回退原提取路径() {
+        // post 键存在但结构不是富文本（content 缺失）→ 递归取不到文本 → 回退 {"text":...} 路径
+        assertEquals("兜底", FeishuChannel.extractText("{\"post\":{},\"text\":\"兜底\"}"));
+    }
+
+    // ==================== chunkText（分段发送） ====================
+
+    @Test
+    void 超长无断点硬切() {
+        String text = "字".repeat(10001);
+        List<String> chunks = FeishuChannel.chunkText(text, 4000);
+        assertEquals(3, chunks.size());
+        for (String chunk : chunks) {
+            assertTrue(chunk.length() <= 4000, "每片应 ≤4000: " + chunk.length());
+        }
+        assertEquals(10001, chunks.stream().mapToInt(String::length).sum(), "拼回应还原全长");
+    }
+
+    @Test
+    void 超长优先换行断点() {
+        String text = "a".repeat(3000) + "\n" + "b".repeat(3000);
+        List<String> chunks = FeishuChannel.chunkText(text, 4000);
+        assertEquals(2, chunks.size());
+        assertEquals("a".repeat(3000), chunks.get(0));
+        assertEquals("b".repeat(3000), chunks.get(1));
+    }
+
+    @Test
+    void 超长次选空格断点() {
+        String text = "word ".repeat(1200).trim();
+        List<String> chunks = FeishuChannel.chunkText(text, 4000);
+        assertTrue(chunks.size() >= 2);
+        for (String chunk : chunks) {
+            assertTrue(chunk.length() <= 4000);
+            assertFalse(chunk.startsWith(" "), "断点应吃掉空格");
+            assertFalse(chunk.endsWith(" "));
+        }
+    }
+
+    @Test
+    void 不超长单片返回() {
+        assertEquals(List.of("短文本"), FeishuChannel.chunkText("短文本", 4000));
+        assertEquals(List.of(), FeishuChannel.chunkText(null, 4000));
+        assertEquals(List.of(), FeishuChannel.chunkText("   ", 4000));
+    }
+
+    // ==================== jsonEscape ====================
 
     @Test
     void jsonEscape特殊字符() {

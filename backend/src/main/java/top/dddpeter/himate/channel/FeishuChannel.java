@@ -1,37 +1,53 @@
 package top.dddpeter.himate.channel;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.lark.oapi.core.response.BaseResponse;
 import com.lark.oapi.event.EventDispatcher;
 import com.lark.oapi.service.im.ImService;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionResp;
+import com.lark.oapi.service.im.v1.model.CreateMessageReq;
+import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.DeleteMessageReactionReq;
+import com.lark.oapi.service.im.v1.model.Emoji;
 import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
-import com.lark.oapi.service.im.v1.model.Emoji;
+import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
+import com.lark.oapi.service.im.v1.model.ReplyMessageReqBody;
 import com.lark.oapi.ws.Client;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CopyOnWriteArraySet;
 
 /**
- * 飞书通道（PLAN-CHANNEL-GATEWAY §二）：官方 SDK WebSocket 长连接收事件 + REST 发文本。
- * 无需公网回调——桌面/家用场景的决定性优势。线程纪律：WS 回调线程只做解析与投递，
- * 绝不进聊天链路（阻塞区在 {@link ChannelInboundDispatcher} 的执行器里）。
+ * 飞书通道（PLAN-CHANNEL-GATEWAY §二 / PLAN-FEISHU-UPGRADE §二）：官方 SDK WebSocket 长连接收事件
+ * + REST 发文本（引用回复/分段发送）。无需公网回调——桌面/家用场景的决定性优势。
+ * 线程纪律：WS 回调线程只做解析与投递，绝不进聊天链路（阻塞区在 {@link ChannelInboundDispatcher} 的执行器里）。
  */
 @Component
 public class FeishuChannel implements Channel {
 
     public static final String TYPE = "feishu";
-    /** 出站单条上限（飞书文本消息 ~150KB，保守 4000 字符，超长截断加尾注）。 */
+    /** 出站单条上限（飞书文本消息 ~150KB，保守 4000 字符），超长按段拆分连发。 */
     static final int MAX_OUT_CHARS = 4000;
+    /** 飞书开放平台频控错误码（频率受限）：退避后重试一次（PLAN-FEISHU-UPGRADE §二.10）。 */
+    static final int RATE_LIMIT_CODE = 99991400;
+    private static final long RATE_LIMIT_BACKOFF_MS = 1500;
 
     private static final Logger log = LoggerFactory.getLogger(FeishuChannel.class);
+    private static final ObjectMapper POST_JSON = new ObjectMapper();
 
     private final FeishuSettings settings;
     private volatile Client wsClient;
+    /** REST 客户端按凭证指纹缓存复用：SDK 每个 Client 独立 token 缓存，逐条新建会反复走取 token 往返。 */
+    private volatile com.lark.oapi.Client apiClient;
+    private volatile String apiClientKey;
     private final CopyOnWriteArraySet<ChannelListener> listeners = new CopyOnWriteArraySet<>();
 
     public FeishuChannel(FeishuSettings settings) {
@@ -105,31 +121,91 @@ public class FeishuChannel implements Channel {
 
     @Override
     public void sendText(ChannelTarget target, String text) {
+        sendChunks(target.chatId(), null, text == null ? "" : text);
+    }
+
+    @Override
+    public void sendReply(ChannelTarget target, String replyToMessageId, String text) {
+        sendChunks(target.chatId(), replyToMessageId, text == null ? "" : text);
+    }
+
+    /**
+     * 分段发送：超过 {@link #MAX_OUT_CHARS} 按「换行→空格→硬切」拆片（对齐 Pi chunkText，避免拦腰截断句子），
+     * 多片段尾带序号注记；首片引用 {@code replyQuote} 指定的消息，引用失败降级普通发送保送达。
+     */
+    private void sendChunks(String chatId, String replyQuote, String text) {
         FeishuSettings.Config cfg = settings.current();
         if (cfg.appId().isBlank() || cfg.appSecret().isBlank()) {
-            log.warn("飞书发送跳过（凭证缺失）: chat={}", target.chatId());
+            log.warn("飞书发送跳过（凭证缺失）: chat={}", chatId);
             return;
         }
-        String body = truncate(text == null ? "" : text);
-        com.lark.oapi.Client api = com.lark.oapi.Client.newBuilder(cfg.appId(), cfg.appSecret()).build();
-        com.lark.oapi.service.im.v1.model.CreateMessageReq req =
-                com.lark.oapi.service.im.v1.model.CreateMessageReq.newBuilder()
-                        .receiveIdType("chat_id")
-                        .createMessageReqBody(
-                                com.lark.oapi.service.im.v1.model.CreateMessageReqBody.newBuilder()
-                                        .receiveId(target.chatId())
-                                        .msgType("text")
-                                        .content("{\"text\":\"" + jsonEscape(body) + "\"}")
-                                        .build())
-                        .build();
-        try {
-            com.lark.oapi.service.im.v1.model.CreateMessageResp resp = api.im().v1().message().create(req);
-            if (!resp.success()) {
-                log.warn("飞书发送失败: chat={} code={} msg={}", target.chatId(), resp.getCode(), resp.getMsg());
+        List<String> chunks = chunkText(text, MAX_OUT_CHARS);
+        int total = chunks.size();
+        for (int i = 0; i < total; i++) {
+            String body = total > 1 ? chunks.get(i) + "\n（" + (i + 1) + "/" + total + "）" : chunks.get(i);
+            String replyTo = i == 0 ? replyQuote : null;
+            if (!postText(chatId, replyTo, body) && replyTo != null) {
+                postText(chatId, null, body);
             }
-        } catch (Exception e) {
-            log.warn("飞书发送异常: chat={} {}", target.chatId(), e.getMessage());
         }
+    }
+
+    /**
+     * 发一条文本（{@code replyToMessageId} 非空走引用回复接口）；频控退避重试一次。
+     * 返回是否成功；失败只留日志不抛出（出站不炸调用方）。
+     */
+    private boolean postText(String chatId, String replyToMessageId, String body) {
+        String content = "{\"text\":\"" + jsonEscape(body) + "\"}";
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                com.lark.oapi.Client api = api();
+                BaseResponse<?> resp;
+                if (replyToMessageId == null) {
+                    resp = api.im().v1().message().create(CreateMessageReq.newBuilder()
+                            .receiveIdType("chat_id")
+                            .createMessageReqBody(CreateMessageReqBody.newBuilder()
+                                    .receiveId(chatId).msgType("text").content(content).build())
+                            .build());
+                } else {
+                    resp = api.im().v1().message().reply(ReplyMessageReq.newBuilder()
+                            .messageId(replyToMessageId)
+                            .replyMessageReqBody(ReplyMessageReqBody.newBuilder()
+                                    .msgType("text").content(content).build())
+                            .build());
+                }
+                if (resp.success()) {
+                    return true;
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                log.warn("飞书发送失败: chat={} reply={} code={} msg={}",
+                        chatId, replyToMessageId != null, resp.getCode(), resp.getMsg());
+                return false;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return false;
+            } catch (Exception e) {
+                log.warn("飞书发送异常: chat={} {}", chatId, e.getMessage());
+                return false;
+            }
+        }
+        return false;
+    }
+
+    /** REST 客户端（凭证指纹缓存；并发重建无害——两个实例都合法，后写者胜）。 */
+    private com.lark.oapi.Client api() {
+        FeishuSettings.Config cfg = settings.current();
+        String key = cfg.appId() + ":" + cfg.appSecret();
+        com.lark.oapi.Client cached = apiClient;
+        if (cached != null && key.equals(apiClientKey)) {
+            return cached;
+        }
+        com.lark.oapi.Client fresh = com.lark.oapi.Client.newBuilder(cfg.appId(), cfg.appSecret()).build();
+        apiClient = fresh;
+        apiClientKey = key;
+        return fresh;
     }
 
     /**
@@ -144,14 +220,13 @@ public class FeishuChannel implements Channel {
             return null;
         }
         try {
-            com.lark.oapi.Client api = com.lark.oapi.Client.newBuilder(cfg.appId(), cfg.appSecret()).build();
             CreateMessageReactionReq req = CreateMessageReactionReq.newBuilder()
                     .messageId(messageId)
                     .createMessageReactionReqBody(CreateMessageReactionReqBody.newBuilder()
                             .reactionType(Emoji.newBuilder().emojiType("Typing").build())
                             .build())
                     .build();
-            CreateMessageReactionResp resp = api.im().v1().messageReaction().create(req);
+            CreateMessageReactionResp resp = api().im().v1().messageReaction().create(req);
             if (resp.success() && resp.getData() != null) {
                 return resp.getData().getReactionId();
             }
@@ -168,9 +243,7 @@ public class FeishuChannel implements Channel {
             return;
         }
         try {
-            FeishuSettings.Config cfg = settings.current();
-            com.lark.oapi.Client api = com.lark.oapi.Client.newBuilder(cfg.appId(), cfg.appSecret()).build();
-            api.im().v1().messageReaction().delete(DeleteMessageReactionReq.newBuilder()
+            api().im().v1().messageReaction().delete(DeleteMessageReactionReq.newBuilder()
                     .messageId(messageId)
                     .reactionId(reactionId)
                     .build());
@@ -204,10 +277,19 @@ public class FeishuChannel implements Channel {
         }
     }
 
-    /** content JSON 里取纯文本（{"text":"..."}），JSON 解析失败回退原文。 */
+    /**
+     * content JSON 里取纯文本：post 富文本（递归收集 text tag）优先，
+     * 其次 {@code {"text":"..."}} 纯文本结构，解析失败回退原文。
+     */
     static String extractText(String content) {
         if (content == null) {
             return "";
+        }
+        if (content.contains("\"post\"")) {
+            String post = extractPostText(content);
+            if (post != null) {
+                return post;
+            }
         }
         int idx = content.indexOf("\"text\"");
         if (idx < 0) {
@@ -255,12 +337,74 @@ public class FeishuChannel implements Channel {
         return sb.toString();
     }
 
-    /** 超长截断（方案口径：单条 ~4000 字，超长一期直接截断，转文件二期做）。 */
-    static String truncate(String text) {
-        if (text.length() <= MAX_OUT_CHARS) {
-            return text;
+    /**
+     * post 富文本（{@code {"title":..,"post":{"zh-cn":{"content":[[...]]}}}}）取纯文本：
+     * 段落间换行、段内元素直接拼接，title 非空前置。结构不符/解析失败返回 null（调用方回退）。
+     */
+    private static String extractPostText(String content) {
+        try {
+            JsonNode root = POST_JSON.readTree(content);
+            JsonNode post = root.path("post");
+            if (!post.isObject()) {
+                return null;
+            }
+            StringBuilder sb = new StringBuilder();
+            post.fields().forEachRemaining(lang -> collectParagraphs(lang.getValue().path("content"), sb));
+            String text = sb.toString().trim();
+            if (text.isEmpty()) {
+                return null;
+            }
+            String title = root.path("title").asText("").trim();
+            return title.isEmpty() ? text : title + "\n" + text;
+        } catch (Exception e) {
+            return null;
         }
-        return text.substring(0, MAX_OUT_CHARS) + "\n…（内容过长已截断，完整结果见 HiMate 界面）";
+    }
+
+    /** content 数组：外层每项一段落，段内每项取 text tag 直接拼（at/图片等无 text 的元素跳过）。 */
+    private static void collectParagraphs(JsonNode paragraphs, StringBuilder sb) {
+        if (!paragraphs.isArray()) {
+            return;
+        }
+        for (JsonNode paragraph : paragraphs) {
+            if (!paragraph.isArray()) {
+                continue;
+            }
+            StringBuilder line = new StringBuilder();
+            for (JsonNode element : paragraph) {
+                String t = element.path("text").asText("");
+                if (!t.isEmpty()) {
+                    line.append(t);
+                }
+            }
+            if (line.length() > 0) {
+                if (sb.length() > 0) {
+                    sb.append('\n');
+                }
+                sb.append(line);
+            }
+        }
+    }
+
+    /** 按段拆分：优先换行断点，次选空格，兜底硬切（对齐 Pi Discord chunkText）。每片 ≤ limit。 */
+    static List<String> chunkText(String text, int limit) {
+        List<String> chunks = new ArrayList<>();
+        String rest = text == null ? "" : text.trim();
+        while (rest.length() > limit) {
+            int cut = rest.lastIndexOf('\n', limit);
+            if (cut < limit / 2) {
+                cut = rest.lastIndexOf(' ', limit);
+            }
+            if (cut < limit / 2) {
+                cut = limit;
+            }
+            chunks.add(rest.substring(0, cut).stripTrailing());
+            rest = rest.substring(cut).stripLeading();
+        }
+        if (!rest.isEmpty()) {
+            chunks.add(rest);
+        }
+        return chunks;
     }
 
     /** JSON 字符串转义（出站 content 手拼，防引号/换行破坏结构）。 */

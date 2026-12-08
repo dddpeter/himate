@@ -82,6 +82,21 @@ public class ChannelManager {
         log.warn("渠道不存在，丢弃出站: type={} chat={}", channelType, chatId);
     }
 
+    /** 发文本并引用渠道侧消息（通道不支持引用时降级普通发送；通道未跑则静默丢）。 */
+    public void sendReply(String channelType, String chatId, String replyToMessageId, String text) {
+        for (Channel channel : channels) {
+            if (channel.type().equals(channelType)) {
+                try {
+                    channel.sendReply(new ChannelTarget(channelType, chatId), replyToMessageId, text);
+                } catch (Exception e) {
+                    log.warn("渠道引用发送失败: type={} chat={} {}", channelType, chatId, e.getMessage());
+                }
+                return;
+            }
+        }
+        log.warn("渠道不存在，丢弃出站: type={} chat={}", channelType, chatId);
+    }
+
     /** 渠道运行状态（设置页展示）。 */
     public Map<String, Object> status() {
         FeishuSettings.Config cfg = settings.current();

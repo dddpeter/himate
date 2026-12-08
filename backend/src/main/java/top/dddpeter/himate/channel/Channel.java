@@ -19,8 +19,16 @@ public interface Channel {
     /** 已启动且连接健康。 */
     boolean running();
 
-    /** 发文本到目标会话；超长内容由实现截断/分段（单条上限见各通道实现）。 */
+    /** 发文本到目标会话；超长内容由实现分段（单条上限见各通道实现）。 */
     void sendText(ChannelTarget target, String text);
+
+    /**
+     * 发文本并引用渠道侧消息 {@code replyToMessageId}（对齐 Pi 渠道「回复挂触发消息下」的口径）。
+     * 引用失败（原消息撤回/超期等）实现应降级为普通发送，不炸主链路；默认实现无引用能力直接发。
+     */
+    default void sendReply(ChannelTarget target, String replyToMessageId, String text) {
+        sendText(target, text);
+    }
 
     /** 通道事件监听（由 {@link ChannelInboundDispatcher} 实现）。 */
     interface ChannelListener {
