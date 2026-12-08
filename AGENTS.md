@@ -5,7 +5,7 @@
 ## 项目速览
 
 - 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite，桌面端 Tauri 2 壳 + Java sidecar（唯一分发形态；jar+bat 打包链路已退役）
-- 目录：backend/（后端）、frontend/（前端，npm）、desktop/（桌面壳：Rust src-tauri + 兜底页 dist）、scripts/（dev-backend.sh 开发辅助）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
+- 目录：backend/（后端）、frontend/（前端，npm）、desktop/（桌面壳：Rust src-tauri + 兜底页 dist）、scripts/（dev-backend.sh / dev-backend.bat 开发辅助）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
 
 ## 构建与测试（Windows 本机）
 
