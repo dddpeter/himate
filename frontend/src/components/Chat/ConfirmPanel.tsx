@@ -59,10 +59,17 @@ export default function ConfirmPanel() {
 
   return (
     <div className="turn-process__confirm turn-process__confirm--panel" role="alertdialog" aria-label="确认敏感操作">
-      <div className="turn-process__confirm-text">
-        <span className="turn-process__confirm-badge">需要确认</span>
-        <code className="turn-process__confirm-target">{pending.confirm.description}</code>
+      <div className="turn-process__confirm-head">
+        <span className="turn-process__confirm-badge">
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path d="M8 1.5 13.5 3.6v4.1c0 3.4-2.3 5.9-5.5 6.8-3.2-.9-5.5-3.4-5.5-6.8V3.6L8 1.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+            <path d="m5.7 7.9 1.6 1.6 3-3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+          需要确认
+        </span>
+        <span className="turn-process__confirm-kind">{pending.confirm.description.startsWith('/') ? '写入文件' : '执行命令'}</span>
       </div>
+      <code className="turn-process__confirm-target">{pending.confirm.description}</code>
       <div className="turn-process__confirm-actions">
         <button type="button" className="turn-process__btn turn-process__btn--allow" disabled={busy} onClick={() => settle(true)}>
           {busy ? '提交中…' : '允许'}
@@ -70,6 +77,7 @@ export default function ConfirmPanel() {
         <button type="button" className="turn-process__btn turn-process__btn--deny" disabled={busy} onClick={() => settle(false)}>
           拒绝
         </button>
+        <span className="turn-process__confirm-timeout">无操作 2 分钟后将自动拒绝</span>
       </div>
       {error && <div className="turn-process__confirm-error">{error}</div>}
     </div>
