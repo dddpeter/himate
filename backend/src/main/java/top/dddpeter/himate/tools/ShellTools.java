@@ -153,7 +153,7 @@ public class ShellTools {
         String mode = settings.mode();
         if ("off".equals(mode)) {
             history.append(command, mode, -1, 0, false, "总闸关闭");
-            return "本地命令当前为关闭状态（设置 → 本地工具 可切换为「需确认」或「自动」）。";
+            return "本地命令当前为关闭状态（设置 → 本地工具 可切换为「自动」）。";
         }
         String sessionId = memoryId == null ? null : memoryId.toString();
         Path workDir;
@@ -182,6 +182,8 @@ public class ShellTools {
                 return "该命令命中危险规则（" + verdict.reason() + "），用户未确认执行（拒绝或超时）。"
                         + "不要原样重试，换一种不涉及破坏性操作的方案或询问用户。";
             }
+            // 停止后的幽灵确认卡被批准：信号仍在（未被新回合清除）时不执行，避免旧流里跑命令
+            StopCheck.throwIfStopped(sessionId);
             history.append(command, mode, -1, 0, true, "危险命令经用户确认执行：" + verdict.reason());
         }
         return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId), sessionId);
@@ -250,7 +252,12 @@ public class ShellTools {
             return sb.toString();
         } catch (top.dddpeter.himate.service.UserStoppedException stop) {
             // 评审 P1-3：停止自杀必须继续上翻——广捕 catch 会把它降级成普通错误文本，
-            // agent 循环杀不死、锁要到超时才释放；特定 catch 前置放行（不受检，无需 throws）
+            // agent 循环杀不死、锁要到超时才释放；特定 catch 前置放行（不受检，无需 throws）。
+            // 上翻前强杀进程树：waitForStoppable 循环内直接抛出，下方 killTree 不可达，
+            // 不补杀则子进程成孤儿（批准后的危险命令启动即被抛奍，破坏性操作继续跑）
+            if (process != null && process.isAlive()) {
+                killTree(process);
+            }
             throw stop;
         } catch (Exception e) {
             if (process != null && process.isAlive()) {

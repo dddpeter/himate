@@ -671,7 +671,7 @@ export async function fetchShellStatus(): Promise<ShellStatus | null> {
   }
 }
 
-/** 切换本地命令模式（off/confirm/auto）；不抛错 */
+/** 切换本地命令模式（off/auto）；不抛错 */
 export async function setShellMode(mode: string): Promise<ShellResult> {
   try {
     const { data } = await http.put<ShellResult>('/tools/shell/mode', { mode })

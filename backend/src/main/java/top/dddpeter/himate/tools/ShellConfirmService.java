@@ -19,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>工作方式：工具线程发起 {@link #await(String, long)} 并阻塞；管理界面「本地工具」标签页
  * 轮询 {@link #pending()} 看到指令后用 {@link #settle(String, boolean)} 放行或拒绝。
- * 超时（默认 120s）自动拒绝，避免永久挂住对话线程。
+ * 超时（默认 60s，可配 {@code AGENT_SHELL_CONFIRM_TIMEOUT}）自动拒绝，避免永久挂住对话线程。
  *
  * <p>状态机：pending → approved / rejected / expired。每次确认只对一条命令生效（一次性）。
  *

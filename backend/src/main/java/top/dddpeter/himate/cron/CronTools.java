@@ -17,7 +17,7 @@ import java.util.Map;
  * 「每天 9 点提醒我喝水」时由模型调用 create 自建任务。防滥用照抄 Octop：
  * 任务只能绑<b>当前会话</b>（memoryId 即会话）；name≤80/prompt≤2000 钳制；
  * task_type 描述里写选型指导（固定提醒用 TEXT，需分析新数据才用 AGENT）。
- * 执行调度在 {@link CronManager}；投递见 {@link CronDelivery}（AGENT 型执行期强制 HITL ask）。
+ * 执行调度在 {@link CronManager}；投递见 {@link CronDelivery}（普通 chat 链路执行，无 HITL 强制）。
  */
 @Component
 public class CronTools {

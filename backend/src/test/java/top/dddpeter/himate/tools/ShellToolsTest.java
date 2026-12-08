@@ -180,6 +180,7 @@ class ShellToolsTest {
         ShellTools t = tools(props(true, "auto"));
         String out = t.executeCommand("rm -rf /", 5, null, "sess-timeout");
         assertTrue(out.contains("用户未确认"), "未回执应按拒绝处理: " + out);
+        assertFalse(out.contains("exitCode"), "未确认不应真的执行");
         var items = new ShellHistoryStore(jdbc(), props(true, "auto")).recent(10);
         assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("危险命令未确认")),
                 "未确认要留痕: " + items);
@@ -192,7 +193,7 @@ class ShellToolsTest {
         ShellTools t = new ShellTools(p, new ShellGuard(p), confirmService, settings(p),
                 new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
                 new top.dddpeter.himate.service.StopSignalRegistry());
-        // sudo 在黑名单（需要提权）且无害可真实执行：回执允许后应真的跑起来
+        // sudo 在黑名单（需要提权）；机器无 sudo 时 shell 也返回 exitCode（127），断言依然成立
         java.util.concurrent.Future<String> fut = java.util.concurrent.CompletableFuture.supplyAsync(
                 () -> t.executeCommand("sudo --version", 8, null, "sess-approve"));
         String id = null;
@@ -207,6 +208,7 @@ class ShellToolsTest {
         org.junit.jupiter.api.Assertions.assertNotNull(id, "应登记待确认项");
         assertTrue(confirmService.settle(id, true), "回执允许应成功");
         String out = fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(out.contains("exitCode: "), "确认后应真实执行（拿到退出码）: " + out);
         assertTrue(out.contains("shell: "), "确认后应真实执行: " + out);
         var items = new ShellHistoryStore(jdbc(), p).recent(10);
         assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("危险命令经用户确认执行")),
@@ -214,10 +216,32 @@ class ShellToolsTest {
     }
 
     @Test
-    void 黑名单命令被拒绝且不执行() throws Exception {
-        ShellTools t = tools(props(true, "auto"));
-        String out = t.executeCommand("rm -rf /", 1);
-        assertTrue(out.contains("安全策略拒绝"));
+    void 危险命令用户显式拒绝后不执行并留痕() throws Exception {
+        // 主 UX 路径（点「拒绝」而非等超时）：settle(false) → await false → 拒绝文案 + 留痕 + 未执行
+        ShellProperties p = props(true, "auto");
+        ShellConfirmService confirmService = new ShellConfirmService(null);
+        ShellTools t = new ShellTools(p, new ShellGuard(p), confirmService, settings(p),
+                new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
+                new top.dddpeter.himate.service.StopSignalRegistry());
+        java.util.concurrent.Future<String> fut = java.util.concurrent.CompletableFuture.supplyAsync(
+                () -> t.executeCommand("rm -rf /", 8, null, "sess-deny"));
+        String id = null;
+        for (int i = 0; i < 60 && id == null; i++) {
+            var pend = confirmService.pending();
+            if (!pend.isEmpty()) {
+                id = String.valueOf(pend.get(0).get("id"));
+            } else {
+                Thread.sleep(50);
+            }
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(id, "应登记待确认项");
+        assertTrue(confirmService.settle(id, false), "回执拒绝应成功");
+        String out = fut.get(15, java.util.concurrent.TimeUnit.SECONDS);
+        assertTrue(out.contains("用户未确认"), "显式拒绝应返回拒绝文案: " + out);
+        assertFalse(out.contains("exitCode"), "拒绝后不应真的执行");
+        var items = new ShellHistoryStore(jdbc(), p).recent(10);
+        assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("危险命令未确认")),
+                "显式拒绝要留痕: " + items);
     }
 
     @Test

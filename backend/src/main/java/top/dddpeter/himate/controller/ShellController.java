@@ -26,8 +26,8 @@ import java.util.Map;
  * 本地命令管理端点（PLAN-V3 R5）：总闸开关、允许目录、运行模式、敏感写入确认回执、执行历史。
  *
  * <p>总闸与允许目录都存 SQLite，改完即时生效（{@link ShellSettings} 每轮取当前值，
- * 不依赖 assistant 缓存重建）。命令确认链路已下线，确认回执端点仅服务敏感文件写入
- * （{@code FileTools} 登记的确认项）。
+ * 不依赖 assistant 缓存重建）。确认回执端点服务危险命令（黑名单命中，{@code ShellTools}
+ * 登记）与敏感文件写入（{@code FileTools} 登记）两类确认项。
  */
 @RestController
 @RequestMapping("/api/v1/himate")

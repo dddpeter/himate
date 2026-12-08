@@ -44,7 +44,7 @@ import java.util.stream.Stream;
  * <ul>
  *   <li>{@link #forShell}：shell 命令子进程 = 完整环境 − 凭证名变量（KEY/TOKEN/SECRET/PASSWORD
  *       子串，大小写不敏感）+ 显式覆盖（覆盖不过滤——显式配置即用户意图）。安全主门是
- *       总闸 + off/confirm/auto + {@link top.dddpeter.himate.tools.ShellGuard} 黑名单 +
+ *       总闸 + off/auto 运行模式 + {@link top.dddpeter.himate.tools.ShellGuard} 黑名单 +
  *       回环监听 + 文件工具路径约束，env 凭证过滤只是纵深防御；</li>
  *   <li>{@link #forMcpStdio}：MCP stdio server = 完整环境 + mcp.json env 覆盖（不滤凭证——
  *       桌面 MCP 客户端通行语义，env 本体由用户在配置里显式管理）；{@code inherit=false}
