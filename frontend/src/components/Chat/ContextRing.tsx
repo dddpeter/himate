@@ -41,12 +41,19 @@ export default function ContextRing() {
   const estimated = !usage?.contextWindow
   const windowTokens = usage?.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : ESTIMATED_WINDOW
   // 上下文占用按服务端记忆窗口的体量算：inputTokens 是一轮内多次模型调用（工具循环）的累计值，
-  // 带 agentic 轮次时能到真实上下文的十几倍，不能当占用率用；旧消息没有 contextTokens 才回退
-  const used = usage?.contextTokens ?? usage?.inputTokens ?? 0
-  const ratio = Math.min(used / windowTokens, 1)
+  // 带 agentic 轮次时能到真实上下文的十几倍，不能当占用率用。contextTokens 缺失（旧后端/记忆
+  // 未建/多实例）时显示「--」——绝不拿累计输入冒充占用率（2026-12-08 "1.0M/1.0M 红环" 事故实证）
+  const contextKnown = usage?.contextTokens != null && usage.contextTokens > 0
+  // 写法注意：`contextKnown && usage ? usage.contextTokens : 0` 里 tsc 的别名条件收窄不传导到
+  // 属性访问（仍是 number | undefined），故用 ?? 链表达「contextKnown 时必非空」
+  const used = contextKnown ? usage?.contextTokens ?? 0 : 0
+  const ratio = contextKnown ? Math.min(used / windowTokens, 1) : 0
   const pct = Math.round(ratio * 100)
-  // 占用越高颜色越暖：绿 → 黄 → 红
-  const color = ratio > 0.85 ? 'var(--color-error)' : ratio > 0.6 ? 'var(--color-warning)' : 'var(--color-success)'
+  const unknownUsage = usage != null && !contextKnown
+  // 占用未知给中性灰；越高颜色越暖：绿 → 黄 → 红
+  const color = unknownUsage
+    ? 'var(--color-muted)'
+    : ratio > 0.85 ? 'var(--color-error)' : ratio > 0.6 ? 'var(--color-warning)' : 'var(--color-success)'
   // 缓存命中率仍按本轮输入算（contextTokens 是窗口体量，与缓存口径无关）
   const cachedPct = usage?.inputTokens && usage.inputTokens > 0 && usage.cachedTokens != null
     ? Math.round((usage.cachedTokens / usage.inputTokens) * 100)
@@ -63,13 +70,13 @@ export default function ContextRing() {
       onMouseEnter={() => setHover(true)}
       onMouseLeave={() => setHover(false)}
     >
-      {/* 用量文字与环同色：<已使用>/<窗口总量>；无 usage 时窗口可能是估算值，不显示 */}
+      {/* 用量文字与环同色：<已使用>/<窗口总量>；无 usage 或占用未知时窗口可能是估算值，不显示假数字 */}
       {usage && (
         <span className="ctx-ring__label" style={{ color }}>
-          {fmtTokens(used)} / {fmtTokens(windowTokens)}
+          {unknownUsage ? '--' : fmtTokens(used)} / {fmtTokens(windowTokens)}
         </span>
       )}
-      <svg width="18" height="18" viewBox="0 0 20 20" role="img" aria-label={usage ? `上下文 ${pct}% · ${fmtTokens(used)}/${fmtTokens(windowTokens)} tokens` : '上下文占用'}>
+      <svg width="18" height="18" viewBox="0 0 20 20" role="img" aria-label={unknownUsage ? '上下文占用未知' : usage ? `上下文 ${pct}% · ${fmtTokens(used)}/${fmtTokens(windowTokens)} tokens` : '上下文占用'}>
         <circle className="ctx-ring__track" cx="10" cy="10" r={R} />
         <circle
           className="ctx-ring__arc"
@@ -83,6 +90,12 @@ export default function ContextRing() {
           <b>上下文 {pct}%</b> · {fmtTokens(used)} / {fmtTokens(windowTokens)} tokens{estimated && '（估算）'}
           {usage.outputTokens != null && <> · 上轮输出 {fmtTokens(usage.outputTokens)}</>}
           {cachedPct != null && <> · 缓存 {cachedPct}%</>}
+          {unknownUsage && (
+            <>
+              <br />
+              <i>服务端未上报窗口占用，本轮累计输入 {usage.inputTokens != null ? fmtTokens(usage.inputTokens) : '--'}（含工具循环的各次调用，不代表占用）</i>
+            </>
+          )}
           {usage.contextTokens != null && usage.inputTokens != null && usage.inputTokens !== usage.contextTokens && (
             <>
               <br />
