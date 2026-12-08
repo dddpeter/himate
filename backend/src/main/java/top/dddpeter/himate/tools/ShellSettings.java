@@ -26,7 +26,7 @@ import java.util.Set;
  * <p>目录约束语义：模型指定的 {@code cwd} 必须落在允许目录（含子目录）内；
  * 未指定时用默认工作目录（{@code agent.shell.cwd} → {@code storage.local-path} → 用户目录），
  * 默认目录在初始化时自动并入允许列表。注意这是**工作目录**约束，不是文件系统沙箱——
- * 命令自身仍可访问其他路径，写操作请配合运行模式（需确认）。
+ * 命令自身仍可访问其他路径，破坏性命令由 {@code ShellGuard} 黑名单拦截。
  *
  * <p>允许目录 = 用户配置（{@code tools.shell.dirs}）∪ 项目工作目录（{@link ProjectStore}
  * 读时推导，**不落盘**到工具配置——项目改删自动生效）。会话归属项目时，默认工作目录
@@ -42,8 +42,9 @@ public class ShellSettings {
     public static final String KEY_DIRS = "tools.shell.dirs";
     public static final String KEY_SHELL = "tools.shell.shell";
 
-    public static final Set<String> MODES = Set.of("off", "confirm", "auto");
-    public static final String DEFAULT_MODE = "confirm";
+    /** 运行模式：off（一律拒绝）/ auto（过黑名单即执行）；命令确认链路已下线。 */
+    public static final Set<String> MODES = Set.of("off", "auto");
+    public static final String DEFAULT_MODE = "auto";
     /** Windows shell 选择：auto 探测（bash→PowerShell→cmd）/ 关键字直选 / 自定义可执行文件路径。 */
     public static final Set<String> SHELLS = Set.of("auto", "bash", "powershell", "cmd");
     public static final String DEFAULT_SHELL = "auto";
@@ -134,7 +135,7 @@ public class ShellSettings {
     public String setMode(String next) {
         String normalized = normalizeMode(next);
         if (!MODES.contains(normalized)) {
-            throw new IllegalArgumentException("非法模式：" + next + "（可选 off/confirm/auto）");
+            throw new IllegalArgumentException("非法模式：" + next + "（可选 off/auto）");
         }
         this.mode = normalized;
         persist(KEY_MODE, normalized);
@@ -417,7 +418,11 @@ public class ShellSettings {
 
     private static String normalizeMode(String raw) {
         String v = raw == null ? "" : raw.trim().toLowerCase();
-        return v.isEmpty() ? DEFAULT_MODE : v;
+        if (v.isEmpty()) {
+            return DEFAULT_MODE;
+        }
+        // 命令确认链路已下线：存量 confirm 一律迁移为 auto（黑名单/目录/超时约束不变）
+        return "confirm".equals(v) ? "auto" : v;
     }
 
     /** 存库值清洗：空回退默认；关键字大小写归一；其余（自定义路径/损坏值）原样透传，运行时按降级链处理。 */

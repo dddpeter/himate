@@ -21,7 +21,7 @@
 | 技能启停 | 目录式技能逐项启用/禁用 + 重新扫描；禁用不进入提示与工具 | 无 |
 | MCP 管理 | mcp.json 热重载、粘贴导入/启停/删除、可用性指示与工具清单；配置文件损坏（非法 JSON / 顶层非对象）时拒绝写入并保留原文件 | MCP 服务（可选） |
 | Skill 管理 | 启停、重扫、.zip/SKILL.md 上传安装（覆盖安装先拷贝再原子替换，失败不丢旧版）、附带文件按需读取（.env / *.pem / *.key 等密钥类文件拒绝读取） | — |
-| 本地命令 | 三层安全门（总闸/模式/黑名单）+ 确认回执 + 执行历史；「需确认」模式下命中只读白名单的命令（ps/ls/cat 等，含重定向/命令替换一票否决，内容读取类按用户决策纳入）免逐条确认直接执行；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切） | 需 `agent.shell.allowed=true` |
+| 本地命令 | 三层安全门（总闸/模式/黑名单）+ 危险命令人工确认 + 执行历史；普通命令零确认直接执行，黑名单命中的真正危险命令（删除/格式化/关机等）在聊天窗弹确认卡由用户拍板，未确认 60 秒自动拒绝；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切） | 需 `agent.shell.allowed=true` |
 | 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
@@ -162,10 +162,9 @@ services:
 | GET | `/api/v1/himate/tools/shell` | 本地命令状态（总闸/模式/允许目录/默认工作目录/待确认） |
 | PUT | `/api/v1/himate/tools/shell/enabled` | 开关总闸（SQLite，即时生效，无需重启） |
 | PUT | `/api/v1/himate/tools/shell/dirs` | 整体替换允许工作目录（默认 `~/.himate` + 用户目录，路径须已存在） |
-| PUT | `/api/v1/himate/tools/shell/mode` | 切换模式 off/confirm/auto |
+| PUT | `/api/v1/himate/tools/shell/mode` | 切换模式 off/auto |
 | PUT | `/api/v1/himate/tools/shell/shell` | 切换 Windows shell：auto/bash/powershell/cmd/自定义路径（SQLite，下一轮命令生效） |
-| PUT | `/api/v1/himate/tools/shell/safe-commands` | 整体替换安全命令白名单自定义动词（仅单个词，最多 64 条；命中免确认，黑名单仍优先） |
-| POST | `/api/v1/himate/tools/shell/{confirmId}` | 待确认命令回执（放行/拒绝） |
+| POST | `/api/v1/himate/tools/shell/{confirmId}` | 危险命令/敏感写入确认回执（放行/拒绝） |
 | GET | `/api/v1/himate/tools/shell/history` | 本地命令执行历史 |
 | GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |
 | DELETE | `/api/v1/himate/memories?uri=` | 删除共享记忆（契约未实测，失败降级只读） |
@@ -251,7 +250,7 @@ React 18 + Vite ──/api 代理──▶ Spring Boot 3.4
 
 - 单机天花板：SQLite + 本地文件存储无横向扩展；访问密码只拦 API 调用，会话/共享记忆在登录用户间不隔离；`/files/**` 静态上传产物（消息内图片等）不在鉴权范围内——知道文件名即可匿名读取（文件名 UUID 不可枚举，消息接口泄露的 fileUrl 除外），需更强隔离时见 PLAN-AUTH §7 后续计划
 - 管理端点默认只监听 `127.0.0.1`（`server.address`，可用 `SERVER_ADDRESS` 覆盖；「设置 → 运行环境 · 服务监听」保存后以 SQLite 为准、重启生效）并叠加回环来源过滤（`himate.api.local-only` 首次默认值，之后动态跟随服务监听配置）：局域网访问需在界面切到「局域网」并重启，两处才会同时放开。这样做的前提是同源前端 + 本机单用户。局域网模式现已强制鉴权：必须先在本机设置访问密码，全来源（含局域网）调用 `/api/**` 均需 Bearer token（30 天有效，改密码即全部下线重登）；初始密码设置仅限本机发起。公网部署仍不建议直接暴露——无 HTTPS、无用户间数据隔离
-- 本地命令黑名单只是辅助拦截，不是沙箱：变量拼接/引号拆分等写法可以绕过，真正的隔离交给容器或受限账户；需要安全兜底时用「需确认」模式
+- 本地命令黑名单只是辅助拦截，不是沙箱：变量拼接/引号拆分等写法可以绕过；黑名单命中会弹人工确认卡（人肉审批是危险面的最后防线，未确认 60 秒自动拒绝），真正需要隔离时交给容器或受限账户
 - 文件工具的允许目录是按真实路径校验的（符号链接解析后，悬空链接直接拒绝），但目录内的普通文件一律可读写：敏感名单只管文件名，名单外的私密内容（如笔记里的密码）不会被拦；确认只针对敏感文件的写入，读取不设确认；read_file/edit_file 有 8MB 单文件上限，read_file 默认每次 600 行分段（返回尾注提示续读），再大的文件也建议 grep 定位后按段读
 - 遥测为进程内存量：重启归零，接 Micrometer/Prometheus 后可持久化
 - PLAN-V3 剩余：MCP 热加载与管理界面、记忆管理 UI、技能启停、本地命令执行（详见 docs/plans/2026-12-04-PLAN-V3.md）

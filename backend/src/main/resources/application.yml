@@ -57,11 +57,11 @@ agent:
   # 本地命令执行（PLAN-V3 R5）：总闸默认关闭，关闭时该工具对模型完全不可见
   shell:
     allowed: ${AGENT_SHELL_ALLOWED:false}
-    mode: ${AGENT_SHELL_MODE:confirm}          # off / confirm / auto（首次默认值，之后以 SQLite 为准）
+    mode: ${AGENT_SHELL_MODE:auto}            # off / auto（首次默认值，之后以 SQLite 为准；命令确认链路已下线，危险命令单独弹卡）
     shell: ${AGENT_SHELL_SHELL:auto}            # Windows shell：auto=bash→PowerShell→cmd 探测 / bash / powershell / cmd / 自定义路径（非 Windows 恒用 sh）
     cwd: ${AGENT_SHELL_CWD:}                   # 空则用 storage.local-path，工作目录锁死
     max-timeout-seconds: ${AGENT_SHELL_MAX_TIMEOUT:120}
-    confirm-timeout-seconds: ${AGENT_SHELL_CONFIRM_TIMEOUT:300}   # 人要看一眼再点：默认 5 分钟（2026-12-08 从 120 调高）
+    confirm-timeout-seconds: ${AGENT_SHELL_CONFIRM_TIMEOUT:60}    # 危险命令/敏感写入确认超时：默认 60 秒，未确认快速失败（2026-12 个人代理口径收紧）
     max-output-bytes: ${AGENT_SHELL_MAX_OUTPUT:8192}
     history-limit: ${AGENT_SHELL_HISTORY:200}
     blocked-patterns: []                       # 追加自定义黑名单正则

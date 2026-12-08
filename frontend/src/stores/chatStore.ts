@@ -56,7 +56,6 @@ const ACTIVE_MODELS_KEY = 'himate-active-models'
 /** 每会话选用的推理强度（sessionId → 档位；空串=模型默认） */
 const ACTIVE_EFFORTS_KEY = 'himate-active-efforts'
 const ACTIVE_CHAT_MODES_KEY = 'himate-active-chat-modes'
-const ACTIVE_HITL_KEY = 'himate-active-hitl'
 /** streaming 标记的过期时间：标签页崩溃残留的标记最多保留 10 分钟 */
 const STREAMING_TTL_MS = 10 * 60 * 1000
 /** 压缩提示的兜底过期时间：流被掐断导致收不到 compacted/compaction_failed 时自动清除 */
@@ -202,9 +201,6 @@ interface ChatState {
   /** 会话级对话模式（ask/plan/craft；空串=craft）。仅存前端选择，服务端粘滞值随请求写回 */
   sessionChatModes: Record<string, string>
   setSessionChatMode: (sessionId: string, mode: string) => void
-  /** 会话级 HITL 档位（ask=每次确认 / allow_all=全放行）。前端选择 + PUT 同步服务端粘滞 */
-  sessionHitlModes: Record<string, string>
-  setSessionHitlMode: (sessionId: string, mode: string) => void
   /** 各会话最近一次上下文压缩进度（sessionId → notice），顶栏提示用 */
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
@@ -475,7 +471,6 @@ export const useChatStore = create<ChatState>((set, get) => {
     sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
     sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
     sessionChatModes: lsGet<Record<string, string>>(ACTIVE_CHAT_MODES_KEY, {}),
-    sessionHitlModes: lsGet<Record<string, string>>(ACTIVE_HITL_KEY, {}),
     compactions: {},
 
     loadProjects: async () => {
@@ -530,12 +525,6 @@ export const useChatStore = create<ChatState>((set, get) => {
       const next = { ...get().sessionChatModes, [sessionId]: mode }
       lsSet(ACTIVE_CHAT_MODES_KEY, next)
       set({ sessionChatModes: next })
-    },
-
-    setSessionHitlMode: (sessionId, mode) => {
-      const next = { ...get().sessionHitlModes, [sessionId]: mode }
-      lsSet(ACTIVE_HITL_KEY, next)
-      set({ sessionHitlModes: next })
     },
 
     setCompaction: (sessionId, notice) => {
@@ -1005,24 +994,22 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { [id]: _m, ...restModels } = sessionModels
       const { [id]: _e, ...restEfforts } = sessionEfforts
       const { [id]: _cm, ...restChatModes } = sessionChatModes
-      const { [id]: _h, ...restHitl } = get().sessionHitlModes
-      lsSet(ACTIVE_HITL_KEY, restHitl)
       lsSet(ACTIVE_MODELS_KEY, restModels)
       lsSet(ACTIVE_EFFORTS_KEY, restEfforts)
       if (list.length === 0) {
         // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
-        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionHitlModes: restHitl })
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes })
         lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionHitlModes: restHitl })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionHitlModes: restHitl })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },

@@ -6,7 +6,6 @@ import org.mockito.Mockito;
 import top.dddpeter.himate.db.CronJobStore;
 import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.memory.SessionMessageStore;
-import top.dddpeter.himate.tools.HitlPolicyService;
 import top.dddpeter.himate.service.HiMateService;
 
 import java.util.ArrayList;
@@ -35,11 +34,9 @@ class CronDeliveryTest {
     void chat失败落一条失败通知气泡() {
         SessionMessageStore ms = Mockito.mock(SessionMessageStore.class);
         HiMateService hs = Mockito.mock(HiMateService.class);
-        HitlPolicyService hp = Mockito.mock(HitlPolicyService.class);
-        when(hp.policyOf("s1")).thenReturn(new HitlPolicyService.Policy("auto", List.of()));
         when(hs.chat(any())).thenReturn(ChatResponse.error("该会话正在处理上一个请求", "s1"));
         when(ms.load(anyString())).thenAnswer(inv -> new ArrayList<>());
-        CronDelivery d = new CronDelivery(ms, hs, hp);
+        CronDelivery d = new CronDelivery(ms, hs);
 
         CronDelivery.Result r = d.deliver(agentJob());
 
@@ -61,12 +58,10 @@ class CronDeliveryTest {
     void chat成功落用户与助手副本() {
         SessionMessageStore ms = Mockito.mock(SessionMessageStore.class);
         HiMateService hs = Mockito.mock(HiMateService.class);
-        HitlPolicyService hp = Mockito.mock(HitlPolicyService.class);
-        when(hp.policyOf("s1")).thenReturn(new HitlPolicyService.Policy("auto", List.of()));
         ChatResponse ok = ChatResponse.builder().type("text").content("搞定").sessionId("s1").build();
         when(hs.chat(any())).thenReturn(ok);
         when(ms.load(anyString())).thenAnswer(inv -> new ArrayList<>());
-        CronDelivery d = new CronDelivery(ms, hs, hp);
+        CronDelivery d = new CronDelivery(ms, hs);
 
         CronDelivery.Result r = d.deliver(agentJob());
 

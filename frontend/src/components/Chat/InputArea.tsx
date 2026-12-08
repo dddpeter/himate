@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore, uid } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { useSSE } from '../../hooks/useSSE'
-import { interjectSession, uploadFile, fetchSkills, updateHitlPolicy, fetchSlashCommands, putConfig } from '../../api/client'
+import { interjectSession, uploadFile, fetchSkills, fetchSlashCommands, putConfig } from '../../api/client'
 import type { SlashCommand } from '../../api/client'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
@@ -44,8 +44,6 @@ export default function InputArea() {
     setSessionEffort,
     sessionChatModes,
     setSessionChatMode,
-    sessionHitlModes,
-    setSessionHitlMode,
     pendingRetry,
     clearPendingRetry,
     dropMessage,
@@ -59,12 +57,6 @@ export default function InputArea() {
   const currentEffort = sessionEfforts[sessionId] || ''
   // 会话级对话模式（ask=只答不干 / plan=只出计划 / craft=自由执行）
   const currentChatMode = sessionChatModes[sessionId] || 'craft'
-  // 会话级 HITL 档位（ask=每次确认 / allow_all=命令免确认）；切换即 PUT 服务端粘滞
-  const currentHitl = sessionHitlModes[sessionId] || 'ask'
-  const changeHitl = (mode: string) => {
-    setSessionHitlMode(sessionId, mode)
-    void updateHitlPolicy(sessionId, mode)
-  }
 
   // ==================== 技能选择器：用户主动指定本轮使用的技能 ====================
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
@@ -684,17 +676,6 @@ export default function InputArea() {
           <div className="input-area__toolbar-right">
             {/* 上下文占用环（原顶栏迁来）：悬停显示 token 明细 */}
             <ContextRing />
-            {/* 会话级 HITL 档位（PLAN-CAPABILITY-UPGRADES 五）：命令确认的会话级覆盖，改切即同步服务端 */}
-            <select
-              className={`input-area__effort ${currentHitl !== 'ask' ? 'input-area__effort--mode' : ''}`}
-              value={currentHitl}
-              onChange={(e) => changeHitl(e.target.value)}
-              title="命令确认档位（仅当前会话生效）：每次确认 / 命令免确认（安全拦截仍然生效）"
-              aria-label="命令确认档位"
-            >
-              <option value="ask">每次确认</option>
-              <option value="allow_all">命令免确认</option>
-            </select>
             {/* 会话级对话模式（ask/plan/craft）：craft 不上送（后端粘滞值回落），其余显式写回粘滞 */}
             <select
               className={`input-area__effort ${currentChatMode !== 'craft' ? 'input-area__effort--mode' : ''}`}

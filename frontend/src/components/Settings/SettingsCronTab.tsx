@@ -74,7 +74,7 @@ export default function SettingsCronTab() {
     <div className="settings-tab">
       <h3>定时任务</h3>
       <p className="settings-tab__hint">
-        到点自动投递：TEXT 型直推文案不烧 token；AGENT 型每轮真实跑一次模型（执行期间命令确认强制为「每次确认」）。
+        到点自动投递：TEXT 型直推文案不烧 token；AGENT 型每轮真实跑一次模型。
         对话里也可以直接说「每天 9 点帮我…」让助手自建任务。
       </p>
       {loadError && <div className="settings-tab__error">{loadError}</div>}

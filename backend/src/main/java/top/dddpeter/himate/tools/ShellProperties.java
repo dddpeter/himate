@@ -18,8 +18,8 @@ public class ShellProperties {
 
     /** 总闸：false 时 ShellTools 不注册，模型看不到该工具。 */
     private boolean allowed = false;
-    /** 运行模式：off / confirm / auto（可在管理界面切换，存 SQLite）。 */
-    private String mode = "confirm";
+    /** 运行模式：off / auto（可在管理界面切换，存 SQLite；命令确认链路已下线）。 */
+    private String mode = "auto";
     /** Windows shell 选择：auto / bash / powershell / cmd / 自定义可执行文件路径（存 SQLite，非 Windows 恒用 sh）。 */
     private String shell = "auto";
     /** 工作目录（默认直接用 storage.local-path）。 */

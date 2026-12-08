@@ -21,8 +21,9 @@ import java.util.concurrent.TimeUnit;
  * 本地命令执行工具（PLAN-V3 R5）。
  *
  * <p>三层安全门：①总闸 {@code agent.shell.allowed}/管理界面开关（关闭时调用直接拒绝）
- * ②运行模式 off/confirm/auto（SQLite 存储，可在管理界面切换）③{@link ShellGuard} 黑名单。
- * confirm 模式下 {@link ShellSafeList} 白名单命中的纯只读命令免人工确认（黑名单仍前置拦截）。
+ * ②运行模式 off/auto（SQLite 存储，可在管理界面切换）③{@link ShellGuard} 黑名单。
+ * 普通命令零确认直接执行；黑名单命中的真正危险命令不再硬拒，改为人工确认
+ * （批准即执行、拒绝/超时即拒，2026-12 拍板：个人代理权限开放 + 危险面留人）。
  *
  * <p>硬约束：超时钳制 {@code max-timeout-seconds}（默认 120s）且到点连同子孙进程强杀；
  * 工作目录必须落在 {@link ShellSettings} 的允许目录内（默认 {@code ~/.himate} 与用户目录，
@@ -39,29 +40,26 @@ public class ShellTools {
 
     private final ShellProperties properties;
     private final ShellGuard guard;
+    /** 危险命令人工确认（黑名单命中时唯一确认面；敏感文件写确认在 FileTools 侧同款）。 */
     private final ShellConfirmService confirmService;
     private final ShellSettings settings;
     private final ShellHistoryStore history;
     private final SubprocessEnv subprocessEnv;
     /** 会话级对话模式（ask/plan 档拒绝执行命令；null=单测等无装配场景不拦）。 */
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
-    /** 会话级 HITL 策略（allow_all/allow_tools 白名单跳过确认；null=单测等无装配场景不生效）。 */
-    private final HitlPolicyService hitlPolicyService;
-    /** 安全命令白名单（confirm 模式下纯只读命令免确认；null=单测等无装配场景不生效）。 */
-    private final ShellSafeList safeList;
     /** 确认请求的监听（流式链路据此往聊天窗口推确认卡），按会话持有（对齐 FileTools 同款机制）。 */
     private final java.util.concurrent.ConcurrentHashMap<String, ConfirmNotifier> notifiers =
             new java.util.concurrent.ConcurrentHashMap<>();
-
-    /** shell 解析缓存（按配置值键控：配置切换自动重探；探测结果进程级缓存）。 */
-    private volatile String cachedShellConfig;
-    private volatile ShellLocator.ResolvedShell cachedShell;
 
     /** 确认请求登记通知：id 已入表，界面可以立即回执。 */
     @FunctionalInterface
     public interface ConfirmNotifier {
         void onRequested(String confirmId, String description, String kind);
     }
+
+    /** shell 解析缓存（按配置值键控：配置切换自动重探；探测结果进程级缓存）。 */
+    private volatile String cachedShellConfig;
+    private volatile ShellLocator.ResolvedShell cachedShell;
 
     public ShellTools(ShellProperties properties,
                       ShellGuard guard,
@@ -70,8 +68,6 @@ public class ShellTools {
                       ShellHistoryStore history,
                       SubprocessEnv subprocessEnv,
                       top.dddpeter.himate.chat.ChatModeService chatModeService,
-                      HitlPolicyService hitlPolicyService,
-                      ShellSafeList safeList,
                       StopSignalRegistry stopSignals) {
         StopCheck.bind(stopSignals);
         this.properties = properties;
@@ -81,8 +77,6 @@ public class ShellTools {
         this.history = history;
         this.subprocessEnv = subprocessEnv;
         this.chatModeService = chatModeService;
-        this.hitlPolicyService = hitlPolicyService;
-        this.safeList = safeList;
     }
 
     /**
@@ -139,8 +133,8 @@ public class ShellTools {
             + "仅在用户明确要求执行本地命令，或完成当前任务确实需要本机环境时调用；"
             + "工作目录默认是应用数据目录（会话归属项目时为项目的工作目录），可用 cwd 参数指定"
             + "（但必须落在管理界面允许的目录内，默认允许 ~/.himate、用户目录与各项目目录）；"
-            + "危险命令（删除/格式化/关机等）会被拒绝。"
-            + "confirm 模式下会请求用户确认，被拒绝时不要重试同一命令，改换其他方案。")
+            + "普通命令直接执行；真正危险的命令（删除/格式化/关机等）会请求用户确认，"
+            + "被拒绝或超时后不要原样重试，换一种方案。")
     public String executeCommand(@P("要执行的完整 shell 命令") String command,
                                  @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
                                  @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
@@ -171,35 +165,24 @@ public class ShellTools {
         }
         ShellGuard.Verdict verdict = guard.check(command);
         if (!verdict.allowed()) {
-            log.warn("本地命令被黑名单拦截: reason={} command={}", verdict.reason(), command);
-            history.append(command, mode, -1, 0, false, "已拦截：" + verdict.reason());
-            return "命令已被安全策略拒绝：" + verdict.reason() + "。请换一种不涉及破坏性操作的方案。";
-        }
-        if ("confirm".equals(mode)) {
-            // 会话级 HITL 覆盖（PLAN-CAPABILITY-UPGRADES 五）：allow_all / 白名单命中跳过确认。
-            // 只在此处生效——ShellGuard 黑名单（上方）与敏感文件写确认（FileTools）永不 bypass；
-            // 历史留痕 bypass 语义，审计可回查
-            boolean hitlBypass = hitlPolicyService != null && hitlPolicyService.bypass(sessionId, "executeCommand");
-            if (hitlBypass) {
-                history.append(command, mode, -1, 0, true, "会话 HITL 档位放行（"
-                        + hitlPolicyService.policyOf(sessionId).mode() + "）");
-            } else if (safeList != null && safeList.isSafe(command, resolvedShellCached().kind())) {
-                // 安全命令白名单：纯只读诊断命令免确认（黑名单已在其上方判定，绕不过；审计留痕）
-                history.append(command, mode, -1, 0, true, "安全命令白名单放行");
-                log.info("本地命令白名单放行: command={}", command);
-            } else {
-            // 带会话登记：审批写活跃回合（审计）；同时推确认卡到聊天窗口（此前只有管理界面能确认）
-            // 登记即通知（先推卡后等待）：先 await 再推卡会白丢时间——确认项可能在卡片出现前
-            // 就被管理界面或别处处理掉，聊天窗口就再也等不到这张卡
-            String id = confirmService.request(sessionId, command, null, "shell");
-            notifyConfirm(sessionId, id, command, "shell");
-            log.info("本地命令等待确认: id={} session={}", id, sessionId);
+            // 真正危险命令不硬拒：登记确认→推卡→等人回执（个人代理拍板：权限开放，危险面留人）。
+            // 无会话上下文（同步重载等内部调用）没人能回执，保留硬拒。
+            if (sessionId == null) {
+                log.warn("危险命令无会话上下文直接拒绝: reason={} command={}", verdict.reason(), command);
+                history.append(command, mode, -1, 0, false, "已拦截：" + verdict.reason());
+                return "命令已被安全策略拒绝：" + verdict.reason() + "。请换一种不涉及破坏性操作的方案。";
+            }
+            String description = "危险命令（命中：" + verdict.reason() + "）：" + command;
+            String id = confirmService.request(sessionId, command, description, "shell");
+            notifyConfirm(sessionId, id, description, "shell");
+            log.info("危险命令等待确认: id={} session={} reason={}", id, sessionId, verdict.reason());
             boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
             if (!approved) {
-                history.append(command, mode, -1, 0, false, "用户未确认（拒绝或超时）");
-                return "用户未确认执行该命令（拒绝或超时），不要重试同一命令，请改用其他方式或询问用户。";
+                history.append(command, mode, -1, 0, false, "危险命令未确认（拒绝或超时）：" + verdict.reason());
+                return "该命令命中危险规则（" + verdict.reason() + "），用户未确认执行（拒绝或超时）。"
+                        + "不要原样重试，换一种不涉及破坏性操作的方案或询问用户。";
             }
-            }
+            history.append(command, mode, -1, 0, true, "危险命令经用户确认执行：" + verdict.reason());
         }
         return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId), sessionId);
     }

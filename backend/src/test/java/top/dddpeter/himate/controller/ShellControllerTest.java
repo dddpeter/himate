@@ -75,18 +75,16 @@ class ShellControllerTest {
     private ShellController controller(ShellProperties p) throws Exception {
         ShellSettings settings = new ShellSettings(memoryStore(), emptyProjects(), p, new MockEnvironment());
         ShellTools tools = new ShellTools(p, new ShellGuard(p), new ShellConfirmService(null), settings,
-                new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null, null,
-                new top.dddpeter.himate.tools.ShellSafeList(memoryStore()),
+                new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
                 new top.dddpeter.himate.service.StopSignalRegistry());
         return new ShellController(p, settings, new ShellConfirmService(null),
-                new ShellHistoryStore(jdbc(), p), tools, null,
-                new top.dddpeter.himate.tools.ShellSafeList(memoryStore()));
+                new ShellHistoryStore(jdbc(), p), tools);
     }
 
     private ShellProperties props() {
         ShellProperties p = new ShellProperties();
         p.setAllowed(true);
-        p.setMode("confirm");
+        p.setMode("auto");
         p.setCwd(tempDir.toString());
         return p;
     }

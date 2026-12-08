@@ -23,11 +23,11 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 本地命令管理端点（PLAN-V3 R5）：总闸开关、允许目录、运行模式、确认回执、执行历史。
+ * 本地命令管理端点（PLAN-V3 R5）：总闸开关、允许目录、运行模式、敏感写入确认回执、执行历史。
  *
  * <p>总闸与允许目录都存 SQLite，改完即时生效（{@link ShellSettings} 每轮取当前值，
- * 不依赖 assistant 缓存重建）。确认流程：模型发起命令 → 后端阻塞等待 →
- * 本页「待确认」列表展示 → 用户放行/拒绝 → 工具继续或返回「未确认」，超时自动拒绝。
+ * 不依赖 assistant 缓存重建）。命令确认链路已下线，确认回执端点仅服务敏感文件写入
+ * （{@code FileTools} 登记的确认项）。
  */
 @RestController
 @RequestMapping("/api/v1/himate")
@@ -41,48 +41,16 @@ public class ShellController {
     private final ShellHistoryStore historyStore;
     private final ShellTools shellTools;
 
-    private final top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService;
-    private final top.dddpeter.himate.tools.ShellSafeList safeList;
-
     public ShellController(ShellProperties properties,
                            ShellSettings settings,
                            ShellConfirmService confirmService,
                            ShellHistoryStore historyStore,
-                           ShellTools shellTools,
-                           top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService,
-                           top.dddpeter.himate.tools.ShellSafeList safeList) {
+                           ShellTools shellTools) {
         this.properties = properties;
         this.settings = settings;
         this.confirmService = confirmService;
         this.historyStore = historyStore;
         this.shellTools = shellTools;
-        this.hitlPolicyService = hitlPolicyService;
-        this.safeList = safeList;
-    }
-
-    /** 会话级 HITL 档位查询（ask 默认）。 */
-    @org.springframework.web.bind.annotation.GetMapping("/tools/hitl/{sessionId}")
-    public Map<String, Object> hitlPolicy(@org.springframework.web.bind.annotation.PathVariable String sessionId) {
-        var policy = hitlPolicyService.policyOf(sessionId);
-        return Map.of("mode", policy.mode(), "tools", policy.tools());
-    }
-
-    /** 会话级 HITL 档位设置：{mode: ask|allow_all|allow_tools, tools?: [工具名...]}；mode=ask 清白名单。 */
-    @org.springframework.web.bind.annotation.PutMapping("/tools/hitl/{sessionId}")
-    public Map<String, Object> setHitlPolicy(
-            @org.springframework.web.bind.annotation.PathVariable String sessionId,
-            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
-        try {
-            String mode = body == null ? null : String.valueOf(body.getOrDefault("mode", "ask"));
-            @SuppressWarnings("unchecked")
-            List<String> tools = body == null ? null : (List<String>) body.getOrDefault("tools", List.of());
-            var policy = hitlPolicyService.setPolicy(sessionId, mode, tools);
-            return Map.of("ok", true, "mode", policy.mode(), "tools", policy.tools());
-        } catch (IllegalArgumentException e) {
-            return Map.of("ok", false, "error", e.getMessage());
-        } catch (Exception e) {
-            return Map.of("ok", false, "error", "策略保存失败：" + e.getMessage());
-        }
     }
 
     /** 本地命令总览：总闸、允许目录（用户配置 + 项目目录分区）、模式、默认工作目录、待确认列表。 */
@@ -91,7 +59,7 @@ public class ShellController {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("allowed", settings.enabled());
         m.put("mode", settings.mode());
-        m.put("modes", List.of("off", "confirm", "auto"));
+        m.put("modes", List.of("off", "auto"));
         m.put("cwd", settings.defaultCwd().toString());
         m.put("dirs", settings.dirs().stream().map(Path::toString).toList());
         // 项目目录：读时推导并入允许目录，这里单独列出供界面只读展示
@@ -105,30 +73,8 @@ public class ShellController {
         m.put("shell", settings.shell());
         m.put("shells", ShellSettings.SHELLS.stream().sorted().toList());
         m.put("shellResolved", shellTools.resolvedShell());
-        m.put("safeCommands", safeList.extras());
-        m.put("builtinSafeVerbs", safeList.builtinVerbs(shellTools.resolvedShellKind()));
         m.put("pending", confirmService.pending());
         return m;
-    }
-
-    /**
-     * 安全命令白名单（confirm 模式免确认动词表）：{@code {commands: [动词...]}} 全量替换。
-     * 动词仅单个词（无空格/管道/重定向），上限 64 条、单条 128 字符；返回 {@code ok=false}
-     * 时携带 {@code error}。
-     */
-    @org.springframework.web.bind.annotation.PutMapping("/tools/shell/safe-commands")
-    public Map<String, Object> setSafeCommands(
-            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
-        Object raw = body == null ? null : body.get("commands");
-        if (!(raw instanceof List<?> list)) {
-            return Map.of("ok", false, "error", "缺少 commands 参数");
-        }
-        try {
-            List<String> saved = safeList.setExtras(list.stream().map(String::valueOf).toList());
-            return Map.of("ok", true, "commands", saved);
-        } catch (IllegalArgumentException | IllegalStateException e) {
-            return Map.of("ok", false, "error", e.getMessage());
-        }
     }
 
     /**
@@ -160,8 +106,8 @@ public class ShellController {
         }
         boolean next = Boolean.parseBoolean(String.valueOf(raw));
         if (next && "off".equals(settings.mode())) {
-            // 打开总闸时若模式仍是 off，顺手切到「需确认」，避免开了却什么都执行不了
-            settings.setMode("confirm");
+            // 打开总闸时若模式仍是 off，顺手切到 auto，避免开了却什么都执行不了
+            settings.setMode("auto");
         }
         settings.setEnabled(next);
         log.info("本地命令总闸经管理界面切换: enabled={}", next);
@@ -195,7 +141,7 @@ public class ShellController {
         return Map.of("ok", true, "removed", removed);
     }
 
-    /** 切换运行模式（off/confirm/auto），与总闸无关。 */
+    /** 切换运行模式（off/auto），与总闸无关。 */
     @PutMapping("/tools/shell/mode")
     public Map<String, Object> setMode(@RequestBody Map<String, Object> body) {
         Object raw = body == null ? null : body.get("mode");
@@ -210,7 +156,7 @@ public class ShellController {
         }
     }
 
-    /** 确认回执：放行/拒绝某条待确认命令。 */
+    /** 确认回执：放行/拒绝敏感文件写入等待确认项（FileTools 登记）。 */
     @PostMapping("/tools/shell/{confirmId}")
     public Map<String, Object> settle(@PathVariable String confirmId, @RequestBody Map<String, Object> body) {
         boolean approve = body != null && Boolean.parseBoolean(String.valueOf(body.get("approve")));
@@ -218,7 +164,7 @@ public class ShellController {
         if (!done) {
             return Map.of("ok", false, "error", "确认项不存在或已结束");
         }
-        log.info("本地命令确认回执: id={} approve={}", confirmId, approve);
+        log.info("确认回执: id={} approve={}", confirmId, approve);
         return Map.of("ok", true, "approve", approve);
     }
 

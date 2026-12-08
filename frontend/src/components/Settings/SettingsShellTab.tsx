@@ -8,9 +8,7 @@ import {
   setShellDirs,
   setShellEnabled,
   setShellMode,
-  setShellSafeCommands,
   setTerminalEnabled,
-  settleShellConfirm,
 } from '../../api/client'
 import type { ShellHistoryItem, ShellStatus } from '../../types'
 
@@ -19,7 +17,6 @@ const HISTORY_FETCH = 50
 
 const MODE_LABEL: Record<string, string> = {
   off: '关闭',
-  confirm: '需确认',
   auto: '自动',
 }
 
@@ -31,10 +28,10 @@ const SHELL_LABEL: Record<string, string> = {
 }
 
 /**
- * 本地工具 Tab（PLAN-V3 R5）：总闸开关、允许目录管理、运行模式切换、待确认命令回执、执行历史。
+ * 本地工具 Tab（PLAN-V3 R5）：总闸开关、允许目录管理、运行模式切换、执行历史。
  *
  * <p>总闸与允许目录都存后端 SQLite，保存后下一轮对话即时生效（工具每次调用取当前值）。
- * confirm 模式下工具线程会阻塞等待回执（后端最长 120s），这里定时轮询待确认列表。
+ * 危险命令/敏感文件写入的确认卡在聊天窗口呈现（ConfirmPanel），本页不再列待确认项。
  */
 export default function SettingsShellTab() {
   const [status, setStatus] = useState<ShellStatus | null>(null)
@@ -49,33 +46,20 @@ export default function SettingsShellTab() {
   const [terminalEnabled, setTerminalEnabledState] = useState<boolean | null>(null)
 
   // 允许目录的编辑态（baseline = 服务端已保存，draft = 编辑中）。
-  // ref 镜像供 load() 判断「草稿是否有未保存改动」——confirm 模式下 2s 轮询会反复走 load()，
-  // 若无条件 setDirDraft(服务端值)，用户刚点「添加」的条目会在 2s 内被冲掉（草稿须脏保护）
+  // ref 镜像供 load() 判断「草稿是否有未保存改动」——若无条件 setDirDraft(服务端值)，
+  // 用户刚点「添加」的条目会被冲掉（草稿须脏保护）
   const [dirBaseline, setDirBaseline] = useState<string[]>([])
   const [dirDraft, setDirDraftState] = useState<string[]>([])
   const dirBaselineRef = useRef<string[]>([])
   const dirDraftRef = useRef<string[]>([])
   const [dirInput, setDirInput] = useState('')
-  // 安全命令白名单编辑态（同允许目录：baseline/draft + ref 镜像脏保护，防 2s 轮询冲掉草稿）
-  const [safeBaseline, setSafeBaseline] = useState<string[]>([])
-  const [safeDraft, setSafeDraftState] = useState<string[]>([])
-  const safeBaselineRef = useRef<string[]>([])
-  const safeDraftRef = useRef<string[]>([])
-  const [safeInput, setSafeInput] = useState('')
   // 自定义 shell 路径的输入态（与关键字选择互不干扰：填写后点「使用该路径」）
   const [shellPath, setShellPath] = useState('')
-  const timer = useRef<ReturnType<typeof setInterval> | null>(null)
 
   /** 统一的草稿写入：state + ref 同步（ref 给 load() 的脏判断用） */
   const applyDraft = (v: string[]) => {
     dirDraftRef.current = v
     setDirDraftState(v)
-  }
-
-  /** 安全命令白名单草稿写入（同 applyDraft） */
-  const applySafeDraft = (v: string[]) => {
-    safeDraftRef.current = v
-    setSafeDraftState(v)
   }
 
   const load = useCallback(async () => {
@@ -92,12 +76,6 @@ export default function SettingsShellTab() {
     }
     dirBaselineRef.current = s.dirs
     setDirBaseline(s.dirs)
-    // 安全命令白名单：同样的脏保护（confirm 模式 2s 轮询不能冲掉编辑中的动词）
-    if (safeDraftRef.current.join('\n') === safeBaselineRef.current.join('\n')) {
-      applySafeDraft(s.safeCommands ?? [])
-    }
-    safeBaselineRef.current = s.safeCommands ?? []
-    setSafeBaseline(s.safeCommands ?? [])
   }, [])
 
   const loadHistory = useCallback(async () => {
@@ -109,19 +87,6 @@ export default function SettingsShellTab() {
     void loadHistory()
     void fetchTerminalStatus().then((t) => setTerminalEnabledState(t ? t.enabled : null))
   }, [load, loadHistory])
-
-  // confirm 模式下轮询待确认项（工具侧正在等待回执）
-  useEffect(() => {
-    if (status?.allowed && status.mode === 'confirm') {
-      timer.current = setInterval(() => void load(), 2000)
-    }
-    return () => {
-      if (timer.current) {
-        clearInterval(timer.current)
-        timer.current = null
-      }
-    }
-  }, [status?.allowed, status?.mode, load])
 
   const clearHistory = async () => {
     setBusy(true)
@@ -146,7 +111,7 @@ export default function SettingsShellTab() {
     setMsg(null)
   }
 
-  /** 切总闸：打开时后端会自动把 off 模式拉回 confirm。 */
+  /** 切总闸：打开时后端会自动把 off 模式拉回 auto。 */
   const toggleEnabled = async () => {
     if (busy || !status) return
     setBusy(true)
@@ -191,14 +156,6 @@ export default function SettingsShellTab() {
 
   const changeMode = async (mode: string) => {
     if (busy) return
-    // 自动模式等于把本机命令执行权交给模型，切过去前做一次明确确认
-    if (mode === 'auto') {
-      const ok = window.confirm(
-        '「自动」模式会跳过逐条确认，模型通过黑名单后直接在本机执行命令。\n' +
-        '黑名单只挡常见破坏性命令，不是沙箱。确定切换？',
-      )
-      if (!ok) return
-    }
     setBusy(true)
     const r = await setShellMode(mode)
     setBusy(false)
@@ -244,49 +201,7 @@ export default function SettingsShellTab() {
     await load()
   }
 
-  const settle = async (id: string, approve: boolean) => {
-    const r = await settleShellConfirm(id, approve)
-    if (!r.ok) {
-      fail(r.error || '回执失败')
-    } else if (!approve) {
-      flash('已拒绝该命令')
-    }
-    await load()
-    if (approve) void loadHistory()
-  }
-
   const dirsDirty = dirDraft.join('\n') !== dirBaseline.join('\n')
-  const safeDirty = safeDraft.join('\n') !== safeBaseline.join('\n')
-
-  const addSafeVerb = () => {
-    const value = safeInput.trim().toLowerCase()
-    if (!value) return
-    if (safeDraft.includes(value)) {
-      fail('该动词已在白名单中')
-      return
-    }
-    applySafeDraft([...safeDraft, value])
-    setSafeInput('')
-    setMsg(null)
-    setError(null)
-  }
-
-  const removeSafeVerb = (verb: string) => {
-    applySafeDraft(safeDraft.filter((v) => v !== verb))
-  }
-
-  const saveSafeCommands = async () => {
-    if (busy) return
-    setBusy(true)
-    const r = await setShellSafeCommands(safeDraft)
-    setBusy(false)
-    if (!r.ok) {
-      fail(r.error || '保存失败')
-      return
-    }
-    flash(`已保存安全命令白名单（${r.commands?.length ?? safeDraft.length} 个自定义动词）`)
-    await load()
-  }
 
   return (
     <div className="settings-tab settings-skill">
@@ -374,9 +289,9 @@ export default function SettingsShellTab() {
               ))}
             </div>
             <p className="settings-hint">
-              关闭 = 一律拒绝；需确认 = 每条命令弹待确认、由你放行；自动 = 通过黑名单即执行。
-              黑名单只挡常见破坏性命令（删除/格式化/关机/管道执行远程脚本等），
-              属于辅助拦截而非沙箱——不确定就留在「需确认」。
+              关闭 = 一律拒绝；自动 = 普通命令直接执行，真正危险的命令（删除/格式化/关机等黑名单命中）
+              会在聊天窗弹确认卡由你拍板，未确认 60 秒自动拒绝。
+              黑名单是辅助拦截而非沙箱，不是第一道门。
             </p>
           </div>
 
@@ -503,7 +418,7 @@ export default function SettingsShellTab() {
             <p className="settings-hint">
               默认允许 <code>{status.defaultDirs[0]}</code>（应用数据）与{' '}
               <code>{status.defaultDirs[1]}</code>（用户目录）；目录必须已存在。
-              约束的是<b>工作目录</b>，不是文件系统沙箱——命令自身仍可访问其他路径，涉及写操作建议用「需确认」模式。
+              约束的是<b>工作目录</b>，不是文件系统沙箱——命令自身仍可访问其他路径，危险命令由黑名单弹卡把人。
               项目绑定的工作目录自动并入允许目录，在 项目 侧边栏维护。
             </p>
             <p className="settings-hint">
@@ -511,104 +426,11 @@ export default function SettingsShellTab() {
               输出各截断 {status.maxOutputBytes} 字节。
             </p>
           </div>
-
-          <div className="settings-memory__card">
-            <div className="settings-memory__head">
-              <span className="settings-memory__title">安全命令白名单</span>
-              <span className="settings-memory__meta">
-                {safeDraft.length} 个自定义动词{safeDirty ? ' · 未保存' : ''}
-              </span>
-            </div>
-            <ul className="settings-skill__list">
-              {safeDraft.map((verb) => (
-                <li key={verb} className="settings-skill__item">
-                  <div className="settings-skill__main">
-                    <code className="settings-shell__cmd">{verb}</code>
-                  </div>
-                  <div className="settings-shell__actions">
-                    <button
-                      type="button"
-                      className="settings-btn settings-btn--danger"
-                      disabled={busy}
-                      onClick={() => removeSafeVerb(verb)}
-                    >
-                      移除
-                    </button>
-                  </div>
-                </li>
-              ))}
-              {!safeDraft.length && <li className="settings-hint">暂无自定义动词。</li>}
-            </ul>
-
-            <div className="settings-shell__dir-input">
-              <label className="settings-field">
-                <input
-                  placeholder="单个命令动词，例如 uptime、tree"
-                  value={safeInput}
-                  onChange={(e) => setSafeInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-                      e.preventDefault()
-                      addSafeVerb()
-                    }
-                  }}
-                />
-              </label>
-              <button type="button" className="settings-btn" disabled={busy || !safeInput.trim()} onClick={addSafeVerb}>
-                添加
-              </button>
-              <button
-                type="button"
-                className="settings-btn settings-btn--primary"
-                disabled={busy || !safeDirty}
-                onClick={() => void saveSafeCommands()}
-              >
-                保存白名单
-              </button>
-            </div>
-            {!!status.builtinSafeVerbs?.length && (
-              <p className="settings-hint">
-                内置只读动词（随 shell 家族变化，命中即免确认直接执行）：
-                <code>{status.builtinSafeVerbs.join('、')}</code>
-              </p>
-            )}
-            <p className="settings-hint">
-              「需确认」模式下，命中白名单的纯只读命令（ps/ls/cat/grep/tasklist 等）跳过逐条确认直接执行；
-              黑名单仍优先拦截，含重定向、命令替换的命令不进白名单（读文件可以，读后写盘要确认）。
-              自定义动词只收单个词，最多 64 个。
-            </p>
-          </div>
         </>
       )}
 
       {error && <p className="settings-error">{error}</p>}
       {msg && <p className="settings-ok">{msg}</p>}
-
-      {!!status?.pending.length && (
-        <>
-          <span className="settings-memory__title">待确认命令（{status.pending.length}）</span>
-          <ul className="settings-skill__list">
-            {status.pending.map((p) => (
-              <li key={p.id} className="settings-skill__item">
-                <div className="settings-skill__main">
-                  <code className="settings-shell__cmd">{p.command}</code>
-                  <span className="settings-memory__meta">
-                    等待中 · {new Date(p.createdAt).toLocaleTimeString()}
-                  </span>
-                </div>
-                <div className="settings-shell__actions">
-                  <button type="button" className="settings-btn settings-btn--primary" onClick={() => void settle(p.id, true)}>
-                    允许
-                  </button>
-                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void settle(p.id, false)}>
-                    拒绝
-                  </button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
 
       <div className="settings-shell__history-head">
         <span className="settings-memory__title">执行历史</span>

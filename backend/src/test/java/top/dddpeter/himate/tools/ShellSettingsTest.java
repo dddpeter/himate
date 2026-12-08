@@ -122,11 +122,20 @@ class ShellSettingsTest {
     @Test
     void 模式切换持久化且非法值被拒() {
         ShellSettings s = settings(tempDir);
-        assertEquals("confirm", s.mode());
-        s.setMode("auto");
-        assertEquals("auto", new ShellSettings(store(), emptyProjects(),
-                props(false, "confirm", tempDir), new MockEnvironment()).mode());
+        assertEquals("auto", s.mode());
+        s.setMode("off");
+        assertEquals("off", new ShellSettings(store(), emptyProjects(),
+                props(false, "auto", tempDir), new MockEnvironment()).mode());
         assertThrows(IllegalArgumentException.class, () -> s.setMode("yolo"));
+        assertEquals("auto", s.setMode("confirm"), "存量 confirm 入口静默迁移为 auto");
+    }
+
+    @Test
+    void 存量confirm模式迁移为auto() {
+        // 确认链路下线：库里残留的 confirm 读取时归一为 auto，不留悬空模式
+        kv.put(ShellSettings.KEY_MODE, "confirm");
+        assertEquals("auto", new ShellSettings(store(), emptyProjects(),
+                props(false, "off", tempDir), new MockEnvironment()).mode());
     }
 
     @Test

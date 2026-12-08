@@ -59,7 +59,7 @@ export function editDiffPairsOf(name: string, input?: string): EditPair[] {
 export function EditDiff({ name, input }: { name?: string; input?: string }) {
   const pairs = editDiffPairsOf(name ?? '', input)
   return (
-    <div className="turn-process__diff" aria-label="修改内容 diff">
+    <div className="turn-process__diff" role="region" aria-label="修改内容 diff">
       {pairs.map((pair, i) => (
         <div key={i} className="turn-process__diff-pair">
           {pairs.length > 1 && <span className="turn-process__diff-no">第 {i + 1} 处</span>}
@@ -75,7 +75,7 @@ export function EditDiff({ name, input }: { name?: string; input?: string }) {
   )
 }
 
-/** 单条待确认操作：说明 + 允许/拒绝。回执后按钮变灰，等服务端继续。 */
+/** 单条待确认操作：说明 + 允许/拒绝。回执即收卡（不留「已允许/已拒绝」挂底，结果由后续工具轨迹呈现）。 */
 export function ConfirmBox({ messageId, toolId, confirm }: {
   messageId: string
   toolId: string
@@ -100,6 +100,11 @@ export function ConfirmBox({ messageId, toolId, confirm }: {
     updateToolCall(messageId, toolId, { confirm: { ...confirm, settled: true } }, sessionId)
   }
 
+  // 回执完成立即收卡（个人代理口径 2026-12）：不展示已回执状态，执行结果紧接着出现在工具轨迹里
+  if (confirm.settled) {
+    return null
+  }
+
   return (
     <div className="turn-process__confirm" role="alertdialog" aria-label="确认敏感操作">
       <div className="turn-process__confirm-text">
@@ -114,7 +119,7 @@ export function ConfirmBox({ messageId, toolId, confirm }: {
           disabled={disabled}
           onClick={() => settle(true)}
         >
-          {busy ? '提交中…' : confirm.settled ? '已允许' : '允许'}
+          {busy ? '提交中…' : '允许'}
         </button>
         <button
           type="button"
@@ -122,7 +127,7 @@ export function ConfirmBox({ messageId, toolId, confirm }: {
           disabled={disabled}
           onClick={() => settle(false)}
         >
-          {confirm.settled ? '已拒绝' : '拒绝'}
+          拒绝
         </button>
       </div>
       {error && <div className="turn-process__confirm-error">{error}</div>}
