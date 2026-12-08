@@ -1,8 +1,9 @@
-import React, { useMemo } from 'react'
+import React, { useMemo, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
-import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
+import { atelierForestLight, vs2015 } from 'react-syntax-highlighter/dist/esm/styles/hljs'
+import { copyText } from '../../utils/clipboard'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
 import { openFilePreview } from '../../stores/previewStore'
 import { MermaidBlock, SvgBlock } from './DiagramBlock'
@@ -107,6 +108,7 @@ export function CodeBlock({ className, children }: { className?: string; childre
   const match = /language-(\w+)/.exec(className || '')
   const language = match ? match[1] : ''
   const codeString = String(children).replace(/\n$/, '')
+  const [copied, setCopied] = useState(false)
   // 高亮配色与代码块底色随生效主题（底色 var(--color-codeblock-bg) 在 index.css 分主题定义）
   const themePref = useThemeStore((s) => s.themePref)
   const systemDark = useThemeStore((s) => s.systemDark)
@@ -116,22 +118,37 @@ export function CodeBlock({ className, children }: { className?: string; childre
   if (language === 'mermaid') return <MermaidBlock code={codeString} lightMode={lightMode} />
   if (language === 'svg') return <SvgBlock code={codeString} lightMode={lightMode} />
 
+  const copy = async () => {
+    await copyText(codeString)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+
   return (
-    <SyntaxHighlighter
-      style={lightMode ? atelierForestLight : atelierForestDark}
-      language={language || 'text'}
-      PreTag="div"
-      customStyle={{
-        margin: '6px 0',
-        borderRadius: '8px',
-        fontSize: '13px',
-        background: 'var(--color-codeblock-bg)',
-        border: '1px solid var(--color-border)',
-      }}
-      codeTagProps={{ style: { textShadow: 'none' } }}
-    >
-      {codeString}
-    </SyntaxHighlighter>
+    <div className="code-block">
+      <div className="code-block__bar">
+        <span className="code-block__lang">{language || 'text'}</span>
+        <button type="button" className="code-block__copy" onClick={copy}>
+          {copied ? '已复制' : '复制'}
+        </button>
+      </div>
+      <SyntaxHighlighter
+        style={lightMode ? atelierForestLight : vs2015}
+        language={language || 'text'}
+        PreTag="div"
+        customStyle={{
+          margin: 0,
+          borderRadius: '0 0 8px 8px',
+          fontSize: '13px',
+          background: 'var(--color-codeblock-bg)',
+          border: '1px solid var(--color-border)',
+          borderTop: 'none',
+        }}
+        codeTagProps={{ style: { textShadow: 'none' } }}
+      >
+        {codeString}
+      </SyntaxHighlighter>
+    </div>
   )
 }
 
