@@ -3,6 +3,7 @@ import { useChatStore } from '../../stores/chatStore'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
+import ConfirmPanel from './ConfirmPanel'
 import './MessageList.css'
 
 /** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。 */
@@ -86,6 +87,8 @@ export default function MessageList() {
           }
         />
       ))}
+      {/* 待确认操作常驻面板：不藏在思考块里（2026-12-08 事故修复） */}
+      <ConfirmPanel />
       <div ref={bottomRef} />
     </div>
   )
