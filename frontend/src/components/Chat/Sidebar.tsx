@@ -440,6 +440,21 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
 
+  /** 全部展开（collapse=false）/全部折叠（collapse=true）：作用于项目分区 + 未分组 + 已归档，
+   *  走同一持久化键——重启后恢复用户离开时的展开/折叠状态 */
+  const toggleAllProjectSections = (collapse: boolean) => {
+    const ids = new Set<string>([
+      ...projects.map((p) => p.id),
+      UNGROUPED_ID,
+      ...(archivedSessions.length > 0 ? [ARCHIVED_ID] : []),
+    ])
+    setCollapsedProjects(() => {
+      const next = collapse ? ids : new Set<string>()
+      try { localStorage.setItem(PROJECT_COLLAPSE_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
+      return next
+    })
+  }
+
   /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
   const renderSession = (s: SessionMeta) => {
     const editing = renaming?.id === s.id ? renaming : null
@@ -705,9 +720,35 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         <div className="sidebar__sessions" ref={sessionListRef}>
           <SessionIndicator listRef={sessionListRef} activeId={sessionId} />
 
-          {/* 项目区常驻：保证零项目时也有创建入口 */}
+          {/* 项目区常驻：保证零项目时也有创建入口；有项目时带「全部展开/折叠」一键操作 */}
           <div className="sidebar__project-bar">
             <p className="sidebar__nav-title">项目</p>
+            {projects.length > 0 && (
+              <span className="sidebar__project-bar-actions">
+                <button
+                  type="button"
+                  className="sidebar__project-add"
+                  title="全部展开"
+                  aria-label="全部展开"
+                  onClick={() => toggleAllProjectSections(false)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M17 11l-5-5-5 5" /><path d="M17 18l-5-5-5 5" />
+                  </svg>
+                </button>
+                <button
+                  type="button"
+                  className="sidebar__project-add"
+                  title="全部折叠"
+                  aria-label="全部折叠"
+                  onClick={() => toggleAllProjectSections(true)}
+                >
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M7 13l5 5 5-5" /><path d="M7 6l5 5 5-5" />
+                  </svg>
+                </button>
+              </span>
+            )}
             <button type="button" className="sidebar__project-add" onClick={openCreateDialog} title="新建项目">
               <Icon.Plus />
             </button>

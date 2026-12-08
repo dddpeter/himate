@@ -719,6 +719,12 @@
 .sidebar__project-bar .sidebar__nav-title {
   flex: 1;
 }
+.sidebar__project-bar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
 .sidebar__project-add {
   background: none;
   border: none;
