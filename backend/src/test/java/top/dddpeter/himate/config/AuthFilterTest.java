@@ -19,6 +19,10 @@ class AuthFilterTest {
         assertTrue(AuthFilter.isExempt("/api/v1/himate/auth/login"), "登录自身");
         assertTrue(AuthFilter.isExempt("/api/v1/himate/auth/status"), "登录状态");
         assertTrue(AuthFilter.isExempt("/api/v1/himate/runtime/ready"), "壳轮询");
+        assertTrue(AuthFilter.isExempt("/api/health"), "免认证存活探测");
+        assertFalse(AuthFilter.isExempt("/api/healthx"), "health 前缀混淆路径不豁免");
+        assertFalse(AuthFilter.isExempt("/api/health/deep"), "探测路径子路径不豁免");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/health"), "标准健康检查仍要 token");
         assertTrue(AuthFilter.isExempt("/api/v1/himate/terminal/ws"), "终端 WS 握手（鉴权由 handler 首条消息补位）");
         assertFalse(AuthFilter.isExempt("/api/v1/himate/terminal/status"), "终端设置接口仍要 token");
         assertFalse(AuthFilter.isExempt("/api/v1/himate/terminal/wsx"), "终端 WS 前缀混淆路径不豁免");

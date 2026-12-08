@@ -31,7 +31,9 @@ import java.nio.charset.StandardCharsets;
  * ③ /api/v1/himate/runtime/ready（Tauri 壳轮询端点，壳不参与鉴权）；
  * ④ /api/v1/himate/terminal/ws（终端 WS 握手，浏览器 WS API 无法带 header，
  *    鉴权由 TerminalWebSocketHandler 首条消息强制补位：未鉴权 5 秒即断、
- *    失败即关，且总闸默认关闭——豁免的只是 header 校验，不是不要鉴权）。
+ *    失败即关，且总闸默认关闭——豁免的只是 header 校验，不是不要鉴权）；
+ * ⑤ /api/health（免认证存活探测：外部监控约定路径，只回显 status=UP 无敏感数据，
+ *    LocalOnlyFilter 仍先行；深度自检 /api/v1/himate/health/deep 不在豁免之列）。
  * SSE 流式端点为 POST + fetch，标准 header 鉴权可用，不在豁免之列。
  */
 @Component
@@ -44,6 +46,8 @@ public class AuthFilter implements Filter {
     static final String AUTH_PREFIX = "/api/v1/himate/auth/";
     /** 终端 WS 握手：浏览器 WS API 无法带 Authorization header，鉴权由 handler 首条消息补位（5 秒超时强断）。 */
     static final String TERMINAL_WS_PATH = "/api/v1/himate/terminal/ws";
+    /** 免认证存活探测：外部监控/探活约定路径，仅回显存活状态（见 HealthController）。 */
+    static final String HEALTH_PATH = "/api/health";
 
     private final AuthService authService;
 
@@ -80,12 +84,13 @@ public class AuthFilter implements Filter {
         chain.doFilter(request, response);
     }
 
-    /** 白名单：SPA 静态资源 / 登录体系自身 / 壳轮询端点 / 终端 WS 握手。 */
+    /** 白名单：SPA 静态资源 / 登录体系自身 / 壳轮询端点 / 终端 WS 握手 / 免认证存活探测。 */
     static boolean isExempt(String uri) {
         return uri == null || !uri.startsWith("/api/")
                 || uri.startsWith(AUTH_PREFIX)
                 || READY_PATH.equals(uri)
-                || TERMINAL_WS_PATH.equals(uri);
+                || TERMINAL_WS_PATH.equals(uri)
+                || HEALTH_PATH.equals(uri);
     }
 
     /** 解析 Bearer 头；格式不符返回 null。 */

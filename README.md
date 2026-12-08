@@ -69,6 +69,7 @@ export OPENVIKING_BASE_URL=http://localhost:1933
 
 mvn spring-boot:run
 # 默认 8080
+# GET /api/health               存活探测（免认证，供外部监控/探活）
 # GET /api/v1/himate/health       简单健康检查
 # GET /api/v1/himate/health/deep  依赖自检（LLM/SearXNG/OpenViking/MCP 分项状态）
 # GET /api/v1/himate/metrics      意图遥测快照
@@ -123,6 +124,7 @@ services:
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
+| GET | `/api/health` | 存活探测（免认证，供外部监控/探活脚本；深度自检仍需 token） |
 | GET | `/api/v1/himate/health` | 简单健康检查 |
 | GET | `/api/v1/himate/health/deep` | 深度自检（各依赖独立探活，2s 超时） |
 | GET | `/api/v1/himate/metrics` | 意图遥测（分布/兜底率/解析失败率/延迟） |
