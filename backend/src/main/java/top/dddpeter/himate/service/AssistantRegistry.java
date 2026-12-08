@@ -139,6 +139,13 @@ public class AssistantRegistry {
      */
     private final ConcurrentHashMap<String, java.util.function.Supplier<String>> currentTaskSuppliers =
             new ConcurrentHashMap<>();
+    /**
+     * 每会话记忆的停止信号探针（叫停时压缩让路）：会话键表 + {@link #memoryFor} 创建记忆时
+     * 回填，同 {@link #currentTaskSuppliers} 的键表模式——首回合记忆在压缩时才创建，
+     * 挂探针时 memoryStore 可能还没有条目（探针缺失＝压缩不让路＝锁卡死事故复拑口）。
+     */
+    private final ConcurrentHashMap<String, java.util.function.BooleanSupplier> memoryStopChecks =
+            new ConcurrentHashMap<>();
     private final ScheduledExecutorService cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
         Thread t = new Thread(r, "memory-cleanup");
         t.setDaemon(true);
@@ -270,6 +277,7 @@ public class AssistantRegistry {
     public void clearSession(String sessionId) {
         memoryStore.remove(sessionId);
         memoryLastAccess.remove(sessionId);
+        memoryStopChecks.remove(sessionId);
         // TTL 清理（cleanupExpiredMemory）以 memoryLastAccess 为遍历源，
         // lastAccess 已删则档案绑定永远轮不到清理 —— 必须在此同步摘除
         profileIdBySession.remove(sessionId);
@@ -339,6 +347,22 @@ public class AssistantRegistry {
         AutoCompactingChatMemory memory = memoryStore.get(sessionId);
         if (memory != null) {
             memory.setCurrentTaskSupplier(supplier);
+        }
+    }
+
+    /**
+     * 挂/摘某会话记忆的停止信号探针（叫停时压缩让路；同 {@link #setCurrentTaskSupplier} 的
+     * 键表+回填模式）。null 即摘除（流收尾/同步路径解除后，手动压缩不再受残留信号影响）。
+     */
+    public void setStopCheck(String sessionId, java.util.function.BooleanSupplier check) {
+        if (check == null) {
+            memoryStopChecks.remove(sessionId);
+        } else {
+            memoryStopChecks.put(sessionId, check);
+        }
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        if (memory != null) {
+            memory.setStopCheck(check);
         }
     }
 
@@ -855,6 +879,8 @@ public class AssistantRegistry {
             memory.setCurrentTaskSupplier(currentTaskSuppliers.get(k));
             // 已读保护探针：窗口内读过文件时，压缩降级不碰 readFile 结果（治「读了又忘再读」）
             memory.setRecentReadProbe(() -> fileTools.wasReadRecently(k));
+            // 停止信号探针：键表回填（叫停时压缩让路，防回合线程被分钟级摘要占死）
+            memory.setStopCheck(memoryStopChecks.get(k));
             return memory;
         });
     }

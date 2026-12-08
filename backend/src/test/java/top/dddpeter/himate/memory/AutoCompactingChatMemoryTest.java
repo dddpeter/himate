@@ -18,6 +18,7 @@ import top.dddpeter.himate.db.DbConfig;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -986,5 +987,59 @@ class AutoCompactingChatMemoryTest {
         assertTrue(phases(f).contains("compaction_failed"), "失败事件应推送: " + phases(f));
         assertTrue(store.list("test-session").stream().anyMatch(c -> "COMPACT_FAIL".equals(c.kind())),
                 "失败应落 COMPACT_FAIL 检查点");
+    }
+
+    /** 慢响应同步模型：模拟摘要调用长时间不回（验证停止让路的切片轮询能中断死等）。 */
+    static class SlowSummaryModel implements ChatModel {
+        @Override public String chat(String prompt) {
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return "这句永远等不到。";
+        }
+    }
+
+    /** 自定义同步模型的装配（验证停止让路用；其余同 fixture）。 */
+    private static Fixture fixtureWithSyncModel(ChatModel syncModel, List<ChatMessage> seed,
+                                                MemoryCheckpointStore store) {
+        top.dddpeter.himate.model.ModelProfile profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
+                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> syncModel, p -> new FakeStreamingModel("s"));
+        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session-stop", supplier, 1, store, events::add);
+        m.bindStore(new InMemoryStore(seed));
+        return new Fixture(m, null, null, events);
+    }
+
+    @Test
+    void compactionSkipsEntirelyWhenSessionStopped() {
+        Fixture f = fixture("这是摘要。", bigHistory(6), newStore(newDb(true)), 1);
+        f.memory().setStopCheck(() -> true);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertTrue(phases(f).isEmpty(), "叫停会话的回合不触发压缩: " + phases(f));
+        assertEquals(0, f.model().prompts.size(), "不发起摘要调用");
+    }
+
+    @Test
+    void compactionYieldsMidAwaitWhenStoppedWithoutBackoffPenalty() {
+        Fixture f = fixtureWithSyncModel(new SlowSummaryModel(), bigHistory(6), newStore(newDb(true)));
+        AtomicInteger probes = new AtomicInteger();
+        // 探针序号：入口检查(1)与块间检查(2)放行，等待切片(3+)视为已叫停 → 摘要等待中途让路
+        f.memory().setStopCheck(() -> probes.incrementAndGet() >= 3);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertTrue(phases(f).contains("compacting"), "压缩开工事件已发: " + phases(f));
+        assertFalse(phases(f).contains("compaction_failed"), "让路不算压缩失败（无退避事件）: " + phases(f));
+
+        // 解除叫停后立即再压：无退避冷却拖累，一次成功 → 证明让路没走失败路径
+        f.memory().setStopCheck(() -> false);
+        f.memory().add(UserMessage.from("解除叫停后再试"));
+        assertTrue(phases(f).contains("compacted"), "解除叫停后压缩立即可用: " + phases(f));
     }
 }

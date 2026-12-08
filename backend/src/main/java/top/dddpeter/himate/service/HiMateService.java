@@ -72,6 +72,11 @@ public class HiMateService {
      * 锁与回合终态留给幽灵流自己的自然收尾（完整摘除+放锁），杜绝"放锁的幽灵流"并发写记忆。
      */
     private final ConcurrentHashMap<String, StreamFinale> streamFinishers = new ConcurrentHashMap<>();
+    /**
+     * 叫停兑底看门狗登记表：回合尚未走到 streamToken（收尾器未登记）时，cancelStream 用它
+     * 保证 STOP_GRACE_MS 后至少有一次强制放锁（幂等防重复登记）。收尾器登记后由标准宽限窗接管。
+     */
+    private final ConcurrentHashMap<String, Boolean> preStreamStopWatchdogs = new ConcurrentHashMap<>();
     /** 用户停止后余热幽灵流的锁归还宽限窗：窗内自然收尾照常，超时看门狗强制放锁。 */
     static final long STOP_GRACE_MS = 15_000L;
     /** 幽灵流看门狗：abort 后仍未自然收尾的流，到点强制放锁（单守护线程足够）。 */
@@ -201,6 +206,8 @@ public class HiMateService {
         registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
         registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
         applyChatMode(request, sessionId);
+        // 停止探针：同步链路同样可能卡在记忆压缩（add 内联执行），叫停时压缩要让路
+        registry.setStopCheck(sessionId, () -> stopSignals.isStopped(sessionId));
         try {
             if (isImageRequest(request)) {
                 return handleImageChat(request, sessionId);
@@ -222,6 +229,7 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             registry.unbindEffort(sessionId);
             registry.unbindForcedSkills(sessionId);
+            registry.setStopCheck(sessionId, null);
         }
     }
 
@@ -627,9 +635,12 @@ public class HiMateService {
         try {
             // blockedByStopped：挡路的是用户叫停后的余热（聊天幽灵 hub / 媒体弃用标记）——
             // 前端据此自动排队等收尾后重发，而不是弹手动重试错误卡
+            // 2026-12-08 事故教训：此路径原本零日志，前端重发风暴在服务端完全不可见
+            boolean blockedByStopped = (hub != null && hub.isUserStopped()) || stoppedTurns.containsKey(sessionId);
+            log.info("会话忙，拒入返回 SESSION_BUSY（blockedByStopped={}，前端自动排队重发）: sessionId={}",
+                    blockedByStopped, sessionId);
             emitter.send(SseEvent.error("该会话正在处理上一个请求，请稍候再发送。", "SESSION_BUSY", null,
-                    Map.of("blockedByStopped",
-                            (hub != null && hub.isUserStopped()) || stoppedTurns.containsKey(sessionId))));
+                    Map.of("blockedByStopped", blockedByStopped)));
             emitter.send(SseEvent.done(sessionId));
             emitter.complete();
         } catch (Exception ignored) {}
@@ -642,6 +653,9 @@ public class HiMateService {
         // 若用户在置位后、拿锁前再次叫停新流，cancelStream 会重新置位更晚时刻，不受影响
         stoppedTurns.remove(sessionId);
         stopSignals.clearIfFresh(sessionId, System.currentTimeMillis());
+        // 停止探针：压缩同步跑在本回合线程上（add 内联），叫停时压缩据此让路；流收尾/同步路径解除。
+        // 必须在 doChatStream（可能卡在压缩）之前挂上——收尾器登记前的窗口正是看门狗盲区
+        registry.setStopCheck(sessionId, () -> stopSignals.isStopped(sessionId));
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
         // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
@@ -664,6 +678,7 @@ public class HiMateService {
                 unlockSession(sessionId);
                 registry.unbindEffort(sessionId);
                 registry.unbindForcedSkills(sessionId);
+                registry.setStopCheck(sessionId, null);
             }
             // 入口线程的 ThreadLocal 即用即清：委托后请求构建已完毕（流内各轮读会话键表），
             // 回调线程上的 remove 清不到这里，残留值会驻留在池化线程上
@@ -1176,6 +1191,51 @@ public class HiMateService {
         if (finale != null) {
             finale.detach();
             finale.abandonAfter(STOP_GRACE_MS);
+        } else {
+            // 收尾器未登记（回合卡在压缩/请求构建等前置阶段，还没走到 streamToken）：
+            // 此前这里是空操作，「15s 看门狗兑底归还」承诺落空——锁被幽灵占着，前端
+            // blockedByStopped 排队重发变成无限风暴（2026-12-08 事故：81s 刷了上百条请求）。
+            // 到点仍未登记则强制放锁；幽灵中途登记了收尾器则移交标准宽限窗，避免双流并发。
+            schedulePreStreamStopWatchdog(sessionId);
+        }
+    }
+
+    /**
+     * 前置阶段叫停兑底：登记一次性看门狗，STOP_GRACE_MS 后收尾器仍未出现则强制放锁+清挂件。
+     * 与 {@link StreamFinale#abandonAfter} 同一执行器；幽灵若在窗口内登记了收尾器，转交其
+     * 宽限窗接管（本看门狗到点空转）。幂等：同一会话重复 cancel 不重复登记。
+     */
+    private void schedulePreStreamStopWatchdog(String sessionId) {
+        if (preStreamStopWatchdogs.putIfAbsent(sessionId, Boolean.TRUE) != null) {
+            return;
+        }
+        try {
+            ghostWatchdog.schedule(() -> {
+                preStreamStopWatchdogs.remove(sessionId);
+                StreamFinale later = streamFinishers.get(sessionId);
+                if (later != null) {
+                    later.detach();
+                    later.abandonAfter(STOP_GRACE_MS);
+                    return;
+                }
+                log.warn("叫停后宽限期结束仍未登记收尾器（前置阶段卡死？），强制放锁: sessionId={}", sessionId);
+                unlockSession(sessionId);
+                StreamHub hub = streamHubs.remove(sessionId);
+                if (hub != null) {
+                    hub.completeAll();
+                }
+                roundTracker.remove(sessionId);
+                registry.unbindEffort(sessionId);
+                registry.setCompactionListener(sessionId, null);
+                registry.setCurrentTaskSupplier(sessionId, null);
+                registry.setFileConfirmNotifier(sessionId, null);
+                registry.setShellConfirmNotifier(sessionId, null);
+                registry.setStopCheck(sessionId, null);
+                notifyObserverFinal(sessionId, null, "INTERRUPTED", null);
+            }, STOP_GRACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+        } catch (Exception e) {
+            preStreamStopWatchdogs.remove(sessionId);
+            log.warn("叫停兑底看门狗登记失败（跳过）: sessionId={} error={}", sessionId, e.getMessage());
         }
     }
 
@@ -1266,6 +1326,7 @@ public class HiMateService {
                     registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
+                    registry.setStopCheck(sessionId, null);
                 },
                 (status, error) -> {
                     unlockSession(sessionId);

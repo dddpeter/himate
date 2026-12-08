@@ -97,6 +97,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 取值要小于前端 SSE 的 5 分钟超时。
      */
     static final long SUMMARY_TIMEOUT_MS = 120_000L;
+    /** 停止信号轮询切片：等待摘要期间每隔这么久检查一次叫停，被停则立即让路。 */
+    private static final long STOP_POLL_SLICE_MS = 500L;
     /** 摘要调用线程池：有界，避免超时后线程无限泄漏；队列满时拒绝（按摘要失败处理）。 */
     private static final int SUMMARY_POOL_SIZE = 4;
     private static final int SUMMARY_QUEUE_CAPACITY = 16;
@@ -632,6 +634,10 @@ public class AutoCompactingChatMemory implements ChatMemory {
     public enum CompactOutcome { COMPACTED, NOTHING_TO_COMPACT, BUSY, FAILED }
 
     private void compactIfNeeded() {
+        // 叫停后的回合让路：压缩不再占用回合线程（锁归还与后续消息不受分钟级摘要拖累）
+        if (stopRequested()) {
+            return;
+        }
         List<ChatMessage> current = messages.get();
         double threshold = effectiveThresholdTokens();
         // 触发条件取「或」：token 越线（常规窗口的路径）或条数越线（超大窗口模型的现实路径）
@@ -645,6 +651,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
         try {
             doCompact(current, false);
+        } catch (CompactionStoppedException stopped) {
+            // 叫停让路：不计失败退避、不写 COMPACT_FAIL 检查点（与真失败区分，避免退避拖累后续压缩）
+            log.info("会话已叫停，压缩让路中止（不重试不退避）: id={}", memoryId);
         } catch (Exception e) {
             handleCompactionFailure(current, e);
         } finally {
@@ -667,6 +676,10 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 return CompactOutcome.NOTHING_TO_COMPACT;
             }
             return doCompact(current, true) ? CompactOutcome.COMPACTED : CompactOutcome.NOTHING_TO_COMPACT;
+        } catch (CompactionStoppedException stopped) {
+            // 手动压缩恰逢会话叫停：不算失败（无退避/无检查点），用户重按即可
+            log.info("手动压缩遇会话叫停，让路中止: id={}", memoryId);
+            return CompactOutcome.FAILED;
         } catch (Exception e) {
             handleCompactionFailure(messages.get(), e);
             return CompactOutcome.FAILED;
@@ -844,6 +857,34 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
     }
 
+    /**
+     * 停止信号探针（可空）：会话被叫停时压缩立即让路。压缩同步跑在回合线程上且总预算可达
+     * SUMMARY_TIMEOUT_MS，叫停后的幽灵回合若卡在压缩里：锁无人归还（收尾器尚未登记、
+     * 看门狗无从谈起）、后续消息全部撞 busy——2026-12-08 事故：压缩 120s 期间前端
+     * blockedByStopped 自动排队重发刷了上百条 chatStream。探针由 HiMateService 在拿锁后
+     * 挂上、流收尾/同步路径解除；探针抛错按「未叫停」处理，不阻断压缩。
+     */
+    private volatile java.util.function.BooleanSupplier stopCheck;
+
+    /** 挂/摘停止信号探针；传 null 即摘除。 */
+    public void setStopCheck(java.util.function.BooleanSupplier check) {
+        this.stopCheck = check;
+    }
+
+    /** 安全取停止探针结果（抛错按未叫停处理）。 */
+    private boolean stopRequested() {
+        java.util.function.BooleanSupplier c = stopCheck;
+        try {
+            return c != null && c.getAsBoolean();
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** 会话叫停让路：压缩被停止信号打断（不计失败退避、不写 COMPACT_FAIL 检查点）。 */
+    private static final class CompactionStoppedException extends RuntimeException {
+    }
+
     /** 安全取当前任务文本（供给器抛错按无任务处理，不阻断压缩）。 */
     private String currentTaskText() {
         java.util.function.Supplier<String> s = currentTaskSupplier;
@@ -914,6 +955,10 @@ public class AutoCompactingChatMemory implements ChatMemory {
         for (int i = 0; i < total; i++) {
             if (i != 0 && i < tailFrom) {
                 continue;
+            }
+            // 块间让路：叫停后不再发起后续摘要调用（等待中的块由 getWithStop 切片检查兜住）
+            if (stopRequested()) {
+                throw new CompactionStoppedException();
             }
             // 进行中任务注入首块输入：压缩发生时用户正在做的任务，模型必须保留其目标与进展
             // （DB 实锤：压缩摘要只写了上一任务的背景，当前评审任务只字未提 → 模型失忆从头再来）
@@ -1001,9 +1046,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
      */
     private String awaitStreamingSummary(java.util.concurrent.CompletableFuture<String> call,
                                          StringBuilder partial, long remainingMs) {
+        String out;
         try {
-            String out = call.get(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-            return out == null ? null : out.trim();
+            out = getWithStop(call, remainingMs);
         } catch (java.util.concurrent.TimeoutException e) {
             call.cancel(true);   // 尽力打断还在跑的调用；打不断也只是后台多跑一会儿
             if (partial.length() >= MIN_PARTIAL_SUMMARY_CHARS) {
@@ -1012,10 +1057,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
             }
             log.warn("压缩摘要调用超时（{} ms）: id={}", remainingMs, memoryId);
             return null;
+        } catch (CompactionStoppedException stopped) {
+            // 让路异常上抛：不得被下方 catch (Exception) 吞成「压缩失败」
+            throw stopped;
         } catch (Exception e) {
             log.warn("压缩摘要调用失败: id={} error={}", memoryId, e.getMessage());
             return null;
         }
+        return out == null ? null : out.trim();
     }
 
     /** 同步摘要兜底：有界线程池执行（饱和按失败处理），超时打断等待（打不断也只是后台多跑一会儿）。 */
@@ -1033,16 +1082,46 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     /** 统一的限时等待：超时/失败均按本次摘要失败处理（返回 null，退避后重试）。 */
     private String awaitSummary(java.util.concurrent.CompletableFuture<String> call, long remainingMs) {
+        String out;
         try {
-            String out = call.get(remainingMs, java.util.concurrent.TimeUnit.MILLISECONDS);
-            return out == null ? null : out.trim();
+            out = getWithStop(call, remainingMs);
         } catch (java.util.concurrent.TimeoutException e) {
             call.cancel(true);   // 尽力打断还在跑的调用；打不断也只是后台多跑一会儿
             log.warn("压缩摘要调用超时（{} ms）: id={}", remainingMs, memoryId);
             return null;
+        } catch (CompactionStoppedException stopped) {
+            throw stopped;
         } catch (Exception e) {
             log.warn("压缩摘要调用失败: id={} error={}", memoryId, e.getMessage());
             return null;
+        }
+        return out == null ? null : out.trim();
+    }
+
+    /**
+     * 限时等待摘要结果，期间按 {@link #STOP_POLL_SLICE_MS} 切片轮询停止信号：会话叫停即
+     * cancel 底层调用并抛 {@link CompactionStoppedException} 让路（总预算内不再死等——
+     * 2026-12-08 事故：摘要调用 118s 占住回合线程，锁归还与后续消息全部被拖死）。
+     * 总时限耗尽抛 {@link java.util.concurrent.TimeoutException}，由调用方按原有超时分支处理。
+     */
+    private String getWithStop(java.util.concurrent.Future<String> call, long remainingMs)
+            throws java.util.concurrent.TimeoutException, java.util.concurrent.ExecutionException,
+            InterruptedException {
+        long deadline = System.currentTimeMillis() + remainingMs;
+        while (true) {
+            long slice = Math.min(STOP_POLL_SLICE_MS, deadline - System.currentTimeMillis());
+            if (slice <= 0) {
+                throw new java.util.concurrent.TimeoutException();
+            }
+            try {
+                return call.get(slice, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException sliceTimeout) {
+                // 单片到点≠总超时：先看叫停，再看剩余预算
+                if (stopRequested()) {
+                    call.cancel(true);
+                    throw new CompactionStoppedException();
+                }
+            }
         }
     }
 
