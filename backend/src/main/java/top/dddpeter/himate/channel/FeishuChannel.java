@@ -12,6 +12,8 @@ import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.DeleteMessageReactionReq;
 import com.lark.oapi.service.im.v1.model.Emoji;
+import com.lark.oapi.service.im.v1.model.GetMessageResourceReq;
+import com.lark.oapi.service.im.v1.model.GetMessageResourceResp;
 import com.lark.oapi.service.im.v1.model.ListMessageReq;
 import com.lark.oapi.service.im.v1.model.ListMessageResp;
 import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
@@ -330,13 +332,83 @@ public class FeishuChannel implements Channel {
             String text = extractText(msg.getContent());
             long ts = toEpochMs(msg.getCreateTime(), System.currentTimeMillis());
             boolean mentionMe = "p2p".equals(chatType); // 群聊 @判定一期不做（p2p only），群聊事件由派发器白名单+mention 双门拦
+            String msgType = msg.getMessageType();
             InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts,
-                    msg.getMessageId());
+                    msg.getMessageId(), msgType, extractFileKey(msgType, msg.getContent()),
+                    extractFileName(msgType, msg.getContent()));
             for (ChannelListener l : listeners) {
                 l.onMessage(inbound);
             }
         } catch (Exception e) {
             log.warn("飞书事件解析失败: {}", e.getMessage());
+        }
+    }
+
+    /**
+     * 附件资源 key（PLAN-FEISHU-UPGRADE §二.7）：image 取 {@code image_key}，
+     * file/media/audio 取 {@code file_key}；非附件消息返回 null。
+     */
+    static String extractFileKey(String msgType, String content) {
+        if (content == null) {
+            return null;
+        }
+        try {
+            JsonNode node = POST_JSON.readTree(content);
+            String key = switch (msgType == null ? "" : msgType) {
+                case "image" -> node.path("image_key").asText("");
+                case "file", "media", "audio" -> node.path("file_key").asText("");
+                default -> "";
+            };
+            return key.isEmpty() ? null : key;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 附件原始文件名（file/media 消息的 {@code file_name}）；无则 null。 */
+    static String extractFileName(String msgType, String content) {
+        if (!"file".equals(msgType) && !"media".equals(msgType) && !"audio".equals(msgType)) {
+            return null;
+        }
+        try {
+            JsonNode node = POST_JSON.readTree(content);
+            String name = node.path("file_name").asText("").trim();
+            return name.isEmpty() ? null : name;
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** 附件下载上限：超过则放弃落盘（对齐 Pi MAX_ATTACHMENT 口径）。 */
+    static final long MAX_ATTACHMENT_BYTES = 25L * 1024 * 1024;
+
+    /**
+     * 下载消息资源（图片/文件）：{@code GET /im/v1/messages/{id}/resources/{key}}。
+     *
+     * @return 字节；失败/超 25MB 返回 null（调用方正文降级说明，不炸主链路）
+     */
+    byte[] downloadResource(String messageId, String fileKey, String msgType) {
+        try {
+            GetMessageResourceReq req = GetMessageResourceReq.newBuilder()
+                    .messageId(messageId)
+                    .fileKey(fileKey)
+                    .type("image".equals(msgType) ? "image" : "file")
+                    .build();
+            GetMessageResourceResp resp = api().im().v1().messageResource().get(req);
+            if (!resp.success() || resp.getData() == null) {
+                log.warn("飞书附件下载失败: msg={} key={} code={} msg={}",
+                        messageId, fileKey, resp.getCode(), resp.getMsg());
+                return null;
+            }
+            byte[] bytes = resp.getData().toByteArray();
+            if (bytes.length > MAX_ATTACHMENT_BYTES) {
+                log.warn("飞书附件超上限不落盘: msg={} {} bytes", messageId, bytes.length);
+                return null;
+            }
+            return bytes;
+        } catch (Exception e) {
+            log.warn("飞书附件下载异常: msg={} {}", messageId, e.getMessage());
+            return null;
         }
     }
 

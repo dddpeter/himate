@@ -11,6 +11,7 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -71,6 +72,20 @@ class FeishuChannelTest {
     void post结构损坏回退原提取路径() {
         // post 键存在但结构不是富文本（content 缺失）→ 递归取不到文本 → 回退 {"text":...} 路径
         assertEquals("兜底", FeishuChannel.extractText("{\"post\":{},\"text\":\"兜底\"}"));
+    }
+
+    // ==================== extractText：附件字段提取（PLAN-FEISHU-UPGRADE §二.7） ====================
+
+    @Test
+    void 附件key与文件名提取() {
+        assertEquals("img_k", FeishuChannel.extractFileKey("image", "{\"image_key\":\"img_k\"}"));
+        assertEquals("file_k", FeishuChannel.extractFileKey("file", "{\"file_key\":\"file_k\",\"file_name\":\"a.pdf\"}"));
+        assertEquals("file_k", FeishuChannel.extractFileKey("media", "{\"file_key\":\"file_k\"}"));
+        assertNull(FeishuChannel.extractFileKey("text", "{\"text\":\"hi\"}"));
+        assertNull(FeishuChannel.extractFileKey("image", "not-json"));
+        assertEquals("a.pdf", FeishuChannel.extractFileName("file", "{\"file_key\":\"k\",\"file_name\":\"a.pdf\"}"));
+        assertNull(FeishuChannel.extractFileName("image", "{\"image_key\":\"k\"}"));
+        assertNull(FeishuChannel.extractFileName("file", "{\"file_key\":\"k\"}"));
     }
 
     // ==================== toEpochMs（时间口径归一） ====================

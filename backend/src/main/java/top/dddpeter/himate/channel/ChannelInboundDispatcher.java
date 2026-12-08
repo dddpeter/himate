@@ -12,6 +12,7 @@ import jakarta.annotation.PreDestroy;
 import top.dddpeter.himate.model.ChatRequest;
 import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.service.HiMateService;
+import top.dddpeter.himate.tools.FileStorageService;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -50,18 +51,22 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     private final HiMateService hiMateService;
     /** 飞书通道直引（Typing 回应等消息级操作；null=非飞书实现，null 安全） */
     private final FeishuChannel feishuChannel;
+    /** 附件落盘（与本地上传同口径：存储根目录相对名，路径校验复用 HiMateService.safeImagePath） */
+    private final FileStorageService storage;
     private final ThreadPoolExecutor executor;
 
     public ChannelInboundDispatcher(ChannelManager channels,
                                     ChannelBindingRegistry bindings,
                                     FeishuSettings feishuSettings,
                                     HiMateService hiMateService,
-                                    FeishuChannel feishuChannel) {
+                                    FeishuChannel feishuChannel,
+                                    FileStorageService storage) {
         this.channels = channels;
         this.bindings = bindings;
         this.feishuSettings = feishuSettings;
         this.hiMateService = hiMateService;
         this.feishuChannel = feishuChannel;
+        this.storage = storage;
         this.executor = new ThreadPoolExecutor(2, 2, 60, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(MAX_PENDING),
                 r -> {
@@ -183,7 +188,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         long newest = missed.stream().mapToLong(FeishuChannel.HistoryMessage::createTimeMs)
                 .max().orElse(trigger.createTimeMs());
         InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
-                trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId());
+                trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId(),
+                null, null, null);
         // 批内消息先标已见：WS 并发送达同一批消息时按重复跳过
         for (FeishuChannel.HistoryMessage m : missed) {
             markSeen(m.messageId());
@@ -291,6 +297,47 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 .orElse(null);
     }
 
+    /** 附件 fileType：图片固定 image（进视觉分支），文件取扩展名（无扩展名 bin，交给解析链路报错）。 */
+    static String attachmentFileType(String msgType, String fileName) {
+        if ("image".equals(msgType)) {
+            return "image";
+        }
+        String ext = extensionOf(fileName);
+        return ext.isEmpty() ? "bin" : ext;
+    }
+
+    /** 落盘扩展名：文件名的字母数字扩展（防注入，同 FileStorageService 口径）；图片默认 png，其余 bin。 */
+    static String attachmentExtension(String fileName, String msgType) {
+        String ext = extensionOf(fileName);
+        if (!ext.isEmpty()) {
+            return ext;
+        }
+        return "image".equals(msgType) ? "png" : "bin";
+    }
+
+    /** 纯附件消息（无文字）的默认提问：图片留空（视觉分支自带默认提问），文件请解析。 */
+    static String defaultAttachmentPrompt(String msgType) {
+        return "image".equals(msgType) ? "" : "请解析这个文件。";
+    }
+
+    private static String appendNote(String text, String note) {
+        return text.isEmpty() ? note : text + "\n" + note;
+    }
+
+    /** 文件名字母数字扩展（防注入口径与 FileStorageService 一致）；无合法扩展名返回空串。 */
+    private static String extensionOf(String fileName) {
+        if (fileName == null) {
+            return "";
+        }
+        String name = fileName.trim();
+        int dot = name.lastIndexOf('.');
+        if (dot < 0 || dot == name.length() - 1) {
+            return "";
+        }
+        String raw = name.substring(dot + 1).toLowerCase().trim();
+        return raw.matches("[a-z0-9]{1,10}") ? raw : "";
+    }
+
     private void dispatch(InboundMessage msg) {
         // 「正在处理」反馈：用户原消息加 Typing 表情回应（飞书无原生 typing API 的通行模拟方案）
         String typingReactionId = feishuChannel.addTypingReaction(msg.messageId());
@@ -300,8 +347,30 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                         msg.channelType(), msg.chatId(), msg.senderId());
                 return;
             }
-            if (msg.text() == null || msg.text().isBlank()) {
+            // 附件（PLAN-FEISHU-UPGRADE §二.7）：白名单过了才下载；落盘与本地上传同口径，
+            // ChatRequest.filePath/fileType 复用既有视觉/文档链路，HiMateService 零改动
+            String text = msg.text() == null ? "" : msg.text();
+            String storedFile = null;
+            String fileType = null;
+            if (msg.fileKey() != null && !msg.fileKey().isBlank()) {
+                byte[] bytes = feishuChannel.downloadResource(msg.messageId(), msg.fileKey(), msg.msgType());
+                if (bytes == null) {
+                    text = appendNote(text, "（附件下载失败：可能超过 25MB 或应用无「获取消息中的资源文件」权限）");
+                } else {
+                    try {
+                        storedFile = storage.store(bytes, attachmentExtension(msg.fileName(), msg.msgType()));
+                        fileType = attachmentFileType(msg.msgType(), msg.fileName());
+                    } catch (Exception e) {
+                        log.warn("渠道附件落盘失败: {}", e.getMessage());
+                        text = appendNote(text, "（附件保存失败：" + e.getMessage() + "）");
+                    }
+                }
+            }
+            if (text.isBlank() && storedFile == null) {
                 return;
+            }
+            if (text.isBlank()) {
+                text = defaultAttachmentPrompt(msg.msgType());
             }
             String sessionId = bindings.resolve(msg.channelType(), msg.chatId())
                     .orElseGet(() -> {
@@ -310,8 +379,12 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                         return sid;
                     });
             ChatRequest request = new ChatRequest();
-            request.setMessage(msg.text());
+            request.setMessage(text);
             request.setSessionId(sessionId);
+            if (storedFile != null) {
+                request.setFilePath(storedFile);
+                request.setFileType(fileType);
+            }
             ChatResponse response = hiMateService.chat(request);
             String reply;
             if (response == null) {

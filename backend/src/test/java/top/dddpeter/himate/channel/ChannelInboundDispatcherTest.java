@@ -69,4 +69,31 @@ class ChannelInboundDispatcherTest {
         assertFalse(batch.contains("消息10\n") && batch.contains("- 消息1\n"), "最旧的应被省略");
         assertTrue(batch.contains("- 消息60"), "最新的保留");
     }
+
+    // ==================== 附件（PLAN-FEISHU-UPGRADE §二.7） ====================
+
+    @Test
+    void 附件fileType图片进视觉分支() {
+        assertEquals("image", ChannelInboundDispatcher.attachmentFileType("image", null));
+        assertEquals("image", ChannelInboundDispatcher.attachmentFileType("image", "奇怪名字.jpg"));
+        assertEquals("pdf", ChannelInboundDispatcher.attachmentFileType("file", "报告.PDF "));
+        assertEquals("docx", ChannelInboundDispatcher.attachmentFileType("media", "a.b.docx"));
+        assertEquals("bin", ChannelInboundDispatcher.attachmentFileType("file", "无扩展名"));
+        assertEquals("bin", ChannelInboundDispatcher.attachmentFileType("file", null));
+        assertEquals("php", ChannelInboundDispatcher.attachmentFileType("file", "注入.exe..php"), "末段口径同 FileStorageService");
+    }
+
+    @Test
+    void 附件落盘扩展名防注入与图片默认png() {
+        assertEquals("pdf", ChannelInboundDispatcher.attachmentExtension("报告.PDF ", "file"));
+        assertEquals("png", ChannelInboundDispatcher.attachmentExtension(null, "image"));
+        assertEquals("bin", ChannelInboundDispatcher.attachmentExtension(null, "file"));
+        assertEquals("bin", ChannelInboundDispatcher.attachmentExtension("evil.exe;drop", "file"), "末段含非法字符整体丢弃");
+    }
+
+    @Test
+    void 纯附件默认提问图片留空文件请解析() {
+        assertEquals("", ChannelInboundDispatcher.defaultAttachmentPrompt("image"), "视觉分支自带默认提问");
+        assertEquals("请解析这个文件。", ChannelInboundDispatcher.defaultAttachmentPrompt("file"));
+    }
 }
