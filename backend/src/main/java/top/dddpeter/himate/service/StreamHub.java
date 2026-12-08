@@ -130,6 +130,7 @@ class StreamHub {
         if (closed) {
             return;
         }
+        long t0 = System.currentTimeMillis();
         List<SseEmitter> direct = enqueueToBuffered(token);
         for (SseEmitter subscriber : direct) {
             try {
@@ -141,7 +142,7 @@ class StreamHub {
         // 确认卡等阻塞性事件慢到用户能感知（2026-12-08：确认卡推送延迟实锤）——留痕便于定位
         long cost = System.currentTimeMillis() - t0;
         if (cost >= 200) {
-            log.warn("SSE 广播耗时 {}ms: subscribers={} event={}", cost, subscribers.size(), event);
+            log.warn("SSE 广播耗时 {}ms: subscribers={} event={}", cost, subscribers.size(), token.length() + "字符");
         }
     }
 
