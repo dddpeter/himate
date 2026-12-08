@@ -598,6 +598,8 @@ class FeishuCardStreamer implements StreamCardObserver {
         switch (errorCode) {
             case "USER_STOPPED":
                 return "<font color='grey'>⚠ 已停止 · 可发『继续』接着做</font>";
+            case "REPEAT_LOOP_ABORTED":
+                return "<font color='orange-300'>⚠ 死循环已熔断终止 · 发『继续』接着做</font>";
             case "BUDGET_EXHAUSTED":
             case "UPSTREAM_TRANSIENT":
                 return "<font color='orange-300'>⚠ 进度已保留 · 发『继续』接着做</font>";

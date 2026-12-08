@@ -255,6 +255,9 @@ public class HiMateService {
         String answer;
         try {
             answer = assistant.chat(request.getMessage(), sessionId);
+        } catch (top.dddpeter.himate.llm.ToolLoopAbortedError e) {
+            log.warn("工具重复调用死循环熔断终止: {}", e.getMessage());
+            return ChatResponse.error("检测到工具重复调用死循环，已强制终止本回合；请换问法重试或检查任务前提。", sessionId);
         } catch (RuntimeException e) {
             log.warn("普通对话失败: {}", e.getMessage());
             return ChatResponse.error("对话服务暂时不可用：" + e.getMessage(), sessionId);
@@ -268,6 +271,9 @@ public class HiMateService {
             String report = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH)
                     .research(request.getMessage(), sessionId);
             return ChatResponse.text(report, sessionId);
+        } catch (top.dddpeter.himate.llm.ToolLoopAbortedError e) {
+            log.warn("工具重复调用死循环熔断终止: {}", e.getMessage());
+            return ChatResponse.error("检测到工具重复调用死循环，已强制终止调研；已完成进度保留在会话记忆里。", sessionId);
         } catch (RuntimeException e) {
             // 工具调用轮次超限等异常：显式返回错误而非 500 堆栈
             log.warn("调研失败: {}", e.getMessage());
@@ -1505,7 +1511,9 @@ public class HiMateService {
                                     raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
                         }
                         // userStopped：终态已直写 turnStore（评审 P1-4：hub 死发送已删），不走通用错误分支
-                        if (!userStopped && budgetExhausted) {
+                        if (!userStopped && isRepeatLoopAborted(err)) {
+                            sendRepeatLoopAborted(hub, sessionId, turnId, keepInterjections);
+                        } else if (!userStopped && budgetExhausted) {
                             // 预算耗尽 ≠ 故障：超限检查在循环顶部，最后一轮的工具结果已完整落记忆
                             //（序列无悬挂）——进度全在，续跑即接。保留插话队列供续跑消化；
                             // autoResume 随载荷下发，前端据此决定自动补发「继续」还是提示手动。
@@ -1581,6 +1589,41 @@ public class HiMateService {
             }
         }
         return false;
+    }
+
+    /**
+     * 工具重复调用死循环熔断升级判定：{@code ToolRepetitionGuard} 放弃引导后抛出的
+     * {@link top.dddpeter.himate.llm.ToolLoopAbortedError}（Error 穿透 langchain4j 的
+     * catch(Exception) 抵达 onError，途中可能被包装）。按类名后缀 + cause 链匹配，
+     * 与 {@link #isUserStopped} 同口径。
+     */
+    static boolean isRepeatLoopAborted(Throwable err) {
+        for (Throwable t = err; t != null; t = t.getCause()) {
+            if (t instanceof top.dddpeter.himate.llm.ToolLoopAbortedError
+                    || t.getClass().getName().endsWith("ToolLoopAbortedError")) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 熔断升级终止的流式收口：ToolRepetitionGuard 引导给足后模型仍原样重发，守卫抛
+     * {@link top.dddpeter.himate.llm.ToolLoopAbortedError} 穿透 agent 循环抵达 onError。
+     * 同 BUDGET_EXHAUSTED 口径——最后一轮工具结果已完整落记忆，进度全在；但不给
+     * autoResume 载荷：自动续跑会原任务重跑再撞同一死循环（拦截-终止-续跑空转打转），
+     * 让用户知晓后手动「继续」。
+     */
+    private void sendRepeatLoopAborted(StreamHub hub, String sessionId, String turnId,
+                                       java.util.concurrent.atomic.AtomicBoolean keepInterjections) {
+        keepInterjections.set(true);
+        String msg = "检测到工具重复调用死循环，已强制终止本回合。已完成进度已保留，发送「继续」可接着做。";
+        log.warn("回合因工具重复调用死循环熔断终止: sessionId={} turnId={}", sessionId, turnId);
+        hub.send(SseEvent.error(msg, "REPEAT_LOOP_ABORTED", null, null));
+        notifyObserverFinal(sessionId, null, "REPEAT_LOOP_ABORTED", msg);
     }
 
     /**

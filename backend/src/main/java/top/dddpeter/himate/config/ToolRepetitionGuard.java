@@ -20,6 +20,10 @@ import java.util.function.LongSupplier;
  * 52+ 次同参调用，chat 链路轮数预算（默认 200）远未触顶，压缩摘要都写出「勿再循环重试」
  * 后压缩完接着循环。轮数预算是「总量闸」，本守卫是「重放闸」：参数不变的重试在
  * {@link #MAX_IDENTICAL_CALLS} 次内就死，参数有变化（模型换思路）则重新计数不受影响。
+ * 2026-12-09 二次实证：拦截文案对弱模型完全免疫（count 涨到 32 循环不灭）——拦截满
+ * {@link #ABORT_AFTER_BLOCKED} 次即抛 {@link top.dddpeter.himate.llm.ToolLoopAbortedError}
+ * 硬终止回合（Error 穿透 langchain4j 的 catch(Exception)，由 HiMateService 按
+ * REPEAT_LOOP_ABORTED 收口）。
  *
  * <p>语义细节：
  * <ul>
@@ -41,6 +45,10 @@ public class ToolRepetitionGuard implements ToolExecutor {
 
     /** 同参连击放行上限：第 1、2 次放行（容忍瞬时失败重试），第 3 次起拦截。 */
     static final int MAX_IDENTICAL_CALLS = 2;
+    /** 引导放弃阈值：拦截后模型仍原样重发达该次数（count 超过 MAX_IDENTICAL_CALLS +
+     * ABORT_AFTER_BLOCKED）即抛 {@link ToolLoopAbortedError} 终止回合——2026-12-09 实证
+     * 弱模型对拦截文案完全免疫（count 一路涨到 32），纯文本引导灭不了循环。 */
+    static final int ABORT_AFTER_BLOCKED = 4;
     /** 连击时间窗：超窗视为新一轮意图（跨回合不误伤），窗内照常累加。 */
     static final long STREAK_WINDOW_MS = 90_000L;
 
@@ -60,6 +68,11 @@ public class ToolRepetitionGuard implements ToolExecutor {
     ToolRepetitionGuard(ToolExecutor delegate, LongSupplier clock) {
         this.delegate = delegate;
         this.clock = clock;
+    }
+
+    /** 测试缝：内层委托（包装断言用，包可见）。 */
+    ToolExecutor delegate() {
+        return delegate;
     }
 
     @Override
@@ -101,10 +114,16 @@ public class ToolRepetitionGuard implements ToolExecutor {
         if (count <= MAX_IDENTICAL_CALLS) {
             return null;
         }
-        String text = blockGuidance(request.name(), count);
         log.warn("工具重复调用熔断: session={} tool={} count={} args={}",
                 session, request.name(), count, abbreviate(request.arguments()));
-        return text;
+        if (count > MAX_IDENTICAL_CALLS + ABORT_AFTER_BLOCKED) {
+            // 升级终止：引导已给足 4 次，模型仍原样重发——连击状态一并清零，给续跑/重试留干净起点
+            streaks.remove(session);
+            log.error("工具重复调用熔断升级（终止回合）: session={} tool={} count={}",
+                    session, request.name(), count);
+            throw new top.dddpeter.himate.llm.ToolLoopAbortedError(request.name(), count);
+        }
+        return blockGuidance(request.name(), count);
     }
 
     /** 拦截指引（与 {@link McpToolGuard} 口径一致：讲原因 + 给出路，不把模型晾在原地）。 */
@@ -118,9 +137,21 @@ public class ToolRepetitionGuard implements ToolExecutor {
                 + "不要再次发送完全相同的调用。";
     }
 
-    /** 签名参数归一：剥首尾与连续空白——同内容不同排版视为同一签名。 */
+    /**
+     * 签名参数归一：JSON 感知——解析后紧凑序列化（排版/转义/键序差异归一，字符串值内的
+     * 空白原样保留不误伤；解析失败回退剥空白折叠）。只做单空格折叠时 `{ "a" : 1 }` 与
+     * `{"a":1}` 会被判成不同签名，模型换排版重放即绕过熔断（单测参数空白归一实证）。
+     */
     static String normalizeArgs(String args) {
-        return args == null ? "" : args.strip().replaceAll("\\s+", " ");
+        if (args == null || args.isBlank()) {
+            return "";
+        }
+        try {
+            Object parsed = com.alibaba.fastjson2.JSON.parse(args);
+            return com.alibaba.fastjson2.JSON.toJSONString(parsed);
+        } catch (Exception e) {
+            return args.strip().replaceAll("\\s+", " ");
+        }
     }
 
     private static String abbreviate(String s) {

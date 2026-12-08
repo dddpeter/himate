@@ -99,12 +99,17 @@ class McpFirstToolProviderTest {
 
         Map<String, AiServiceTool> tools = byName(provider.provideTools(request()));
 
-        // read_file 同名：只出现一次，规格来自 MCP，执行器被 McpToolGuard 包住（见包装测试）
+        // read_file 同名：只出现一次，规格来自 MCP；执行器双层包装——外层重复调用熔断
+        // （ToolRepetitionGuard），内层失败守卫（McpToolGuard），见各自类注释
         assertEquals(3, tools.size());
         assertEquals("MCP 版读取文件", tools.get("read_file").toolSpecification().description());
-        assertInstanceOf(McpToolGuard.class, tools.get("read_file").toolExecutor());
-        // write_file 内置独有：保留
+        ToolExecutor readExecutor = tools.get("read_file").toolExecutor();
+        assertInstanceOf(ToolRepetitionGuard.class, readExecutor);
+        assertInstanceOf(McpToolGuard.class,
+                assertInstanceOf(ToolRepetitionGuard.class, readExecutor).delegate());
+        // write_file 内置独有：保留，同样包熔断
         assertEquals("内置版写文件", tools.get("write_file").toolSpecification().description());
+        assertInstanceOf(ToolRepetitionGuard.class, tools.get("write_file").toolExecutor());
     }
 
     @Test

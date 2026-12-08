@@ -5,6 +5,7 @@ import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import org.junit.jupiter.api.Test;
+import top.dddpeter.himate.llm.ToolLoopAbortedError;
 
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -13,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -75,6 +77,72 @@ class ToolRepetitionGuardTest {
                 () -> assertTrue(r4.isError(), "无视指引继续重发应继续拦截"),
                 () -> assertTrue(r4.resultText().contains("第 4 次"), "拦截计数继续累加"),
                 () -> assertEquals(2, executions.get(), "拦截不产生真实执行"));
+    }
+
+    @Test
+    void 引导给足后升级终止回合() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        ToolExecutionRequest request = req("executeCommand", "{\"command\":\"git log\"}");
+        String sess = "sess-1";
+
+        // count 1-2 放行，3-6 拦截给引导（MAX_IDENTICAL_CALLS=2 + ABORT_AFTER_BLOCKED=4），
+        // count=7 升级抛 ToolLoopAbortedError 终止回合
+        guard.executeWithContext(request, context(sess));
+        guard.executeWithContext(request, context(sess));
+        for (int i = 3; i <= 6; i++) {
+            ToolExecutionResult blocked = guard.executeWithContext(request, context(sess));
+            assertTrue(blocked.isError(), "count=" + i + " 应拦截给引导");
+        }
+
+        ToolLoopAbortedError thrown = assertThrows(ToolLoopAbortedError.class,
+                () -> guard.executeWithContext(request, context(sess)));
+        assertAll(
+                () -> assertEquals(2, executions.get(), "全程不得再真实执行"),
+                () -> assertEquals("executeCommand", thrown.toolName()),
+                () -> assertEquals(7, thrown.count()));
+    }
+
+    @Test
+    void 升级终止后连击状态清零给续跑留干净起点() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        ToolExecutionRequest request = req("executeCommand", "{\"command\":\"git log\"}");
+        String sess = "sess-1";
+
+        for (int i = 0; i < 7; i++) {
+            try {
+                guard.executeWithContext(request, context(sess));
+            } catch (ToolLoopAbortedError expected) {
+                // count=7 处升级终止
+            }
+        }
+        ToolExecutionResult fresh = guard.executeWithContext(request, context(sess));
+
+        assertAll(
+                () -> assertFalse(fresh.isError(), "终止后同会话同参首调应放行（断点续跑场景）"),
+                () -> assertEquals(3, executions.get(), "清零后重新计数：本次真实执行 +2 待续"));
+    }
+
+    @Test
+    void execute旧路径同样升级终止() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        ToolExecutionRequest request = req("executeCommand", "{\"a\":1}");
+        String sess = "sess-1";
+
+        guard.execute(request, sess);
+        guard.execute(request, sess);
+        for (int i = 3; i <= 6; i++) {
+            String text = guard.execute(request, sess);
+            assertTrue(text.contains("重复调用熔断"), "count=" + i + " 应拦截给引导");
+        }
+
+        assertThrows(ToolLoopAbortedError.class, () -> guard.execute(request, sess));
+        assertEquals(2, executions.get());
     }
 
     @Test
