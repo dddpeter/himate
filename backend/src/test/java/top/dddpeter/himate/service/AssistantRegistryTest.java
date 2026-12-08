@@ -476,4 +476,36 @@ class AssistantRegistryTest {
         assertSame(fallback, AssistantRegistry.resolveSessionProfile("p1", null, fallback), "目录缺失回默认");
         assertSame(p1, AssistantRegistry.resolveSessionProfile("p1", catalog, fallback), "会话档案命中");
     }
+
+    /**
+     * 删会话必须同步清掉 profileIdBySession 绑定（I-1 回归钉）。
+     * cleanupExpiredMemory 的遍历源是 memoryLastAccess，删会话后 lastAccess 条目已删，
+     * 残留的档案绑定永远不会被 TTL 清理遍历到 —— 每删一个会话漏一条 String→String。
+     */
+    @Test
+    void clearSessionDropsSessionProfileBinding() throws Exception {
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.lenient().when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv ->
+                ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                skillRegistryForTest());
+
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("你好", "s-leak");
+        assertTrue(profileIdBindings(registry).containsKey("s-leak"), "聊天后应登记会话档案绑定");
+
+        registry.clearSession("s-leak");
+        assertFalse(profileIdBindings(registry).containsKey("s-leak"),
+                "删会话应同步清掉档案绑定（TTL 清理遍历不到它，残留即无上界泄漏）");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, String> profileIdBindings(AssistantRegistry registry) throws Exception {
+        java.lang.reflect.Field field = AssistantRegistry.class.getDeclaredField("profileIdBySession");
+        field.setAccessible(true);
+        return (java.util.Map<String, String>) field.get(registry);
+    }
 }

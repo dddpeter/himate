@@ -266,10 +266,13 @@ public class AssistantRegistry {
         log.info("已全量失效 assistant 缓存");
     }
 
-    /** 删会话：清内存记忆窗口 + 删落盘文件 + 删压缩检查点 + 清搜索预算。 */
+    /** 删会话：清内存记忆窗口 + 删落盘文件 + 删压缩检查点 + 清搜索预算 + 清会话档案绑定。 */
     public void clearSession(String sessionId) {
         memoryStore.remove(sessionId);
         memoryLastAccess.remove(sessionId);
+        // TTL 清理（cleanupExpiredMemory）以 memoryLastAccess 为遍历源，
+        // lastAccess 已删则档案绑定永远轮不到清理 —— 必须在此同步摘除
+        profileIdBySession.remove(sessionId);
         compactionListeners.remove(sessionId);
         currentTaskSuppliers.remove(sessionId);
         forcedSkillsBySession.remove(sessionId);
