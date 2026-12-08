@@ -12,8 +12,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.hqai.HqaiHttpClientBuilder;
 import top.dddpeter.himate.llm.LlmCallLogListener;
+import top.dddpeter.himate.llm.LlmStreamCancellation;
 import top.dddpeter.himate.llm.SelfHealingChatModel;
 import top.dddpeter.himate.llm.SelfHealingStreamingChatModel;
+import top.dddpeter.himate.llm.StopCapableHttpClientBuilder;
 import top.dddpeter.himate.model.ModelProfile;
 
 import java.time.Duration;
@@ -40,17 +42,20 @@ public class ModelFactory {
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(15);
 
     private final AiConfig aiConfig;
+    private final LlmStreamCancellation llmCancellation;
     private final String hqaiBaseUrl;
     private final String hqaiKeyId;
     private final String hqaiSecretKey;
     private final boolean llmCallLog;
 
-    public ModelFactory(AiConfig aiConfig,
+    public ModelFactory(LlmStreamCancellation llmCancellation,
+                        AiConfig aiConfig,
                         @Value("${hqai.base-url:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}") String hqaiBaseUrl,
                         @Value("${hqai.key-id:}") String hqaiKeyId,
                         @Value("${hqai.secret-key:}") String hqaiSecretKey,
                         @Value("${himate.llm.call-log:true}") boolean llmCallLog) {
         this.aiConfig = aiConfig;
+        this.llmCancellation = llmCancellation;
         this.hqaiBaseUrl = hqaiBaseUrl;
         this.hqaiKeyId = hqaiKeyId;
         this.hqaiSecretKey = hqaiSecretKey;
@@ -68,6 +73,8 @@ public class ModelFactory {
                         .temperature(temperature)
                         // 上游 reasoning 内容映射进 AiMessage.thinking（默认 false 时被静默丢弃）
                         .returnThinking(true)
+                        // 真停止：HttpClient 层截获 SSE 取消句柄（同步路径仅消费武装标记防串流）
+                        .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
                         .timeout(DEFAULT_TIMEOUT)
                         .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
@@ -83,6 +90,8 @@ public class ModelFactory {
                         .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
                         // 响应里的 thinking 块映射进 AiMessage.thinking（默认 false 时被静默丢弃）
                         .returnThinking(true)
+                        // 真停止：HttpClient 层截获 SSE 取消句柄（同步路径仅消费武装标记防串流）
+                        .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
                         .timeout(DEFAULT_TIMEOUT)
                         .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
@@ -110,6 +119,8 @@ public class ModelFactory {
                         .temperature(temperature)
                         // 上游 reasoning 增量映射到 onPartialThinking（默认 false 时不回调，思考流被静默丢弃）
                         .returnThinking(true)
+                        // 真停止：SSE parsingHandle 按会话登记，cancelStream 物理掐断在途生成
+                        .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
                         .timeout(DEFAULT_TIMEOUT)
                         .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
@@ -125,6 +136,8 @@ public class ModelFactory {
                         .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
                         // 响应 thinking 增量映射到 onPartialThinking（默认 false 时不回调）
                         .returnThinking(true)
+                        // 真停止：SSE parsingHandle 按会话登记，cancelStream 物理掐断在途生成
+                        .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
                         .timeout(DEFAULT_TIMEOUT)
                         .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
@@ -231,7 +244,8 @@ public class ModelFactory {
                                     List<ChatModelListener> listeners) {
         String[] creds = hqaiCredentialsOf(p);
         return OpenAiChatModel.builder()
-                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1]))
+                .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation,
+                        new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1])))
                 .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
@@ -245,7 +259,9 @@ public class ModelFactory {
                                                       List<ChatModelListener> listeners) {
         String[] creds = hqaiCredentialsOf(p);
         return OpenAiStreamingChatModel.builder()
-                .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1]))
+                // 真停止：SSE parsingHandle 按会话登记（HQAI 传输层同样走标准 parser/context 协议）
+                .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation,
+                        new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1])))
                 .apiKey("hqai")
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)

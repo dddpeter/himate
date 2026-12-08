@@ -1,0 +1,126 @@
+package top.dddpeter.himate.llm;
+
+import dev.langchain4j.http.client.HttpClient;
+import dev.langchain4j.http.client.HttpRequest;
+import dev.langchain4j.http.client.SuccessfulHttpResponse;
+import dev.langchain4j.http.client.sse.ServerSentEvent;
+import dev.langchain4j.http.client.sse.ServerSentEventContext;
+import dev.langchain4j.http.client.sse.ServerSentEventParser;
+import dev.langchain4j.http.client.sse.ServerSentEventListener;
+import top.dddpeter.himate.service.UserStoppedException;
+
+import java.util.concurrent.atomic.AtomicBoolean;
+
+/**
+ * 可物理取消的 {@link HttpClient} 装饰器：把 langchain4j HTTP 层「被模型层丢弃」的
+ * SSE 取消通道（{@code ServerSentEventContext.parsingHandle()}）接出来交给
+ * {@link LlmStreamCancellation} 按会话登记，令 {@code cancelStream} 能掐断在途 LLM
+ * 调用——正在生成的思考/正文当刻停止，而非余热跑完。
+ *
+ * <p>包装只做三件事：① execute 期即把在途流登记到会话名下（叫停不必等首个事件），
+ * 首个事件捕获 parsingHandle；② 被取消后的终态（解析器关流触发的
+ * {@code onError(IOException)}，或循环检查 isCancelled 后的提前 {@code onClose}）一律
+ * 翻译为 {@link UserStoppedException}——上游 {@code HiMateService.onError} 的
+ * userStopped 专路（回合标 INTERRUPTED + 立即放锁）正好接住，<b>绝不</b>让半截回答
+ * 走正常完成路径落库；③ 终态一次性守卫（取消路径上解析器可能先 onError 再补 onClose）。
+ *
+ * <p>归属未知的调用（自愈重试在回调线程上直发、媒体链路、无会话上下文）不包装、
+ * 原样透传，维持既有余热语义。由 {@link StopCapableHttpClientBuilder} 注入
+ * {@code OpenAiStreamingChatModel/AnthropicStreamingChatModel} 等构建器。
+ */
+public class StopCapableHttpClient implements HttpClient {
+
+    private final HttpClient delegate;
+    private final LlmStreamCancellation cancellation;
+
+    public StopCapableHttpClient(HttpClient delegate, LlmStreamCancellation cancellation) {
+        this.delegate = delegate;
+        this.cancellation = cancellation;
+    }
+
+    @Override
+    public SuccessfulHttpResponse execute(HttpRequest request) {
+        // 同步路径同样消费武装标记：防池化线程上残留的归属串到后续无关调用
+        cancellation.consumeArmed();
+        return delegate.execute(request);
+    }
+
+    @Override
+    public void execute(HttpRequest request, ServerSentEventListener listener) {
+        delegate.execute(request, wrap(listener));
+    }
+
+    @Override
+    public void execute(HttpRequest request, ServerSentEventParser parser, ServerSentEventListener listener) {
+        delegate.execute(request, parser, wrap(listener));
+    }
+
+    /** 归属已知才包装（execute 期即登记——叫停不必等首个事件，连接建立后的思考窗口就够得着）；
+     * 未武装（自愈重试/媒体/无会话链路）原样透传，维持余热语义。 */
+    private ServerSentEventListener wrap(ServerSentEventListener listener) {
+        String sessionId = cancellation.consumeArmed();
+        if (sessionId == null) {
+            return listener;
+        }
+        LlmStreamCancellation.InFlight flight = new LlmStreamCancellation.InFlight();
+        cancellation.register(sessionId, flight);
+        return new SessionTrackingListener(sessionId, listener, flight);
+    }
+
+    /** 会话归属监听器：首帧捕获解析句柄；叫停后的终态翻译为 UserStoppedException。 */
+    private final class SessionTrackingListener implements ServerSentEventListener {
+
+        private final String sessionId;
+        private final ServerSentEventListener delegate;
+        private final LlmStreamCancellation.InFlight flight;
+        /** 终态一次性守卫：取消路径上解析器可能先 onError（关流异常）再补 onClose。 */
+        private final AtomicBoolean settled = new AtomicBoolean(false);
+        /** 句柄是否已捕获（解析线程单线程回调，普通字段即可）。 */
+        private boolean handleBound;
+
+        SessionTrackingListener(String sessionId, ServerSentEventListener delegate,
+                                LlmStreamCancellation.InFlight flight) {
+            this.sessionId = sessionId;
+            this.delegate = delegate;
+            this.flight = flight;
+        }
+
+        @Override
+        public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+            if (context != null && context.parsingHandle() != null && !handleBound) {
+                handleBound = true;
+                flight.bind(context.parsingHandle());
+                if (flight.isCancelledByUser()) {
+                    // 叫停落在首事件前的窗口（标记在 execute 期登记后即被置位）：
+                    // 此刻才拿到句柄，立即补刀掐断，事件不再转发
+                    flight.cancelHandle();
+                    return;
+                }
+            }
+            delegate.onEvent(event, context);
+        }
+
+        @Override
+        public void onClose() {
+            if (!settled.compareAndSet(false, true)) {
+                return;
+            }
+            cancellation.deregister(sessionId, flight);
+            if (flight.isCancelledByUser()) {
+                // 取消引发的提前收口绝不能走正常完成路径——半截思考/正文会被当完整轮落库
+                delegate.onError(new UserStoppedException());
+            } else {
+                delegate.onClose();
+            }
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            if (!settled.compareAndSet(false, true)) {
+                return;
+            }
+            cancellation.deregister(sessionId, flight);
+            delegate.onError(flight.isCancelledByUser() ? new UserStoppedException() : error);
+        }
+    }
+}

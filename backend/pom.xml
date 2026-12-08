@@ -94,6 +94,13 @@
             <artifactId>langchain4j-open-ai</artifactId>
             <version>${langchain4j.version}</version>
         </dependency>
+        <!-- HTTP 层客户端（默认 JDK 实现）：StopCapableHttpClientBuilder 直接构建
+        JdkHttpClient（真停止·在途 LLM 流物理掐断），此前为 langchain4j-open-ai 传递依赖 -->
+        <dependency>
+            <groupId>dev.langchain4j</groupId>
+            <artifactId>langchain4j-http-client-jdk</artifactId>
+            <version>${langchain4j.version}</version>
+        </dependency>
         <dependency>
             <groupId>dev.langchain4j</groupId>
             <artifactId>langchain4j-mcp</artifactId>

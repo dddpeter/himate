@@ -12,9 +12,12 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>{@code cancelStream} 置位后，正在运行的 agent 循环在<b>下一个工具边界</b>感知并抛出
  * {@link UserStoppedException}——回合作废、锁即刻释放。正在流式输出的那一次 LLM 调用
- * 无法物理中断（langchain4j 1.18 丢弃 ResponseHandle.cancel，见 AiServiceStreamingResponseHandler
- * 构造入参 StreamingHandle 为 CancellationUnsupportedStreamingHandle），剩余 token 流完即止
- * （秒级）；真正的杀点在工具边界，因为工具执行占着 agent 循环线程，抛异常即杀死整个循环。
+ * 由 {@code LlmStreamCancellation} 经 HTTP 层 SSE parsingHandle 物理掐断（langchain4j
+ * 1.18 模型层无取消句柄——{@code ResponseHandle} 构造后即弃、传给 handler 的
+ * {@code StreamingHandle} 是 CancellationUnsupported 空实现；SSE 解析循环逐行检查
+ * isCancelled，cancel() 即关流断连）。未归属到会话的调用（自愈重试在回调线程上直发等）
+ * 剩余 token 流完即止（秒级）；真正的杀点在工具边界，因为工具执行占着 agent 循环线程，
+ * 抛异常即杀死整个循环。
  *
  * <p>生命周期：{@code cancelStream} 置位 → 工具边界检查抛出 / 或自然收尾时
  * {@link #clear}（幂等，收尾兜底清除防泄漏）。新回合开工时若残留旧标记（上一轮停止

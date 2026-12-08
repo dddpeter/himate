@@ -120,6 +120,8 @@ public class AssistantRegistry {
     private final AgentTuningSettings tuningSettings;
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /** 在途 LLM 流取消表（真停止·物理掐断）：roundCounting 每轮武装会话归属。 */
+    private final top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation;
 
     /** assistant 缓存：key = profileId|family|mode。 */
     private final ConcurrentHashMap<String, Object> cache = new ConcurrentHashMap<>();
@@ -158,6 +160,7 @@ public class AssistantRegistry {
     private volatile GuardedSearchTool searchBudgetGuard;
 
     public AssistantRegistry(ModelFactory modelFactory,
+                             top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
                              AiConfig aiConfig,
                              ModelProfileCatalog profileCatalog,
                              McpManager mcpManager,
@@ -182,6 +185,7 @@ public class AssistantRegistry {
                              top.dddpeter.himate.chat.ChatModeService chatModeService,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
+        this.llmCancellation = llmCancellation;
         this.aiConfig = aiConfig;
         this.profileCatalog = profileCatalog;
         this.mcpManager = mcpManager;
@@ -583,6 +587,10 @@ public class AssistantRegistry {
     private ChatRequestTransformer roundCounting(ChatRequestTransformer chain) {
         return (request, memoryId) -> {
             roundTracker.bump(memoryId);
+            // 真停止·物理掐断的归属锚点：transformer 与该轮 chat 同线程顺序执行（含第 2+ 轮
+            // 跑在 HTTP 回调线程上的场景），StopCapableHttpClient 在 execute 入口消费本标记，
+            // 把在途 LLM 流登记到 memoryId 会话名下——cancelStream 才够得着它
+            llmCancellation.armCurrent(memoryId);
             return chain.apply(request, memoryId);
         };
     }

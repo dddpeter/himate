@@ -55,6 +55,8 @@ public class HiMateService {
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
     /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
     private final StopSignalRegistry stopSignals;
+    /** 在途 LLM 流取消表（真停止·物理掐断）：cancelStream 经它关流断连。 */
+    private final top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation;
     /** 会话级互斥锁：同一会话同时只处理一个请求（AtomicBoolean：流式链路的锁要在 TokenStream 回调线程上释放）。 */
     private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> sessionLocks =
             new ConcurrentHashMap<>();
@@ -108,6 +110,7 @@ public class HiMateService {
                                   AgentRoundTracker roundTracker,
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
                                   StopSignalRegistry stopSignals,
+                                  top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
                                   top.dddpeter.himate.cron.CronManager cronManager,
@@ -129,6 +132,7 @@ public class HiMateService {
         this.roundTracker = roundTracker;
         this.turnStore = turnStore;
         this.stopSignals = stopSignals;
+        this.llmCancellation = llmCancellation;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
         if (!modelFactory.streamingCapable(null)) {
             log.warn("默认档案为 demo 端点，流式接口将降级为同步调用+分句推送（demo 端点不支持流式中文）");
@@ -1140,17 +1144,20 @@ public class HiMateService {
      * ChatMemory，由保留区「畸形消息序列修复」自愈兜底。幂等；无进行中的流时为空操作。
      */
     /**
-     * 前端「停止」：<b>真停止</b>——停止信号置位，正在运行的 agent 循环在下一个工具边界
-     * 抛 {@link UserStoppedException} 自杀，回合标 INTERRUPTED、锁即刻释放。
+     * 前端「停止」：<b>真停止</b>——① 停止信号置位，正在运行的 agent 循环在下一个工具边界
+     * 抛 {@link UserStoppedException} 自杀；② 在途 LLM 流经 {@code LlmStreamCancellation}
+     * <b>物理掐断</b>——SSE parsingHandle.cancel() 关流断连，正在生成的思考/正文当刻停止
+     * （毫秒级），监听器终态翻译为 UserStoppedException 走 onError 专路收口（INTERRUPTED
+     * + 立即放锁），而不是余热跑完。
      *
-     * <p>正在流式输出的那一次 LLM 调用无法物理中断（langchain4j 1.18 丢弃
-     * ResponseHandle.cancel，传给 handler 的 StreamingHandle 是 CancellationUnsupported
-     * 空操作）：停止后剩余 token 流完即止（秒级），随后在下一个工具边界自杀或自然完结。
-     * 若无任何工具边界（纯文本回复即将结束时被停）：自然收尾照常放锁，效果等价余热但
-     * 只剩尾流。
+     * <p>未归属到会话的在途调用无法掐断（自愈重试在回调线程上直发、媒体/无会话链路）：
+     * 退回既有兜底——尾流自然流完（秒级）、下一个工具边界自杀、废弃看门狗强制收口。
+     * langchain4j 1.18 模型层无取消句柄（{@code ResponseHandle} 构造后即弃、
+     * {@code StreamingHandle} 为 CancellationUnsupported 空实现），HTTP 层的 SSE
+     * parsingHandle 是唯一物理通道，由 StopCapableHttpClient 装饰层接出。
      *
      * <p>防线留存（挂死腰卫）：① 自然收尾照常放锁（所有权校验防顶替）；② 废弃看门狗
-     * （宽限窗内未收尾即强制放锁+写终态）——工具自杀后本路径大概率空转，但保留着
+     * （宽限窗内未收尾即强制放锁+写终态）——物理掐断后本路径大概率空转，但保留着
      * 「LLM 尾流卡死」的最后兑底。stoppedTurns 让窗口内撞锁重发走 blockedByStopped。
      * 幂等；无进行中的流时仍置停止信号（可能只杀到插话前的空窗），媒体回合照旧立即放锁。
      */
@@ -1160,6 +1167,9 @@ public class HiMateService {
         }
         // 真停止核心：先置信号再动 hub——工具边界检查只看信号，不依赖 hub 状态
         stopSignals.stop(sessionId);
+        // 真停止·物理掐断：在途 LLM 流（思考/正文生成中）关流断连，幽灵秒死而非余热跑完；
+        // 已 completeAll 静默的客户端不再看到任何迟到 token，服务端生成同步停止
+        llmCancellation.cancel(sessionId);
         StreamHub hub = streamHubs.get(sessionId);
         if (hub == null) {
             // 无 hub 的占锁者：媒体生成分支（不建 hub、不写会话记忆）→ 立即放锁 + 结果弃用标记，
@@ -1185,7 +1195,7 @@ public class HiMateService {
         } catch (Exception e) {
             log.warn("叫停时下发未送达插话失败: sessionId={} error={}", sessionId, e.getMessage());
         }
-        log.info("会话流取消（真停止：工具边界自杀，LLM 尾流自然流完；锁由自杀/自然收尾/"
+        log.info("会话流取消（真停止：在途 LLM 流已物理掐断 + 工具边界自杀；锁由自杀/收尾/"
                 + STOP_GRACE_MS / 1000 + "s 看门狗兑底归还）: sessionId={}", sessionId);
         hub.markUserStopped();
         hub.completeAll();
