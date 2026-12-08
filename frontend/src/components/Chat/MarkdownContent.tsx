@@ -193,14 +193,21 @@ export function useMarkdownComponents() {
       return <code className="inline-code">{children}</code>
     },
     // 链接：remarkLocalFileLinks 造的节点（路径在 data 里）与 file:/// 写法直开预览；
-    // 其余仅放行 http(s)/mailto/锚点/站内相对路径，别的协议降级为纯文本（防 javascript: 注入）
+    // 其余仅放行 http(s)/mailto/锚点/站内相对路径，别的协议降级为纯文本（防 javascript: 注入）。
+    // 锚点/无协议链接（模型常写 [路径](#)）的链接文本本身是本地路径时也直开预览（评审后实测修复：
+    // 模型把目录写成 markdown 链接外壳，href=# 判不出路径，目录预览永远不弹）。
     a: ({ node, href, children }: {
       node?: { data?: unknown }
       href?: string
       children?: React.ReactNode
     }) => {
       const data = node?.data as { himateLocalFile?: string } | undefined
-      const local = data?.himateLocalFile ?? localHrefOf(href)
+      const text = React.Children.toArray(children)
+        .map((c) => (typeof c === 'string' ? c : ''))
+        .join('')
+      const local = data?.himateLocalFile
+        ?? localHrefOf(href)
+        ?? (href && !/^(https?:\/\/|mailto:)/i.test(href) && text ? localPathOf(text) : null)
       if (local) return <LocalFileLink path={local}>{children}</LocalFileLink>
       if (href && /^(https?:\/\/|mailto:|#|\/)/i.test(href)) {
         return <a href={href} target={href.startsWith('#') ? undefined : '_blank'} rel="noreferrer">{children}</a>
