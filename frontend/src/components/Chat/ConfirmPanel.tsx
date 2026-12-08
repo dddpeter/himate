@@ -64,8 +64,8 @@ export default function ConfirmPanel() {
         expire('确认已超时自动拒绝，该操作未执行')
       }
     }, 1000)
-    // 每 5 秒与服务端对账：①校正截止时刻 ②服务端已无该项（超时/他处回执/回合被停）立即收卡，
-    // 不留可点却必失败的按钮
+    // 与服务端对账（每 3 秒 + 窗口聚焦）：①校正截止时刻 ②服务端已无该项（超时/他处回执/回合被停）
+    // 立即收卡，不留可点却必失败的按钮。聚焦触发是因为打开/切换窗口后 SSE 断档，卡片可能来得晚
     const reconcile = () => {
       void fetchShellStatus().then((s) => {
         if (stopped || !s) return
@@ -79,11 +79,13 @@ export default function ConfirmPanel() {
       })
     }
     reconcile()
-    const poll = setInterval(reconcile, 5000)
+    const poll = setInterval(reconcile, 3000)
+    window.addEventListener('focus', reconcile)
     return () => {
       stopped = true
       clearInterval(tick)
       clearInterval(poll)
+      window.removeEventListener('focus', reconcile)
     }
     // pendingId 变化（新确认项）才重置倒计时；同一项内 messages 变动不应重启
     // eslint-disable-next-line react-hooks/exhaustive-deps

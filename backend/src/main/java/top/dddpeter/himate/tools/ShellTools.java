@@ -189,8 +189,11 @@ public class ShellTools {
                 log.info("本地命令白名单放行: command={}", command);
             } else {
             // 带会话登记：审批写活跃回合（审计）；同时推确认卡到聊天窗口（此前只有管理界面能确认）
+            // 登记即通知（先推卡后等待）：先 await 再推卡会白丢时间——确认项可能在卡片出现前
+            // 就被管理界面或别处处理掉，聊天窗口就再也等不到这张卡
             String id = confirmService.request(sessionId, command, null, "shell");
             notifyConfirm(sessionId, id, command, "shell");
+            log.info("本地命令等待确认: id={} session={}", id, sessionId);
             boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
             if (!approved) {
                 history.append(command, mode, -1, 0, false, "用户未确认（拒绝或超时）");

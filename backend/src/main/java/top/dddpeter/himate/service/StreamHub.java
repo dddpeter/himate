@@ -1,5 +1,7 @@
 package top.dddpeter.himate.service;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import top.dddpeter.himate.model.SseEvent;
 
@@ -26,6 +28,8 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * 要么在补发后直发，不存在穿插。
  */
 class StreamHub {
+
+    private static final Logger log = LoggerFactory.getLogger(StreamHub.class);
 
     private final List<SseEmitter> subscribers = new CopyOnWriteArrayList<>();
     /** 已广播的正文积累（供后接入窗口重放）。读写都要进 bufferLock：join 在 HTTP 线程、广播在流线程。 */
@@ -134,6 +138,11 @@ class StreamHub {
                 subscribers.remove(subscriber);
             }
         }
+        // 确认卡等阻塞性事件慢到用户能感知（2026-12-08：确认卡推送延迟实锤）——留痕便于定位
+        long cost = System.currentTimeMillis() - t0;
+        if (cost >= 200) {
+            log.warn("SSE 广播耗时 {}ms: subscribers={} event={}", cost, subscribers.size(), event);
+        }
     }
 
     /**
@@ -210,6 +219,7 @@ class StreamHub {
                 bufferedSubscribers = new ArrayList<>(buffered);
             }
         }
+        long t0 = System.currentTimeMillis();
         for (SseEmitter subscriber : subscribers) {
             if (bufferedSubscribers != null && bufferedSubscribers.contains(subscriber)) {
                 continue;
