@@ -343,6 +343,29 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
+    void countTriggerFiresRightAfterHardTrimInSameAdd() {
+        // 210 条种子 + add 一条即越硬上限：硬裁先裁窗（HARD_TRIM 归档），紧随其后的
+        // compactIfNeeded 必须按条数线接应摘要压缩——旧内容不再「只裁不摘」静默消失
+        Db db = newDb(true);
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        for (int i = 0; i < 210; i++) {
+            seed.add(UserMessage.from("m" + i + "内容".repeat(40)));
+        }
+        Fixture f = fixture("硬裁接应摘要。", seed, newStore(db), Double.POSITIVE_INFINITY);
+
+        f.memory().add(UserMessage.from("latest"));
+
+        assertTrue(phases(f).contains("compacted"), "硬裁后必须接应压缩: " + phases(f));
+        assertTrue(f.memory().messages().size() <= 2 + AutoCompactingChatMemory.KEEP_RECENT + 2,
+                "压缩后窗口收拢: " + f.memory().messages().size());
+        Integer trims = db.jdbc().queryForObject(
+                "SELECT COUNT(*) FROM memory_checkpoints WHERE session_id = ? AND kind = ?",
+                Integer.class, "test-session", MemoryCheckpointStore.KIND_HARD_TRIM);
+        assertTrue(trims != null && trims > 0, "硬裁原文必须已归档");
+    }
+
+    @Test
     void hardTrimNeverDropsUserMessagesWhenUnderProtectBudget() {
         // UserMessage 永不整删（PLAN-CONTEXT-ANCHOR L1）：硬裁只吃非 user 消息——
         // 事故实证：第一刀裁掉的正是 13 token 的原始意图，目标从此蒸发
