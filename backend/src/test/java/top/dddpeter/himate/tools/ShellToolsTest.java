@@ -275,6 +275,9 @@ class ShellToolsTest {
 
     @Test
     void shell配置cmd时直选cmd并执行() throws Exception {
+        // cmd 直选是 Windows 探测链行为；非 Windows 恒用 sh（ShellLocator.resolve 短路），
+        // 断言在本平台不成立，跳过（评审：环境自适应）
+        org.junit.jupiter.api.Assumptions.assumeTrue(isWindows(), "非 Windows 恒用 sh，cmd 直选语义不适用");
         ShellProperties p = props(true, "auto");
         ShellSettings s = settings(p);
         ShellTools t = tools(p, s);
@@ -302,8 +305,13 @@ class ShellToolsTest {
         String before = t.resolvedShell();
         s.setShell("cmd");
         String after = t.resolvedShell();
-        assertNotEquals(before, after, "配置切换应重探（缓存按配置键控）");
-        assertTrue(after.startsWith("cmd"), "切换后应解析为 cmd: " + after);
+        if (isWindows()) {
+            assertNotEquals(before, after, "配置切换应重探（缓存按配置键控）");
+            assertTrue(after.startsWith("cmd"), "切换后应解析为 cmd: " + after);
+        } else {
+            // 非 Windows：resolve 短路恒用 sh，配置不参与解析——缓存重探结果不变
+            assertTrue(after.startsWith("sh"), "非 Windows 恒用 sh: " + after);
+        }
     }
 
     // ==================== 截断 ====================
