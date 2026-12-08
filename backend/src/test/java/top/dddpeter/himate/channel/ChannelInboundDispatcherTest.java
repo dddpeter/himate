@@ -139,4 +139,17 @@ class ChannelInboundDispatcherTest {
                 new InboundMessage("feishu", "oc_1", "p2p", null, "hi", true, 1L, "om_5", null, null, null)),
                 "名单非空时 null sender 不匹配（不 NPE）");
     }
+
+    // ==================== 流式卡片开关（PLAN-FEISHU-STREAMING-CARD 批次 D） ====================
+
+    @Test
+    void 流式开关配置与通道类型双判定() {
+        var on = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, List.of(), List.of());
+        var off = new FeishuSettings.Config(true, "app", "secret", Boolean.FALSE, List.of(), List.of());
+        var legacy = new FeishuSettings.Config(true, "app", "secret", null, List.of(), List.of());
+        assertTrue(ChannelInboundDispatcher.streamingCardEnabled(on, "feishu"), "开启 + 飞书 → 流式");
+        assertFalse(ChannelInboundDispatcher.streamingCardEnabled(off, "feishu"), "配置关闭 → 同步路径");
+        assertTrue(ChannelInboundDispatcher.streamingCardEnabled(legacy, "feishu"), "旧配置缺字段默认开启");
+        assertFalse(ChannelInboundDispatcher.streamingCardEnabled(on, "dingtalk"), "非飞书通道不走卡片");
+    }
 }

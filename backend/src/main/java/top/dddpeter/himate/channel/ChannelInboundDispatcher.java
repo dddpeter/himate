@@ -475,8 +475,12 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
 
     /** 流式卡片开关：配置开启且为飞书通道（dispatch 当前仅飞书入站，防御性校验）。 */
     private boolean useStreamingCard(InboundMessage msg) {
-        return feishuSettings.current().streamingEnabled()
-                && FeishuChannel.TYPE.equals(msg.channelType());
+        return streamingCardEnabled(feishuSettings.current(), msg.channelType());
+    }
+
+    /** 流式开关纯函数（包可见供单测，PLAN-FEISHU-STREAMING-CARD 批次 D）。 */
+    static boolean streamingCardEnabled(FeishuSettings.Config cfg, String channelType) {
+        return cfg.streamingEnabled() && FeishuChannel.TYPE.equals(channelType);
     }
 
     /**
