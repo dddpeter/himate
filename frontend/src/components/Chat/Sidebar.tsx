@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, type ProjectDto } from '../../api/client'
@@ -339,24 +339,60 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     ...visibleActiveStreams({ activeStreams, dismissedStreams }).map((s) => s.sessionId),
   ])
 
-  // 完成勾状态：live → 非 live 的过渡态（本轮对话完成）。渲染期间同步记录
-  // 曾 live 的会话 id；当它从 live 集合消失且 updatedAt 在冷却窗内，显示成功勾。
-  // 冷却后勾隐去（会话回到纯标题态）——避免列表里全是陈年绿勾
+  // 完成勾 = 「完成且未看过」标记（评审 2026-12-08 定稿语义）：会话从 live 变非 live
+  // 即显示成功勾，看过后即消，没看过就一直留着（未读完成信息不丢）。隐去触发器：
+  // ① 完成时正在查看 → 留 4 秒（完成反馈需要被注意到）再消；
+  // ② 切进已勾会话 → 秒消；重新进入 live 清全部记录，同会话下一轮勾照常显示
   const recentlyLive = useRef<Set<string>>(new Set())
+  const dismissedDone = useRef<Set<string>>(new Set())
+  const armedDismiss = useRef<Set<string>>(new Set())
+  const prevSessionIdRef = useRef(sessionId)
+  const [, tickDone] = useReducer((n: number) => n + 1, 0)
   for (const id of liveSessionIds) {
+    // 重新进入 live：清「已看过/已计时」记录——同一会话下一轮完成勾照常显示
+    dismissedDone.current.delete(id)
+    armedDismiss.current.delete(id)
     recentlyLive.current.add(id)
   }
-  const RECENT_DONE_MS = 60_000
   const doneSessionIds = new Set<string>()
   for (const id of recentlyLive.current) {
     if (liveSessionIds.has(id)) continue
     const meta = sessions.find((s) => s.id === id)
-    if (meta && Date.now() - meta.updatedAt < RECENT_DONE_MS) {
-      doneSessionIds.add(id)
-    } else {
+    if (!meta) {
+      // 会话已从列表移除（删除/归档过滤）：记录一并清掉，不无限滞留
       recentlyLive.current.delete(id)
+      dismissedDone.current.delete(id)
+      continue
     }
+    if (dismissedDone.current.has(id)) continue
+    doneSessionIds.add(id)
   }
+
+  // 勾的隐去定时器：完成时正在查看 → 4s 后隐去（计时锚定首次出现，集合抖动不重置时钟）；
+  // 切进已勾会话 → effect 因 sessionId 变化重跑，switchedIn 分支立即隐去
+  const doneKey = [...doneSessionIds].join(',')
+  useEffect(() => {
+    const switchedIn = prevSessionIdRef.current !== sessionId
+    prevSessionIdRef.current = sessionId
+    if (!doneKey) return
+    const timers: number[] = []
+    for (const id of doneKey.split(',')) {
+      if (id === sessionId && !dismissedDone.current.has(id)) {
+        if (switchedIn) {
+          dismissedDone.current.add(id)
+          armedDismiss.current.delete(id)
+        } else if (!armedDismiss.current.has(id)) {
+          armedDismiss.current.add(id)
+          timers.push(window.setTimeout(() => {
+            dismissedDone.current.add(id)
+            armedDismiss.current.delete(id)
+            tickDone()
+          }, 4000))
+        }
+      }
+    }
+    return () => timers.forEach((t) => clearTimeout(t))
+  }, [doneKey, sessionId])
 
   // 项目清单：挂载时拉取一次（创建/编辑/删除后由 store 同步更新）
   useEffect(() => {
@@ -440,16 +476,20 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
 
+  /** 可折叠分区 id 全集：项目分区 + 未分组 + 已归档（有归档会话时） */
+  const collapsibleIds = [
+    ...projects.map((p) => p.id),
+    UNGROUPED_ID,
+    ...(archivedSessions.length > 0 ? [ARCHIVED_ID] : []),
+  ]
+  /** 是否所有分区均已折叠：决定一键按钮当前语义是「全部展开」还是「全部折叠」 */
+  const allCollapsed = collapsibleIds.every((id) => collapsedProjects.has(id))
+
   /** 全部展开（collapse=false）/全部折叠（collapse=true）：作用于项目分区 + 未分组 + 已归档，
    *  走同一持久化键——重启后恢复用户离开时的展开/折叠状态 */
   const toggleAllProjectSections = (collapse: boolean) => {
-    const ids = new Set<string>([
-      ...projects.map((p) => p.id),
-      UNGROUPED_ID,
-      ...(archivedSessions.length > 0 ? [ARCHIVED_ID] : []),
-    ])
     setCollapsedProjects(() => {
-      const next = collapse ? ids : new Set<string>()
+      const next = collapse ? new Set<string>(collapsibleIds) : new Set<string>()
       try { localStorage.setItem(PROJECT_COLLAPSE_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
       return next
     })
@@ -724,30 +764,20 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <div className="sidebar__project-bar">
             <p className="sidebar__nav-title">项目</p>
             {projects.length > 0 && (
-              <span className="sidebar__project-bar-actions">
-                <button
-                  type="button"
-                  className="sidebar__project-add"
-                  title="全部展开"
-                  aria-label="全部展开"
-                  onClick={() => toggleAllProjectSections(false)}
-                >
+              <button
+                type="button"
+                className="sidebar__project-add"
+                title={allCollapsed ? '全部展开' : '全部折叠'}
+                aria-label={allCollapsed ? '全部展开' : '全部折叠'}
+                aria-expanded={!allCollapsed}
+                onClick={() => toggleAllProjectSections(!allCollapsed)}
+              >
+                <span className={`sidebar__project-chevron ${allCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M17 11l-5-5-5 5" /><path d="M17 18l-5-5-5 5" />
+                    <polyline points="6 9 12 15 18 9" />
                   </svg>
-                </button>
-                <button
-                  type="button"
-                  className="sidebar__project-add"
-                  title="全部折叠"
-                  aria-label="全部折叠"
-                  onClick={() => toggleAllProjectSections(true)}
-                >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M7 13l5 5 5-5" /><path d="M7 6l5 5 5-5" />
-                  </svg>
-                </button>
-              </span>
+                </span>
+              </button>
             )}
             <button type="button" className="sidebar__project-add" onClick={openCreateDialog} title="新建项目">
               <Icon.Plus />

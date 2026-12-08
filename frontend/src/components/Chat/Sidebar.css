@@ -719,11 +719,6 @@
 .sidebar__project-bar .sidebar__nav-title {
   flex: 1;
 }
-.sidebar__project-bar-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
 
 .sidebar__project-add {
   background: none;
@@ -739,6 +734,10 @@
 .sidebar__project-add:hover {
   color: var(--color-text);
   background: var(--color-hover);
+}
+/* 一键折叠/展开按钮复用分区头的箭头旋转类；颜色跟随按钮本身以保留 hover 反馈 */
+.sidebar__project-add .sidebar__project-chevron {
+  color: inherit;
 }
 /* 未分组分区头：与项目头同构，顶部留出与项目区分隔的间距 */
 .sidebar__project-head--ungrouped {
