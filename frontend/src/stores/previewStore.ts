@@ -4,8 +4,8 @@ import { create } from 'zustand'
  * 文件预览全局态（侧边 dock 面板，复刻 Octop 的 chat dock）：
  * 任何事件处理器都能 `openFilePreview(path, filename)` 直开一个文件 tab。
  * 多 tab、按路径去重（同文件只开一个 tab）、keep-alive 由挂载层负责；
- * 关闭面板只收起不丢 tab，切会话才清空。无 persist——tab 是瞬时视图，
- * 仅 dockMode / dockWidth 持久化（localStorage 直读写）。
+ * 关闭面板只收起不丢 tab，切会话才清空。无全量 persist——
+ * 仅 dockMode / dockWidth / 视图快照（刷新后按会话还原 tab，FileDock 负责落盘与触发还原）。
  */
 
 export type DockMode = 'right' | 'bottom'
@@ -21,6 +21,35 @@ export interface DockTab {
 
 const DOCK_MODE_KEY = 'himate:dock-mode'
 const DOCK_WIDTH_KEY = 'himate:dock-width'
+/** 源码视图自动换行偏好：跨 tab/会话共享（默认开，对齐历史行为） */
+const SOURCE_WRAP_KEY = 'himate:source-wrap'
+/** 面板视图快照：刷新后按会话匹配还原（hash 路由保证刷新回到同一会话） */
+const DOCK_VIEW_KEY = 'himate:dock-view'
+
+interface DockViewSnapshot {
+  session: string
+  open: boolean
+  activeTabId: string | null
+  tabs: DockTab[]
+}
+
+function readViewSnapshot(): DockViewSnapshot | null {
+  try {
+    const raw = localStorage.getItem(DOCK_VIEW_KEY)
+    if (!raw) return null
+    const j = JSON.parse(raw) as DockViewSnapshot
+    if (!Array.isArray(j.tabs)) return null
+    return j
+  } catch {
+    return null
+  }
+}
+
+function writeViewSnapshot(session: string, s: { open: boolean; activeTabId: string | null; tabs: DockTab[] }): void {
+  try {
+    localStorage.setItem(DOCK_VIEW_KEY, JSON.stringify({ session, open: s.open, activeTabId: s.activeTabId, tabs: s.tabs }))
+  } catch { /* 隐私模式写不进就算了 */ }
+}
 
 function readDockMode(): DockMode {
   try {
@@ -39,6 +68,14 @@ function readDockWidth(): number {
   }
 }
 
+function readSourceWrap(): boolean {
+  try {
+    return localStorage.getItem(SOURCE_WRAP_KEY) !== '0'
+  } catch {
+    return true
+  }
+}
+
 interface PreviewState {
   /** dock 面板是否展开（收起不清 tab） */
   open: boolean
@@ -47,6 +84,8 @@ interface PreviewState {
   dockMode: DockMode
   /** 右侧模式的面板宽度（bottom 模式不用，高度走 CSS） */
   dockWidth: number
+  /** 源码视图自动换行（渲染/源码切换与 text 类共用，localStorage 持久化） */
+  sourceWrap: boolean
   openFilePreview: (path: string, filename?: string) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
@@ -54,6 +93,11 @@ interface PreviewState {
   closeDock: () => void
   setDockMode: (m: DockMode) => void
   setDockWidth: (w: number) => void
+  setSourceWrap: (v: boolean) => void
+  /** 刷新恢复：快照会话 === 当前会话才还原 tab/激活项/开合（切会话语义不变，照旧清空） */
+  restoreView: (sessionId: string) => void
+  /** 快照落盘（FileDock 订阅变更后调用，带会话标签；sessionId 未就绪时跳过防脏写） */
+  saveViewSnapshot: (sessionId: string) => void
   /** 切会话清空（Octop 同款语义：换上下文不留旧文件的 tab） */
   clearTabs: () => void
 }
@@ -64,6 +108,7 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
   activeTabId: null,
   dockMode: readDockMode(),
   dockWidth: readDockWidth(),
+  sourceWrap: readSourceWrap(),
   openFilePreview: (path, filename) => {
     const name = filename || path.split(/[\\/]/).pop() || path
     const existing = get().tabs.find((t) => t.id === path)
@@ -102,6 +147,27 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
       localStorage.setItem(DOCK_WIDTH_KEY, String(clamped))
     } catch { /* 同上 */ }
     set({ dockWidth: clamped })
+  },
+  setSourceWrap: (v) => {
+    try {
+      localStorage.setItem(SOURCE_WRAP_KEY, v ? '1' : '0')
+    } catch { /* 隐私模式写不进就算了 */ }
+    set({ sourceWrap: v })
+  },
+  restoreView: (sessionId) => {
+    if (!sessionId) return
+    const snap = readViewSnapshot()
+    if (!snap || snap.session !== sessionId || !snap.tabs.length) return
+    // 只收合法条目（手改 localStorage 不至于把面板弄崩）
+    const valid = snap.tabs.filter((t) => t && typeof t.id === 'string' && typeof t.path === 'string')
+    if (!valid.length) return
+    const active = valid.some((t) => t.id === snap.activeTabId) ? snap.activeTabId : valid[valid.length - 1].id
+    set({ open: snap.open, tabs: valid, activeTabId: active })
+  },
+  saveViewSnapshot: (sessionId) => {
+    if (!sessionId) return
+    const s = get()
+    writeViewSnapshot(sessionId, s)
   },
   clearTabs: () => set({ open: false, tabs: [], activeTabId: null }),
 }))

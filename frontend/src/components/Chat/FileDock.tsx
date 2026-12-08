@@ -12,6 +12,8 @@ import './FileDock.css'
  * 不重渲染聊天树）。窄屏（≤768px）降级为覆盖层。
  *
  * tab 内容的获取与渲染复用 FilePreview 的共享件（同一后端预览端点 + kind 分发）。
+ * 刷新页面：视图快照（tabs/激活项/开合）按会话标签落盘，会话号就绪后匹配还原，
+ * 还原后的 tab 走正常拉取链路重新加载内容。
  */
 
 /** 单个文件 tab 的内容视图：拉取 + 下载 URL，挂载期与 store 解耦（keep-alive 不重拉） */
@@ -79,7 +81,7 @@ function DockChrome() {
             role="tab"
             aria-selected={t.id === activeTabId}
             className={`file-dock__tab ${t.id === activeTabId ? 'file-dock__tab--active' : ''}`}
-            title={t.path}
+            data-tip={t.path}
             onClick={() => setActiveTab(t.id)}
           >
             <span className="file-dock__tab-name">{t.filename}</span>
@@ -101,12 +103,12 @@ function DockChrome() {
         <button
           type="button"
           className="file-dock__icon-btn"
-          title={dockMode === 'right' ? '切到底部（横向面板）' : '切到右侧'}
+          data-tip={dockMode === 'right' ? '切到底部（横向面板）' : '切到右侧'}
           onClick={() => setDockMode(dockMode === 'right' ? 'bottom' : 'right')}
         >
           {dockMode === 'right' ? '⬓' : '⊞'}
         </button>
-        <button type="button" className="file-dock__icon-btn" title="收起面板（文件页保留）" aria-label="收起面板" onClick={closeDock}>
+        <button type="button" className="file-dock__icon-btn" data-tip="收起面板（文件页保留）" aria-label="收起面板" onClick={closeDock}>
           ✕
         </button>
       </div>
@@ -120,6 +122,25 @@ export default function FileDock() {
   const activeTabId = usePreviewStore((s) => s.activeTabId)
   const dockMode = usePreviewStore((s) => s.dockMode)
   const sessionId = useChatStore((s) => s.sessionId)
+
+  // ===== 视图快照：订阅变更写穿 localStorage（带当前会话标签） =====
+  // 声明在切会话 effect 之前：会话切换后 clearTabs 的清空态会以新会话标签落盘
+  useEffect(() => {
+    const unsub = usePreviewStore.subscribe((s, prev) => {
+      if (s.tabs === prev.tabs && s.activeTabId === prev.activeTabId && s.open === prev.open) return
+      usePreviewStore.getState().saveViewSnapshot(sessionId)
+    })
+    return unsub
+  }, [sessionId])
+
+  // 刷新恢复：会话号首次就绪时，快照属于同一会话才还原 tab/激活项/开合
+  // （应用内切回旧会话不还原，Octop 切会话清空语义不变）
+  const restoredRef = useRef(false)
+  useEffect(() => {
+    if (!sessionId || restoredRef.current) return
+    restoredRef.current = true
+    usePreviewStore.getState().restoreView(sessionId)
+  }, [sessionId])
 
   // 切会话清空 tab（Octop 同款语义）；open 变化不触发重跑
   const prevSessionRef = useRef(sessionId)

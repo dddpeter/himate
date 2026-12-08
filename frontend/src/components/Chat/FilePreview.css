@@ -85,29 +85,77 @@
   color: var(--color-icon-hover);
 }
 
-/* 渲染/源码切换条 */
-.file-preview__modes {
+/* 预览根容器：占满 dock 页，右下浮动工具簇以它为定位上下文 */
+.file-preview__root {
+  position: relative;
   display: flex;
-  justify-content: flex-end;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--color-border);
-  flex: 0 0 auto;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
 }
 
-.file-preview__mode-btn {
-  border: 1px solid var(--color-border);
+/* 底部工具条（非浮层，占自己的一行，绝不遮挡内容）：
+   左侧源码态工具（复制/换行），右侧分段切换（渲染/源码）*/
+.file-preview__bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-top: 1px solid var(--color-border);
+  background: color-mix(in srgb, var(--color-surface) 60%, transparent);
+}
+
+.file-preview__bar-btn {
+  border: none;
   border-radius: var(--radius-sm, 8px);
+  background: transparent;
+  color: var(--color-primary);
+  font-size: var(--text-xs);
+  font-family: inherit;
+  padding: 3px 10px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.file-preview__bar-btn:hover {
+  background: var(--color-primary-light);
+  color: var(--color-primary-hover);
+}
+
+.file-preview__bar-btn--on {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-weight: 500;
+}
+
+/* 分段控件：当前态高亮，一眼看清现在看的是渲染还是源码；靠右压轴 */
+.file-preview__seg {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--color-hover);
+  margin-left: auto;
+}
+
+.file-preview__seg-btn {
+  border: none;
+  border-radius: 6px;
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
+  font-family: inherit;
   padding: 3px 12px;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease;
 }
 
-.file-preview__mode-btn:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
+.file-preview__seg-btn--active {
+  background: var(--color-primary);
+  color: #fff;
+  font-weight: 500;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
 }
 
 /* 主体滚动区 */
@@ -222,18 +270,6 @@
   flex-shrink: 0;
   font-size: var(--text-xs);
   color: var(--color-muted);
-}
-
-.file-preview__source {
-  margin: 0;
-  padding: 14px 16px;
-  min-height: 100%;
-  white-space: pre-wrap;
-  word-break: break-word;
-  font-size: var(--text-sm);
-  line-height: 1.55;
-  color: var(--color-text);
-  background: var(--color-codeblock-bg);
 }
 
 /* 图片 */

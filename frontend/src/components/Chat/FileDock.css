@@ -78,24 +78,31 @@
   padding: 6px 8px 6px 10px;
   border-radius: 6px 6px 0 0;
   font-size: var(--text-xs);
-  color: var(--color-muted);
+  color: var(--color-text-secondary);
   cursor: pointer;
   white-space: nowrap;
+  background: var(--color-primary-lighter);
   border: 1px solid transparent;
   border-bottom: none;
   transition: background 0.12s, color 0.12s;
 }
 
 .file-dock__tab:hover {
-  background: var(--color-hover);
+  background: var(--color-primary-light);
   color: var(--color-text);
 }
 
 .file-dock__tab--active {
-  background: var(--color-bg);
-  border-color: var(--color-border);
-  color: var(--color-text);
+  background: var(--color-primary-light);
+  border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
+  color: var(--color-primary);
   font-weight: 500;
+}
+
+/* hover 规则特异性更高，钉住激活态不被它改色 */
+.file-dock__tab--active:hover {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
 }
 
 .file-dock__tab-name {
@@ -164,12 +171,6 @@
 .file-dock__page > * {
   flex: 1;
   min-height: 0;
-}
-
-/* 复用 file-preview 的渲染件样式：容器高度改为随 dock（原为模态居中尺寸） */
-.file-dock .file-preview__body {
-  position: absolute;
-  inset: 0;
 }
 
 /* ===== 窄屏降级：固定覆盖层，不挤压聊天流 ===== */
