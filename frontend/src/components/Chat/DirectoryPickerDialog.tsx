@@ -70,7 +70,7 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
           <button type="button" className="dir-picker__close" onClick={onClose} aria-label="关闭">✕</button>
         </div>
 
-        <div className="dir-picker__path" title={currentPath || '文件系统根'}>
+        <div className="dir-picker__path" data-tip={currentPath || '文件系统根'}>
           <code>{currentPath || '此电脑'}</code>
           <button
             type="button"
@@ -85,7 +85,7 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
             className="dir-picker__up"
             disabled={loading || atRootsView}
             onClick={() => void load('')}
-            title="回到盘符列表"
+            data-tip="回到盘符列表"
           >
             此电脑
           </button>
@@ -100,7 +100,7 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
               key={d.path}
               type="button"
               className="dir-picker__item"
-              title={d.path}
+              data-tip={d.path}
               onClick={() => void load(d.path)}
             >
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

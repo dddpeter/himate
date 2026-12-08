@@ -243,7 +243,7 @@ export default function SettingsWebTab() {
                     type="button"
                     className={`settings-btn ${status.search.provider === p ? 'settings-btn--primary' : ''}`}
                     disabled={disabled}
-                    title={p === 'tavily' && !status.search.tavilyConfigured ? '未配置 API key' : undefined}
+                    data-tip={p === 'tavily' && !status.search.tavilyConfigured ? '未配置 API key' : undefined}
                     onClick={() => void changeProvider(p)}
                   >
                     {PROVIDER_LABEL[p] || p}

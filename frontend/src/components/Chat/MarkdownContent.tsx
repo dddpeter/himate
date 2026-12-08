@@ -158,7 +158,7 @@ function LocalFileLink({ path, children }: { path: string; children: React.React
     <a
       href="#"
       className="local-file-link"
-      title="点击预览"
+      data-tip="点击预览"
       onClick={(e) => {
         e.preventDefault()
         openFilePreview(path)

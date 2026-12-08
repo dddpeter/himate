@@ -74,7 +74,7 @@ export default function SceneCenterPage({
           type="button"
           className="scene-page__menu"
           onClick={onToggleSidebar}
-          title={sidebarToggleLabel}
+          data-tip={sidebarToggleLabel}
           aria-label={sidebarToggleLabel}
         >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">

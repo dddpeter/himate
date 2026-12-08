@@ -201,7 +201,7 @@ function DirectoryListing({ data }: { data: PreviewFetch }) {
           key={`${e.kind}:${e.name}`}
           type="button"
           className={`file-preview__dir-row ${e.kind === 'directory' ? 'file-preview__dir-row--dir' : ''}`}
-          title={e.kind === 'directory' ? '打开目录' : '点击预览'}
+          data-tip={e.kind === 'directory' ? '打开目录' : '点击预览'}
           onClick={() => openFilePreview(join(e.name), e.name)}
         >
           <span className="file-preview__dir-icon" aria-hidden="true">{e.kind === 'directory' ? '📁' : '📄'}</span>
@@ -330,7 +330,7 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
               <button
                 type="button"
                 className="file-preview__bar-btn"
-                title="复制预览内容"
+                data-tip="复制预览内容"
                 onClick={onCopy}
               >
                 {copied ? '已复制' : '复制'}
@@ -338,7 +338,7 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
               <button
                 type="button"
                 className={`file-preview__bar-btn ${sourceWrap ? 'file-preview__bar-btn--on' : ''}`}
-                title="自动换行"
+                data-tip="自动换行"
                 aria-pressed={sourceWrap}
                 onClick={() => setSourceWrap(!sourceWrap)}
               >

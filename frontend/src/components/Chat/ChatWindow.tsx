@@ -208,7 +208,7 @@ export default function ChatWindow() {
             type="button"
             className="chat-header__menu"
             onClick={toggleSidebar}
-            title={sidebarToggleLabel}
+            data-tip={sidebarToggleLabel}
             aria-label={sidebarToggleLabel}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
@@ -218,7 +218,7 @@ export default function ChatWindow() {
           <div className="chat-header__title">
             <h1>{sessionTitle}</h1>
           </div>
-          <span className={`chat-header__status ${busy ? 'busy' : 'idle'}`} title={statusTitle || undefined}>
+          <span className={`chat-header__status ${busy ? 'busy' : 'idle'}`} data-tip={statusTitle || undefined}>
             {statusText}
           </span>
           <ThemePicker />
@@ -235,7 +235,7 @@ export default function ChatWindow() {
                 useUiStore.getState().openTerminalTab()
               }
             }}
-            title={terminalOpen ? '新建终端标签' : '打开终端 (Ctrl+`)'}
+            data-tip={terminalOpen ? '新建终端标签' : '打开终端 (Ctrl+`)'}
             aria-label={terminalOpen ? '新建终端标签' : '打开终端'}
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -247,7 +247,7 @@ export default function ChatWindow() {
             type="button"
             className="chat-header__settings"
             onClick={() => setDrawerOpen(true)}
-            title="设置"
+            data-tip="设置"
             aria-label="设置"
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">

@@ -29,7 +29,7 @@ function TemplateCard({ tpl, compact }: { tpl: PromptTemplate; compact?: boolean
         type="button"
         className="tpl-card__main"
         onClick={() => { fillInput(tpl.prompt); closePicker() }}
-        title={tpl.title}
+        data-tip={tpl.title}
       >
         <span className="tpl-card__head">
           <span className="tpl-card__icon" aria-hidden>{tpl.icon}</span>
@@ -41,7 +41,7 @@ function TemplateCard({ tpl, compact }: { tpl: PromptTemplate; compact?: boolean
         type="button"
         className="tpl-card__edit"
         onClick={() => openEdit(tpl)}
-        title="编辑模板"
+        data-tip="编辑模板"
         aria-label={`编辑模板 ${tpl.title}`}
       >
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -114,7 +114,7 @@ export function TemplatePickerButton() {
       type="button"
       className="input-area__tool-btn"
       onClick={openPicker}
-      title="提示词模板"
+      data-tip="提示词模板"
       aria-label="提示词模板"
     >
       <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -292,7 +292,7 @@ function TemplateEditDialog() {
           </div>
           <div className="tpl-dialog__foot-group">
             <button type="button" className="tpl-btn" onClick={onFill}>填入输入框</button>
-            <button type="button" className="tpl-btn" disabled={busy} onClick={onSend} title={busy ? '当前会话生成中' : undefined}>
+            <button type="button" className="tpl-btn" disabled={busy} onClick={onSend} data-tip={busy ? '当前会话生成中' : undefined}>
               直接发送
             </button>
             <button type="button" className="tpl-btn tpl-btn--primary" disabled={saving} onClick={() => void onSave()}>

@@ -138,7 +138,7 @@ export default function SettingsChannelTab() {
           role="button"
           tabIndex={0}
           aria-expanded={expanded}
-          title={expanded ? '点击收起' : '点击展开编辑'}
+          data-tip={expanded ? '点击收起' : '点击展开编辑'}
           onClick={toggleExpand}
           onKeyDown={(e) => {
             if (e.key === 'Enter' || e.key === ' ') {
@@ -161,7 +161,7 @@ export default function SettingsChannelTab() {
               aria-label="飞书通道开关"
               className={`settings-switch settings-switch--sm ${status?.enabled ? 'settings-switch--on' : ''}`}
               disabled={busy || status === null || !status.credsReady}
-              title={
+              data-tip={
                 status === null
                   ? '后端未连接'
                   : !status.credsReady

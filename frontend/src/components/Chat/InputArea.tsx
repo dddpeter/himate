@@ -505,7 +505,7 @@ export default function InputArea() {
       {selectedSkills.length > 0 && (
         <div className="input-area__skills" aria-label="本轮指定技能">
           {selectedSkills.map((s) => (
-            <span key={s} className="input-area__skill-chip" title="本轮强制加载该技能，点击 ✕ 移除">
+            <span key={s} className="input-area__skill-chip" data-tip="本轮强制加载该技能，点击 ✕ 移除">
               <span className="input-area__skill-chip-icon" aria-hidden>⚡</span>
               <span className="input-area__skill-chip-name">{s}</span>
               <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}>✕</button>
@@ -522,7 +522,7 @@ export default function InputArea() {
             type="button"
             className="input-area__quick-chip"
             onClick={() => { setText(a.prompt); textareaRef.current?.focus() }}
-            title={a.prompt}
+            data-tip={a.prompt}
           >
             <span className="input-area__quick-icon">{a.icon}</span>
             <span>{a.label}</span>
@@ -550,7 +550,7 @@ export default function InputArea() {
                 aria-selected={false}
                 className="input-area__slash-item"
                 onClick={() => runSlashCommand(c)}
-                title={c.description}
+                data-tip={c.description}
               >
                 <span className="input-area__slash-icon" aria-hidden>{c.icon}</span>
                 <span className="input-area__slash-cmd">{c.command}</span>
@@ -592,7 +592,7 @@ export default function InputArea() {
               className="input-area__tool-btn"
               onClick={() => fileRef.current?.click()}
               disabled={uploading}
-              title="上传文件"
+              data-tip="上传文件"
               aria-label="上传文件"
             >
               {uploading ? <span className="input-area__spinner" /> : <Icon.Paperclip />}
@@ -605,7 +605,7 @@ export default function InputArea() {
                 type="button"
                 className={`input-area__tool-btn ${selectedSkills.length ? 'input-area__tool-btn--on' : ''}`}
                 onClick={() => { void toggleSkillMenu() }}
-                title="指定技能（本轮强制加载）"
+                data-tip="指定技能（本轮强制加载）"
                 aria-label="指定技能"
                 aria-haspopup="menu"
                 aria-expanded={skillMenuOpen}
@@ -633,7 +633,7 @@ export default function InputArea() {
                         aria-checked={on}
                         className={`input-area__skill-item ${on ? 'on' : ''}`}
                         onClick={() => toggleSkill(s.name)}
-                        title={s.description}
+                        data-tip={s.description}
                       >
                         <span className="input-area__skill-check" aria-hidden>{on ? '✓' : ''}</span>
                         <span className="input-area__skill-name">{s.name}</span>
@@ -650,7 +650,7 @@ export default function InputArea() {
                 type="button"
                 className="input-area__tool-btn"
                 onClick={() => { setText(''); textareaRef.current?.focus() }}
-                title="清空输入"
+                data-tip="清空输入"
                 aria-label="清空输入"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
@@ -663,7 +663,7 @@ export default function InputArea() {
                 type="button"
                 className="input-area__tool-btn"
                 onClick={() => { setText(tidyInput(text)); textareaRef.current?.focus() }}
-                title="整理：去除空行与多余空白"
+                data-tip="整理：去除空行与多余空白"
                 aria-label="整理输入"
               >
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -681,7 +681,7 @@ export default function InputArea() {
               className={`input-area__effort ${currentChatMode !== 'craft' ? 'input-area__effort--mode' : ''}`}
               value={currentChatMode}
               onChange={(e) => setSessionChatMode(sessionId, e.target.value)}
-              title="对话模式（仅当前会话生效）：只答不干 / 只出计划 / 自由执行"
+              data-tip="对话模式（仅当前会话生效）：只答不干 / 只出计划 / 自由执行"
               aria-label="对话模式"
             >
               <option value="craft">自由执行</option>
@@ -693,7 +693,7 @@ export default function InputArea() {
               className="input-area__effort"
               value={currentEffort}
               onChange={(e) => setSessionEffort(sessionId, e.target.value)}
-              title="推理强度（仅当前会话生效）"
+              data-tip="推理强度（仅当前会话生效）"
               aria-label="推理强度"
             >
               <option value="">默认强度</option>
@@ -711,7 +711,7 @@ export default function InputArea() {
                     ? 'input-area__send--steer'
                     : ''
               }`}
-              title={currentBusy && (text.trim() || attached) ? '发送即插话（不打断当前任务）' : undefined}
+              data-tip={currentBusy && (text.trim() || attached) ? '发送即插话（不打断当前任务）' : undefined}
               onClick={handleSendClick}
               disabled={!currentBusy && !text.trim() && !attached}
               aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}

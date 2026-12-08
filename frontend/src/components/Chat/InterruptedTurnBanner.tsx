@@ -73,7 +73,7 @@ export default function InterruptedTurnBanner({ sessionId }: { sessionId: string
         className="interrupted-banner__dismiss"
         onClick={() => setDismissedId(turn.id)}
         aria-label="忽略"
-        title="忽略"
+        data-tip="忽略"
       >
         ×
       </button>

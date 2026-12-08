@@ -1,0 +1,89 @@
+/**
+ * 全局轻量 tooltip（data-tip 属性驱动）。
+ *
+ * 背景：原生 title 提示约 1 秒才出现且样式/时机不可控，交互上普遍感觉「太慢」。
+ * 这里在 document 级委托 mouseover/focusin，元素带 data-tip 属性即快速浮出
+ * （约 120ms，键盘聚焦即时），视口边缘自动收拢，多行内容（含换行）按原样展示。
+ *
+ * 用法：`<button data-tip="说明文字">`；在应用入口调 initGlobalTooltip() 一次挂载。
+ * 长期可保留 aria-label 兼顾可访问性（data-tip 只负责视觉提示）。
+ */
+
+const TIP_ID = 'global-tip'
+const SHOW_DELAY_MS = 120
+
+let tipEl: HTMLElement | null = null
+let timer: number | undefined
+let current: Element | null = null
+
+function ensureEl(): HTMLElement {
+  if (!tipEl) {
+    tipEl = document.createElement('div')
+    tipEl.id = TIP_ID
+    tipEl.setAttribute('role', 'tooltip')
+    document.body.appendChild(tipEl)
+  }
+  return tipEl
+}
+
+function hide(): void {
+  window.clearTimeout(timer)
+  current = null
+  tipEl?.classList.remove('global-tip--visible')
+}
+
+function show(target: Element): void {
+  const text = target.getAttribute('data-tip')
+  if (!text) {
+    hide()
+    return
+  }
+  const el = ensureEl()
+  el.textContent = text
+  el.classList.add('global-tip--visible')
+  // 定位：默认挂目标下方居中，越界视口时水平收拢、垂直翻转到上方
+  const r = target.getBoundingClientRect()
+  const tw = el.offsetWidth
+  const th = el.offsetHeight
+  let x = r.left + r.width / 2 - tw / 2
+  x = Math.max(8, Math.min(x, window.innerWidth - tw - 8))
+  let y = r.bottom + 6
+  if (y + th > window.innerHeight - 8) {
+    y = Math.max(8, r.top - th - 6)
+  }
+  el.style.left = `${Math.round(x)}px`
+  el.style.top = `${Math.round(y)}px`
+}
+
+function onOver(e: Event): void {
+  const target = (e.target as Element | null)?.closest?.('[data-tip]') ?? null
+  if (!target || target === current) return
+  current = target
+  window.clearTimeout(timer)
+  timer = window.setTimeout(() => {
+    if (current === target) show(target)
+  }, SHOW_DELAY_MS)
+}
+
+function onOut(e: Event): void {
+  const target = (e.target as Element | null)?.closest?.('[data-tip]') ?? null
+  if (target && target === current) hide()
+}
+
+function onFocusIn(e: Event): void {
+  const target = (e.target as Element | null)?.closest?.('[data-tip]') ?? null
+  if (!target || target === current) return
+  current = target
+  window.clearTimeout(timer)
+  show(target) // 键盘导航即时显示，无延迟
+}
+
+export function initGlobalTooltip(): void {
+  if (typeof document === 'undefined' || document.body.dataset.tipInit === '1') return
+  document.body.dataset.tipInit = '1'
+  document.addEventListener('mouseover', onOver, true)
+  document.addEventListener('mouseout', onOut, true)
+  document.addEventListener('focusin', onFocusIn, true)
+  document.addEventListener('focusout', hide, true)
+  window.addEventListener('scroll', hide, true)
+}

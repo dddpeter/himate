@@ -161,7 +161,7 @@ export default function SettingsSkillTab() {
                 key={name}
                 type="button"
                 className="settings-mcp__badge settings-mcp__badge--on"
-                title="点击移除该默认技能"
+                data-tip="点击移除该默认技能"
                 disabled={busy !== null}
                 onClick={() => void toggleDefault(name)}
               >
@@ -185,7 +185,7 @@ export default function SettingsSkillTab() {
                 key={s.name}
                 type="button"
                 className={`settings-skill-card${on ? ' settings-skill-card--on' : ''}`}
-                title={s.description || s.name}
+                data-tip={s.description || s.name}
                 disabled={busy !== null}
                 onClick={() => void toggleDefault(s.name)}
               >
@@ -257,7 +257,7 @@ export default function SettingsSkillTab() {
           <li
             key={s.name}
             className={`settings-skill__item ${s.enabled ? '' : 'settings-skill__item--off'}`}
-            title={s.description || '（无描述）'}
+            data-tip={s.description || '（无描述）'}
           >
             <div className="settings-skill__head">
               <span className="settings-skill__name">{s.name}</span>

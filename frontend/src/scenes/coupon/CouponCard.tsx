@@ -149,12 +149,12 @@ function TicketList({ items }: { items: unknown }) {
           <div className="scene-ticket" key={i}>
             <span className="scene-ticket__amount">{amount ? `¥${amount}` : '—'}</span>
             <span className="scene-ticket__meta">
-              <span className="scene-ticket__name" title={str(it.name)}>{str(it.name) || '未知券'}</span>
+              <span className="scene-ticket__name" data-tip={str(it.name)}>{str(it.name) || '未知券'}</span>
               {condition && (
-                <span className="scene-ticket__cond" title={condition}>{condition}</span>
+                <span className="scene-ticket__cond" data-tip={condition}>{condition}</span>
               )}
               {validity && (
-                <span className="scene-ticket__expiry" title={fullValidity ? `有效期 ${fullValidity}` : ''}>
+                <span className="scene-ticket__expiry" data-tip={fullValidity ? `有效期 ${fullValidity}` : ''}>
                   有效期 {validity}
                 </span>
               )}

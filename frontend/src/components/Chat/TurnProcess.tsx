@@ -128,19 +128,19 @@ function ProgressChips({ message }: { message: Message }) {
   return (
     <>
       {p?.searchUsed != null && p.searchUsed >= 0 && p.searchMax > 0 && (
-        <span className="turn-process__chip" title={`本会话搜索预算 ${p.searchUsed}/${p.searchMax}`}>
+        <span className="turn-process__chip" data-tip={`本会话搜索预算 ${p.searchUsed}/${p.searchMax}`}>
           搜索 {p.searchUsed}/{p.searchMax}
         </span>
       )}
       {p?.fetchUsed != null && p.fetchUsed >= 0 && p.fetchMax > 0 && (
-        <span className="turn-process__chip" title={`本会话网页抓取预算 ${p.fetchUsed}/${p.fetchMax}`}>
+        <span className="turn-process__chip" data-tip={`本会话网页抓取预算 ${p.fetchUsed}/${p.fetchMax}`}>
           抓取 {p.fetchUsed}/{p.fetchMax}
         </span>
       )}
       {p?.roundsUsed != null && p.roundsUsed >= 0 && p.roundsMax > 0 && (
         <span
           className={`turn-process__chip ${p.roundsUsed >= p.roundsMax ? 'turn-process__chip--hit' : ''}`}
-          title={`工具轮数预算 ${p.roundsUsed}/${p.roundsMax}——耗尽后可发「继续」接着做，进度不会丢`}
+          data-tip={`工具轮数预算 ${p.roundsUsed}/${p.roundsMax}——耗尽后可发「继续」接着做，进度不会丢`}
         >
           轮 {p.roundsUsed}/{p.roundsMax}
         </span>
@@ -212,13 +212,13 @@ function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?
           </svg>
         </span>
         <code className="turn-process__row-name">{seg.name ?? tc.name}</code>
-        <span className="turn-process__row-preview" title={summarizeToolCall(tc.name, tc.input, 200)}>
+        <span className="turn-process__row-preview" data-tip={summarizeToolCall(tc.name, tc.input, 200)}>
           {summarizeToolCall(tc.name, tc.input, 80)}
         </span>
         {previewPath && (
           <span
             className="turn-process__eye"
-            title="预览文件"
+            data-tip="预览文件"
             role="button"
             tabIndex={0}
             aria-label={`预览 ${previewPath}`}

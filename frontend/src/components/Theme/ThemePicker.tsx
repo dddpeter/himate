@@ -64,7 +64,7 @@ export default function ThemePicker() {
         type="button"
         className="theme-picker__trigger"
         onClick={() => setOpen((v) => !v)}
-        title={`主题：${OPTIONS.find((o) => o.key === themePref)?.label ?? ''}`}
+        data-tip={`主题：${OPTIONS.find((o) => o.key === themePref)?.label ?? ''}`}
         aria-label="切换主题"
         aria-expanded={open}
       >

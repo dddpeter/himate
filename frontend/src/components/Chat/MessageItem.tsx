@@ -69,7 +69,7 @@ function DocArtifactCards({ message }: { message: Message }) {
           key={p}
           type="button"
           className="doc-artifacts__card"
-          title={`点击预览 ${p}`}
+          data-tip={`点击预览 ${p}`}
           onClick={() => openFilePreview(p, docNameOf(p))}
         >
           <span className="doc-artifacts__icon"><Icon.Doc /></span>
@@ -110,13 +110,13 @@ function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
   return (
     <span
       className="message-usage"
-      title={`输入 ${usage.inputTokens ?? '-'} · 输出 ${usage.outputTokens ?? '-'} · 缓存 ${usage.cachedTokens ?? '-'} tokens${duration ? ` · 总耗时 ${duration}` : ''}`}
+      data-tip={`输入 ${usage.inputTokens ?? '-'} · 输出 ${usage.outputTokens ?? '-'} · 缓存 ${usage.cachedTokens ?? '-'} tokens${duration ? ` · 总耗时 ${duration}` : ''}`}
     >
       <span className="message-usage__model">{usage.model}</span>
       <span className="message-usage__sep">·</span>
       <span className="message-usage__tokens">{fmtTokens(usage.inputTokens)}/{fmtTokens(usage.outputTokens)}</span>
       {cachePct != null && (
-        <span className="message-usage__cache" title={`缓存命中 ${usage.cachedTokens} / 输入 ${usage.inputTokens} tokens`}>
+        <span className="message-usage__cache" data-tip={`缓存命中 ${usage.cachedTokens} / 输入 ${usage.inputTokens} tokens`}>
           {cachePct}%
         </span>
       )}
@@ -139,7 +139,7 @@ function RoundsBadge({ rounds, toolCount, streaming }: { rounds: number; toolCou
   return (
     <span
       className={`message-rounds ${streaming ? 'message-rounds--live' : ''}`}
-      title={streaming
+      data-tip={streaming
         ? `agent 循环进行中：第 ${rounds} 轮模型调用`
         : `本次回复共 ${rounds} 轮模型调用${toolCount > 0 ? `、${toolCount} 次工具调用` : ''}`}
     >
@@ -209,7 +209,7 @@ function ErrorBlock({
           <button
             type="button"
             className="message-item__error-retry"
-            title="在已有进度上接着做（进度已保留，不从头重来）"
+            data-tip="在已有进度上接着做（进度已保留，不从头重来）"
             onClick={() => window.dispatchEvent(new CustomEvent('quick-send', { detail: '继续' }))}
           >
             继续
@@ -275,7 +275,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             <span className="message-item__meta-end">
               <span
                 className={`message-item__interjected ${message.interjectionUndelivered ? 'message-item__interjected--undelivered' : message.interjectedConsumed ? 'message-item__interjected--consumed' : ''}`}
-                title={message.interjectionUndelivered
+                data-tip={message.interjectionUndelivered
                   ? '插话在回复收尾时注入，模型没有看到；文本已转正式消息自动补发（若当时正在生成则请手动重发）'
                   : message.interjectedConsumed
                   ? '插话已被模型看到（不打断原回复）'
@@ -291,7 +291,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
           )}
           {isUser && message.autoResumeSegment != null && (
             <span className="message-item__meta-end">
-              <span className="message-item__autoresume" title="长任务自动续跑：上一段预算耗尽，已自动接着做（进度都在）">
+              <span className="message-item__autoresume" data-tip="长任务自动续跑：上一段预算耗尽，已自动接着做（进度都在）">
                 自动续跑 · 第 {message.autoResumeSegment} 段
               </span>
             </span>
@@ -319,7 +319,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
             <button
               type="button"
               className="message-item__file message-item__file--link"
-              title="点击预览"
+              data-tip="点击预览"
               onClick={() => openFilePreview(message.filePath!, message.fileName)}
             >
               <Icon.Doc /> {message.fileName}
@@ -333,7 +333,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
         {isUser && message.skills && message.skills.length > 0 && (
           <div className="message-item__skills" aria-label="指定技能">
             {message.skills.map((s) => (
-              <span key={s} className="message-item__skill-tag" title="本轮指定技能，已强制注入">
+              <span key={s} className="message-item__skill-tag" data-tip="本轮指定技能，已强制注入">
                 <span aria-hidden>⚡</span> {s}
               </span>
             ))}
@@ -380,7 +380,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
                 <button
                   type="button"
                   className="message-bubble__action"
-                  title="复制全文"
+                  data-tip="复制全文"
                   onClick={() => void copyBubble()}
                 >
                   {copied ? '已复制' : (
@@ -394,7 +394,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
                   <button
                     type="button"
                     className="message-bubble__action"
-                    title="从此处编辑：把这条消息放回输入框修改"
+                    data-tip="从此处编辑：把这条消息放回输入框修改"
                     onClick={() => useUiStore.getState().requestComposerEdit(message.content)}
                   >
                     <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

@@ -66,7 +66,7 @@ export default function ModelPicker() {
         type="button"
         className="model-picker__trigger"
         onClick={toggle}
-        title={current?.model || '服务端默认模型'}
+        data-tip={current?.model || '服务端默认模型'}
         aria-label="选择模型"
         aria-expanded={open}
       >

@@ -75,7 +75,7 @@ export default function CouponPanel() {
             {status?.enabled ? '已开启 · 聊天触发执行' : '总闸关闭 · 开启后可聊天领券'}
           </div>
         </div>
-        <label className="settings-switch" title="领券总闸">
+        <label className="settings-switch" data-tip="领券总闸">
           <input
             type="checkbox"
             checked={!!status?.enabled}
@@ -128,9 +128,9 @@ export default function CouponPanel() {
                 <span className="scene-panel__record-flag">{badgeOf(r.status)}</span>
               </div>
               <div className="scene-panel__record-amount">{r.amount ? `¥${r.amount}` : '—'}</div>
-              <div className="scene-panel__record-name" title={r.name}>{r.name}</div>
+              <div className="scene-panel__record-name" data-tip={r.name}>{r.name}</div>
               {r.status === 'FAILED' && r.errorCode && (
-                <div className="scene-panel__record-err" title={r.errorCode}>{r.errorCode}</div>
+                <div className="scene-panel__record-err" data-tip={r.errorCode}>{r.errorCode}</div>
               )}
             </div>
           ))

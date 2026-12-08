@@ -556,7 +556,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
             type="button"
             className="sidebar__session-btn"
             onClick={() => { switchSession(s.id); goChat() }}
-            title={tooltipOf(s)}
+            data-tip={tooltipOf(s)}
           >
             <span className="sidebar__session-title-wrap">
               <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
@@ -607,7 +607,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           type="button"
           className="sidebar__session-del"
           onClick={() => setRenaming({ id: s.id, value: s.title })}
-          title="重命名会话"
+          data-tip="重命名会话"
         >
           <Icon.Pencil />
         </button>
@@ -616,9 +616,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         confirmArchive === s.id ? (
           <span className="sidebar__session-confirm">
             <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
-              onClick={() => handleArchive(s.id)} title="确认归档">归档</button>
+              onClick={() => handleArchive(s.id)} data-tip="确认归档">归档</button>
             <button type="button" className="sidebar__session-del"
-              onClick={() => { setConfirmArchive(null); setMoveMenu(null) }} title="取消">✕</button>
+              onClick={() => { setConfirmArchive(null); setMoveMenu(null) }} data-tip="取消">✕</button>
           </span>
         ) : (
           <>
@@ -635,7 +635,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                     right: Math.max(4, window.innerWidth - rect.right + 4),
                   })
                 }}
-                title="移动到项目"
+                data-tip="移动到项目"
               >
                 <Icon.Move />
               </button>
@@ -645,7 +645,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               className="sidebar__session-del"
               onClick={() => { setMoveMenu(null); handleCompact(s.id) }}
               disabled={!!busySessions[s.id] || !!streamingSessions[s.id] || compactBusyId === s.id}
-              title={compactHint?.id === s.id ? compactHint.text
+              data-tip={compactHint?.id === s.id ? compactHint.text
                 : (busySessions[s.id] || streamingSessions[s.id])
                   ? '会话正在生成中，不能压缩'
                   : compactBusyId === s.id
@@ -661,7 +661,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               className="sidebar__session-del"
               onClick={() => { setMoveMenu(null); handleArchive(s.id) }}
               disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-              title={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
+              data-tip={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
             >
               <Icon.Archive />
             </button>
@@ -679,7 +679,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         type="button"
         className="sidebar__session-btn"
         onClick={() => { switchSession(s.id); goChat() }}
-        title={tooltipOf(s, true)}
+        data-tip={tooltipOf(s, true)}
       >
         <span className="sidebar__session-title-wrap">
           <span className="sidebar__session-title">{s.title}</span>
@@ -689,7 +689,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         type="button"
         className="sidebar__session-del"
         onClick={() => restoreSession(s.id)}
-        title="恢复会话"
+        data-tip="恢复会话"
       >
         <Icon.Restore />
       </button>
@@ -703,7 +703,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         type="button"
         className="sidebar__project-toggle"
         onClick={() => toggleProjectCollapse(UNGROUPED_ID)}
-        title={ungroupedCollapsed ? '展开' : '折叠'}
+        data-tip={ungroupedCollapsed ? '展开' : '折叠'}
       >
         <span className={`sidebar__project-chevron ${ungroupedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
           <Icon.Chevron />
@@ -739,7 +739,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       {/* 品牌区：rail 态下 logo 即「展开」按钮 */}
       <div className="sidebar__brand">
         {rail ? (
-          <button type="button" className="sidebar__brand-logo" onClick={onExpand} title="展开侧边栏" aria-label="展开侧边栏">
+          <button type="button" className="sidebar__brand-logo" onClick={onExpand} data-tip="展开侧边栏" aria-label="展开侧边栏">
             <Icon.Logo />
           </button>
         ) : (
@@ -760,7 +760,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           if (collapsedProjects.has(UNGROUPED_ID)) toggleProjectCollapse(UNGROUPED_ID)
           goChat()
         }}
-        title="新会话"
+        data-tip="新会话"
       >
         <Icon.Plus />
         {!collapsed && <span>新会话</span>}
@@ -781,7 +781,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               }
               setRailMenu(railMenu?.kind === 'projects' ? null : { kind: 'projects', top: Math.min(rect.top, window.innerHeight - 300) })
             }}
-            title="项目列表"
+            data-tip="项目列表"
           >
             <span className="sidebar__nav-icon"><Icon.Folder /></span>
             <span>项目</span>
@@ -793,7 +793,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
               setRailMenu(railMenu?.kind === 'history' ? null : { kind: 'history', top: Math.min(rect.top, window.innerHeight - 300) })
             }}
-            title="历史会话列表"
+            data-tip="历史会话列表"
           >
             <span className="sidebar__nav-icon"><Icon.Chat /></span>
             <span>历史会话</span>
@@ -813,7 +813,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               <button
                 type="button"
                 className="sidebar__project-add"
-                title={allCollapsed ? '全部展开' : '全部折叠'}
+                data-tip={allCollapsed ? '全部展开' : '全部折叠'}
                 aria-label={allCollapsed ? '全部展开' : '全部折叠'}
                 aria-expanded={!allCollapsed}
                 onClick={() => toggleAllProjectSections(!allCollapsed)}
@@ -825,7 +825,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                 </span>
               </button>
             )}
-            <button type="button" className="sidebar__project-add" onClick={openCreateDialog} title="新建项目">
+            <button type="button" className="sidebar__project-add" onClick={openCreateDialog} data-tip="新建项目">
               <Icon.Plus />
             </button>
           </div>
@@ -847,13 +847,13 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                         type="button"
                         className="sidebar__project-toggle"
                         onClick={() => toggleProjectCollapse(p.id)}
-                        title={isCollapsed ? '展开' : '折叠'}
+                        data-tip={isCollapsed ? '展开' : '折叠'}
                       >
                         <span className={`sidebar__project-chevron ${isCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
                           <Icon.Chevron />
                         </span>
                         <Icon.Folder />
-                        <span className="sidebar__project-name" title={p.dirs.length ? p.dirs.join(" ; ") : p.name}>{p.name}</span>
+                        <span className="sidebar__project-name" data-tip={p.dirs.length ? p.dirs.join(" ; ") : p.name}>{p.name}</span>
                         <span className="sidebar__project-count">{list.length}</span>
                       </button>
                       <span className="sidebar__project-actions">
@@ -863,14 +863,14 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                             // 只展开不折叠：新会话要立刻可见地出现在该项目分区里
                             if (collapsedProjects.has(p.id)) toggleProjectCollapse(p.id)
                             goChat()
-                          }} title="在此项目下新建会话">
+                          }} data-tip="在此项目下新建会话">
                           <Icon.Plus />
                         </button>
-                        <button type="button" className="sidebar__session-del" onClick={() => openEditDialog(p)} title="编辑项目">
+                        <button type="button" className="sidebar__session-del" onClick={() => openEditDialog(p)} data-tip="编辑项目">
                           <Icon.Pencil />
                         </button>
                         <button type="button" className="sidebar__session-del"
-                          onClick={() => handleDeleteProject(p.id)} title="删除项目（会话回落未分组）">
+                          onClick={() => handleDeleteProject(p.id)} data-tip="删除项目（会话回落未分组）">
                           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
                             <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
                           </svg>
@@ -911,7 +911,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                   type="button"
                   className="sidebar__project-toggle"
                   onClick={() => toggleProjectCollapse(ARCHIVED_ID)}
-                  title={archivedCollapsed ? '展开' : '折叠'}
+                  data-tip={archivedCollapsed ? '展开' : '折叠'}
                 >
                   <span className={`sidebar__project-chevron ${archivedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
                     <Icon.Chevron />
@@ -954,7 +954,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                   type="button"
                   className="sidebar__flyout-main-btn"
                   onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
-                  title={tooltipOf(s)}
+                  data-tip={tooltipOf(s)}
                 >
                   <span className="sidebar__flyout-main">
                     <span className="sidebar__flyout-title">
@@ -968,7 +968,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                   className="sidebar__flyout-act"
                   onClick={() => archiveSession(s.id)}
                   disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-                  title={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
+                  data-tip={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
                 >
                   <Icon.Archive />
                 </button>
@@ -983,7 +983,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                       type="button"
                       className="sidebar__flyout-main-btn"
                       onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
-                      title={tooltipOf(s, true)}
+                      data-tip={tooltipOf(s, true)}
                     >
                       <span className="sidebar__flyout-main">
                         <span className="sidebar__flyout-title">{s.title}</span>
@@ -993,7 +993,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                       type="button"
                       className="sidebar__flyout-act"
                       onClick={() => restoreSession(s.id)}
-                      title="恢复会话"
+                      data-tip="恢复会话"
                     >
                       <Icon.Restore />
                     </button>
@@ -1028,7 +1028,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                       type="button"
                       className="sidebar__flyout-main-btn"
                       onClick={() => toggleProjectExpand(p.id)}
-                      title={p.dirs.length ? p.dirs.join(' ; ') : p.name}
+                      data-tip={p.dirs.length ? p.dirs.join(' ; ') : p.name}
                     >
                       <span className={`sidebar__flyout-chevron ${expanded ? 'sidebar__flyout-chevron--open' : ''}`}>
                         <Icon.Chevron />
@@ -1043,7 +1043,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                       type="button"
                       className="sidebar__flyout-act"
                       onClick={() => { newSession(p.id); setRailMenu(null); goChat() }}
-                      title="在此项目下新建会话"
+                      data-tip="在此项目下新建会话"
                     >
                       <Icon.Plus />
                     </button>
@@ -1060,7 +1060,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                             type="button"
                             className="sidebar__flyout-main-btn"
                             onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
-                            title={tooltipOf(s)}
+                            data-tip={tooltipOf(s)}
                           >
                             <span className="sidebar__flyout-main">
                               <span className="sidebar__flyout-title">
@@ -1074,7 +1074,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                             className="sidebar__flyout-act"
                             onClick={() => archiveSession(s.id)}
                             disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-                            title={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
+                            data-tip={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
                           >
                             <Icon.Archive />
                           </button>
@@ -1106,7 +1106,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           type="button"
           className={`sidebar__nav-item ${view === 'scenes' ? 'sidebar__nav-item--active' : ''}`}
           onClick={() => setView('scenes')}
-          title="场景中心"
+          data-tip="场景中心"
         >
           <span className="sidebar__nav-icon"><Icon.Scenes /></span>
           <span>场景中心</span>
@@ -1124,14 +1124,14 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
             type="button"
             className="sidebar__footer-ver sidebar__footer-ver--btn"
             onClick={() => setAboutOpen(true)}
-            title="查看版本与运行信息"
+            data-tip="查看版本与运行信息"
           >
             {appVersion ? `v${appVersion}` : 'v—'} · AI 助手
           </button>
         </div>
       )}
       {rail && (
-        <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} title={(online === null ? '检测中…' : online ? '服务在线' : '服务离线') + (appVersion ? ` · v${appVersion}` : '')}>
+        <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} data-tip={(online === null ? '检测中…' : online ? '服务在线' : '服务离线') + (appVersion ? ` · v${appVersion}` : '')}>
           <span className={`sidebar__rail-dot ${online === false ? 'sidebar__rail-dot--down' : ''}`} />
           <span className={`sidebar__rail-status ${online === false ? 'sidebar__rail-status--down' : ''}`}>
             {online === null ? '检测中' : online ? '在线' : '离线'}

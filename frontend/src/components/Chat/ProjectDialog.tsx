@@ -125,7 +125,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
           <span>工作目录（可多个，可选）</span>
           {dirs.map((dir) => (
             <div key={dir} className="project-dialog__dir-row">
-              <code className="project-dialog__dir-path" title={dir}>{dir}</code>
+              <code className="project-dialog__dir-path" data-tip={dir}>{dir}</code>
               {dirs[0] === dir && <em className="project-dialog__dir-primary">主目录</em>}
               <button
                 type="button"

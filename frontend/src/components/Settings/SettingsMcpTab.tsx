@@ -298,7 +298,7 @@ export default function SettingsMcpTab() {
                 role="button"
                 tabIndex={0}
                 aria-expanded={isExpanded}
-                title={isExpanded ? '点击收起工具清单' : '点击展开工具清单'}
+                data-tip={isExpanded ? '点击收起工具清单' : '点击展开工具清单'}
                 onClick={() => setExpanded((prev) => ({ ...prev, [s.name]: !prev[s.name] }))}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') {
@@ -313,7 +313,7 @@ export default function SettingsMcpTab() {
                   <span className="settings-skill__source">{s.type === 'stdio' ? 'stdio 本地' : s.type.toUpperCase()}</span>
                   <span
                     className={`settings-mcp__state settings-mcp__state--${serverState(s)}`}
-                    title={s.error || undefined}
+                    data-tip={s.error || undefined}
                   >
                     <span className="settings-mcp__dot" />
                     {stateLabel(s)}
@@ -337,7 +337,7 @@ export default function SettingsMcpTab() {
                   aria-label={`${s.name} 启用开关`}
                   className={`settings-switch ${s.enabled ? 'settings-switch--on' : ''}`}
                   disabled={!source || importing || busy || toggling !== null}
-                  title={source ? '启用/禁用后立即重载并显示是否可用' : '来源为 application.yml，请在配置文件中启停'}
+                  data-tip={source ? '启用/禁用后立即重载并显示是否可用' : '来源为 application.yml，请在配置文件中启停'}
                   onClick={() => void toggle(s)}
                 >
                   <span className="settings-switch__track">
@@ -351,7 +351,7 @@ export default function SettingsMcpTab() {
                   type="button"
                   className="settings-btn"
                   disabled={!source || importing || busy}
-                  title={source ? '取回当前配置到导入面板编辑' : '来源为 application.yml，请手动编辑'}
+                  data-tip={source ? '取回当前配置到导入面板编辑' : '来源为 application.yml，请手动编辑'}
                   onClick={() => void startEdit(s)}
                 >
                   编辑
@@ -360,7 +360,7 @@ export default function SettingsMcpTab() {
                   type="button"
                   className="settings-btn settings-btn--danger"
                   disabled={!source || importing || busy}
-                  title={source ? '从来源配置中删除' : '来源为 application.yml，请手动删除'}
+                  data-tip={source ? '从来源配置中删除' : '来源为 application.yml，请手动删除'}
                   onClick={() => void remove(s)}
                 >
                   删除

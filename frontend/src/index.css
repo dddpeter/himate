@@ -806,3 +806,25 @@ a:hover {
 .local-file-link:hover {
   text-decoration: underline;
 }
+
+/* 全局快速 tooltip（data-tip 属性驱动，utils/tooltip.ts 挂载）：替代原生 title 的约 1s 延迟 */
+.global-tip {
+  position: fixed;
+  z-index: 9999;
+  max-width: min(420px, calc(100vw - 16px));
+  padding: 6px 9px;
+  border-radius: 8px;
+  background: oklch(0.2 0.02 260 / 0.96);
+  color: oklch(0.93 0.01 260);
+  font-size: 12px;
+  line-height: 1.55;
+  white-space: pre-wrap;
+  word-break: break-all;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+  box-shadow: 0 4px 16px oklch(0 0 0 / 0.3);
+}
+.global-tip--visible {
+  opacity: 1;
+}

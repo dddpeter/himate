@@ -277,7 +277,7 @@ export default function TerminalPanel({ sessionId }: TerminalPanelProps) {
                 aria-selected={id === activeId}
                 className="terminal-panel__tab-name"
                 onClick={() => useUiStore.setState({ terminalActiveId: id })}
-                title={`终端 ${id}`}
+                data-tip={`终端 ${id}`}
               >
                 终端 {id}
               </button>
@@ -285,7 +285,7 @@ export default function TerminalPanel({ sessionId }: TerminalPanelProps) {
                 type="button"
                 className="terminal-panel__tab-close"
                 onClick={() => closeTerminalTab(id)}
-                title={`关闭终端 ${id}`}
+                data-tip={`关闭终端 ${id}`}
                 aria-label={`关闭终端 ${id}`}
               >
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
@@ -301,7 +301,7 @@ export default function TerminalPanel({ sessionId }: TerminalPanelProps) {
             type="button"
             className="settings-btn"
             onClick={() => useUiStore.setState((s) => s)}
-            title="重连当前标签"
+            data-tip="重连当前标签"
             style={{ display: 'none' }}
           />
         )}
@@ -323,7 +323,7 @@ export default function TerminalPanel({ sessionId }: TerminalPanelProps) {
                 return false
               })
             }}
-            title={collapsed ? '展开终端面板' : '收起终端面板'}
+            data-tip={collapsed ? '展开终端面板' : '收起终端面板'}
             aria-label={collapsed ? '展开终端面板' : '收起终端面板'}
             aria-expanded={!collapsed}
           >
@@ -341,7 +341,7 @@ export default function TerminalPanel({ sessionId }: TerminalPanelProps) {
             type="button"
             className="terminal-panel__btn"
             onClick={() => setTerminalOpen(false)}
-            title="关闭全部终端 (Ctrl+`)"
+            data-tip="关闭全部终端 (Ctrl+`)"
             aria-label="关闭全部终端"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">

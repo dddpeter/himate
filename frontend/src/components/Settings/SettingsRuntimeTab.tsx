@@ -129,7 +129,7 @@ function PathRow({ label, entry, hint }: { label: string; entry: PathEntry; hint
     <div className="settings-runtime__row">
       <span className="settings-runtime__label">{label}</span>
       <div className="settings-runtime__value">
-        <code className="settings-runtime__path" title={entry.path}>
+        <code className="settings-runtime__path" data-tip={entry.path}>
           {entry.path || '—'}
         </code>
         <span className={`settings-runtime__state ${entry.exists ? '' : 'settings-runtime__state--missing'}`}>
@@ -409,7 +409,7 @@ export default function SettingsRuntimeTab() {
           </span>
         </div>
         {autoStart?.supported && autoStart.exePath && (
-          <p className="settings-hint" title={autoStart.exePath}>
+          <p className="settings-hint" data-tip={autoStart.exePath}>
             注册对象：{autoStart.exePath}
           </p>
         )}
@@ -527,7 +527,7 @@ export default function SettingsRuntimeTab() {
             <ul>
               {paths.logs.files.map((f) => (
                 <li key={f.path}>
-                  <code title={f.path}>{f.path.split(/[\\/]/).pop()}</code>
+                  <code data-tip={f.path}>{f.path.split(/[\\/]/).pop()}</code>
                   <span className="settings-memory__meta">{formatBytes(f.sizeBytes)}</span>
                 </li>
               ))}

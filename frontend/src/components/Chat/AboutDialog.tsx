@@ -96,13 +96,13 @@ export default function AboutDialog({ open, onClose }: Props) {
             <span className="about-dialog__k">Java</span>
             <span className="about-dialog__v">{info.java.version}{info.java.vendor ? ` · ${info.java.vendor}` : ''}</span>
             <span className="about-dialog__k">JVM</span>
-            <span className="about-dialog__v about-dialog__v--path" title={info.java.vmName}>{info.java.vmName} {info.java.vmVersion}</span>
+            <span className="about-dialog__v about-dialog__v--path" data-tip={info.java.vmName}>{info.java.vmName} {info.java.vmVersion}</span>
             <span className="about-dialog__k">内存</span>
             <span className="about-dialog__v">{info.java.usedMemoryMb} / {info.java.maxMemoryMb} MB · {info.java.availableProcessors} 核</span>
             <span className="about-dialog__k">系统</span>
             <span className="about-dialog__v">{info.os.name} {info.os.version} {info.os.arch}</span>
             <span className="about-dialog__k">数据库</span>
-            <span className="about-dialog__v about-dialog__v--path" title={info.paths.db.path}>{info.paths.db.path || '—'}</span>
+            <span className="about-dialog__v about-dialog__v--path" data-tip={info.paths.db.path}>{info.paths.db.path || '—'}</span>
             <span className="about-dialog__k">技能</span>
             <span className="about-dialog__v">{info.paths.skills.active} / {info.paths.skills.total} 启用</span>
           </div>

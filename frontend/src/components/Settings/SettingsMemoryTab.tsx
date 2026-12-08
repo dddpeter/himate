@@ -305,7 +305,7 @@ export default function SettingsMemoryTab() {
             type="button"
             role="switch"
             aria-checked={cfgOn}
-            title={sharedCfg?.enabled ? '已启用（点击可关闭）' : '未启用（点击进入配置）'}
+            data-tip={sharedCfg?.enabled ? '已启用（点击可关闭）' : '未启用（点击进入配置）'}
             className={`settings-switch ${cfgOn ? 'settings-switch--on' : ''}`}
             onClick={() => void toggleShared(!cfgOn)}
             aria-label="共享记忆开关"

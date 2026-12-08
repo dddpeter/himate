@@ -97,10 +97,10 @@ export default function SettingsCronTab() {
               <div className="settings-cron__row-sub">
                 会话：{sessionName(j.sessionId)}
                 {j.lastStatus && <> · 上次：{STATUS_LABEL[j.lastStatus] ?? j.lastStatus}
-                  {j.lastError && <span title={j.lastError}>（{j.lastError.slice(0, 30)}）</span>}
+                  {j.lastError && <span data-tip={j.lastError}>（{j.lastError.slice(0, 30)}）</span>}
                 </>}
               </div>
-              <div className="settings-cron__row-prompt" title={j.prompt}>{j.prompt}</div>
+              <div className="settings-cron__row-prompt" data-tip={j.prompt}>{j.prompt}</div>
             </div>
             <div className="settings-cron__row-actions">
               <button type="button" disabled={busy} onClick={() => void act(() => setCronJobEnabled(j.id, !j.enabled), j.enabled ? '已停用' : '已启用')}>
