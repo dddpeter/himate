@@ -88,6 +88,19 @@ class FeishuChannelTest {
         assertNull(FeishuChannel.extractFileName("file", "{\"file_key\":\"k\"}"));
     }
 
+    // ==================== 附件类型判定（PLAN-FEISHU-UPGRADE §二.7） ====================
+
+    @Test
+    void 附件类型判定() {
+        assertTrue(FeishuChannel.isAttachmentType("image"));
+        assertTrue(FeishuChannel.isAttachmentType("file"));
+        assertTrue(FeishuChannel.isAttachmentType("media"));
+        assertTrue(FeishuChannel.isAttachmentType("audio"));
+        assertFalse(FeishuChannel.isAttachmentType("text"));
+        assertFalse(FeishuChannel.isAttachmentType("post"));
+        assertFalse(FeishuChannel.isAttachmentType(null));
+    }
+
     // ==================== toEpochMs（时间口径归一） ====================
 
     @Test

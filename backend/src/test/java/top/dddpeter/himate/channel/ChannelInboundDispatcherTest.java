@@ -109,4 +109,33 @@ class ChannelInboundDispatcherTest {
         assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「停止」"), "应提示停止命令");
         assertEquals(text, ChannelInboundDispatcher.withScenePreamble(false, text), "既有绑定不注入");
     }
+
+    // ==================== 白名单（评审补充覆盖） ====================
+
+    @Test
+    void 白名单空名单全允许() {
+        var cfg = new FeishuSettings.Config(true, "app", "secret", List.of(), List.of());
+        var m = new InboundMessage("feishu", "oc_1", "p2p", "OU_A", "hi", true, 1L, "om_1", null, null, null);
+        assertTrue(ChannelInboundDispatcher.allowed(cfg, m), "空=全允许（2026-12-08 口径）");
+    }
+
+    @Test
+    void 白名单双命中与拦截() {
+        var cfg = new FeishuSettings.Config(true, "app", "secret", List.of("OU_A"), List.of("oc_1"));
+        assertTrue(ChannelInboundDispatcher.allowed(cfg,
+                new InboundMessage("feishu", "oc_1", "p2p", "ou_A", "hi", true, 1L, "om_1", null, null, null)),
+                "大小写不敏感双命中");
+        assertFalse(ChannelInboundDispatcher.allowed(cfg,
+                new InboundMessage("feishu", "oc_1", "p2p", "ou_x", "hi", true, 1L, "om_2", null, null, null)),
+                "sender 不在名单");
+        assertFalse(ChannelInboundDispatcher.allowed(cfg,
+                new InboundMessage("feishu", "oc_9", "p2p", "ou_a", "hi", true, 1L, "om_3", null, null, null)),
+                "chat 不在名单");
+        assertFalse(ChannelInboundDispatcher.allowed(cfg,
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", false, 1L, "om_4", null, null, null)),
+                "群聊一期直接拒");
+        assertFalse(ChannelInboundDispatcher.allowed(cfg,
+                new InboundMessage("feishu", "oc_1", "p2p", null, "hi", true, 1L, "om_5", null, null, null)),
+                "名单非空时 null sender 不匹配（不 NPE）");
+    }
 }

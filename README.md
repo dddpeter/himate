@@ -223,6 +223,15 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 cd backend && mvn test   # 全量绿：解析器/预算守卫/记忆压缩/模型档案/SQLite 存取/Skills/MCP 配置/意图评测/媒体容错/网页抓取全链路(SSRF/GBK/降级)/搜索引擎路由等
 ```
 
+## 飞书渠道（可选）
+
+「设置 → 渠道」填入飞书自建应用的 appId/appSecret 即可启用：在飞书里和 HiMate 机器人 p2p 对话（支持图片/文件附件），回复引用原消息；频道命令「停止」「状态」可远端叫停/查询进度；进程重启自动补投断线期间的消息。
+
+**飞书开放平台应用需开通的权限/事件**：订阅 `im.message.receive_v1` 事件；开通「接收/发送消息」「获取会话历史消息」（补投递用）「获取消息中的资源文件」（附件下载用）。
+
+- 配置存 `~/.himate/channels/feishu.json`（权限 600），白名单空 = 全允许（个人代理口径）。
+- 已知限制：群聊一期不支持（p2p only）；WS 断线间隙（进程不重启）的消息不补投；语音/视频消息暂不支持。详见 `docs/plans/PLAN-CHANNEL-GATEWAY.md` 与 `docs/plans/PLAN-FEISHU-UPGRADE.md`。
+
 ## 架构速览
 
 ```

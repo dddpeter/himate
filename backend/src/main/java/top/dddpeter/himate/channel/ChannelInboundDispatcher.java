@@ -14,6 +14,7 @@ import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.service.HiMateService;
 import top.dddpeter.himate.tools.FileStorageService;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -120,6 +121,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
 
     @PreDestroy
     public void detach() {
+        outbound.shutdownNow();
         executor.shutdownNow();
         channels.stopAll();
     }
@@ -141,23 +143,21 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
     }
 
-    /** 消息是否已在本次进程内派发过（只读，不落标记）。 */
-    private boolean alreadySeen(String messageId) {
-        synchronized (seenMessages) {
-            return seenMessages.containsKey(messageId);
-        }
-    }
-
     @Override
     public void onMessage(InboundMessage msg) {
+        // 白名单前置（评审 P1-1）：去重/入队/忙回复之前先判定——未授权消息零痕迹（不占队列、
+        // 不回执、不加 Typing），避免任意人占满 8 槽队列误伤主人真消息
+        if (!allowed(msg)) {
+            log.info("渠道消息被白名单拦截: type={} chat={} sender={}",
+                    msg.channelType(), msg.chatId(), msg.senderId());
+            return;
+        }
         // 频道命令内联执行（对齐 Pi：stop 必须能打断进行中的 turn，绝不排队）。
-        // 线程纪律不破：cancelStream/activeStreams 是内存级快操作，出站一条 REST 发送可接受；
+        // 线程纪律不破：cancelStream/activeStreams 是内存级快操作，回执发送走出站线程池；
         // 真正进聊天链路的活仍然只在下方有界池里干。
         String command = parseCommand(msg.text());
         if (command != null) {
-            if (allowed(msg)) {
-                executeCommand(msg, command);
-            }
+            executeCommand(msg, command);
             return;
         }
         if (!markSeen(msg.messageId())) {
@@ -167,7 +167,30 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         try {
             executor.execute(() -> dispatch(msg));
         } catch (java.util.concurrent.RejectedExecutionException e) {
-            channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), "忙：已有任务在处理，稍后再发。");
+            sendOutbound(() -> channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(),
+                    "忙：已有任务在处理，稍后再发。"));
+        }
+    }
+
+    /**
+     * 出站单线程池（评审 P1-6）：命令回执/忙回复不占 WS 回调线程——
+     * 限流退避会在发送线程睡 1.5s，睡在 SDK 回调执行器上会拖延后续所有事件分发。
+     */
+    private final ThreadPoolExecutor outbound = new ThreadPoolExecutor(1, 1, 60, TimeUnit.SECONDS,
+            new LinkedBlockingQueue<>(16),
+            r -> {
+                Thread t = new Thread(r, "channel-outbound");
+                t.setDaemon(true);
+                return t;
+            },
+            new ThreadPoolExecutor.AbortPolicy());
+
+    /** 出站发送（WS 回调线程安全：排队到出站线程；队满放弃并留日志）。 */
+    private void sendOutbound(Runnable task) {
+        try {
+            outbound.execute(task);
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            log.warn("出站队列满，放弃回执: {}", e.getMessage());
         }
     }
 
@@ -203,16 +226,24 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             return;
         }
         long from = cursor.time();
-        String cursorId = cursor == null ? null : cursor.messageId();
+        String cursorId = cursor.messageId();
         List<FeishuChannel.HistoryMessage> history = feishuChannel.listMessages(
                 chatId, from, System.currentTimeMillis() + 60_000L);
-        List<FeishuChannel.HistoryMessage> missed = history.stream()
-                // 游标消息本身剔除：start_time 是否含端点口径不定，按 id 兜底防重启重放
-                .filter(m -> cursorId == null || !m.messageId().equals(cursorId))
+        // 严格下界（评审 P0-2③）：接口按秒过滤（P0-1 修复后），同秒内可能连游标带新消息一起回来——
+        // ms 级比较 + 游标 id 例外，防重启后同秒消息反复重投
+        List<FeishuChannel.HistoryMessage> candidates = history.stream()
+                .filter(m -> m.createTimeMs() > from
+                        || (m.createTimeMs() == from && !m.messageId().equals(cursorId)))
                 .filter(m -> m.text() != null && !m.text().isBlank())
                 .filter(m -> parseCommand(m.text()) == null) // 命令是过期即弃的（对齐 Pi），不触发也不进批
-                .filter(m -> !alreadySeen(m.messageId()))    // 与 WS 实时事件竞态：已派发的剔除
                 .toList();
+        // 原子判重入批（评审 P1-5）：markSeen 返回 false 即被 WS 实时事件抢先派发，剔除出批
+        List<FeishuChannel.HistoryMessage> missed = new ArrayList<>();
+        for (FeishuChannel.HistoryMessage m : candidates) {
+            if (markSeen(m.messageId())) {
+                missed.add(m);
+            }
+        }
         if (missed.isEmpty()) {
             return;
         }
@@ -221,10 +252,6 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
                 trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId(),
                 null, null, null);
-        // 批内消息先标已见：WS 并发送达同一批消息时按重复跳过
-        for (FeishuChannel.HistoryMessage m : missed) {
-            markSeen(m.messageId());
-        }
         if (!allowed(inbound)) {
             log.info("渠道补投递被白名单拦截: chat={}", chatId);
             return;
@@ -302,7 +329,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                     reply = "空闲（会话 " + sessionId.substring(0, Math.min(8, sessionId.length())) + "）";
                 }
             }
-            channels.sendText(msg.channelType(), msg.chatId(), reply);
+            sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(), reply));
         } catch (Exception e) {
             // 命令失败只留日志（多为瞬时发送失败），不影响后续消息
             log.warn("渠道命令执行失败: cmd={} chat={} {}", command, msg.chatId(), e.getMessage());
@@ -367,15 +394,11 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     }
 
     private void dispatch(InboundMessage msg) {
+        // 白名单已由 onMessage/catchUpOne 前置判定，此处不必再查。
         // 「正在处理」反馈：用户原消息加 Typing 表情回应（飞书无原生 typing API 的通行模拟方案）
         String typingReactionId = feishuChannel.addTypingReaction(msg.messageId());
         try {
-            if (!allowed(msg)) {
-                log.info("渠道消息被白名单拦截: type={} chat={} sender={}",
-                        msg.channelType(), msg.chatId(), msg.senderId());
-                return;
-            }
-            // 附件（PLAN-FEISHU-UPGRADE §二.7）：白名单过了才下载；落盘与本地上传同口径，
+            // 附件（PLAN-FEISHU-UPGRADE §二.7）：落盘与本地上传同口径，
             // ChatRequest.filePath/fileType 复用既有视觉/文档链路，HiMateService 零改动
             String text = msg.text() == null ? "" : msg.text();
             String storedFile = null;
@@ -466,14 +489,20 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
      * p2p only（群聊一期不启用，直接拒）；名单非空时双命中（sender×chat）才放行。
      */
     private boolean allowed(InboundMessage msg) {
+        return allowed(feishuSettings.current(), msg);
+    }
+
+    /** 白名单纯函数（包可见供单测）；sender/chat 判空，null 按不匹配处理。 */
+    static boolean allowed(FeishuSettings.Config cfg, InboundMessage msg) {
         if (!"p2p".equals(msg.chatType())) {
             return false;
         }
-        FeishuSettings.Config cfg = feishuSettings.current();
         Set<String> senders = lower(cfg.allowedSenderIds());
         Set<String> chats = lower(cfg.allowedChatIds());
-        boolean senderOk = senders.isEmpty() || senders.contains(msg.senderId().toLowerCase());
-        boolean chatOk = chats.isEmpty() || chats.contains(msg.chatId().toLowerCase());
+        String sender = msg.senderId() == null ? "" : msg.senderId().toLowerCase();
+        String chat = msg.chatId() == null ? "" : msg.chatId().toLowerCase();
+        boolean senderOk = senders.isEmpty() || senders.contains(sender);
+        boolean chatOk = chats.isEmpty() || chats.contains(chat);
         return senderOk && chatOk;
     }
 

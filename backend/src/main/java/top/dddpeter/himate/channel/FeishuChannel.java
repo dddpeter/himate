@@ -154,6 +154,11 @@ public class FeishuChannel implements Channel {
         return java.util.Map.of("state", state.name().toLowerCase());
     }
 
+    /** 凭证预检专用 HTTP 客户端（无状态，进程级复用）。 */
+    private static final java.net.http.HttpClient PRECHECK_HTTP = java.net.http.HttpClient.newBuilder()
+            .connectTimeout(java.time.Duration.ofSeconds(5))
+            .build();
+
     /**
      * 凭证预检（PLAN-FEISHU-UPGRADE §二.6）：拿一次 tenant_access_token。
      *
@@ -161,9 +166,6 @@ public class FeishuChannel implements Channel {
      */
     static String precheckError(String appId, String appSecret) {
         try {
-            java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
-                    .connectTimeout(java.time.Duration.ofSeconds(5))
-                    .build();
             String body = "{\"app_id\":\"" + jsonEscape(appId) + "\",\"app_secret\":\"" + jsonEscape(appSecret) + "\"}";
             java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
                     .uri(java.net.URI.create(TOKEN_ENDPOINT))
@@ -172,7 +174,7 @@ public class FeishuChannel implements Channel {
                     .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
                     .build();
             java.net.http.HttpResponse<String> resp =
-                    client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+                    PRECHECK_HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
             JsonNode node = POST_JSON.readTree(resp.body());
             if (node.path("code").asInt(-1) == 0 && !node.path("tenant_access_token").asText("").isBlank()) {
                 return null;
@@ -289,20 +291,31 @@ public class FeishuChannel implements Channel {
         if (cfg.appId().isBlank() || cfg.appSecret().isBlank()) {
             return null;
         }
-        try {
-            CreateMessageReactionReq req = CreateMessageReactionReq.newBuilder()
-                    .messageId(messageId)
-                    .createMessageReactionReqBody(CreateMessageReactionReqBody.newBuilder()
-                            .reactionType(Emoji.newBuilder().emojiType("Typing").build())
-                            .build())
-                    .build();
-            CreateMessageReactionResp resp = api().im().v1().messageReaction().create(req);
-            if (resp.success() && resp.getData() != null) {
-                return resp.getData().getReactionId();
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                CreateMessageReactionReq req = CreateMessageReactionReq.newBuilder()
+                        .messageId(messageId)
+                        .createMessageReactionReqBody(CreateMessageReactionReqBody.newBuilder()
+                                .reactionType(Emoji.newBuilder().emojiType("Typing").build())
+                                .build())
+                        .build();
+                CreateMessageReactionResp resp = api().im().v1().messageReaction().create(req);
+                if (resp.success() && resp.getData() != null) {
+                    return resp.getData().getReactionId();
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                log.debug("Typing 回应失败: code={} msg={}", resp.getCode(), resp.getMsg());
+                return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (Exception e) {
+                log.debug("Typing 回应异常: {}", e.getMessage());
+                return null;
             }
-            log.debug("Typing 回应失败: code={} msg={}", resp.getCode(), resp.getMsg());
-        } catch (Exception e) {
-            log.debug("Typing 回应异常: {}", e.getMessage());
         }
         return null;
     }
@@ -329,10 +342,11 @@ public class FeishuChannel implements Channel {
             var sender = event.getEvent().getSender().getSenderId().getOpenId();
             String chatId = msg.getChatId();
             String chatType = "p2p".equals(msg.getChatType()) ? "p2p" : "group";
-            String text = extractText(msg.getContent());
+            String msgType = msg.getMessageType();
+            // 附件类消息无文本语义（评审 P1-3）：置空走派发器的默认提问/提示，别把 content 原始 JSON 当提问
+            String text = isAttachmentType(msgType) ? "" : extractText(msg.getContent());
             long ts = toEpochMs(msg.getCreateTime(), System.currentTimeMillis());
             boolean mentionMe = "p2p".equals(chatType); // 群聊 @判定一期不做（p2p only），群聊事件由派发器白名单+mention 双门拦
-            String msgType = msg.getMessageType();
             InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts,
                     msg.getMessageId(), msgType, extractFileKey(msgType, msg.getContent()),
                     extractFileName(msgType, msg.getContent()));
@@ -342,6 +356,12 @@ public class FeishuChannel implements Channel {
         } catch (Exception e) {
             log.warn("飞书事件解析失败: {}", e.getMessage());
         }
+    }
+
+    /** 附件类消息（无文本语义，PLAN-FEISHU-UPGRADE §二.7）：image/file/media/audio。 */
+    static boolean isAttachmentType(String msgType) {
+        return "image".equals(msgType) || "file".equals(msgType)
+                || "media".equals(msgType) || "audio".equals(msgType);
     }
 
     /**
@@ -388,6 +408,11 @@ public class FeishuChannel implements Channel {
      * @return 字节；失败/超 25MB 返回 null（调用方正文降级说明，不炸主链路）
      */
     byte[] downloadResource(String messageId, String fileKey, String msgType) {
+        // fileKey 来自消息 JSON、拼进 URL 路径模板（评审 P2 加固）：字符白名单，越界直接拒绝
+        if (fileKey == null || !fileKey.matches("[A-Za-z0-9_\\-]+")) {
+            log.warn("飞书附件 fileKey 非法，跳过下载: msg={} key={}", messageId, fileKey);
+            return null;
+        }
         try {
             GetMessageResourceReq req = GetMessageResourceReq.newBuilder()
                     .messageId(messageId)
@@ -451,7 +476,8 @@ public class FeishuChannel implements Channel {
                         .sortType("ByCreateTimeAsc")
                         .pageSize(50);
                 if (startMs > 0) {
-                    req.startTime(String.valueOf(startMs));
+                    // 官方接口 start_time/end_time 是秒级（响应 create_time 才是毫秒）——评审 P0-1
+                    req.startTime(String.valueOf(startMs / 1000));
                 }
                 if (pageToken != null && !pageToken.isBlank()) {
                     req.pageToken(pageToken);
@@ -466,6 +492,10 @@ public class FeishuChannel implements Channel {
                 if (data.getItems() != null) {
                     for (var m : data.getItems()) {
                         if (m.getDeleted() != null && m.getDeleted()) {
+                            continue;
+                        }
+                        // 机器人自己的历史回复不是用户消息（评审 P0-3），不进补投递
+                        if (m.getSender() != null && "app".equals(m.getSender().getSenderType())) {
                             continue;
                         }
                         if (m.getBody() == null || m.getBody().getContent() == null) {
