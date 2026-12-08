@@ -178,7 +178,9 @@ export function useMarkdownComponents() {
         className?: string
         children?: React.ReactNode
       }> | undefined
-      if (!child || child.type !== 'code') {
+      // react-markdown v10 下子元素的 type 是 code 覆盖组件（函数）而非字符串 'code'，
+      // 不能用 child.type === 'code' 判块级——只要 pre 里包的是元素就走 CodeBlock
+      if (!child || typeof child.type === 'string' && child.type !== 'code') {
         return <pre>{children}</pre>
       }
       return <CodeBlock className={child.props.className}>{child.props.children}</CodeBlock>
