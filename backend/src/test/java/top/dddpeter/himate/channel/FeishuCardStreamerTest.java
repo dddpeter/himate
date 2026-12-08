@@ -235,12 +235,57 @@ class FeishuCardStreamerTest {
         s.onConfirmRequired("cf_1", "删除文件 build/", "shell");
         s.onToolCall("id1", "removeFile", "{\"path\":\"build\"}", 1);
         FakeCardApi.Call running = api.lastOp("updateCard");
-        assertTrue(running.a().contains("⏳ `removeFile`"));
+        assertTrue(running.a().contains("⏳ `removeFile`（运行中）"), running.a());
         assertTrue(running.a().contains("⚠ 等待确认：删除文件 build/"));
         s.onToolResult("id1", "removeFile", "ok", 900L);
         FakeCardApi.Call done = api.lastOp("updateCard");
-        assertTrue(done.a().contains("✓ `removeFile` (0.9s)"));
+        assertTrue(done.a().contains("✓ `removeFile`（900ms）"), done.a());
+        assertTrue(done.a().contains("→ ok"), "短结果并入参数行");
         assertFalse(done.a().contains("等待确认"), "确认已被处理，提示行清除");
+    }
+
+    @Test
+    void 思考轮按工具边界归档且终态折叠末轮() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onThinking("先查一下文件。");
+        s.onToolCall("id1", "readFile", "path=Main.java", 1);
+        s.onToolResult("id1", "readFile", "3 处匹配", 200L);
+        s.onThinking("整理答案");
+        s.onFinal(null, null, null);
+        FakeCardApi.Call seal = api.lastOp("updateCard");
+        // 工具边界归档第一轮（✓ + 耗时），终态折叠末轮（✓，picoclaw 封口口径）
+        assertTrue(seal.a().contains("✓ 第 1 轮推理"), seal.a());
+        assertTrue(seal.a().contains("先查一下文件。"), seal.a());
+        assertTrue(seal.a().contains("✓ 第 2 轮推理"), "末轮思考封口归档");
+        assertTrue(seal.a().contains("整理答案"), seal.a());
+        assertTrue(seal.a().contains("path=Main.java → 3 处匹配"), seal.a());
+    }
+
+    @Test
+    void 工具失败标红且结果走错误标签块() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onToolCall("id1", "shell", "cmd", 1);
+        s.onToolResult("id1", "shell", "执行失败：命令超时\n详情行", 500L);
+        FakeCardApi.Call done = api.lastOp("updateCard");
+        assertTrue(done.a().contains("✕"), done.a());
+        assertTrue(done.a().contains("'red'"), done.a());
+        assertTrue(done.a().contains("**错误**"), done.a());
+    }
+
+    @Test
+    void 等待模型行随工具反馈出现随思考清除() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onToolCall("id1", "readFile", "p", 1);
+        s.onToolResult("id1", "readFile", "ok", 100L);
+        FakeCardApi.Call waiting = api.lastOp("updateCard");
+        assertTrue(waiting.a().contains("⏳ 等待模型继续…"), waiting.a());
+        s.onThinking("再想想");
+        FakeCardApi.Call thinking = api.lastOp("updateCard");
+        assertFalse(thinking.a().contains("等待模型继续"), "思考期清除等待行");
+        assertTrue(thinking.a().contains("▸ 第 1 轮推理"), thinking.a());
     }
 
     // ==================== 封卡三兜底 ====================

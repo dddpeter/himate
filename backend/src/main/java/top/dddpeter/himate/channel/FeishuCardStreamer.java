@@ -6,7 +6,9 @@ import top.dddpeter.himate.service.StreamCardObserver;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -19,6 +21,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>生命周期：构造即两步开卡（CardKit 实体 → interactive 消息送达，失败返回 null 由
  * dispatcher 降级同步路径）→ 流式期节流更新（answer 元素写 200ms 自适应 / 面板全卡 800ms，
  * phase 变化强制穿透）→ onFinal 封卡三兜底（final 卡 → minimal 卡 → sendText 全文）。
+ *
+ * <p>过程面板（picoclaw 对齐）：推理轮在工具调用边界归档、工具步骤结果上卡（含错误标红）；
+ * seq 全局递增保证时间线按发生序归并；终态折叠末轮思考并回收仍在执行的工具。
  *
  * <p>线程纪律（仓库铁律）：回调线程（TokenStream 回调 / dispatch / cancelStream 调用方）只在
  * {@code synchronized(lock)} 内做状态更新 + 构建 JSON + submit，<b>绝不发网络</b>；全部 CardKit
@@ -62,11 +67,19 @@ class FeishuCardStreamer implements StreamCardObserver {
     private final String cardId;
     private final String cardMsgId;
     private final StringBuilder fullText = new StringBuilder();
+    /** 过程面板时间线（picoclaw 对齐）：推理轮与工具步骤按发生序归档，seq 全局递增。 */
     private final StringBuilder curThinking = new StringBuilder();
-    private final List<String> doneToolLines = new ArrayList<>();
-    private String runningToolLine;
+    private final List<FeishuCardJson.ReasoningRound> doneRounds = new ArrayList<>();
+    private final List<FeishuCardJson.ToolStep> doneTools = new ArrayList<>();
+    /** 进行中工具（id → 开始快照）：完成后移入 doneTools；运行中条目渲染在时间线尾。 */
+    private final Map<String, FeishuCardJson.ToolStep> pendingTools = new LinkedHashMap<>();
+    private String runningToolName;
+    private String runningToolArgs;
+    private long curThinkingStart;
+    private boolean waitingModel;
     private String confirmNote;
     private int roundCount;
+    private int timelineSeq;
     private int answerBytes;
     /** 回合用量（onUsage 落入，封卡 footer 展示；全部可空=上游未返回）。 */
     private String usageModel;
@@ -138,6 +151,7 @@ class FeishuCardStreamer implements StreamCardObserver {
             }
             fullText.append(token);
             answerBytes += token.getBytes(StandardCharsets.UTF_8).length;
+            waitingModel = false; // 正文开始到达
             boolean phaseChanged = !PHASE_ANSWER.equals(phase);
             if (phaseChanged) {
                 phase = PHASE_ANSWER;
@@ -177,7 +191,11 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (done) {
                 return;
             }
+            if (curThinking.length() == 0) {
+                curThinkingStart = System.nanoTime();
+            }
             curThinking.append(text);
+            waitingModel = false; // 模型在思考，不在等待
             boolean phaseChanged = !PHASE_THINKING.equals(phase);
             if (phaseChanged) {
                 phase = PHASE_THINKING;
@@ -216,7 +234,12 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (done) {
                 return;
             }
-            runningToolLine = FeishuCardJson.toolLine(name, args, true, null);
+            // 工具边界 = 推理轮边界：先归档当前思考轮（picoclaw FinalizeReasoning 同点）
+            finalizeCurrentRoundLocked();
+            pendingTools.put(id == null ? name : id, new FeishuCardJson.ToolStep(name, args, null, null, false, 0));
+            runningToolName = name;
+            runningToolArgs = args;
+            waitingModel = false;
             boolean phaseChanged = !PHASE_THINKING.equals(phase);
             if (phaseChanged) {
                 phase = PHASE_THINKING;
@@ -233,13 +256,57 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (done) {
                 return;
             }
-            runningToolLine = null;
-            doneToolLines.add(FeishuCardJson.toolLine(name, null, false, durationMs));
+            FeishuCardJson.ToolStep started = pendingTools.remove(id == null ? name : id);
+            if (started == null) {
+                started = removePendingByNameLocked(name); // 上游缺 id 的兜底口径：按名配对
+            }
+            String args = started == null ? null : started.args();
+            doneTools.add(new FeishuCardJson.ToolStep(name, args, output, durationMs,
+                    FeishuCardJson.looksLikeToolError(output), ++timelineSeq));
+            if (pendingTools.isEmpty()) {
+                runningToolName = null;
+                runningToolArgs = null;
+                // 反馈已回喂，模型消化中（picoclaw「等待模型继续…」，下一思考/正文 token 清除）
+                waitingModel = true;
+            } else {
+                FeishuCardJson.ToolStep last = lastPendingLocked();
+                runningToolName = last.name();
+                runningToolArgs = last.args();
+            }
             confirmNote = null; // 确认已被处理（批准/拒绝/超时），提示行由工具结果覆盖
             panelSentAt = Long.MIN_VALUE / 4;
             panelDirty = true;
         }
         flushPanel(true);
+    }
+
+    private FeishuCardJson.ToolStep removePendingByNameLocked(String name) {
+        for (Map.Entry<String, FeishuCardJson.ToolStep> e : pendingTools.entrySet()) {
+            if (Objects.equals(e.getValue().name(), name)) {
+                return pendingTools.remove(e.getKey());
+            }
+        }
+        return null;
+    }
+
+    private FeishuCardJson.ToolStep lastPendingLocked() {
+        FeishuCardJson.ToolStep last = null;
+        for (FeishuCardJson.ToolStep p : pendingTools.values()) {
+            last = p;
+        }
+        return last;
+    }
+
+    /** 归档当前思考轮（文本非空才归档）：边界 = 工具调用开始 / 回合终态。 */
+    private void finalizeCurrentRoundLocked() {
+        String text = curThinking.toString().strip();
+        long durationMs = curThinkingStart == 0 ? 0 : (System.nanoTime() - curThinkingStart) / 1_000_000L;
+        curThinking.setLength(0);
+        curThinkingStart = 0;
+        if (text.isEmpty()) {
+            return;
+        }
+        doneRounds.add(new FeishuCardJson.ReasoningRound(text, durationMs, ++timelineSeq));
     }
 
     @Override
@@ -256,7 +323,7 @@ class FeishuCardStreamer implements StreamCardObserver {
     }
 
     @Override
-    public void onUsage(java.util.Map<String, Object> usage) {
+    public void onUsage(Map<String, Object> usage) {
         if (usage == null) {
             return;
         }
@@ -309,7 +376,7 @@ class FeishuCardStreamer implements StreamCardObserver {
         // 终态快照（不可变捕获）在锁内取，封卡动作全部丢给 executor——调用线程绝不发网络（评审 P0-1）
         final String answer;
         final String header;
-        final List<String> lines;
+        final FeishuCardJson.PanelState state;
         final String footer;
         final boolean empty;
         final String card;
@@ -325,18 +392,21 @@ class FeishuCardStreamer implements StreamCardObserver {
                 fullText.append(fullTextOverride);
             }
             answer = FeishuCardJson.sanitizeImages(fullText.toString());
-            int toolTotal = doneToolLines.size() + (runningToolLine != null ? 1 : 0);
+            finalizeCurrentRoundLocked(); // 末轮思考归档（picoclaw 封口口径）
+            flushPendingToolsLocked(errorCode); // 终态时仍在跑的工具落成完成项，不悬挂「运行中」
+            waitingModel = false;
+            int toolTotal = doneTools.size();
             header = FeishuCardJson.panelHeader(roundCount, toolTotal, System.currentTimeMillis() - startAt);
-            lines = panelLinesLocked();
+            state = panelStateLocked();
             footer = footerFor(errorCode, errorMessage);
-            empty = answer.isBlank() && lines.isEmpty();
+            empty = answer.isBlank() && !state.hasContent();
             card = cardId;
             msgId = cardMsgId;
             fallbackText = emptyFallbackText(errorCode, errorMessage);
             log.info("流式卡片收口: chat={} code={} chars={}", chatId, errorCode == null ? "ok" : errorCode, answer.length());
         }
         try {
-            sendExecutor.execute(() -> sealTask(card, msgId, answer, header, lines, footer, empty, fallbackText));
+            sendExecutor.execute(() -> sealTask(card, msgId, answer, header, state, footer, empty, fallbackText));
         } catch (Exception e) {
             // executor 已不可用（理论不应发生）：同步兜底推进游标，卡片留在最后状态
             log.warn("封卡任务提交失败（游标就地推进）: {}", e.getMessage());
@@ -344,10 +414,21 @@ class FeishuCardStreamer implements StreamCardObserver {
         }
     }
 
+    /** 终态仍在执行的工具：落成一条完成项（结果以「未回收」说明；异常终态标红 ✕）。 */
+    private void flushPendingToolsLocked(String errorCode) {
+        for (FeishuCardJson.ToolStep p : pendingTools.values()) {
+            doneTools.add(new FeishuCardJson.ToolStep(p.name(), p.args(),
+                    "（回合结束时仍在执行，结果未回收）", null, errorCode != null, ++timelineSeq));
+        }
+        pendingTools.clear();
+        runningToolName = null;
+        runningToolArgs = null;
+    }
+
     // ==================== 封卡（executor 线程） ====================
 
-    private void sealTask(String card, String msgId, String answer, String header, List<String> lines,
-                          String footer, boolean empty, String fallbackText) {
+    private void sealTask(String card, String msgId, String answer, String header,
+                          FeishuCardJson.PanelState state, String footer, boolean empty, String fallbackText) {
         try {
             if (empty) {
                 // 空卡：撤回代替封板（中断卡刷屏事故教训），按 errorCode 决定兜底文案
@@ -364,7 +445,7 @@ class FeishuCardStreamer implements StreamCardObserver {
                     FeishuCardJson.clampWithRemainder(answer, FeishuCardJson.ANSWER_CARD_BUDGET,
                             "\n\n⏬ 内容过长，卡片内已截断；余下部分见后续消息");
             FeishuCardApi.ApiResult sealed = api.updateCard(card,
-                    FeishuCardJson.finalCard(header, lines, clamped.inCard(), footer), nextSeq());
+                    FeishuCardJson.finalCard(header, state, clamped.inCard(), footer), nextSeq());
             if (!sealed.ok() && sealed.code() == ALREADY_SEALED_CODE) {
                 log.info("封卡遇已封板（在途更新竞态），吞掉");
                 return;
@@ -482,9 +563,9 @@ class FeishuCardStreamer implements StreamCardObserver {
             renderedPhase = phase;
             card = cardId;
             json = FeishuCardJson.refreshCard(phase, FeishuCardJson.panelHeader(roundCount,
-                    doneToolLines.size() + (runningToolLine != null ? 1 : 0),
+                    doneTools.size() + pendingTools.size(),
                     System.currentTimeMillis() - startAt),
-                    panelLinesLocked(), FeishuCardJson.sanitizeImages(fullText.toString()), streamingLost);
+                    panelStateLocked(), FeishuCardJson.sanitizeImages(fullText.toString()), streamingLost);
         }
         final String payload = json;
         submit(() -> {
@@ -498,49 +579,28 @@ class FeishuCardStreamer implements StreamCardObserver {
     // ==================== 状态快照（锁内） ====================
 
     private boolean hasPanelContentLocked() {
-        return !doneToolLines.isEmpty() || runningToolLine != null
-                || !curThinking.isEmpty() || confirmNote != null;
+        return !doneRounds.isEmpty() || !doneTools.isEmpty() || !pendingTools.isEmpty()
+                || curThinking.length() != 0 || confirmNote != null;
     }
 
-    /** 面板内容行：确认提示 → 思考块 → 折叠提示 → 工具时间线（运行中行尾插）。超限丢最旧。 */
-    private List<String> panelLinesLocked() {
-        List<String> lines = new ArrayList<>();
-        if (confirmNote != null) {
-            lines.add(confirmNote);
-        }
-        String thinking = FeishuCardJson.thinkingBlock(curThinking.toString());
-        if (thinking != null) {
-            lines.add(thinking);
-        }
-        List<String> tools = doneToolLines;
-        int overflow = tools.size() - FeishuCardJson.MAX_PANEL_LINES + (runningToolLine != null ? 1 : 0);
-        if (overflow > 0) {
-            lines.add("⚡ 已折叠：" + overflow + " 项早期过程");
-            tools = tools.subList(tools.size() - FeishuCardJson.MAX_PANEL_LINES, tools.size());
-        }
-        lines.addAll(tools);
-        if (runningToolLine != null) {
-            lines.add(runningToolLine);
-        }
-        return lines;
+    /** 面板状态快照（锁内拷出，不可变；刷新卡/封卡共用，构建侧按文本预算梯降重建）。 */
+    private FeishuCardJson.PanelState panelStateLocked() {
+        return new FeishuCardJson.PanelState(List.copyOf(doneRounds), List.copyOf(doneTools),
+                runningToolName, runningToolArgs, curThinking.toString(), waitingModel, confirmNote);
     }
 
     private String footerFor(String errorCode, String errorMessage) {
-        int toolTotal = doneToolLines.size() + (runningToolLine != null ? 1 : 0);
-        String tail = roundCount + " 轮 · " + toolTotal + " 次工具 · 耗时 "
-                + (System.currentTimeMillis() - startAt) / 1000 + "s";
         if (errorCode == null) {
-            // 用量段（模型/强度/↑↓token/缓存/上下文）缺项优雅省略
-            String stats = FeishuCardJson.usageStats(usageModel, usageEffort, usageInputTokens,
-                    usageOutputTokens, usageCachedTokens, usageContextTokens);
-            return "<font color='grey'>✓ 已完成 · " + stats + " · " + tail + "</font>";
+            return FeishuCardJson.completedFooter(usageModel, usageEffort, usageInputTokens,
+                    usageOutputTokens, usageCachedTokens, usageContextTokens, roundCount, doneTools.size(),
+                    System.currentTimeMillis() - startAt);
         }
         switch (errorCode) {
             case "USER_STOPPED":
-                return "<font color='grey'>⚠ 已停止（可发『继续』接着做）</font>";
+                return "<font color='grey'>⚠ 已停止 · 可发『继续』接着做</font>";
             case "BUDGET_EXHAUSTED":
             case "UPSTREAM_TRANSIENT":
-                return "<font color='orange-300'>⚠ 进度已保留，发『继续』接着做</font>";
+                return "<font color='orange-300'>⚠ 进度已保留 · 发『继续』接着做</font>";
             default:
                 String msg = errorMessage == null ? "" : errorMessage.replaceAll("\\s+", " ").trim();
                 if (msg.length() > 200) {

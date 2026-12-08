@@ -5,11 +5,12 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FeishuCardJson 纯函数单测（PLAN-FEISHU-STREAMING-CARD §3.5）：结构断言 + 防护矩阵关键路径。 */
@@ -19,6 +20,20 @@ class FeishuCardJsonTest {
 
     private static JsonNode parse(String json) throws Exception {
         return JSON.readTree(json);
+    }
+
+    /** 面板子元素序列化成平文本（结构断言用：把 lark_md/plain_text/markdown 的 content 拼一起）。 */
+    private static String flat(List<Object> children) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        for (Object c : children) {
+            sb.append(JSON.writeValueAsString(c)).append('\n');
+        }
+        return sb.toString();
+    }
+
+    private static FeishuCardJson.PanelState state(List<FeishuCardJson.ReasoningRound> rounds,
+                                                   List<FeishuCardJson.ToolStep> tools) {
+        return new FeishuCardJson.PanelState(rounds, tools, null, null, "", false, null);
     }
 
     // ==================== 三张卡的结构 ====================
@@ -39,29 +54,51 @@ class FeishuCardJsonTest {
 
     @Test
     void 刷新卡必带流式配置且面板展开() throws Exception {
+        FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(List.of(), List.of(),
+                "webSearch", "{\"q\":\"飞书\"}", "", false, null);
         JsonNode card = parse(FeishuCardJson.refreshCard("answer", "🧠 Agent 过程 · 1 轮",
-                List.of("✓ `webSearch` (1.2s)"), "正文快照", false));
+                st, "正文快照", false));
         assertTrue(card.path("config").path("streaming_mode").asBoolean(), "流式期全卡必带 streaming_config（漏带打字机死亡）");
         assertTrue(card.path("body").path("elements").get(0).path("expanded").asBoolean());
         assertEquals("正文快照", card.path("body").path("elements").get(1).path("content").asText());
+        // 运行中工具渲染在面板里（⏳ + 等宽名 + 参数预览）
+        String panelJson = card.path("body").path("elements").get(0).toString();
+        assertTrue(panelJson.contains("⏳ `webSearch`（运行中）"), panelJson);
+        assertTrue(panelJson.contains("飞书"), panelJson);
     }
 
     @Test
     void 降级刷新卡换updateMulti配置() throws Exception {
-        JsonNode card = parse(FeishuCardJson.refreshCard("answer", "header", List.of(), "快照", true));
+        JsonNode card = parse(FeishuCardJson.refreshCard("answer", "header",
+                FeishuCardJson.PanelState.empty(), "快照", true));
         assertFalse(card.path("config").path("streaming_mode").asBoolean());
         assertTrue(card.path("config").path("update_multi").asBoolean());
     }
 
     @Test
     void 封卡关流式且带summary与footer() throws Exception {
-        JsonNode card = parse(FeishuCardJson.finalCard("🧠 Agent 过程", List.of(),
+        FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(
+                List.of(new FeishuCardJson.ReasoningRound("先想一想", 1200, 1)), List.of(),
+                null, null, "", false, null);
+        JsonNode card = parse(FeishuCardJson.finalCard("🧠 Agent 过程", st,
                 "第一行答案\n第二行", "✓ 已完成 · 1 轮 · 2 次工具"));
         assertFalse(card.path("config").path("streaming_mode").asBoolean());
         assertEquals("第一行答案", card.path("config").path("summary").path("content").asText());
         var elements = card.path("body").path("elements");
         assertEquals(3, elements.size());
         assertEquals("✓ 已完成 · 1 轮 · 2 次工具", elements.get(2).path("content").asText());
+        // 有过程内容才渲染面板；面板内推理轮标题可见
+        String panelJson = elements.get(0).toString();
+        assertTrue(panelJson.contains("✓ 第 1 轮推理 · 1.2s"), panelJson);
+    }
+
+    @Test
+    void 无过程内容封卡不渲染面板() throws Exception {
+        JsonNode card = parse(FeishuCardJson.finalCard("🧠 Agent 过程",
+                FeishuCardJson.PanelState.empty(), "答案", "footer"));
+        var elements = card.path("body").path("elements");
+        assertEquals(2, elements.size(), "纯问答不带空面板（答案 + footer 即整卡）");
+        assertFalse(elements.toString().contains("collapsible_panel"));
     }
 
     @Test
@@ -79,7 +116,125 @@ class FeishuCardJsonTest {
         assertTrue(FeishuCardJson.settingsPayload(true, null).contains("\"streaming_mode\":true"));
     }
 
-    // ==================== 文本加工 ====================
+    // ==================== 面板时间线（picoclaw 对齐） ====================
+
+    @Test
+    void 时间线归并推理轮与工具步骤按发生顺序() throws Exception {
+        // round(seq1) → tool(seq2) → round(seq3)：封卡后仍按发生序展示
+        List<Object> children = FeishuCardJson.panelChildren(state(
+                List.of(new FeishuCardJson.ReasoningRound("第一轮思考", 500, 1),
+                        new FeishuCardJson.ReasoningRound("第三轮思考", 700, 3)),
+                List.of(new FeishuCardJson.ToolStep("readFile", "path=a", "ok", 100L, false, 2))),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        int toolIdx = flat.indexOf("`readFile`");
+        int round2 = flat.indexOf("第 2 轮推理");
+        assertTrue(toolIdx >= 0, flat);
+        assertTrue(round2 > toolIdx, "seq3 的第二轮推理必须排在 seq2 的工具之后:\n" + flat);
+        assertTrue(flat.contains("✓ 第 1 轮推理 · 500ms"), flat);
+        assertTrue(flat.contains("第一轮思考"), flat);
+    }
+
+    @Test
+    void 当前思考轮以进行中样式渲染且不占归档序() throws Exception {
+        List<Object> children = FeishuCardJson.panelChildren(
+                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "现场思考", false, null),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("▸ 第 1 轮推理"), "进行中样式 ▸ 橙:\n" + flat);
+        assertTrue(flat.contains("现场思考"), flat);
+        assertFalse(flat.contains("✓ 第 1 轮推理"), "未归档不带 ✓");
+    }
+
+    @Test
+    void 等待模型与确认提示行() throws Exception {
+        List<Object> children = FeishuCardJson.panelChildren(
+                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "", true,
+                        "⚠ 等待确认：删除文件 build/（请在 HiMate 本地窗口批准）"),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("⏳ 等待模型继续…"), flat);
+        assertTrue(flat.contains("⚠ 等待确认：删除文件 build/"), flat);
+        // 思考或运行中工具存在时不渲染等待行（模型明显在动）
+        List<Object> thinking = FeishuCardJson.panelChildren(
+                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "正在想", true, null),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        assertFalse(flat(thinking).contains("等待模型继续"), "思考期不显示等待行");
+    }
+
+    @Test
+    void 工具步骤短结果并成紧凑行() throws Exception {
+        List<Object> children = FeishuCardJson.panelChildren(state(List.of(),
+                List.of(new FeishuCardJson.ToolStep("webSearch", "query=飞书卡片", "3 条结果", 1200L, false, 1))),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("✓"), flat);
+        assertTrue(flat.contains("`webSearch`（1.2s）"), flat);
+        assertTrue(flat.contains("query=飞书卡片 → 3 条结果"), "短单行结果并入参数行:\n" + flat);
+        assertFalse(flat.contains("结果**"), "紧凑形态无结果块标签");
+    }
+
+    @Test
+    void 工具步骤长结果走结果块且逐行inlineCode() throws Exception {
+        List<Object> children = FeishuCardJson.panelChildren(state(List.of(),
+                List.of(new FeishuCardJson.ToolStep("shell", "cmd", "line1\nline2", 65_000L, false, 1))),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("`shell`（1m5s）"), flat);
+        assertTrue(flat.contains("**结果**"), flat);
+        assertTrue(flat.contains("`line1`"), flat);
+        assertTrue(flat.contains("`line2`"), flat);
+    }
+
+    @Test
+    void 工具失败红色标记与错误标签() throws Exception {
+        List<Object> children = FeishuCardJson.panelChildren(state(List.of(),
+                List.of(new FeishuCardJson.ToolStep("shell", "cmd",
+                        "执行失败：命令超时\n细节行", 500L, true, 1))),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("✕"), flat);
+        assertTrue(flat.contains("**错误**"), flat);
+        assertTrue(flat.contains("'red'"), flat);
+    }
+
+    @Test
+    void 超条数丢最旧并给折叠提示() throws Exception {
+        List<FeishuCardJson.ReasoningRound> rounds = new ArrayList<>();
+        List<FeishuCardJson.ToolStep> tools = new ArrayList<>();
+        for (int i = 1; i <= FeishuCardJson.MAX_REASONING_ROUNDS + 3; i++) {
+            rounds.add(new FeishuCardJson.ReasoningRound("思考" + i, 100, i));
+        }
+        for (int i = 1; i <= FeishuCardJson.MAX_TOOL_STEPS + 2; i++) {
+            tools.add(new FeishuCardJson.ToolStep("t" + i, null, "ok", 1L, false, 100 + i));
+        }
+        List<Object> children = FeishuCardJson.panelChildren(state(rounds, tools),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("⚡ 已折叠：3 轮早期推理、2 步早期操作"), flat);
+        assertFalse(flat.contains("思考3"), "最旧的已丢弃（思考1-3）");
+        assertTrue(flat.contains("思考" + (FeishuCardJson.MAX_REASONING_ROUNDS + 3)), "最新的保留");
+    }
+
+    @Test
+    void 文本预算超限先压最旧推理文本() {
+        List<FeishuCardJson.ReasoningRound> rounds = new ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            rounds.add(new FeishuCardJson.ReasoningRound("轮" + i + "：" + "长".repeat(4000), 100, i));
+        }
+        List<FeishuCardJson.ToolStep> tools = new ArrayList<>();
+        FeishuCardJson.applyPanelTextBudget(rounds, tools, 20_000);
+        assertEquals("…（内容过长已省略）", rounds.get(0).text(), "最旧压为残句");
+        assertEquals("…（内容过长已省略）", rounds.get(3).text());
+        assertTrue(rounds.get(4).text().contains("长"), "只超 2 轮的量：最新保留原文");
+        int total = 0;
+        for (FeishuCardJson.ReasoningRound r : rounds) {
+            total += r.text().getBytes(StandardCharsets.UTF_8).length;
+        }
+        assertTrue(total <= 20_000, "压完后不超预算");
+    }
+
+    // ==================== 纯文本加工 ====================
 
     @Test
     void clamp中文按字节预算rune安全截断() {
@@ -125,27 +280,75 @@ class FeishuCardJsonTest {
     }
 
     @Test
-    void toolLine运行与完成形态() {
-        String running = FeishuCardJson.toolLine("webSearch", "{\"query\":\"飞书 卡片\"}", true, null);
-        assertTrue(running.startsWith("⏳ `webSearch`"));
-        assertTrue(running.contains("飞书 卡片"));
-        String done = FeishuCardJson.toolLine("readFile", null, false, 1234L);
-        assertEquals("✓ `readFile` (1.234s)", done);
-        // name 内反引号换 '（防 markdown 串味）
-        String mono = FeishuCardJson.toolLine("we`ird", null, false, null);
-        assertEquals("✓ `we'ird`", mono);
-        // args 截断
-        String long_args = FeishuCardJson.toolLine("t", "x".repeat(200), true, null);
-        assertTrue(long_args.length() < 120);
+    void truncateReasoning保换行且超限带总数尾注() {
+        String multi = "第一行\n第二行";
+        assertEquals(multi, FeishuCardJson.truncateReasoning(multi), "不超限原样（换行保留）");
+        String long_ = "思".repeat(3000);
+        String cut = FeishuCardJson.truncateReasoning(long_);
+        assertTrue(cut.endsWith("（已截断，共 3000 字）"), cut.substring(cut.length() - 30));
+        assertTrue(cut.codePointCount(0, cut.length()) <= 2000, "总长不超 2000 rune");
     }
 
     @Test
-    void thinkingBlock缩进截断与空值() {
-        assertNull(FeishuCardJson.thinkingBlock("  "));
-        String block = FeishuCardJson.thinkingBlock("思考内容");
-        assertEquals("  思考内容", block);
-        String long_thinking = FeishuCardJson.thinkingBlock("思".repeat(3000));
-        assertTrue(long_thinking.length() <= 2000 + 2 + 1);
+    void inlineCodeLine围栏长于行内反引号串() {
+        assertEquals("`plain`", FeishuCardJson.inlineCodeLine("plain"));
+        assertEquals("``a`b``", FeishuCardJson.inlineCodeLine("a`b"), "行内含单反引号时围栏加长");
+        assertEquals("`` `x` ``", FeishuCardJson.inlineCodeLine("`x`"), "行首尾反引号补空格防吞");
+        // 逐行成块 + 空行保持空行 + CRLF 归一
+        assertEquals("`a`\n\n`b`", FeishuCardJson.inlineCodeBlock("a\n\nb"));
+        assertEquals("`l1`\n`l2`", FeishuCardJson.inlineCodeBlock("l1\r\nl2"), "CRLF 归一后逐行包裹");
+    }
+
+    @Test
+    void truncateCodeResult限行限字带省略号() {
+        assertEquals("a\nb", FeishuCardJson.truncateCodeResult("a\nb"));
+        String seven = String.join("\n", "l1", "l2", "l3", "l4", "l5", "l6", "l7");
+        String cut = FeishuCardJson.truncateCodeResult(seven);
+        assertTrue(cut.endsWith("\n…"), "超 6 行砍行");
+        assertFalse(cut.contains("l7"));
+        String wide = "字".repeat(700);
+        assertTrue(FeishuCardJson.truncateCodeResult(wide).endsWith("\n…"), "超 600 字砍字");
+    }
+
+    @Test
+    void compactToolLine参数截断与空参() {
+        assertEquals("3 条结果", FeishuCardJson.compactToolLine(null, "3 条结果"));
+        assertEquals("q → ok", FeishuCardJson.compactToolLine("q", "ok"));
+        String longArgs = "a".repeat(80);
+        assertTrue(FeishuCardJson.compactToolLine(longArgs, "ok").startsWith("a".repeat(59)));
+        assertTrue(FeishuCardJson.compactToolLine(longArgs, "ok").endsWith("… → ok"));
+    }
+
+    @Test
+    void argsLine折叠空白与截断() {
+        assertEquals("", FeishuCardJson.argsLine(null));
+        assertEquals("", FeishuCardJson.argsLine("   "));
+        assertEquals("{ \"a\":1, \"b\":2 }", FeishuCardJson.argsLine("{\n  \"a\":1,\n  \"b\":2\n}"),
+                "多行空白折叠成单空格");
+        assertTrue(FeishuCardJson.argsLine("x".repeat(300)).length() <= 161, "超 160 rune 截断补 …");
+    }
+
+    @Test
+    void looksLikeToolError前缀启发式() {
+        assertTrue(FeishuCardJson.looksLikeToolError("执行失败：命令超时"));
+        assertTrue(FeishuCardJson.looksLikeToolError("  【工具调用失败】MCP 工具「x」…"));
+        assertFalse(FeishuCardJson.looksLikeToolError("ok"));
+        assertFalse(FeishuCardJson.looksLikeToolError(null));
+        assertFalse(FeishuCardJson.looksLikeToolError("前面有执行失败字样但不在开头"));
+    }
+
+    @Test
+    void monoToolName反引号防串味() {
+        assertEquals("`webSearch`", FeishuCardJson.monoToolName("webSearch"));
+        assertEquals("`we'ird`", FeishuCardJson.monoToolName("we`ird"));
+        assertEquals("`tool`", FeishuCardJson.monoToolName(null));
+    }
+
+    @Test
+    void elapsedLabel三档格式() {
+        assertEquals("900ms", FeishuCardJson.elapsedLabel(900));
+        assertEquals("1.2s", FeishuCardJson.elapsedLabel(1234));
+        assertEquals("1m5s", FeishuCardJson.elapsedLabel(65_000));
     }
 
     @Test
@@ -188,5 +391,101 @@ class FeishuCardJsonTest {
         assertTrue(full.contains("上下文 3.4万"), full);
         // 无输入 token 时不显示缓存段，仅输出
         assertEquals("强度 默认 · ↓5", FeishuCardJson.usageStats(null, "", null, 5L, 9_000L, null));
+    }
+
+    @Test
+    void durationLabel秒与分钟格式() {
+        assertEquals("0s", FeishuCardJson.durationLabel(0));
+        assertEquals("17s", FeishuCardJson.durationLabel(17_900));
+        assertEquals("1m05s", FeishuCardJson.durationLabel(65_000));
+        assertEquals("0s", FeishuCardJson.durationLabel(-5));
+    }
+
+    @Test
+    void completedFooter单轮无工具不显示轮次工具噪音() {
+        String footer = FeishuCardJson.completedFooter("glm-5.3-flash", null, 12_345L, 678L,
+                null, 34_000L, 1, 0, 17_000);
+        assertTrue(footer.startsWith("<font color='green'>✓ 已完成</font>"), footer);
+        assertTrue(footer.contains("glm-5.3-flash"), footer);
+        assertTrue(footer.contains("强度 默认"), footer);
+        assertTrue(footer.contains("↑1.2万 ↓678"), footer);
+        assertTrue(footer.contains("上下文 3.4万"), footer);
+        assertTrue(footer.contains("⏱ 17s"), footer);
+        assertFalse(footer.contains("轮"), "单轮不显示轮次噪音");
+        assertFalse(footer.contains("次工具"), "零工具不显示工具段");
+    }
+
+    @Test
+    void completedFooter多步任务补轮次与工具徽记() {
+        String footer = FeishuCardJson.completedFooter("m", "high", 1L, 2L, null, null, 3, 5, 65_000);
+        assertTrue(footer.contains("⟳ 3 轮"), footer);
+        assertTrue(footer.contains("🔧 5 次工具"), footer);
+        assertTrue(footer.contains("⏱ 1m05s"), footer);
+    }
+
+    // ==================== 面板 JSON 体积防护 ====================
+
+    @Test
+    void 面板预算梯降保全卡不破30KB() throws Exception {
+        // 3 轮 2000 字推理 + 2 步 600 字结果 + 25.5KB 答案：面板与答案共享 30KB 卡预算 → 梯降收缩
+        List<FeishuCardJson.ReasoningRound> rounds = new ArrayList<>();
+        List<FeishuCardJson.ToolStep> tools = new ArrayList<>();
+        for (int i = 1; i <= 3; i++) {
+            rounds.add(new FeishuCardJson.ReasoningRound("轮" + i + "：" + "思".repeat(2000), 100, i));
+        }
+        for (int i = 1; i <= 2; i++) {
+            tools.add(new FeishuCardJson.ToolStep("t" + i, null, "结".repeat(600), 100L, false, 10 + i));
+        }
+        String answer = "字".repeat(8500);
+        String card = FeishuCardJson.finalCard("🧠 Agent 过程", state(rounds, tools), answer, "footer");
+        assertTrue(card.getBytes(StandardCharsets.UTF_8).length <= FeishuCardJson.CARD_JSON_BUDGET,
+                "梯降后必须 ≤29.5KB，实际=" + card.getBytes(StandardCharsets.UTF_8).length);
+        assertTrue(card.contains("第 3 轮推理"), "收缩保结构：轮次标题恒在");
+        // 预算 16000 时只超最旧一轮的量：压为残句，其余保留
+        List<Object> children = FeishuCardJson.panelChildren(state(rounds, tools),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("…（内容过长已省略）"), flat);
+        assertTrue(flat.contains("第 3 轮推理"), flat);
+    }
+
+    @Test
+    void 思考流多轮归档封卡保留全部轮次() throws Exception {
+        // streamer 语义（锁内归档口径）在这里以纯状态复刻：两轮归档 + 末轮 thinking → 封卡三段齐全
+        List<Object> children = FeishuCardJson.panelChildren(
+                new FeishuCardJson.PanelState(
+                        List.of(new FeishuCardJson.ReasoningRound("第一轮全文", 800, 1)),
+                        List.of(new FeishuCardJson.ToolStep("readFile", "path=Main.java", "找到 3 处", 200L, false, 2)),
+                        null, null, "第二轮现场思考", false, null),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("✓ 第 1 轮推理 · 800ms"), flat);
+        assertTrue(flat.contains("第一轮全文"), flat);
+        assertTrue(flat.contains("path=Main.java → 找到 3 处"), flat);
+        assertTrue(flat.contains("▸ 第 2 轮推理"), "归档 1 轮后现场轮序号 = 2:\n" + flat);
+        assertTrue(flat.contains("第二轮现场思考"), flat);
+    }
+
+    // ==================== Map 结构小自检 ====================
+
+    @Test
+    void panelState空快照与内容判定() {
+        assertFalse(FeishuCardJson.PanelState.empty().hasContent());
+        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), "t", null, "", false, null).hasContent(),
+                "运行中工具算内容");
+        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "想", false, null).hasContent(),
+                "现场思考算内容");
+        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "", false, "⚠ 等待确认：x").hasContent(),
+                "确认提示算内容");
+    }
+
+    @Test
+    void 时间线标题元素结构div图标文本() throws Exception {
+        Map<String, Object> title = FeishuCardJson.reasoningRoundTitle(1, 1200, true);
+        assertEquals("div", title.get("tag"));
+        assertEquals("standard_icon", ((Map<?, ?>) title.get("icon")).get("tag"));
+        assertEquals("lark_md", ((Map<?, ?>) title.get("text")).get("tag"));
+        String content = (String) ((Map<?, ?>) title.get("text")).get("content");
+        assertEquals("<font color='green'>**✓ 第 1 轮推理 · 1.2s**</font>", content);
     }
 }
