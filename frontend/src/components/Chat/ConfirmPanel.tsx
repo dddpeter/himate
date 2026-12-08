@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { settleShellConfirm } from '../../api/client'
 import type { ConfirmRequest } from '../../types'
@@ -10,12 +10,18 @@ import './TurnProcess.css'
  * 确认按钮，120 秒超时自动拒绝（2026-12-08 事故）。回执后由 attachConfirm 的 settled
  * 态驱动消失。
  */
+const CONFIRM_TIMEOUT_MS = 120_000
+
 export default function ConfirmPanel() {
   const sessionId = useChatStore((s) => s.sessionId)
   const messages = useChatStore((s) => s.messages)
   const updateToolCall = useChatStore((s) => s.updateToolCall)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 服务端确认项 120s 超时自动拒绝，这里同步倒计时：到点收卡并提示，不留可点但已失效的按钮
+  const timeoutAtRef = useRef(0)
+  const [remain, setRemain] = useState(0)
+  const pendingRef = useRef<{ messageId: string; toolId: string; confirm: ConfirmRequest } | null>(null)
 
   // 从后往前找最后一条带未决确认的消息（与 attachConfirm 的定位逻辑一致）
   let pending: { messageId: string; toolId: string; confirm: ConfirmRequest } | null = null
@@ -29,6 +35,31 @@ export default function ConfirmPanel() {
       }
     }
   }
+  // 定时器回调里取最新定位
+  pendingRef.current = pending
+  const pendingId = pending?.confirm.confirmId ?? null
+  useEffect(() => {
+    if (!pendingId) return
+    timeoutAtRef.current = Date.now() + CONFIRM_TIMEOUT_MS
+    setError(null)
+    const tick = setInterval(() => {
+      const left = timeoutAtRef.current - Date.now()
+      setRemain(Math.max(0, Math.ceil(left / 1000)))
+      if (left <= 0) {
+        clearInterval(tick)
+        setError('确认已超时自动拒绝，该操作未执行')
+        const cur = pendingRef.current
+        if (cur) {
+          setTimeout(() => {
+            updateToolCall(cur.messageId, cur.toolId, { confirm: { ...cur.confirm, settled: true } }, sessionId)
+          }, 2000)
+        }
+      }
+    }, 1000)
+    return () => clearInterval(tick)
+    // pendingId 变化（新确认项）才重置倒计时；同一项内 messages 变动不应重启
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingId])
   if (!pending) return null
 
   const settle = async (approve: boolean) => {
@@ -77,7 +108,9 @@ export default function ConfirmPanel() {
         <button type="button" className="turn-process__btn turn-process__btn--deny" disabled={busy} onClick={() => settle(false)}>
           拒绝
         </button>
-        <span className="turn-process__confirm-timeout">无操作 2 分钟后将自动拒绝</span>
+        <span className="turn-process__confirm-timeout">
+          {remain > 0 ? `${remain} 秒后自动拒绝` : '无操作 2 分钟后将自动拒绝'}
+        </span>
       </div>
       {error && <div className="turn-process__confirm-error">{error}</div>}
     </div>
