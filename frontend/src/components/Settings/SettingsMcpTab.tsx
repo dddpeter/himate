@@ -130,6 +130,8 @@ export default function SettingsMcpTab() {
     setRawExtra(null)
     setFormMode('add')
     setFormError(null)
+    setError(null)
+    setMsg(null)
     setShowAdvanced(false)
     setFormOpen(true)
     setImportOpen(false)
@@ -442,6 +444,7 @@ export default function SettingsMcpTab() {
               ref={nameRef}
               value={form.name}
               disabled={formMode === 'edit' || saving}
+              autoComplete="off"
               placeholder="例如：weather、github、我的文件库"
               onChange={(e) => patchForm({ name: e.target.value })}
             />
@@ -479,6 +482,7 @@ export default function SettingsMcpTab() {
                   value={form.url}
                   placeholder="https://example.com/mcp"
                   spellCheck={false}
+                  autoComplete="off"
                   onChange={(e) => patchForm({ url: e.target.value })}
                 />
                 <span className="settings-hint">从服务商文档复制，通常以 /mcp 结尾。</span>
@@ -501,6 +505,7 @@ export default function SettingsMcpTab() {
                   value={form.command}
                   placeholder="npx（或某个可执行文件的完整路径）"
                   spellCheck={false}
+                  autoComplete="off"
                   onChange={(e) => patchForm({ command: e.target.value })}
                 />
               </label>
@@ -511,6 +516,7 @@ export default function SettingsMcpTab() {
                   value={form.argsText}
                   rows={3}
                   spellCheck={false}
+                  autoComplete="off"
                   placeholder={'-y\n@modelcontextprotocol/server-filesystem\nD:\\data'}
                   onChange={(e) => patchForm({ argsText: e.target.value })}
                 />
@@ -556,6 +562,7 @@ export default function SettingsMcpTab() {
                         value={form.protocolVersion}
                         placeholder="一般留空；服务商要求时再填，例如 2024-11-05"
                         spellCheck={false}
+                        autoComplete="off"
                         onChange={(e) => patchForm({ protocolVersion: e.target.value })}
                       />
                     </label>
@@ -612,6 +619,7 @@ export default function SettingsMcpTab() {
             }}
             rows={7}
             spellCheck={false}
+            autoComplete="off"
             placeholder={'从服务商文档或 Claude Desktop 复制 mcpServers 片段，可一次多个：\n{\n  "mcpServers": {\n    "weather": {"url": "http://localhost:3002/mcp"},\n    "files": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "D:\\\\tmp"]}\n  }\n}'}
           />
           <div className="settings-mcp__import-row">
@@ -858,12 +866,14 @@ function KeyValueRows({ label, hint, rows, keyPlaceholder, valuePlaceholder, add
             value={row.key}
             placeholder={keyPlaceholder}
             spellCheck={false}
+            autoComplete="off"
             onChange={(e) => onChange(rows.map((r, i) => (i === index ? { ...r, key: e.target.value } : r)))}
           />
           <input
             value={row.value}
             placeholder={valuePlaceholder}
             spellCheck={false}
+            autoComplete="off"
             onChange={(e) => onChange(rows.map((r, i) => (i === index ? { ...r, value: e.target.value } : r)))}
           />
           <button
