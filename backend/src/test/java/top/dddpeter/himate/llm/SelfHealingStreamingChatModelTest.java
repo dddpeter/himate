@@ -248,4 +248,30 @@ class SelfHealingStreamingChatModelTest {
                 "记忆落库的参数与执行请求一致");
         assertNull(out.error);
     }
+
+    @Test
+    void 重试前丢弃回调线程陈旧会话归属() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        LlmStreamCancellation cancellation = new LlmStreamCancellation();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate, cancellation);
+
+        // 模拟池化线程上的陈旧归属：早前回合 arm 后未及消费（请求构建中途抛异常的泄漏态）
+        cancellation.armCurrent("stale-sess");
+
+        delegate.behavior = h -> {
+            if (delegate.requests.size() == 1) {
+                h.onError(new RuntimeException(BODY_1214));
+            } else {
+                h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("好")).build());
+            }
+        };
+        model.chat(dirtyRequest(), outer);
+
+        assertAll(
+                () -> assertNull(outer.error, "1214 应自愈重试成功"),
+                () -> assertEquals(2, delegate.requests.size(), "重试发生"),
+                () -> assertNull(cancellation.consumeArmed(), "重试前必须消费掉陈旧归属——"
+                        + "残留值会被后续无关调用的 wrap() 消费，把流登记到错误会话名下（cancelStream 杀错流）"));
+    }
 }
