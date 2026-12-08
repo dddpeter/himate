@@ -529,6 +529,8 @@ export interface ShellPending {
   command: string
   createdAt: number
   state: string
+  /** 确认截止时刻（epoch ms；0=未登记），倒计时以它为准 */
+  deadlineAt?: number
 }
 
 /** 本地命令状态总览 */

@@ -61,7 +61,7 @@ agent:
     shell: ${AGENT_SHELL_SHELL:auto}            # Windows shell：auto=bash→PowerShell→cmd 探测 / bash / powershell / cmd / 自定义路径（非 Windows 恒用 sh）
     cwd: ${AGENT_SHELL_CWD:}                   # 空则用 storage.local-path，工作目录锁死
     max-timeout-seconds: ${AGENT_SHELL_MAX_TIMEOUT:120}
-    confirm-timeout-seconds: ${AGENT_SHELL_CONFIRM_TIMEOUT:120}
+    confirm-timeout-seconds: ${AGENT_SHELL_CONFIRM_TIMEOUT:300}   # 人要看一眼再点：默认 5 分钟（2026-12-08 从 120 调高）
     max-output-bytes: ${AGENT_SHELL_MAX_OUTPUT:8192}
     history-limit: ${AGENT_SHELL_HISTORY:200}
     blocked-patterns: []                       # 追加自定义黑名单正则

@@ -47,6 +47,8 @@ public class ShellConfirmService {
         private final CountDownLatch latch = new CountDownLatch(1);
         private volatile Boolean approved; // true=放行 false=拒绝 null=待定
         private volatile boolean expired;
+        /** 确认截止时刻（epoch ms，0=未登记）；{@link #pending()} 据此暴露剩余秒数。 */
+        private volatile long deadlineAt;
 
         Pending(String id, String command, String description, String kind, String sessionId) {
             this.id = id;
@@ -81,6 +83,10 @@ public class ShellConfirmService {
             return createdAt;
         }
 
+        public long deadlineAt() {
+            return deadlineAt;
+        }
+
         public String state() {
             if (approved == null) {
                 return expired ? "expired" : "pending";
@@ -97,6 +103,7 @@ public class ShellConfirmService {
     public ShellConfirmService(AgentTurnStore turnStore) {
         this.turnStore = turnStore;
     }
+
 
     /** 登记一条待确认命令，返回确认 id（无会话上下文，不落盘）。 */
     public String request(String command) {
@@ -134,6 +141,7 @@ public class ShellConfirmService {
             return false;
         }
         try {
+            p.deadlineAt = System.currentTimeMillis() + Math.max(1, timeoutSeconds) * 1000L;
             boolean ok = p.latch.await(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
             if (!ok) {
                 // 超时与回执同时到达的竞态：以回执为准做最后一次重查——
@@ -170,6 +178,15 @@ public class ShellConfirmService {
 
     /** 当前待确认列表（界面轮询用）。 */
     public List<Map<String, Object>> pending() {
+        long now = System.currentTimeMillis();
+        for (Pending p : pending.values()) {
+            // 截止已过但等待线程没醒（停止/中断竞态）：对账时按已过期处理并清理，UI 不再挂着可点
+            if (p.deadlineAt > 0 && now > p.deadlineAt && p.approved == null && !p.expired) {
+                p.expired = true;
+                p.latch.countDown(); // 叫醒等待线程让它自己走 finally 收尾（不在此处 remove，避免线程醒来拿不到 p）
+                log.info("本地命令确认截止已过（等待线程未醒），对账标记过期: id={}", p.id());
+            }
+        }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Pending p : pending.values()) {
             Map<String, Object> m = new LinkedHashMap<>();
@@ -179,6 +196,7 @@ public class ShellConfirmService {
             m.put("kind", p.kind());
             m.put("createdAt", p.createdAt());
             m.put("state", p.state());
+            m.put("deadlineAt", p.deadlineAt());
             out.add(m);
         }
         return out;

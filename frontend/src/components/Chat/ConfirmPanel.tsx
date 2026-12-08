@@ -7,7 +7,7 @@ import './TurnProcess.css'
 /**
  * 会话级确认面板：待确认操作独立于思考块常驻消息列表底部（参考 hqins-coworker 的
  * AskUserPanel 模式）。此前 ConfirmBox 只在工具行折叠体内渲染，不点开思考块就看不到
- * 确认按钮，120 秒超时自动拒绝（2026-12-08 事故）。回执后由 attachConfirm 的 settled
+ * 确认按钮，服务端超时（默认 5 分钟）自动拒绝（2026-12-08 事故）。回执后由 attachConfirm 的 settled
  * 态驱动消失。
  */
 const CONFIRM_TIMEOUT_MS = 120_000
@@ -45,35 +45,46 @@ export default function ConfirmPanel() {
     timeoutAtRef.current = Date.now() + CONFIRM_TIMEOUT_MS
     setError(null)
     errorForRef.current = null
+    const expire = (msg: string) => {
+      setError(msg)
+      errorForRef.current = pendingId
+      const cur = pendingRef.current
+      if (!cur) return
+      setTimeout(() => {
+        updateToolCall(cur.messageId, cur.toolId, { confirm: { ...cur.confirm, settled: true } }, sessionId)
+      }, 2000)
+    }
+    // 倒计时：以服务端截止时刻为准（确认项可能弹得很晚，不能从弹出来才开始算）
+    let stopped = false
     const tick = setInterval(() => {
       const left = timeoutAtRef.current - Date.now()
       setRemain(Math.max(0, Math.ceil(left / 1000)))
       if (left <= 0) {
         clearInterval(tick)
-        setError('确认已超时自动拒绝，该操作未执行')
-        errorForRef.current = pendingId
-        const cur = pendingRef.current
-        if (cur) {
-          setTimeout(() => {
-            updateToolCall(cur.messageId, cur.toolId, { confirm: { ...cur.confirm, settled: true } }, sessionId)
-          }, 2000)
-        }
+        expire('确认已超时自动拒绝，该操作未执行')
       }
     }, 1000)
-    return () => clearInterval(tick)
-    // 与服务端对账：历史遗留的确认项服务端早已超时移除，不能挂成可点却必失败的按钮
-    void fetchShellStatus().then((s) => {
-      if (!s) return
-      const stillPending = s.pending.some((p) => p.id === pendingId && p.state === 'pending')
-      if (stillPending) return
-      const cur = pendingRef.current
-      if (!cur) return
-      setError('确认项已过期（服务端已自动拒绝），该操作未执行')
-      errorForRef.current = pendingId
-      setTimeout(() => {
-        updateToolCall(cur.messageId, cur.toolId, { confirm: { ...cur.confirm, settled: true } }, sessionId)
-      }, 2000)
-    })
+    // 每 5 秒与服务端对账：①校正截止时刻 ②服务端已无该项（超时/他处回执/回合被停）立即收卡，
+    // 不留可点却必失败的按钮
+    const reconcile = () => {
+      void fetchShellStatus().then((s) => {
+        if (stopped || !s) return
+        const item = s.pending.find((p) => p.id === pendingId)
+        if (!item) {
+          clearInterval(tick)
+          expire('确认项已结束（超时或被取消），该操作未执行')
+          return
+        }
+        if (item.deadlineAt && item.deadlineAt > 0) timeoutAtRef.current = item.deadlineAt
+      })
+    }
+    reconcile()
+    const poll = setInterval(reconcile, 5000)
+    return () => {
+      stopped = true
+      clearInterval(tick)
+      clearInterval(poll)
+    }
     // pendingId 变化（新确认项）才重置倒计时；同一项内 messages 变动不应重启
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingId])
@@ -129,7 +140,7 @@ export default function ConfirmPanel() {
           拒绝
         </button>
         <span className="turn-process__confirm-timeout">
-          {remain > 0 ? `${remain} 秒后自动拒绝` : '无操作 2 分钟后将自动拒绝'}
+          {remain > 0 ? `剩余 ${remain} 秒，超时自动拒绝` : '等待服务端确认项信息…'}
         </span>
       </div>
       {shownError && <div className="turn-process__confirm-error">{shownError}</div>}
