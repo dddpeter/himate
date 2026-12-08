@@ -30,6 +30,7 @@
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
 - 本机 shellCommand 走 cmd /c，无 heredoc；写多行文件用 bash -c 配合 printf 逐行拼接
 - 不提交：logs/、dist/、*.log、.zcode/（.gitignore 已覆盖，别手动 git add）
+- env 文件（.env / .env.example / desktop.env）注释一律独立成行，别写行内 `# 注释`：三套加载器只有 bash source 与 dev-backend.bat 的 for /f 会剥，Tauri load_desktop_env 等多数解析器会把注释并进值（曾致 `${AGENT_WEB_FETCH_JINA:true}` 解析出脏值、boolean 绑定失败后端起不来；desktop.env 侧已兼容剥离）；值里也避免 ` #`（bat 的 delims=# 会截断）
 - 桌面化三坑（详情见坑清单）：① `bundle.resources` 必须显式条目——glob 形式丢目录条目（MSI 缺 JRE 且构建绿灯）；② tauri `resource_dir()` 返回 verbatim `\\?\` 路径，传给 java 前必须剥前缀（否则 CNFE JarLauncher）；③ 同版本 `msiexec REINSTALL` 会静默空转——升级装完必查 exe mtime，别信成功输出
 - GitHub 下载慢/失败走本机代理 127.0.0.1:7890（如 tauri CLI 下 WiX/NSIS）；Rust 工具链与 crates 用 rsproxy 国内镜像
 

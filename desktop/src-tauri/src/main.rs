@@ -358,17 +358,42 @@ fn spawn_sidecar(java: &PathBuf, jar: &PathBuf, port: u16) -> Result<Child, Stri
 ///   himate.db.path、STORAGE_LOCALPATH→storage.local-path、HIMATE_MEMORYDIR→
 ///   himate.memory-dir、HIMATE_LOGDIR→himate.log.dir）
 /// - `JAVA_ARGS=...` → 追加 JVM 参数（置于 -jar 之前，如 -Xms256m -Xmx1024m）
-/// - `#` 开头为注释；不存在则完全走默认（~/.himate）
+/// - `#` 开头为整行注释；`#` 前有空白（空格/制表符/全角空格）视为行内注释一并剥离，
+///   与 bash source 同规则——否则 .env 风格的行内注释会混进值，曾致后端 boolean 属性
+///   绑定失败起不来；值内紧贴的 `#`（如含 # 的路径）不受影响。约定：env 文件注释一律独立成行
 fn load_desktop_env(dir: &std::path::Path) -> (Vec<(String, String)>, Vec<String>) {
+    let Ok(text) = std::fs::read_to_string(dir.join("desktop.env")) else {
+        return (Vec::new(), Vec::new());
+    };
+    let (parsed_env, parsed_args, stripped) = parse_desktop_env(&text);
+    if stripped > 0 {
+        log_line(&format!(
+            "[desktop] desktop.env 剥离 {stripped} 处行内注释；env 文件注释请独立成行"
+        ));
+    }
+    (parsed_env, parsed_args)
+}
+
+/// 纯解析函数（便于单测）：返回 (环境变量对, JVM 参数, 剥离行内注释处数)
+fn parse_desktop_env(text: &str) -> (Vec<(String, String)>, Vec<String>, usize) {
     let mut env = Vec::new();
     let mut args = Vec::new();
-    let Ok(text) = std::fs::read_to_string(dir.join("desktop.env")) else {
-        return (env, args);
-    };
+    let mut stripped = 0;
     for line in text.lines() {
-        let line = line.trim();
+        let mut line = line.trim();
         if line.is_empty() || line.starts_with('#') {
             continue;
+        }
+        // 行内注释：# 前有空白才截断（与 bash source 同规则；值内紧贴的 # 属于值本身）
+        let comment_pos = line.char_indices().position(|(i, c)| {
+            c == '#' && line[..i].chars().last().is_some_and(char::is_whitespace)
+        });
+        if let Some(pos) = comment_pos {
+            let cut = line[..pos].trim_end();
+            if !cut.is_empty() {
+                line = cut;
+                stripped += 1;
+            }
         }
         if let Some(rest) = line.strip_prefix("JAVA_ARGS=") {
             args.extend(rest.split_whitespace().map(|s| s.to_string()));
@@ -379,7 +404,7 @@ fn load_desktop_env(dir: &std::path::Path) -> (Vec<(String, String)>, Vec<String
             }
         }
     }
-    (env, args)
+    (env, args, stripped)
 }
 
 fn spawn_backend(
@@ -566,5 +591,43 @@ fn log_line(msg: &str) {
         if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
             let _ = writeln!(f, "{msg}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_desktop_env_strips_inline_comments() {
+        let text = "# 整行注释\n\
+HIMATE_DB_PATH=D:/apps/himate/data/db/himate.db\n\
+AGENT_WEB_FETCH_JINA=true          # 直抓正文不足时降级 r.jina.ai（URL 会发送给该第三方）\n\
+JAVA_ARGS=-Xms256m -Xmx1024m # JVM 参数\n\
+TAB_KEY=a\t# 制表符后注释\n\
+KEY=abc#def\n\
+EMPTY=\n";
+        let (env, args, stripped) = parse_desktop_env(text);
+        assert_eq!(stripped, 3, "空格/制表符后 # 均计为剥离，紧贴 # 不算");
+        let get = |k: &str| {
+            env.iter()
+                .find(|(key, _)| key == k)
+                .map(|(_, v)| v.as_str())
+        };
+        assert_eq!(get("HIMATE_DB_PATH"), Some("D:/apps/himate/data/db/himate.db"));
+        assert_eq!(get("AGENT_WEB_FETCH_JINA"), Some("true"), "行内注释不得混入值");
+        assert_eq!(get("TAB_KEY"), Some("a"));
+        assert_eq!(get("KEY"), Some("abc#def"), "值内紧贴的 # 属于值本身");
+        assert_eq!(get("EMPTY"), None);
+        assert_eq!(args, vec!["-Xms256m", "-Xmx1024m"]);
+    }
+
+    #[test]
+    fn parse_desktop_env_comment_only_value_line_kept_out() {
+        // TAVILY_API_KEY=  # 说明文字：剥完注释后值为空，与原逻辑一致不注入
+        let text = "TAVILY_API_KEY=                    # Tavily 云端搜索\n";
+        let (env, _args, stripped) = parse_desktop_env(text);
+        assert_eq!(stripped, 1);
+        assert!(env.is_empty());
     }
 }
