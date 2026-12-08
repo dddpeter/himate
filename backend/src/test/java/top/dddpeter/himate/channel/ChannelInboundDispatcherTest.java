@@ -96,4 +96,17 @@ class ChannelInboundDispatcherTest {
         assertEquals("", ChannelInboundDispatcher.defaultAttachmentPrompt("image"), "视觉分支自带默认提问");
         assertEquals("请解析这个文件。", ChannelInboundDispatcher.defaultAttachmentPrompt("file"));
     }
+
+    // ==================== 场景注入（PLAN-FEISHU-UPGRADE §二.5） ====================
+
+    @Test
+    void 场景块仅新会话首条注入且自洽() {
+        String text = "帮我查下天气";
+        String injected = ChannelInboundDispatcher.withScenePreamble(true, text);
+        assertTrue(injected.startsWith("[本会话经飞书渠道远控"), injected);
+        assertTrue(injected.endsWith(text), "原文在后");
+        assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「状态」"), "应提示状态命令");
+        assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「停止」"), "应提示停止命令");
+        assertEquals(text, ChannelInboundDispatcher.withScenePreamble(false, text), "既有绑定不注入");
+    }
 }

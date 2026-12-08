@@ -82,6 +82,19 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     /** 最近已派发消息 id（访问序 LRU，超容量淘汰最旧）。 */
     private final LinkedHashMap<String, Boolean> seenMessages = new LinkedHashMap<>(256, 0.75f, false);
 
+    /**
+     * 场景注入块（新绑定会话首条渠道消息前置，对齐 Pi discordPrompt：告诉 agent 回复整段送达飞书，
+     * 最终回答要完整自洽）。只注入一次落历史，后续消息裸文本。
+     */
+    static final String SCENE_PREAMBLE = "[本会话经飞书渠道远控：你的整段回复将作为一条消息发送到飞书，"
+            + "中间过程与思考不会送达，最终回答需完整自洽；请控制长度（约 4000 字内）、避免 markdown 表格。"
+            + "可发「状态」查询进度、「停止」叫停当前任务。]";
+
+    /** 场景注入（PLAN-FEISHU-UPGRADE §二.5）：仅新绑定会话的首条渠道消息前置场景块。 */
+    static String withScenePreamble(boolean newBinding, String text) {
+        return newBinding ? SCENE_PREAMBLE + "\n\n" + text : text;
+    }
+
     /** 启动期把自身挂到全局监听（先于建表，不做任何 DB 动作）。 */
     @PostConstruct
     public void attach() {
@@ -372,12 +385,15 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             if (text.isBlank()) {
                 text = defaultAttachmentPrompt(msg.msgType());
             }
+            boolean newBinding = bindings.resolve(msg.channelType(), msg.chatId()).isEmpty();
             String sessionId = bindings.resolve(msg.channelType(), msg.chatId())
                     .orElseGet(() -> {
                         String sid = UUID.randomUUID().toString();
                         bindings.bind(msg.channelType(), msg.chatId(), sid);
+                        log.info("渠道新会话: type={} chat={} -> session={}", msg.channelType(), msg.chatId(), sid);
                         return sid;
                     });
+            text = withScenePreamble(newBinding, text);
             ChatRequest request = new ChatRequest();
             request.setMessage(text);
             request.setSessionId(sessionId);
