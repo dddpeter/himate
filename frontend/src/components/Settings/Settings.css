@@ -762,6 +762,36 @@
   flex: none;
 }
 
+
+/* MCP server 卡片折叠（默认收起工具清单，点卡片展开，限高滚动） */
+.settings-mcp__card-toggle { cursor: pointer; border-radius: 8px; }
+.settings-mcp__card-toggle:focus-visible { outline: 1px solid var(--color-primary); }
+.settings-mcp__chevron {
+  display: inline-block;
+  font-size: 11px;
+  opacity: 0.6;
+  transition: transform 0.15s ease;
+}
+.settings-mcp__chevron--open { transform: rotate(90deg); }
+.settings-mcp__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-height: 160px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+}
+.settings-mcp__tool-chip {
+  font-size: 11.5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  word-break: break-all;
+}
+
 .settings-mcp__state--ok {
   color: var(--color-success);
   border-color: color-mix(in oklch, var(--color-success) 40%, transparent);
@@ -940,6 +970,16 @@
 /* ==================== 界面 Tab ==================== */
 
 .settings-interface__modes { display: flex; gap: 6px; flex-wrap: wrap; }
+
+/* 主题分组行：组名（自动/深色/浅色）+ 该组主题按钮 */
+.settings-interface__theme-group { display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.settings-interface__theme-title {
+  flex: 0 0 2.6em;
+  font-size: 12px;
+  color: var(--color-text-secondary, var(--color-text));
+  opacity: 0.75;
+}
+.settings-interface__theme-group .settings-interface__modes { flex: 1; }
 
 /* ==================== 设置 → 媒体（PLAN-MEDIA-UI R2） ==================== */
 .settings-media__bar-actions { display: flex; gap: 8px; }

@@ -52,6 +52,54 @@ function readChatFontSize(): number {
   }
 }
 
+/** 界面字号持久化键；合法档位 12–18px，越界/缺失回退 14（index.css body 基准） */
+const UI_FONT_SIZE_KEY = 'himate.ui.font-size'
+
+export const UI_FONT_SIZE_MIN = 12
+export const UI_FONT_SIZE_MAX = 18
+export const UI_FONT_SIZE_DEFAULT = 14
+
+function readUiFontSize(): number {
+  try {
+    const raw = Number(localStorage.getItem(UI_FONT_SIZE_KEY))
+    return Number.isFinite(raw) && raw >= UI_FONT_SIZE_MIN && raw <= UI_FONT_SIZE_MAX
+      ? raw
+      : UI_FONT_SIZE_DEFAULT
+  } catch {
+    return UI_FONT_SIZE_DEFAULT
+  }
+}
+
+/**
+ * 字体族档位（设置 → 界面）：'' = 跟随主题默认（--font）；其余为通配族名，
+ * 由 index.css 注入 body（--ui-font-family）与 .chat-body（--chat-font-family）。
+ */
+export type FontFamilyChoice = '' | 'sans' | 'serif' | 'mono'
+
+export const FONT_FAMILY_OPTIONS: Array<{ value: FontFamilyChoice; label: string; stack: string }> = [
+  { value: '', label: '默认', stack: '' },
+  { value: 'sans', label: '无衬线', stack: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" },
+  { value: 'serif', label: '衬线', stack: "Georgia, 'Times New Roman', 'Noto Serif CJK SC', serif" },
+  { value: 'mono', label: '等宽', stack: "ui-monospace, 'JetBrains Mono', Consolas, monospace" },
+]
+
+const UI_FONT_FAMILY_KEY = 'himate.ui.font-family'
+const CHAT_FONT_FAMILY_KEY = 'himate.chat.font-family'
+
+function readFontFamily(key: string): FontFamilyChoice {
+  try {
+    const raw = localStorage.getItem(key)
+    return FONT_FAMILY_OPTIONS.some((o) => o.value === raw) ? (raw as FontFamilyChoice) : ''
+  } catch {
+    return ''
+  }
+}
+
+/** 选中档位 → CSS font-family 值（'' = 交回主题默认）。 */
+export function fontFamilyStack(choice: FontFamilyChoice): string {
+  return FONT_FAMILY_OPTIONS.find((o) => o.value === choice)?.stack ?? ''
+}
+
 interface UiState {
   view: MainView
   setView: (view: MainView) => void
@@ -69,6 +117,15 @@ interface UiState {
   /** 聊天窗口正文字号（px，持久化；经 --chat-font-size 变量注入消息区） */
   chatFontSize: number
   setChatFontSize: (px: number) => void
+  /** 界面基准字号（px，持久化；经 --ui-font-size 注入 body，全局缩放） */
+  uiFontSize: number
+  setUiFontSize: (px: number) => void
+  /** 界面字体族档位（持久化；'' = 主题默认） */
+  uiFontFamily: FontFamilyChoice
+  setUiFontFamily: (v: FontFamilyChoice) => void
+  /** 聊天窗口字体族档位（持久化；'' = 主题默认） */
+  chatFontFamily: FontFamilyChoice
+  setChatFontFamily: (v: FontFamilyChoice) => void
 }
 
 export const useUiStore = create<UiState>((set) => ({
@@ -92,5 +149,21 @@ export const useUiStore = create<UiState>((set) => ({
     const v = Math.min(CHAT_FONT_SIZE_MAX, Math.max(CHAT_FONT_SIZE_MIN, px))
     try { localStorage.setItem(CHAT_FONT_SIZE_KEY, String(v)) } catch { /* ignore */ }
     set({ chatFontSize: v })
+  },
+  uiFontSize: readUiFontSize(),
+  setUiFontSize: (px) => {
+    const v = Math.min(UI_FONT_SIZE_MAX, Math.max(UI_FONT_SIZE_MIN, px))
+    try { localStorage.setItem(UI_FONT_SIZE_KEY, String(v)) } catch { /* ignore */ }
+    set({ uiFontSize: v })
+  },
+  uiFontFamily: readFontFamily(UI_FONT_FAMILY_KEY),
+  setUiFontFamily: (v) => {
+    try { localStorage.setItem(UI_FONT_FAMILY_KEY, v) } catch { /* ignore */ }
+    set({ uiFontFamily: v })
+  },
+  chatFontFamily: readFontFamily(CHAT_FONT_FAMILY_KEY),
+  setChatFontFamily: (v) => {
+    try { localStorage.setItem(CHAT_FONT_FAMILY_KEY, v) } catch { /* ignore */ }
+    set({ chatFontFamily: v })
   },
 }))

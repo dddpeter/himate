@@ -31,6 +31,8 @@ export default function SettingsMcpTab() {
   const [importing, setImporting] = useState(false)
   const [preview, setPreview] = useState<McpImportResult | null>(null)
   const [editing, setEditing] = useState<string | null>(null)
+  /** 工具清单展开态（按 server 名）：默认收起，点卡片头部切换，展开后限高滚动 */
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const importRef = useRef<HTMLTextAreaElement | null>(null)
 
   const load = useCallback(async () => {
@@ -281,10 +283,25 @@ export default function SettingsMcpTab() {
       <ul className="settings-skill__list">
         {(data?.servers || []).map((s) => {
           const source = sourceTarget(s, data)
+          const isExpanded = !!expanded[s.name]
           return (
-            <li key={s.name} className={`settings-skill__item ${s.connected ? '' : 'settings-skill__item--off'}`}>
-              <div className="settings-skill__main">
+            <li key={s.name} className={`settings-skill__item ${s.connected ? '' : 'settings-skill__item--off'} ${isExpanded ? 'settings-mcp__item--open' : ''}`}>
+              <div
+                className="settings-skill__main settings-mcp__card-toggle"
+                role="button"
+                tabIndex={0}
+                aria-expanded={isExpanded}
+                title={isExpanded ? '点击收起工具清单' : '点击展开工具清单'}
+                onClick={() => setExpanded((prev) => ({ ...prev, [s.name]: !prev[s.name] }))}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault()
+                    setExpanded((prev) => ({ ...prev, [s.name]: !prev[s.name] }))
+                  }
+                }}
+              >
                 <div className="settings-skill__head">
+                  <span className={`settings-mcp__chevron ${isExpanded ? 'settings-mcp__chevron--open' : ''}`}>▸</span>
                   <span className="settings-skill__name">{s.name}</span>
                   <span className="settings-skill__source">{s.type === 'stdio' ? 'stdio 本地' : s.type.toUpperCase()}</span>
                   <span className={`settings-mcp__state settings-mcp__state--${serverState(s)}`}>
@@ -295,8 +312,12 @@ export default function SettingsMcpTab() {
                 </div>
                 <p className="settings-memory__path">{s.command || s.url}</p>
                 {s.error && <p className="settings-error">{s.error}</p>}
-                {!!s.tools.length && (
-                  <p className="settings-skill__desc">{s.tools.slice(0, 8).join('、')}{s.tools.length > 8 ? ' …' : ''}</p>
+                {isExpanded && !!s.tools.length && (
+                  <div className="settings-mcp__tools">
+                    {s.tools.map((t) => (
+                      <span key={t} className="settings-mcp__tool-chip">{t}</span>
+                    ))}
+                  </div>
                 )}
               </div>
               <div className="settings-mcp__server-actions">

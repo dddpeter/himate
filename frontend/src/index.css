@@ -733,7 +733,7 @@ body,
 }
 
 body {
-  font-family: var(--font);
+  font-family: var(--ui-font-family, var(--font));
   color: var(--color-text);
   background-color: var(--color-bg);
   /* aurora 光斑 + 网格：色相与浓度随主题（--bg-aurora 每主题整块定义） */
@@ -742,7 +742,8 @@ body {
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  font-size: 14px;
+  /* 界面基准字号：设置 → 界面可调（App.tsx 写 --ui-font-size 到根节点） */
+  font-size: var(--ui-font-size, 14px);
 }
 
 button {
