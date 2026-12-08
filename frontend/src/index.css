@@ -102,6 +102,15 @@
   --font: -apple-system, BlinkMacSystemFont, 'Segoe UI',
     'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
   --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  /* ---- 字号阶梯（评审 2026-12-08 收敛：全站 4 档，正文/标签不得小于 --text-xs） ----
+   * 历史上有 14 个字号（10~22px），小字号 215 处；收敛映射：
+   * 10/10.5/11/11.5/12/12.5→xs，13/13.5→sm，14→base，15/16→lg。
+   * 标题档（18/19/22px，品牌名/弹窗标题/空态）不占此限；聊天正文走
+   * --chat-font-size（设置可调），两者均豁免。 */
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-base: 14px;
+  --text-lg: 15px;
 
   /* ---- 侧边栏宽度 ---- */
   --sidebar-w: 300px;

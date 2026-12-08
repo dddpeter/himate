@@ -28,11 +28,11 @@
   flex-wrap: wrap;
 }
 .settings-cron__row-title code {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-primary, #4a7dff);
 }
 .settings-cron__badge {
-  font-size: 11px;
+  font-size: var(--text-xs);
   padding: 1px 6px;
   border-radius: 999px;
   border: 1px solid var(--color-border);
@@ -43,12 +43,12 @@
   border-color: var(--color-warning, #d9a441);
 }
 .settings-cron__row-sub {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-muted);
   margin-top: 4px;
 }
 .settings-cron__row-prompt {
-  font-size: 12px;
+  font-size: var(--text-xs);
   color: var(--color-text);
   margin-top: 4px;
   overflow: hidden;
@@ -61,7 +61,7 @@
   flex-shrink: 0;
 }
 .settings-cron__row-actions button {
-  font-size: 12px;
+  font-size: var(--text-xs);
   padding: 4px 10px;
   border: 1px solid var(--color-border);
   background: none;
@@ -89,7 +89,7 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 .settings-cron__form input,
@@ -100,7 +100,7 @@
   padding: 6px 8px;
   background: var(--color-bg);
   color: var(--color-text);
-  font-size: 13px;
+  font-size: var(--text-sm);
   font-family: inherit;
 }
 .settings-cron__form textarea {

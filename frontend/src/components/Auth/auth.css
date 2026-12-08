@@ -29,7 +29,7 @@
 }
 
 .auth-hint {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
   text-align: center;
   margin-bottom: 4px;
@@ -42,7 +42,7 @@
   border: 1px solid var(--color-border);
   background: var(--color-surface-2);
   color: var(--color-text);
-  font-size: 14px;
+  font-size: var(--text-base);
   outline: none;
   box-sizing: border-box;
 }
@@ -57,7 +57,7 @@
   border: none;
   background: var(--color-primary);
   color: #fff;
-  font-size: 14px;
+  font-size: var(--text-base);
   font-weight: 600;
   cursor: pointer;
 }
@@ -68,7 +68,7 @@
 }
 
 .auth-error {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: #ff8a80;
   text-align: center;
 }

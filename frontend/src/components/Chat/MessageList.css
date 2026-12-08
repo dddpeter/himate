@@ -55,7 +55,7 @@
 }
 
 .empty-hint p {
-  font-size: 14px;
+  font-size: var(--text-base);
   margin-bottom: var(--space-5);
   line-height: 1.6;
 }
@@ -66,7 +66,7 @@
   align-items: center;
   gap: var(--space-2);
   margin-bottom: var(--space-4);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-muted);
 }
 .draft-owner__select {
@@ -75,7 +75,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-sm);
   color: var(--color-text);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   padding: 3px 8px;
   cursor: pointer;
   transition: border-color 0.15s;
@@ -101,7 +101,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
   padding: var(--space-1) var(--space-3);
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--color-text-secondary);
 }
 

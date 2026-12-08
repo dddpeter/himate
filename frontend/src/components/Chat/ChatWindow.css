@@ -61,7 +61,7 @@
 }
 
 .chat-header__title h1 {
-  font-size: 15px;
+  font-size: var(--text-lg);
   font-weight: 600;
   color: var(--color-text);
   letter-spacing: -0.01em;
@@ -74,7 +74,7 @@
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   color: var(--color-muted);
   white-space: nowrap;
 }
@@ -145,7 +145,7 @@
   border: 1px solid var(--color-border);
   border-radius: 8px;
   color: var(--color-text-secondary);
-  font-size: 12.5px;
+  font-size: var(--text-xs);
   padding: 4px 8px;
   max-width: 160px;
   cursor: pointer;
@@ -200,4 +200,11 @@
 .chat-dock-layout .chat-body {
   flex: 1;
   min-height: 0;
+}
+
+/* busy 状态点脉冲在偏好减弱动效时关停（评审 2026-12-08：rm 覆盖补齐） */
+@media (prefers-reduced-motion: reduce) {
+  .chat-header__status.busy .chat-header__status-dot {
+    animation: none;
+  }
 }

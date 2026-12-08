@@ -582,7 +582,7 @@ export default function InputArea() {
           <textarea
             ref={textareaRef}
             className="input-area__textarea"
-            placeholder={currentBusy ? '生成中——发送即插话（不打断当前任务）…' : '给 HiMate 发送消息…'}
+            placeholder={currentBusy ? '生成中，发送即插话（不打断当前任务）…' : '给 HiMate 发送消息…'}
             value={text}
             onSelect={syncCaretAtEnd}
             onScroll={(e) => { if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop }}

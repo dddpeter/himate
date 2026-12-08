@@ -169,7 +169,7 @@ function AuthCard({ mode, initialError, onAuthed }: {
       <div className="auth-title">HiMate</div>
       <div className="auth-hint">
         {remoteSetup
-          ? '初始密码设置仅限本机操作——请在服务所在电脑的浏览器打开同一地址（http://localhost:端口）完成设置'
+          ? '初始密码设置仅限本机操作，请在服务所在电脑的浏览器打开同一地址（http://localhost:端口）完成设置'
           : mode === 'setup' ? '首次使用，请设置访问密码（至少 8 位）' : '请输入访问密码'}
       </div>
       <input

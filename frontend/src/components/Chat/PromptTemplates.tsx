@@ -270,7 +270,7 @@ function TemplateEditDialog() {
             <textarea
               value={draft.prompt}
               rows={10}
-              placeholder="完整提示词 —— 发送给 HiMate 的内容"
+              placeholder="完整提示词，发送给 HiMate 的内容"
               className="tpl-form__prompt"
               onChange={(e) => set({ prompt: e.target.value })}
             />

@@ -70,7 +70,7 @@
 }
 
 .theme-picker__option-name {
-  font-size: 13px;
+  font-size: var(--text-sm);
   color: var(--color-text);
   display: flex;
   align-items: center;
@@ -80,7 +80,7 @@
 
 .theme-picker__badge {
   font-style: normal;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--color-primary);
   background: var(--color-primary-light);
   border-radius: 5px;

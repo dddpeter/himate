@@ -170,7 +170,7 @@ function PptCard({ fileUrl, fileName }: { fileUrl?: string; fileName?: string })
 /** 错误码 → 用户可读的分级提示（SESSION_BUSY/UPSTREAM_* 可重试，其余建议稍后再试）。 */
 const ERROR_HINTS: Record<string, string> = {
   SESSION_BUSY: '上一条还在处理中，稍候重新发送即可',
-  BUDGET_EXHAUSTED: '本轮工具轮数预算用完了。进度都在，接着做即可——不要从头重来。',
+  BUDGET_EXHAUSTED: '本轮工具轮数预算用完了。进度都在，接着做即可，不要从头重来。',
   FILE_PARSE: '文件解析失败，请确认文件格式后重新上传',
   IMAGE_INVALID: '图片读取失败，请重新选择图片发送',
   UPSTREAM_PARAM_ERROR: '模型拒绝了本条请求的消息序列（服务端已自动修复重试）',
