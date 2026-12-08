@@ -32,7 +32,7 @@ export default function SettingsChannelTab() {
     setError(null)
     setStatus(s)
     setEnabled(s.enabled)
-    setAppId(s.appId === '***' ? '' : s.appId)
+    setAppId(s.appId)
     setSenders(s.allowedSenderIds.join('\n'))
     setChats(s.allowedChatIds.join('\n'))
   }, [])
@@ -76,19 +76,28 @@ export default function SettingsChannelTab() {
   }
 
   return (
-    <div className="settings-tab settings-skill">
+    <div className="settings-tab settings-skill settings-channel">
       <div className="settings-memory__card">
         <div className="settings-memory__head">
           <span className="settings-memory__title">飞书通道</span>
-          <span className="settings-memory__meta">
-            {status === null
-              ? '加载中…'
-              : status.running
+          {status !== null && (
+            <span
+              className={`settings-mcp__state ${
+                status.running
+                  ? 'settings-mcp__state--ok'
+                  : status.enabled && status.credsReady
+                    ? 'settings-mcp__state--warn'
+                    : 'settings-mcp__state--off'
+              }`}
+            >
+              <span className="settings-mcp__dot" />
+              {status.running
                 ? '已连接（WS 长在线）'
                 : status.enabled && status.credsReady
                   ? '已启用但未连接'
                   : '未启用'}
-          </span>
+            </span>
+          )}
         </div>
         <div className="settings-shell__switch-row">
           <button
@@ -110,15 +119,17 @@ export default function SettingsChannelTab() {
         </div>
         <div className="settings-shell__dir-input">
           <label className="settings-field">
+            <span>App ID</span>
             <input
-              placeholder="App ID（cli_ 开头）"
+              placeholder="cli_ 开头"
               value={appId}
               onChange={(e) => setAppId(e.target.value)}
             />
           </label>
           <label className="settings-field">
+            <span>App Secret</span>
             <input
-              placeholder={status?.credsReady ? 'App Secret（留空 = 不修改）' : 'App Secret'}
+              placeholder={status?.credsReady ? '已保存（留空 = 不修改）' : '首次填写'}
               type="password"
               value={appSecret}
               onChange={(e) => {
@@ -130,16 +141,18 @@ export default function SettingsChannelTab() {
         </div>
         <div className="settings-shell__dir-input">
           <label className="settings-field">
+            <span>入站白名单（发送者 open_id，每行一个；留空 = 全允许）</span>
             <textarea
-              placeholder={'入站白名单：发送者 open_id，每行一个\n（open_id 在飞书开放平台「通讯录」或消息调试里查看）'}
+              placeholder={'ou_xxx\n留空 = 允许所有发送者'}
               value={senders}
               onChange={(e) => setSenders(e.target.value)}
               rows={3}
             />
           </label>
           <label className="settings-field">
+            <span>允许的会话（chat_id，每行一个；留空 = 全允许）</span>
             <textarea
-              placeholder={'允许的会话 chat_id（p2p 的 chat open_id），每行一个\n留空 = 收到任何消息都不响应'}
+              placeholder={'oc_xxx\n留空 = 允许所有 p2p 会话（群聊不响应）'}
               value={chats}
               onChange={(e) => setChats(e.target.value)}
               rows={3}
@@ -147,17 +160,21 @@ export default function SettingsChannelTab() {
           </label>
         </div>
         <p className="settings-hint">
-          安全面：只在白名单内的发送者 × 会话响应（双命中）；白名单为空 = 全拒。
+          白名单留空 = 全允许（个人代理默认开放口径）；填了名单则双命中才响应（发送者 × 会话）。仅 p2p，群聊不响应。
           渠道会话与本地同一套工具面与确认面——危险命令照常弹确认卡，在本地界面拍板。
         </p>
-        <button
-          type="button"
-          className="settings-btn settings-btn--primary"
-          disabled={busy || !status}
-          onClick={() => void save()}
-        >
-          保存并生效
-        </button>
+        <div className="settings-channel__save-row">
+          <button
+            type="button"
+            className="settings-btn settings-btn--primary"
+            disabled={busy || !status}
+            onClick={() => void save()}
+          >
+            {busy ? '保存中…' : '保存并生效'}
+          </button>
+          {error && <span className="settings-error">{error}</span>}
+          {!error && msg && <span className="settings-ok">{msg}</span>}
+        </div>
       </div>
 
       {status && status.bindings.length > 0 && (
@@ -194,8 +211,7 @@ export default function SettingsChannelTab() {
         </div>
       )}
 
-      {error && <p className="settings-error">{error}</p>}
-      {msg && <p className="settings-ok">{msg}</p>}
+      {error && !status && <p className="settings-error">{error}</p>}
     </div>
   )
 }

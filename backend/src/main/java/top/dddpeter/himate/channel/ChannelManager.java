@@ -92,7 +92,7 @@ public class ChannelManager {
                 "enabled", cfg.enabled(),
                 "running", feishu.running(),
                 "credsReady", credsReady,
-                "appId", mask(cfg.appId()),
+                "appId", cfg.appId(),
                 "allowedSenderIds", cfg.allowedSenderIds(),
                 "allowedChatIds", cfg.allowedChatIds(),
                 "bindings", bindings.list());
@@ -113,12 +113,5 @@ public class ChannelManager {
     private boolean enabled(String type) {
         FeishuSettings.Config cfg = settings.current();
         return cfg.enabled() && !cfg.appId().isBlank() && !cfg.appSecret().isBlank();
-    }
-
-    private static String mask(String appId) {
-        if (appId == null || appId.length() <= 6) {
-            return "***";
-        }
-        return appId.substring(0, 6) + "***";
     }
 }

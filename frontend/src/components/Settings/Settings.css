@@ -431,7 +431,8 @@
 
 .settings-field > span { font-size: var(--text-xs); color: var(--color-muted); }
 
-.settings-field input {
+.settings-field input,
+.settings-field textarea {
   width: 100%;
   box-sizing: border-box;
   padding: 6px 8px;
@@ -443,12 +444,38 @@
   outline: none;
 }
 
-.settings-field input:focus { border-color: var(--color-primary); }
-.settings-field input::placeholder { color: var(--color-faint); }
+.settings-field textarea {
+  line-height: 1.55;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  resize: vertical;
+  min-height: 68px;
+}
+
+.settings-field input:focus,
+.settings-field textarea:focus { border-color: var(--color-primary); }
+.settings-field input::placeholder,
+.settings-field textarea::placeholder { color: var(--color-faint); }
 
 @media (max-width: 768px) {
   .settings-shared__row { flex-direction: column; }
   .settings-field--narrow { flex: 1; }
+}
+
+/* ==================== 渠道 Tab ==================== */
+
+/* 保存行：主操作 + 内联结果反馈，不再把消息弹在卡片外 */
+.settings-channel__save-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.settings-channel__save-row .settings-error,
+.settings-channel__save-row .settings-ok { margin: 0; }
+
+.settings-channel .settings-hint {
+  padding-left: 10px;
+  border-left: 2px solid var(--color-border);
 }
 
 /* ==================== Skill Tab ==================== */

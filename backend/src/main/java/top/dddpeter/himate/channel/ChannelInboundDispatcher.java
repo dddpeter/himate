@@ -122,8 +122,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
     }
 
     /**
-     * 白名单（方案 §一安全面）：p2p 只响应 allowedSenderIds 且 allowedChatIds 双命中；
-     * 任一白名单为空 = 未配置 = 全拒（安全默认姿态）。群聊一期不启用（P2），直接拒。
+     * 白名单（个人代理口径 2026-12-08：空 = 全允许，主人自己填名单时才收紧）。
+     * p2p only（群聊一期不启用，直接拒）；名单非空时双命中（sender×chat）才放行。
      */
     private boolean allowed(InboundMessage msg) {
         if (!"p2p".equals(msg.chatType())) {
@@ -132,7 +132,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
         FeishuSettings.Config cfg = feishuSettings.current();
         Set<String> senders = lower(cfg.allowedSenderIds());
         Set<String> chats = lower(cfg.allowedChatIds());
-        return senders.contains(msg.senderId().toLowerCase()) && chats.contains(msg.chatId().toLowerCase());
+        boolean senderOk = senders.isEmpty() || senders.contains(msg.senderId().toLowerCase());
+        boolean chatOk = chats.isEmpty() || chats.contains(msg.chatId().toLowerCase());
+        return senderOk && chatOk;
     }
 
     private static Set<String> lower(List<String> list) {

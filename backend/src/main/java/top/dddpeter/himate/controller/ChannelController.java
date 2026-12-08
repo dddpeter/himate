@@ -46,6 +46,11 @@ public class ChannelController {
             String appId = str(body.get("appId"));
             String appSecret = str(body.get("appSecret"));
             FeishuSettings.Config current = channels.feishuConfig();
+            // 掩码值/留空 = 不改（与 secret 留空同语义）：后端 status 回传掩码，
+            // 前端若把它当真值回传会把配置写坏（已发生过：cli_a9***）
+            if (appId.isBlank() || appId.endsWith("***")) {
+                appId = current.appId();
+            }
             // 密钥留空 = 不改（编辑表单不回传明文）
             String secret = appSecret.isBlank() ? current.appSecret() : appSecret;
             if (enabled && (appId.isBlank() || secret.isBlank())) {
