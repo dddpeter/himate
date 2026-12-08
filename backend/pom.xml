@@ -99,6 +99,13 @@
             <artifactId>langchain4j-mcp</artifactId>
             <version>${langchain4j-mcp.version}</version>
         </dependency>
+        <!-- 飞书官方 SDK（PLAN-CHANNEL-GATEWAY）：WS 长连接收事件 + REST 发消息，
+        无需公网回调；含 shaded protobuf，无额外依赖面 -->
+        <dependency>
+            <groupId>com.larksuite.oapi</groupId>
+            <artifactId>oapi-sdk</artifactId>
+            <version>2.5.3</version>
+        </dependency>
         <!-- 官方 MCP Java SDK：替代 langchain4j-mcp beta28 的 HTTP/SSE 传输层
         （后者的响应回传 SSE 通道坏掉后内置重连无法自愈，见 McpManager 自愈注释） -->
         <dependency>

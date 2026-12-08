@@ -1,0 +1,83 @@
+package top.dddpeter.himate.channel;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.stereotype.Component;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * 渠道↔会话绑定表（PLAN-CHANNEL-GATEWAY §一）：{@code channel_bindings(channel_type, chat_id,
+ * session_id, created_at)}——飞书聊天映射到 HiMate 既有会话（远控）或自动新建会话。
+ * 通道自身不知会话，解析全部收口在这里。
+ */
+@Component
+@Order(10)
+public class ChannelBindingRegistry implements ApplicationRunner {
+
+    private static final Logger log = LoggerFactory.getLogger(ChannelBindingRegistry.class);
+
+    private final JdbcTemplate jdbc;
+
+    public ChannelBindingRegistry(@Qualifier("appJdbcTemplate") JdbcTemplate jdbc) {
+        this.jdbc = jdbc;
+    }
+
+    /** 幂等建表（随 bean 初始化，先于任何业务调用）。 */
+    @Override
+    public void run(ApplicationArguments args) {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS channel_bindings (
+                    channel_type TEXT NOT NULL,
+                    chat_id      TEXT NOT NULL,
+                    session_id   TEXT NOT NULL,
+                    created_at   INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (channel_type, chat_id)
+                )""");
+        log.info("channel_bindings 表就绪");
+    }
+
+    /** 解析绑定；无绑定返回 empty（调用方决定建会话并调 {@link #bind}）。 */
+    public Optional<String> resolve(String channelType, String chatId) {
+        List<Map<String, Object>> rows = jdbc.queryForList(
+                "SELECT session_id FROM channel_bindings WHERE channel_type=? AND chat_id=?",
+                channelType, chatId);
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(String.valueOf(rows.get(0).get("session_id")));
+    }
+
+    /** 落绑定（已存在则更新 session_id——重新绑定到别的会话是合法运维动作）。 */
+    public void bind(String channelType, String chatId, String sessionId) {
+        jdbc.update("""
+                INSERT INTO channel_bindings(channel_type, chat_id, session_id, created_at)
+                VALUES(?,?,?,?)
+                ON CONFLICT(channel_type, chat_id) DO UPDATE SET session_id=excluded.session_id""",
+                channelType, chatId, sessionId, System.currentTimeMillis());
+        log.info("渠道绑定: type={} chat={} -> session={}", channelType, chatId, sessionId);
+    }
+
+    /** 列全部绑定（设置页展示）。 */
+    public List<Map<String, Object>> list() {
+        return jdbc.queryForList(
+                "SELECT channel_type, chat_id, session_id, created_at FROM channel_bindings ORDER BY created_at DESC");
+    }
+
+    /** 解绑。 */
+    public boolean unbind(String channelType, String chatId) {
+        int n = jdbc.update("DELETE FROM channel_bindings WHERE channel_type=? AND chat_id=?",
+                channelType, chatId);
+        if (n > 0) {
+            log.info("渠道解绑: type={} chat={}", channelType, chatId);
+        }
+        return n > 0;
+    }
+}

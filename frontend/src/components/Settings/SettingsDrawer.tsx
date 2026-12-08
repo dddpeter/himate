@@ -4,6 +4,7 @@ import SettingsMemoryTab from './SettingsMemoryTab'
 import SettingsSkillTab from './SettingsSkillTab'
 import SettingsMcpTab from './SettingsMcpTab'
 import SettingsShellTab from './SettingsShellTab'
+import SettingsChannelTab from './SettingsChannelTab'
 import SettingsCronTab from './SettingsCronTab'
 import SettingsWebTab from './SettingsWebTab'
 import SettingsMediaTab from './SettingsMediaTab'
@@ -19,6 +20,7 @@ const TABS = [
   { key: 'mcp', label: 'MCP' },
   { key: 'skill', label: 'Skill' },
   { key: 'shell', label: '本地工具' },
+  { key: 'channel', label: '渠道' },
   { key: 'cron', label: '定时任务' },
   { key: 'web', label: '联网' },
   { key: 'media', label: '媒体' },
@@ -59,6 +61,7 @@ export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
           <div hidden={tab !== 'skill'}><SettingsSkillTab /></div>
           <div hidden={tab !== 'mcp'}><SettingsMcpTab /></div>
           <div hidden={tab !== 'shell'}><SettingsShellTab /></div>
+          <div hidden={tab !== 'channel'}><SettingsChannelTab /></div>
           <div hidden={tab !== 'cron'}><SettingsCronTab /></div>
           <div hidden={tab !== 'web'}><SettingsWebTab /></div>
           <div hidden={tab !== 'media'}><SettingsMediaTab /></div>

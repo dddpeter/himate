@@ -659,6 +659,48 @@ export async function setTerminalEnabled(enabled: boolean): Promise<ShellResult>
   }
 }
 
+// ==================== 渠道（PLAN-CHANNEL-GATEWAY P1） ====================
+
+/** 渠道状态（飞书）：启用/连接/凭证就绪/白名单/绑定列表 */
+export interface FeishuChannelStatus {
+  type: string
+  enabled: boolean
+  running: boolean
+  credsReady: boolean
+  appId: string
+  allowedSenderIds: string[]
+  allowedChatIds: string[]
+  bindings: { channel_type: string; chat_id: string; session_id: string; created_at: number }[]
+}
+
+/** 渠道状态（失败返回 null） */
+export async function fetchChannelStatus(): Promise<FeishuChannelStatus | null> {
+  try {
+    const { data } = await http.get<FeishuChannelStatus>('/channels/feishu')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 保存飞书渠道配置并 diff 启停；secret 留空 = 不改 */
+export async function saveChannelConfig(patch: {
+  enabled: boolean
+  appId: string
+  appSecret?: string
+  allowedSenderIds: string[]
+  allowedChatIds: string[]
+}): Promise<{ ok: boolean; error?: string; running?: boolean }> {
+  const { data } = await http.post('/channels/feishu', patch)
+  return data
+}
+
+/** 解绑渠道会话 */
+export async function unbindChannel(chatId: string): Promise<{ ok: boolean; error?: string }> {
+  const { data } = await http.post('/channels/feishu/unbind', { chatId })
+  return data
+}
+
 // ==================== 本地命令（本地工具） ====================
 
 /** 本地命令状态（失败返回 null） */
