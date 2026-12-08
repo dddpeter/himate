@@ -132,6 +132,7 @@ services:
 | DELETE | `/api/v1/himate/sessions/{id}` | 删除会话（记忆文件+预算计数+SQLite 行级联清理） |
 | GET/PUT | `/api/v1/himate/sessions` | 会话列表读取/覆盖（前端双轨同步） |
 | GET/PUT | `/api/v1/himate/sessions/{id}/messages` | 会话消息读取/覆盖 |
+| POST | `/api/v1/himate/sessions/{id}/compact` | 手动触发会话记忆压缩（绕过自动阈值/冷却；会话生成中拒绝，返回 `{ok, outcome}`：compacted/nothing_to_compact/busy/failed） |
 | POST | `/api/v1/himate/chat/stream/join` | 观看窗口接入活跃会话流（SSE） |
 | POST | `/api/v1/himate/chat/stream/cancel` | 取消会话正在运行的流（停止按钮：脱离订阅；底层生成继续至自然结束，锁由收尾器释放，幂等） |
 | POST | `/api/v1/himate/chat/interject` | 生成中插话（不打断）：注入活跃流每轮请求尾部，模型从下一轮看到；无活跃流返回 NO_ACTIVE_STREAM |

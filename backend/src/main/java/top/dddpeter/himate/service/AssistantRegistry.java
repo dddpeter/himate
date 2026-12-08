@@ -292,6 +292,14 @@ public class AssistantRegistry {
         return memory != null && memory.sanitize();
     }
 
+    /**
+     * 手动触发某会话记忆压缩（前端「立即压缩记忆」按钮）。会话尚无记忆窗口时按需创建
+     * （空窗口返回「无可压缩」）。生成中的拒绝在上游服务层做（与删除会话同款检查）。
+     */
+    public AutoCompactingChatMemory.CompactOutcome compactSessionMemory(String sessionId) {
+        return memoryFor(sessionId).compactNow();
+    }
+
     @jakarta.annotation.PreDestroy
     public void shutdown() {
         cleanupScheduler.shutdownNow();

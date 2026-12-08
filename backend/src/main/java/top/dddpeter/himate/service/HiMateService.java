@@ -1863,6 +1863,33 @@ public class HiMateService {
         log.info("会话已删除: {}", sessionId);
     }
 
+    /**
+     * 手动触发会话记忆压缩（绕过自动压缩的阈值与冷却）。
+     * 硬约束：会话生成中不能压缩——与删除会话同款检查，防止压缩与生成线程争抢同一记忆窗口。
+     */
+    public Map<String, Object> compactSession(String sessionId) {
+        ensureSession(sessionId);
+        boolean exists = sessionMetaStore.listSessions().stream()
+                .anyMatch(s -> sessionId.equals(String.valueOf(s.get("id"))));
+        if (!exists) {
+            throw new IllegalArgumentException("会话不存在: " + sessionId);
+        }
+        java.util.concurrent.atomic.AtomicBoolean lock = sessionLocks.get(sessionId);
+        if ((lock != null && lock.get()) || streamHubs.containsKey(sessionId)) {
+            return Map.of("ok", false, "outcome", "busy", "error", "会话正在生成中，等当前回复完成后再压缩");
+        }
+        top.dddpeter.himate.memory.AutoCompactingChatMemory.CompactOutcome outcome =
+                registry.compactSessionMemory(sessionId);
+        log.info("手动压缩会话记忆: id={} outcome={}", sessionId, outcome);
+        return switch (outcome) {
+            case COMPACTED -> Map.of("ok", true, "outcome", "compacted");
+            case NOTHING_TO_COMPACT -> Map.of("ok", false, "outcome", "nothing_to_compact",
+                    "error", "没有可压缩的内容（窗口太薄或摘要已是最新的）");
+            case BUSY -> Map.of("ok", false, "outcome", "busy", "error", "已有压缩在进行，请稍候");
+            case FAILED -> Map.of("ok", false, "outcome", "failed", "error", "压缩失败，详情见服务端日志");
+        };
+    }
+
     private static boolean containsAny(String text, String... keywords) {
         String lower = text.toLowerCase();
         for (String kw : keywords) {

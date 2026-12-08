@@ -621,6 +621,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return keepFrom;
     }
 
+    /** 手动压缩触发结果：COMPACTED=已完成压缩；NOTHING_TO_COMPACT=无可压缩内容；BUSY=已有压缩进行中；FAILED=压缩失败（详情见日志与 COMPACT_FAIL 检查点）。 */
+    public enum CompactOutcome { COMPACTED, NOTHING_TO_COMPACT, BUSY, FAILED }
+
     private void compactIfNeeded() {
         List<ChatMessage> current = messages.get();
         double threshold = effectiveThresholdTokens();
@@ -631,18 +634,46 @@ public class AutoCompactingChatMemory implements ChatMemory {
             return;
         }
         try {
-            doCompact(current);
+            doCompact(current, false);
         } catch (Exception e) {
-            consecutiveFailures = Math.min(consecutiveFailures + 1, 10);
-            long backoff = Math.min(COMPACT_FAILURE_BACKOFF_MS << (consecutiveFailures - 1), MAX_COMPACT_BACKOFF_MS);
-            noCompactBeforeAt = System.currentTimeMillis() + backoff;
-            log.warn("记忆压缩失败（保留原窗口，{} 秒后重试）: id={} error={}",
-                    backoff / 1000, memoryId, e.getMessage());
-            recordCompactionFailure(current, e);
-            notify(new CompactionEvent("compaction_failed", current.size(), estimateTokens(current), 0, 0, 0));
+            handleCompactionFailure(current, e);
         } finally {
             compacting.set(false);
         }
+    }
+
+    /**
+     * 手动触发压缩（前端「立即压缩记忆」）：绕过阈值估算、成功/失败冷却与增量防抖，
+     * 但保留 compacting 互斥与结构守卫（窗口太薄/摘要区过小/仅含历史摘要 → 无事可做）。
+     * 同步执行：摘要完成或失败才返回，进度事件照常经 listener 推送。
+     */
+    public CompactOutcome compactNow() {
+        if (!compacting.compareAndSet(false, true)) {
+            return CompactOutcome.BUSY;
+        }
+        try {
+            List<ChatMessage> current = messages.get();
+            if (current.size() <= KEEP_RECENT / 2) {
+                return CompactOutcome.NOTHING_TO_COMPACT;
+            }
+            return doCompact(current, true) ? CompactOutcome.COMPACTED : CompactOutcome.NOTHING_TO_COMPACT;
+        } catch (Exception e) {
+            handleCompactionFailure(messages.get(), e);
+            return CompactOutcome.FAILED;
+        } finally {
+            compacting.set(false);
+        }
+    }
+
+    /** 压缩失败统一收尾：连续失败退避 + COMPACT_FAIL 检查点 + failed 事件。 */
+    private void handleCompactionFailure(List<ChatMessage> current, Exception e) {
+        consecutiveFailures = Math.min(consecutiveFailures + 1, 10);
+        long backoff = Math.min(COMPACT_FAILURE_BACKOFF_MS << (consecutiveFailures - 1), MAX_COMPACT_BACKOFF_MS);
+        noCompactBeforeAt = System.currentTimeMillis() + backoff;
+        log.warn("记忆压缩失败（保留原窗口，{} 秒后重试）: id={} error={}",
+                backoff / 1000, memoryId, e.getMessage());
+        recordCompactionFailure(current, e);
+        notify(new CompactionEvent("compaction_failed", current.size(), estimateTokens(current), 0, 0, 0));
     }
 
     /**
@@ -664,13 +695,16 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
     }
 
-    /** 压缩执行：摘要 → 归档检查点 → 写回。写回基于最新列表，压缩期间新增的消息落入保留区不丢。 */
-    private void doCompact(List<ChatMessage> current) {
+    /**
+     * 压缩执行：摘要 → 归档检查点 → 写回。写回基于最新列表，压缩期间新增的消息落入保留区不丢。
+     * manual=true（手动触发）绕过增量防抖；返回是否真的压缩了。
+     */
+    private boolean doCompact(List<ChatMessage> current, boolean manual) {
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
         int oldFrom = hasSystem ? 1 : 0;
         int keepFrom = keepFromFor(current);
         if (keepFrom <= oldFrom) {
-            return;
+            return false;
         }
         int estBefore = estimateTokens(current);
         // 摘要区自身的体量（顺带修正既有公式反转 bug：原式 estBefore-est(摘要区) 算的是保留区，
@@ -680,16 +714,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // 留着它，等下轮再攒
         if (oldRegionTokens < MIN_SUMMARY_REGION_TOKENS) {
             log.debug("摘要区过小，跳过压缩: id={} est={} oldRegion={}tok", memoryId, estBefore, oldRegionTokens);
-            return;
+            return false;
         }
         // 增量防抖：距上次摘要，摘要区新增不足 500 tok 就别为几条滑入的消息重打摘要
         // （治每 add 重摘要循环：每轮工具往返滑入 ~2 条，旧逻辑下超阈值窗口每轮多烧一次 LLM 调用）
-        if (lastSummarizedRegionTokens >= 0
+        // 手动触发绕过防抖：用户明确要求现在压
+        if (!manual && lastSummarizedRegionTokens >= 0
                 && oldRegionTokens - lastSummarizedRegionTokens < MIN_SUMMARY_REGION_TOKENS) {
             noCompactBeforeAt = System.currentTimeMillis() + SKIP_COOLDOWN_MS;
             log.debug("摘要区增量不足，跳过压缩: id={} oldRegion={}tok 上次={}tok",
                     memoryId, oldRegionTokens, lastSummarizedRegionTokens);
-            return;
+            return false;
         }
         List<ChatMessage> oldMessages = new ArrayList<>(current.subList(oldFrom, keepFrom));
         // 摘要区只剩历史摘要消息：没有新内容可浓缩（事故实证：反复摘要摘要空烧）
@@ -697,7 +732,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
             noCompactBeforeAt = System.currentTimeMillis() + SKIP_COOLDOWN_MS;
             log.debug("摘要区仅含历史摘要，跳过压缩: id={} est={} oldRegion={}条",
                     memoryId, estBefore, oldMessages.size());
-            return;
+            return false;
         }
         log.info("开始压缩会话记忆: id={} 总 {} 条 ≈{} tok（摘要区 {} 条 ≈{} tok，阈值 {} tok）",
                 memoryId, current.size(), estBefore, oldMessages.size(), oldRegionTokens, effectiveThresholdTokens());
@@ -733,6 +768,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 memoryId, latest.size(), next.size(), estBefore, estimateTokens(next), summary.length(), checkpointSeq);
         notify(new CompactionEvent("compacted", latest.size(), estBefore,
                 next.size(), estimateTokens(next), checkpointSeq));
+        return true;
     }
 
     private int archive(List<ChatMessage> dropped, String kind, String summary) {

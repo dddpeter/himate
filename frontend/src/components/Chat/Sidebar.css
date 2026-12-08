@@ -684,6 +684,15 @@
   background: rgba(229, 72, 77, 0.1);
 }
 
+/* 压缩记忆按钮的瞬时结果标记：成功绿 / 失败琥珀，2.5s 自动消退 */
+.sidebar__compact-hint {
+  color: #3fb950;
+  font-weight: 700;
+}
+.sidebar__compact-hint--warn {
+  color: #d29922;
+}
+
 /* 删除二次确认：确认态按钮不受 hover 渐显影响，始终可见 */
 .sidebar__session-confirm {
   display: flex;

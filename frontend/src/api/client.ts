@@ -72,6 +72,14 @@ export async function setSessionArchived(sessionId: string, archived: boolean): 
   } catch { /* ignore */ }
 }
 
+/** 手动触发会话记忆压缩（绕过自动阈值/冷却；会话生成中服务端拒绝，返回 ok=false + 原因） */
+export async function compactSession(
+  sessionId: string,
+): Promise<{ ok: boolean; outcome?: string; error?: string }> {
+  const { data } = await http.post(`/sessions/${sessionId}/compact`)
+  return data
+}
+
 /** 健康检查 */
 export async function health(): Promise<boolean> {
   try {

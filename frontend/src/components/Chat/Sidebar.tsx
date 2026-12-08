@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
-import { health, fetchAppVersion, type ProjectDto } from '../../api/client'
+import { health, fetchAppVersion, compactSession, type ProjectDto } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.css'
@@ -174,6 +174,13 @@ const Icon = {
       <path d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z" />
     </svg>
   ),
+  Compress: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="12" y1="3" x2="12" y2="8" /><polyline points="9 5.5 12 8.5 15 5.5" />
+      <line x1="12" y1="21" x2="12" y2="16" /><polyline points="9 18.5 12 15.5 15 18.5" />
+      <line x1="8" y1="12" x2="16" y2="12" />
+    </svg>
+  ),
   Move: () => (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <polyline points="9 18 15 12 9 6" transform="rotate(-90 12 12)" />
@@ -303,6 +310,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [appVersion, setAppVersion] = useState<string | null>(null)
   const [aboutOpen, setAboutOpen] = useState(false)
   const [confirmArchive, setConfirmArchive] = useState<string | null>(null)
+  // 手动压缩记忆：进行中的会话 id + 瞬时结果提示（2.5s 自动消退）
+  const [compactBusyId, setCompactBusyId] = useState<string | null>(null)
+  const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const [confirmDeleteProject, setConfirmDeleteProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
@@ -435,6 +445,26 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     setConfirmArchive(null)
     setMoveMenu(null)
     archiveSession(id)
+  }
+
+  /** 手动触发会话记忆压缩：生成中的会话拒绝（前后端双重把关），结果以瞬时提示展示 */
+  const handleCompact = async (id: string) => {
+    if (busySessions[id] || streamingSessions[id] || compactBusyId) return
+    setCompactBusyId(id)
+    setCompactHint(null)
+    try {
+      const res = await compactSession(id)
+      setCompactHint({
+        id,
+        text: res.ok ? '记忆已压缩' : (res.error || '没有可压缩的内容'),
+        ok: res.ok,
+      })
+    } catch (e) {
+      setCompactHint({ id, text: e instanceof Error ? e.message : '压缩请求失败', ok: false })
+    } finally {
+      setCompactBusyId(null)
+    }
+    window.setTimeout(() => setCompactHint((cur) => (cur?.id === id ? null : cur)), 2500)
   }
 
   const handleDeleteProject = (id: string) => {
@@ -610,6 +640,22 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                 <Icon.Move />
               </button>
             )}
+            <button
+              type="button"
+              className="sidebar__session-del"
+              onClick={() => { setMoveMenu(null); handleCompact(s.id) }}
+              disabled={!!busySessions[s.id] || !!streamingSessions[s.id] || compactBusyId === s.id}
+              title={compactHint?.id === s.id ? compactHint.text
+                : (busySessions[s.id] || streamingSessions[s.id])
+                  ? '会话正在生成中，不能压缩'
+                  : compactBusyId === s.id
+                    ? '正在压缩记忆…'
+                    : '立即压缩记忆（较早对话浓缩为摘要，原文归档进检查点）'}
+            >
+              {compactHint?.id === s.id
+                ? <span className={`sidebar__compact-hint${compactHint.ok ? '' : ' sidebar__compact-hint--warn'}`}>{compactHint.ok ? '✓' : '!'}</span>
+                : <Icon.Compress />}
+            </button>
             <button
               type="button"
               className="sidebar__session-del"

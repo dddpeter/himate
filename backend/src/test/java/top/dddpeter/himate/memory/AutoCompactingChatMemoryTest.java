@@ -880,4 +880,68 @@ class AutoCompactingChatMemoryTest {
                 && AutoCompactingChatMemory.isDegraded(tr)).count();
         assertTrue(placeholders >= 10, "探针异常不得阻断降级: " + placeholders);
     }
+
+    @Test
+    void manualCompactBypassesThresholdAndCooldown() {
+        MemoryCheckpointStore store = newStore(newDb(true));
+        Fixture f = fixture("这是摘要。", bigHistory(6), store, 100_000); // 阈值远超窗口体量：自动压缩永不触发
+        f.memory().add(UserMessage.from("保持窗口形状"));
+        List<String> before = phases(f);
+        assertTrue(before.isEmpty(), "高阈值下不应有自动压缩事件: " + before);
+
+        var outcome = f.memory().compactNow();
+
+        assertEquals(AutoCompactingChatMemory.CompactOutcome.COMPACTED, outcome);
+        assertEquals(1, f.model().prompts.size(), "手动触发应打一次摘要");
+        List<ChatMessage> msgs = f.memory().messages();
+        assertTrue(msgs.get(1) instanceof AiMessage ai && ai.text().contains("检查点 #1"),
+                "手动压缩后窗口应以摘要开头: " + msgs.get(1));
+        assertTrue(phases(f).contains("compacted"), "进度事件应照常推送: " + phases(f));
+        assertTrue(store.list("test-session").stream().anyMatch(c -> "COMPACT".equals(c.kind())),
+                "检查点应归档");
+    }
+
+    @Test
+    void manualCompactTooThinWindowReturnsNothing() {
+        MemoryCheckpointStore store = newStore(newDb(true));
+        Fixture f = fixture("这是摘要。", bigHistory(1), store, 1); // system + 2 条 ≤ KEEP_RECENT/2
+
+        var outcome = f.memory().compactNow();
+
+        assertEquals(AutoCompactingChatMemory.CompactOutcome.NOTHING_TO_COMPACT, outcome);
+        assertTrue(f.model().prompts.isEmpty(), "无可压缩内容不得空烧摘要模型");
+        assertEquals(3, f.memory().messages().size(), "窗口不应变化");
+    }
+
+    @Test
+    void manualCompactBypassesSuccessCooldownAndIncrementDebounce() {
+        MemoryCheckpointStore store = newStore(newDb(true));
+        Fixture f = fixture("这是摘要。", bigHistory(6), store, 1);
+        assertEquals(AutoCompactingChatMemory.CompactOutcome.COMPACTED, f.memory().compactNow());
+        // 首压后立刻补大消息：自动路径会被成功冷却+增量防抖双双拦住，手动必须照常压
+        String body = "补充".repeat(2000);
+        f.memory().add(UserMessage.from("补充一" + body));
+        f.memory().add(UserMessage.from("补充二" + body));
+
+        var outcome = f.memory().compactNow();
+
+        assertEquals(AutoCompactingChatMemory.CompactOutcome.COMPACTED, outcome,
+                "手动触发应绕过冷却与增量防抖");
+        assertEquals(2, f.model().prompts.size(), "两次手动触发各打一次摘要");
+    }
+
+    @Test
+    void manualCompactFailureReturnsFailedAndKeepsWindow() {
+        MemoryCheckpointStore store = newStore(newDb(true));
+        List<ChatMessage> seed = bigHistory(6);
+        Fixture f = fixture("", seed, store, 1); // 摘要模型返回空 → 压缩失败
+
+        var outcome = f.memory().compactNow();
+
+        assertEquals(AutoCompactingChatMemory.CompactOutcome.FAILED, outcome);
+        assertEquals(seed.size(), f.memory().messages().size(), "失败时窗口不裁剪");
+        assertTrue(phases(f).contains("compaction_failed"), "失败事件应推送: " + phases(f));
+        assertTrue(store.list("test-session").stream().anyMatch(c -> "COMPACT_FAIL".equals(c.kind())),
+                "失败应落 COMPACT_FAIL 检查点");
+    }
 }

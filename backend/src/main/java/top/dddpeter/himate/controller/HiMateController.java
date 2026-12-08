@@ -253,6 +253,15 @@ public class HiMateController {
         return Map.of("checkpoints", memoryCheckpointStore.list(sessionId));
     }
 
+    /**
+     * 手动触发会话记忆压缩（前端「立即压缩记忆」）：绕过自动压缩的阈值/冷却，
+     * 会话生成中拒绝。同步返回压缩结果，进度事件照常走 SSE notice。
+     */
+    @PostMapping("/sessions/{sessionId}/compact")
+    public Map<String, Object> compactSession(@PathVariable String sessionId) {
+        return service.compactSession(sessionId);
+    }
+
     /** 某个检查点的原文：上下文压缩前被移出记忆窗口的原始消息。 */
     @GetMapping("/sessions/{sessionId}/checkpoints/{seq}")
     public Map<String, Object> getCheckpoint(@PathVariable String sessionId, @PathVariable int seq) {
