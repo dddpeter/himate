@@ -118,10 +118,15 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
-            // 左键单击恢复窗口（点 X 隐藏后的回头路）；右键仍弹菜单
+            // 左键单击/双击都恢复窗口（点 X 隐藏后的回头路；双击时单击已先亮窗，再亮一次幂等）；
+            // 右键仍弹菜单
             if let TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
+                ..
+            }
+            | TrayIconEvent::DoubleClick {
+                button: MouseButton::Left,
                 ..
             } = event
             {
