@@ -460,4 +460,20 @@ class AssistantRegistryTest {
         assertTrue(sys.contains("画一张本软件开发历程的时间线图"), "锚点应带目标原文");
         assertTrue(sys.contains("勿偏离"), "锚点应带收敛指引");
     }
+
+    @Test
+    void sessionProfileResolutionFallsBackToDefault() {
+        var catalog = mock(top.dddpeter.himate.service.ModelProfileCatalog.class);
+        var p1 = new top.dddpeter.himate.model.ModelProfile();
+        p1.setId("p1");
+        Mockito.lenient().when(catalog.findById("p1")).thenReturn(p1);
+        var fallback = new top.dddpeter.himate.model.ModelProfile();
+        fallback.setId("default");
+
+        assertSame(fallback, AssistantRegistry.resolveSessionProfile(null, catalog, fallback), "null 回默认");
+        assertSame(fallback, AssistantRegistry.resolveSessionProfile("default", catalog, fallback), "\"default\" 回默认");
+        assertSame(fallback, AssistantRegistry.resolveSessionProfile("gone", catalog, fallback), "未知 id 回默认");
+        assertSame(fallback, AssistantRegistry.resolveSessionProfile("p1", null, fallback), "目录缺失回默认");
+        assertSame(p1, AssistantRegistry.resolveSessionProfile("p1", catalog, fallback), "会话档案命中");
+    }
 }

@@ -127,6 +127,8 @@ public class AssistantRegistry {
     /** 每会话聊天记忆窗口（自动压缩，落盘）。 */
     private final ConcurrentHashMap<String, AutoCompactingChatMemory> memoryStore = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> memoryLastAccess = new ConcurrentHashMap<>();
+    /** 会话最近一次所用模型档案 id（chatMemoryProvider 捕获；压缩阈值按它解析窗口，null=未见过/默认）。 */
+    private final ConcurrentHashMap<String, String> profileIdBySession = new ConcurrentHashMap<>();
     /** 每会话的压缩进度监听：流式链路挂 SSE hub，流结束摘除；无条目=无人在听。 */
     private final ConcurrentHashMap<String, AutoCompactingChatMemory.CompactionListener> compactionListeners =
             new ConcurrentHashMap<>();
@@ -297,7 +299,7 @@ public class AssistantRegistry {
      * （空窗口返回「无可压缩」）。生成中的拒绝在上游服务层做（与删除会话同款检查）。
      */
     public AutoCompactingChatMemory.CompactOutcome compactSessionMemory(String sessionId) {
-        return memoryFor(sessionId).compactNow();
+        return memoryFor(sessionId, profileIdBySession.get(sessionId)).compactNow();
     }
 
     @jakarta.annotation.PreDestroy
@@ -357,6 +359,19 @@ public class AssistantRegistry {
         return aiConfig.defaultProfile();
     }
 
+    /**
+     * 解析会话生效档案：档案 id 为空/"default"、目录缺失或档案已被删时回退 fallback（默认档案）。
+     * 供会话记忆按当前模型窗口算压缩阈值——恒用默认档案会在切换模型后算错阈值（1M 默认 + 128k 会话
+     * 模型 → 阈值 62.9 万 tok 永不可达）。
+     */
+    static ModelProfile resolveSessionProfile(String profileId, ModelProfileCatalog catalog, ModelProfile fallback) {
+        if (catalog == null || profileId == null || DEFAULT_PROFILE_ID.equals(profileId)) {
+            return fallback;
+        }
+        ModelProfile p = catalog.findById(profileId);
+        return p != null ? p : fallback;
+    }
+
     private ChatModel chatModelOf(String profileId, ModelProfile profile) {
         if (profile != null) {
             return modelFactory.chatModelOf(profile);
@@ -383,7 +398,7 @@ public class AssistantRegistry {
         log.info("构建同步 assistant: profile={} family={}", profileId, family);
         var builder = AiServices.builder(HiMateAssistant.class)
                 .chatModel(chatModelOf(profileId, profile))
-                .chatMemoryProvider(id -> memoryFor(id.toString()));
+                .chatMemoryProvider(id -> memoryFor(id.toString(), profileId));
         switch (family) {
             case CHAT -> {
                 builder.chatRequestTransformer(roundCounting(baseTransformers()));
@@ -417,7 +432,7 @@ public class AssistantRegistry {
         log.info("构建流式 assistant: profile={} family={}", profileId, family);
         var builder = AiServices.builder(StreamingAssistant.class)
                 .streamingChatModel(streamingChatModelOf(profileId, profile))
-                .chatMemoryProvider(id -> memoryFor(id.toString()));
+                .chatMemoryProvider(id -> memoryFor(id.toString(), profileId));
         if (family == Family.RESEARCH) {
             List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
             Set<String> researchToolNames = builtinToolNames(researchTools);
@@ -808,13 +823,17 @@ public class AssistantRegistry {
 
     // ==================== 会话记忆窗口 ====================
 
-    private AutoCompactingChatMemory memoryFor(String id) {
+    private AutoCompactingChatMemory memoryFor(String id, String profileId) {
         memoryLastAccess.put(id, System.currentTimeMillis());
+        if (profileId != null) {
+            profileIdBySession.put(id, profileId);
+        }
         return memoryStore.computeIfAbsent(id, k -> {
             AutoCompactingChatMemory memory = new AutoCompactingChatMemory(
                     k,
                     ref -> new AutoCompactingChatMemory.ModelProfileRef(
-                            defaultProfile(), modelFactory::chatModelOf, modelFactory::streamingChatModelOf),
+                            resolveSessionProfile(profileIdBySession.get(k), profileCatalog, defaultProfile()),
+                            modelFactory::chatModelOf, modelFactory::streamingChatModelOf),
                     compactThresholdTokens,
                     memoryCheckpointStore,
                     // 事件发出时才按会话查监听：记忆对象可能早于流式链路创建
@@ -843,6 +862,7 @@ public class AssistantRegistry {
             var entry = it.next();
             if (now - entry.getValue() > ttlMs) {
                 memoryStore.remove(entry.getKey());
+                profileIdBySession.remove(entry.getKey());
                 it.remove();
                 removed++;
             }
