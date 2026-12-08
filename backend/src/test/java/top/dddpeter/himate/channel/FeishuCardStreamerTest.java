@@ -260,6 +260,53 @@ class FeishuCardStreamerTest {
     }
 
     @Test
+    void 用量落卡footer含模型强度token上下文缓存() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onToken("答案");
+        java.util.Map<String, Object> usage = new java.util.LinkedHashMap<>();
+        usage.put("model", "glm-5.3-flash");
+        usage.put("reasoningEffort", "high");
+        usage.put("inputTokens", 12_345);
+        usage.put("outputTokens", 678);
+        usage.put("cachedTokens", 9_000);
+        usage.put("contextTokens", 34_000);
+        s.onUsage(usage);
+        s.onFinal(null, null, null);
+        FakeCardApi.Call seal = api.lastOp("updateCard");
+        assertTrue(seal.a().contains("glm-5.3-flash"), seal.a());
+        assertTrue(seal.a().contains("强度 高"), seal.a());
+        assertTrue(seal.a().contains("↑1.2万 ↓678"), seal.a());
+        assertTrue(seal.a().contains("缓存 9000"), seal.a());
+        assertTrue(seal.a().contains("上下文 3.4万"), seal.a());
+    }
+
+    @Test
+    void 无用量事件footer优雅省略统计段() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onToken("答案");
+        s.onFinal(null, null, null);
+        FakeCardApi.Call seal = api.lastOp("updateCard");
+        assertTrue(seal.a().contains("强度 默认"));
+        assertFalse(seal.a().contains("↑"), "无用量事件不显示 token 段");
+    }
+
+    @Test
+    void onFinal后的用量不回填已封卡() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onToken("答案");
+        s.onFinal(null, null, null);
+        int updates = api.byOp("updateCard").size();
+        java.util.Map<String, Object> usage = new java.util.LinkedHashMap<>();
+        usage.put("model", "late-model");
+        s.onUsage(usage);
+        assertEquals(updates, api.byOp("updateCard").size(), "done 后用量丢弃");
+        assertFalse(api.lastOp("updateCard").a().contains("late-model"));
+    }
+
+    @Test
     void 超长答案封卡clamp余量分段补发() {
         FakeCardApi api = new FakeCardApi();
         FeishuCardStreamer s = newStreamer(api);

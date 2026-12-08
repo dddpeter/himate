@@ -68,6 +68,13 @@ class FeishuCardStreamer implements StreamCardObserver {
     private String confirmNote;
     private int roundCount;
     private int answerBytes;
+    /** 回合用量（onUsage 落入，封卡 footer 展示；全部可空=上游未返回）。 */
+    private String usageModel;
+    private String usageEffort;
+    private Long usageInputTokens;
+    private Long usageOutputTokens;
+    private Long usageCachedTokens;
+    private Long usageContextTokens;
     private long answerSentAt;
     private long panelSentAt;
     private final long startAt = System.currentTimeMillis();
@@ -246,6 +253,34 @@ class FeishuCardStreamer implements StreamCardObserver {
             panelDirty = true;
         }
         flushPanel(true);
+    }
+
+    @Override
+    public void onUsage(java.util.Map<String, Object> usage) {
+        if (usage == null) {
+            return;
+        }
+        synchronized (lock) {
+            if (done) {
+                return;
+            }
+            Object model = usage.get("model");
+            if (model instanceof String m && !m.isBlank()) {
+                usageModel = m;
+            }
+            Object effort = usage.get("reasoningEffort");
+            usageEffort = effort instanceof String e ? e : "";
+            usageInputTokens = asLong(usage.get("inputTokens"));
+            usageOutputTokens = asLong(usage.get("outputTokens"));
+            usageCachedTokens = asLong(usage.get("cachedTokens"));
+            usageContextTokens = asLong(usage.get("contextTokens"));
+        }
+        // 用量仅进封卡 footer，不触发面板刷新（事件紧跟 done，无中间展示价值）
+    }
+
+    /** Number 安全取值（fastjson2/SSE 载荷经手后可能 Integer/Long 混型）。 */
+    private static Long asLong(Object v) {
+        return v instanceof Number n ? n.longValue() : null;
     }
 
     @Override
@@ -491,11 +526,14 @@ class FeishuCardStreamer implements StreamCardObserver {
     }
 
     private String footerFor(String errorCode, String errorMessage) {
-        String base = "✓ 已完成 · " + roundCount + " 轮 · "
-                + (doneToolLines.size() + (runningToolLine != null ? 1 : 0)) + " 次工具 · 耗时 "
+        int toolTotal = doneToolLines.size() + (runningToolLine != null ? 1 : 0);
+        String tail = roundCount + " 轮 · " + toolTotal + " 次工具 · 耗时 "
                 + (System.currentTimeMillis() - startAt) / 1000 + "s";
         if (errorCode == null) {
-            return "<font color='grey'>" + base + "</font>";
+            // 用量段（模型/强度/↑↓token/缓存/上下文）缺项优雅省略
+            String stats = FeishuCardJson.usageStats(usageModel, usageEffort, usageInputTokens,
+                    usageOutputTokens, usageCachedTokens, usageContextTokens);
+            return "<font color='grey'>✓ 已完成 · " + stats + " · " + tail + "</font>";
         }
         switch (errorCode) {
             case "USER_STOPPED":

@@ -31,8 +31,9 @@
 不采纳/缓做（记录理由）：
 - spinner GIF 上传（custom_icon）：纯装饰，标准 icon 足够，省一条上传链路与失败面。
 - 面板 narration 旁白轨（灰字 5 行）：HiMate 的 token 流多轮旁白进正文（`ensureParagraphBreak` 分段），v1 旁白直接作为正文一部分流式显示，不单列灰字轨——视觉略糙但语义一致，观察后觉得乱再补。
-- token 用量 footer（⚡ 缓存命中）：SseEvent.usage 有数据，v1 卡片不放，二期。
 - 多段卡（splitMarkerStreamer）：HiMate 无此概念。
+
+> **落地修订（2026-12-08 二次迭代）**：「token 用量 footer」按用户反馈提前落地——`usage` 载荷补 `reasoningEffort`（AssistantRegistry.effortOf 新读取口），新增 `onUsage` 观察者钩子，封卡 footer 呈现 模型 · 强度 · ↑↓token（缓存）· 上下文（万位格式化），缺项优雅省略；done 后迟到用量幂等丢弃。
 
 ## 三、总体设计
 
@@ -238,4 +239,4 @@ README 渠道段新增权限清单（自建应用后台勾选）：
 
 ## 八、明确不做（v1）
 
-卡片按钮（停止/审批远端操作——SDK 无 card action 回调）、token 用量 footer、spinner GIF、多段卡、群聊 @、reasoning 多轮归档时间线、前端设置页开关 UI。
+卡片按钮（停止/审批远端操作——SDK 无 card action 回调）、spinner GIF、多段卡、群聊 @、reasoning 多轮归档时间线、前端设置页开关 UI。（token 用量 footer 已按用户反馈于同日二次迭代落地：usage 载荷补 reasoningEffort + onUsage 钩子 + footer 用量段，见 §二 修订注。）

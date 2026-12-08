@@ -383,4 +383,59 @@ final class FeishuCardJson {
         }
         return sb.toString();
     }
+
+    // ==================== 用量统计（封卡 footer，PLAN 修订：模型/强度/token/上下文/缓存上卡） ====================
+
+    /** 计数格式化：≥1万 以「x.x万」呈现（去尾随 .0），否则原样。 */
+    static String formatCount(long n) {
+        if (n < 10000) {
+            return String.valueOf(n);
+        }
+        double v = n / 10000.0;
+        String s = v == Math.floor(v) ? String.valueOf((long) v) : String.format("%.1f", v);
+        return s + "万";
+    }
+
+    /** 推理强度档位中文名（对齐前端选择器；未知值原样、空=默认强度）。 */
+    static String effortLabel(String effort) {
+        if (effort == null || effort.isBlank()) {
+            return "默认";
+        }
+        return switch (effort) {
+            case "minimal" -> "极简";
+            case "low" -> "低";
+            case "medium" -> "中";
+            case "high" -> "高";
+            default -> effort;
+        };
+    }
+
+    /**
+     * 用量统计段（grey notation，缺项优雅省略）：
+     * {@code 模型 m · 强度 中 · ↑入 ↓出 · 缓存 c · 上下文 x · }（轮次/工具/耗时由调用方追加）。
+     */
+    static String usageStats(String model, String effort, Long inputTokens, Long outputTokens,
+                             Long cachedTokens, Long contextTokens) {
+        List<String> parts = new ArrayList<>();
+        if (model != null && !model.isBlank()) {
+            parts.add(model);
+        }
+        parts.add("强度 " + effortLabel(effort));
+        if (inputTokens != null) {
+            String t = "↑" + formatCount(inputTokens);
+            if (outputTokens != null) {
+                t += " ↓" + formatCount(outputTokens);
+            }
+            if (cachedTokens != null && cachedTokens > 0) {
+                t += "（缓存 " + formatCount(cachedTokens) + "）";
+            }
+            parts.add(t);
+        } else if (outputTokens != null) {
+            parts.add("↓" + formatCount(outputTokens));
+        }
+        if (contextTokens != null && contextTokens > 0) {
+            parts.add("上下文 " + formatCount(contextTokens));
+        }
+        return String.join(" · ", parts);
+    }
 }

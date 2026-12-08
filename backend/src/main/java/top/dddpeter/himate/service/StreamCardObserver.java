@@ -31,6 +31,13 @@ public interface StreamCardObserver {
     /** agent 轮次推进（roundTracker 回调同点）。 */
     void onRound(int round);
 
+    /**
+     * 回合用量（onCompleteResponse 同点，终态封卡 footer 展示用）。载荷键：
+     * {@code model / reasoningEffort(可缺省) / inputTokens / outputTokens / cachedTokens(可缺省) /
+     * contextTokens(可缺省) / contextWindow(可缺省) / rounds / durationMs}，值可能缺项，实现方判空。
+     */
+    void onUsage(java.util.Map<String, Object> usage);
+
     /** 危险操作确认卡出现（面板提示行用；v1 不做远端批准）。 */
     void onConfirmRequired(String confirmId, String description, String kind);
 

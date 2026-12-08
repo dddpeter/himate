@@ -644,6 +644,11 @@ public class AssistantRegistry {
         effortBySession.remove(sessionId);
     }
 
+    /** 读取会话当前绑定的推理强度（无绑定返回 null）——仅用于用量展示（PLAN-FEISHU-STREAMING-CARD footer）。 */
+    public String effortOf(String sessionId) {
+        return effortBySession.get(sessionId);
+    }
+
     // ==================== 生成中插话 ====================
 
     /**

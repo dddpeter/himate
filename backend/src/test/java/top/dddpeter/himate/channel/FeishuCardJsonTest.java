@@ -154,4 +154,39 @@ class FeishuCardJsonTest {
         assertEquals("🧠 Agent 过程 · 2 轮 · 5 次工具 · 45s", FeishuCardJson.panelHeader(2, 5, 45_000));
         assertEquals("🧠 Agent 过程 · 1m05s", FeishuCardJson.panelHeader(0, 0, 65_000));
     }
+
+    // ==================== 用量统计段（PLAN 修订：模型/强度/token/上下文/缓存上卡） ====================
+
+    @Test
+    void formatCount万位换算() {
+        assertEquals("9999", FeishuCardJson.formatCount(9999));
+        assertEquals("1万", FeishuCardJson.formatCount(10_000));
+        assertEquals("1.2万", FeishuCardJson.formatCount(12_345));
+        assertEquals("12万", FeishuCardJson.formatCount(120_000));
+    }
+
+    @Test
+    void effortLabel档位中文名() {
+        assertEquals("默认", FeishuCardJson.effortLabel(null));
+        assertEquals("默认", FeishuCardJson.effortLabel(""));
+        assertEquals("低", FeishuCardJson.effortLabel("low"));
+        assertEquals("中", FeishuCardJson.effortLabel("medium"));
+        assertEquals("高", FeishuCardJson.effortLabel("high"));
+        assertEquals("极简", FeishuCardJson.effortLabel("minimal"));
+        assertEquals("custom", FeishuCardJson.effortLabel("custom"));
+    }
+
+    @Test
+    void usageStats缺项优雅省略() {
+        assertEquals("glm-5.3-flash · 强度 默认",
+                FeishuCardJson.usageStats("glm-5.3-flash", null, null, null, null, null));
+        String full = FeishuCardJson.usageStats("glm-5.3-flash", "high", 12_345L, 678L, 9_000L, 34_000L);
+        assertTrue(full.contains("glm-5.3-flash"));
+        assertTrue(full.contains("强度 高"));
+        assertTrue(full.contains("↑1.2万 ↓678"), full);
+        assertTrue(full.contains("缓存 9000"), full);
+        assertTrue(full.contains("上下文 3.4万"), full);
+        // 无输入 token 时不显示缓存段，仅输出
+        assertEquals("强度 默认 · ↓5", FeishuCardJson.usageStats(null, "", null, 5L, 9_000L, null));
+    }
 }

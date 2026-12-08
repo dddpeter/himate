@@ -1399,13 +1399,11 @@ public class HiMateService {
                     } catch (Exception ignored) {}
                 })
                 .onCompleteResponse(resp -> {
+                    long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
+                    emitUsage(hub, ref, sessionId, resp, totalMs);
                     try {
-                        long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
-                        hub.send(SseEvent.usage(usagePayload(ref, resp, registry.contextTokens(sessionId),
-                                roundTracker.current(sessionId), totalMs)));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
-                    // 渠道观察者终态（fullText=null：正文以 onToken 累积为准，与 hub 重放同源）
                     notifyObserverFinal(sessionId, null, null, null);
                     self.run();
                 })
@@ -1554,6 +1552,20 @@ public class HiMateService {
         return false;
     }
 
+    /**
+     * 回合用量出口：SSE 下发 + 渠道观察者落地（模型/推理强度/↑↓token/缓存/上下文——封卡 footer 用）。
+     * 全程吞异常（用量展示失败不影响回合收尾）。
+     */
+    private void emitUsage(StreamHub hub, ProfileRef ref, String sessionId,
+            dev.langchain4j.model.chat.response.ChatResponse resp, long totalMs) {
+        try {
+            java.util.Map<String, Object> usage = usagePayload(ref, resp, registry.contextTokens(sessionId),
+                    roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId));
+            hub.send(SseEvent.usage(usage));
+            notifyObserver(sessionId, o -> o.onUsage(usage));
+        } catch (Exception ignored) {}
+    }
+
     /** 静默开启回合落盘（autoResumeSegment 用于续跑目标继承，family 供断点续跑直派）；失败返回 null（本回合不落盘，不影响对话）。 */
     private String startTurnQuietly(String sessionId, String userMessage, Integer autoResumeSegment, String family) {
         try {
@@ -1594,7 +1606,8 @@ public class HiMateService {
      * durationMs 是整条流（首轮请求到完成）的总耗时。
      */
     private static java.util.Map<String, Object> usagePayload(ProfileRef ref,
-            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds, long durationMs) {
+            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds, long durationMs,
+            String reasoningEffort) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         String model = resp.modelName();
         if (model == null || model.isBlank()) {
@@ -1602,6 +1615,10 @@ public class HiMateService {
             model = p != null && p.getModel() != null ? p.getModel() : "default";
         }
         data.put("model", model);
+        // 推理强度档位（minimal/low/medium/high；空=模型默认）——渠道卡片 footer 展示用
+        if (reasoningEffort != null && !reasoningEffort.isBlank()) {
+            data.put("reasoningEffort", reasoningEffort);
+        }
         if (contextTokens > 0) {
             data.put("contextTokens", contextTokens);
         }
