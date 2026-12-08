@@ -20,6 +20,7 @@ function ensureEl(): HTMLElement {
   if (!tipEl) {
     tipEl = document.createElement('div')
     tipEl.id = TIP_ID
+    tipEl.className = 'global-tip' // 样式挂钩：CSS 是类选择器 .global-tip（此前只设 id 导致样式全落空）
     tipEl.setAttribute('role', 'tooltip')
     document.body.appendChild(tipEl)
   }
