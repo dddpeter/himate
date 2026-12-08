@@ -200,6 +200,7 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 | `agent.tool.research-round-trips` | 300 | 研究链路工具轮数预算（多步调研需求更大） |
 | `agent.tool.auto-resume` | false | 预算耗尽后自动补发「继续当前任务：<目标>」分段续跑（带任务链目标简报；默认手动继续） |
 | `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆自动压缩 token 阈值（未配模型窗口时的兜底；CJK 感知估算，含工具输出与调用参数；配了 contextWindow 的模型按窗口×0.6 动态取。超限在下一次模型调用前同步压缩，估算越过窗口×0.85 先触发占位降级——旧工具输出整批归档为占位提示，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
+| `himate.llm.call-log` | true | 大模型调用日志（logger 名 `LLM_CALL`）：每次模型请求一行流水（档案/协议/模型/消息数/耗时/token 用量），失败记 WARN；`false` 关闭，或 `logging.level.LLM_CALL=OFF` 仅静默本监听（demo 档案与连通性测试不挂） |
 | `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
 | `skills.dirs` | ~/.agents/skills,~/.himate/skills | Agent Skills 扫描目录 |
