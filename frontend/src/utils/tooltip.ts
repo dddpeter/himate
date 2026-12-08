@@ -6,6 +6,7 @@
  * （约 120ms，键盘聚焦即时），视口边缘自动收拢，多行内容（含换行）按原样展示。
  *
  * 用法：`<button data-tip="说明文字">`；在应用入口调 initGlobalTooltip() 一次挂载。
+ * 定位默认 right-bottom（锚目标右下角，越界收拢/翻转）。
  * 长期可保留 aria-label 兼顾可访问性（data-tip 只负责视觉提示）。
  */
 
@@ -42,13 +43,19 @@ function show(target: Element): void {
   const el = ensureEl()
   el.textContent = text
   el.classList.add('global-tip--visible')
-  // 定位：默认挂目标下方居中，越界视口时水平收拢、垂直翻转到上方
+  // 定位（默认 right-bottom）：锚在目标右下角外扩一点；
+  // 右侧放不下改挂目标左侧，再放不下按视口右缘收拢；下方放不下翻转到上方
   const r = target.getBoundingClientRect()
   const tw = el.offsetWidth
   const th = el.offsetHeight
-  let x = r.left + r.width / 2 - tw / 2
-  x = Math.max(8, Math.min(x, window.innerWidth - tw - 8))
+  let x = r.right + 8
   let y = r.bottom + 6
+  if (x + tw > window.innerWidth - 8) {
+    x = Math.max(8, r.left - tw - 8)
+  }
+  if (x + tw > window.innerWidth - 8) {
+    x = Math.max(8, window.innerWidth - tw - 8)
+  }
   if (y + th > window.innerHeight - 8) {
     y = Math.max(8, r.top - th - 6)
   }
