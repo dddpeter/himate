@@ -89,15 +89,6 @@ agent:
 #               "env": {"SOME_VAR": "x"}, "envInherit": true}
 #   }
 # }
-# 以下旧版 yml 配置仍兼容（search/database 两个固定 server，http 类型）
-mcp:
-  servers:
-    search:
-      url: ${MCP_SEARCH_URL:http://localhost:3000/mcp}
-      enabled: ${MCP_SEARCH_ENABLED:false}
-    database:
-      url: ${MCP_DATABASE_URL:http://localhost:3001/mcp}
-      enabled: ${MCP_DATABASE_ENABLED:false}
 
 # 技能（标准 Agent Skills：每个技能一个子目录，内含 SKILL.md）
 # 默认扫描 ~/.agents/skills 与 ~/.himate/skills，可用逗号分隔覆盖

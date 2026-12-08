@@ -44,8 +44,14 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
     private final McpSyncClient delegate;
     private final ObjectMapper objectMapper = new ObjectMapper();
 
+    /** 兼容既有 5 参数调用（无协议版本覆盖，用 SDK 默认值）。 */
     OfficialSdkMcpClient(String key, String baseUrl, String endpoint, Duration timeout,
                          Map<String, String> headers) {
+        this(key, baseUrl, endpoint, timeout, headers, null);
+    }
+
+    OfficialSdkMcpClient(String key, String baseUrl, String endpoint, Duration timeout,
+                         Map<String, String> headers, String protocolVersion) {
         this.key = key;
         // 装载期一次性校验（评审 P2-3）：非法头值（含 CR/LF/空白键）若留到每次调用时注入，
         // 会在 callTool 里抛面目全非的 IllegalArgumentException 且连 server 名都看不到；
@@ -64,6 +70,10 @@ final class OfficialSdkMcpClient implements dev.langchain4j.mcp.client.McpClient
         var transportBuilder = HttpClientStreamableHttpTransport.builder(baseUrl)
                 .endpoint(endpoint)
                 .connectTimeout(timeout);
+        // 部分服务端（如智谱 MCP 网关）只接受 2024-11-05，不按协商流程回退，需显式限定协议版本
+        if (protocolVersion != null && !protocolVersion.isBlank()) {
+            transportBuilder.supportedProtocolVersions(List.of(protocolVersion));
+        }
         if (headers != null && !headers.isEmpty()) {
             // 每个请求（含 initialize/ping/tools 全链路）都注入自定义头（如 Authorization）
             transportBuilder.addHttpRequestCustomizer((builder, method, uri, mediaType, context) ->

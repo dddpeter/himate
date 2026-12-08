@@ -58,10 +58,11 @@ public class McpServerLoader {
      * @param env   stdio 环境变量覆盖（远程类型为空）
      * @param envInherit stdio 子进程是否继承完整用户环境（false=封闭模式，仅基础环境 + env）
      * @param source 定义来源（配置文件路径；旧版 yml 为 "application.yml"），管理界面据此定位删除目标
+     * @param protocolVersion 可选的 MCP 协议版本（如 2024-11-05）；为 null 时用 SDK 默认值
      */
     public record ServerDef(String name, String type, String url, boolean enabled, Duration timeout,
                             Map<String, String> headers, List<String> command, Map<String, String> env,
-                            boolean envInherit, String source) {
+                            boolean envInherit, String source, String protocolVersion) {
 
         public static final String TYPE_HTTP = McpServerLoader.TYPE_HTTP;
         public static final String TYPE_SSE = McpServerLoader.TYPE_SSE;
@@ -186,9 +187,11 @@ public class McpServerLoader {
         if (headersNode != null && headersNode.isObject()) {
             headersNode.fields().forEachRemaining(h -> headers.put(h.getKey(), h.getValue().asText()));
         }
+        String protocolVersion = node.path("protocolVersion").asText("").trim();
         return new ServerDef(name, type == null ? TYPE_HTTP : type, url.asText().trim(),
                 node.path("enabled").asBoolean(true), Duration.ofSeconds(timeoutSec), headers,
-                List.of(), Map.of(), true, file.toString());
+                List.of(), Map.of(), true, file.toString(),
+                protocolVersion.isEmpty() ? null : protocolVersion);
     }
 
     /** stdio server 解析：command 必须有效，否则跳过。 */
@@ -201,7 +204,7 @@ public class McpServerLoader {
         int timeoutSec = node.path("timeout").asInt(60);
         return new ServerDef(name, TYPE_STDIO, "", node.path("enabled").asBoolean(true),
                 Duration.ofSeconds(timeoutSec), Map.of(), List.copyOf(command),
-                parseEnv(node), node.path("envInherit").asBoolean(true), file.toString());
+                parseEnv(node), node.path("envInherit").asBoolean(true), file.toString(), null);
     }
 
     /** 规范化 type 字段：http/sse/stdio（streamable-http 视为 http 别名）；未知或空返回 null。 */
@@ -261,7 +264,7 @@ public class McpServerLoader {
             // mcp.json 中同名条目优先，不覆盖
             defs.putIfAbsent(name, new ServerDef(name, TYPE_HTTP, url.trim(), enabled,
                     Duration.ofSeconds(timeoutSec), Map.of(), List.of(), Map.of(), true,
-                    "application.yml"));
+                    "application.yml", null));
         }
     }
 }

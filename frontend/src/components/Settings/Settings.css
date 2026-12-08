@@ -1123,3 +1123,15 @@
 }
 .settings-media__params:focus { border-color: var(--color-primary); outline: none; }
 .settings-media__edit-actions { display: flex; gap: 8px; margin-top: 6px; }
+
+/* MCP 删除的两击式确认（armed）：第一击后按钮进入实底危险色待确认态，3 秒自动复位 */
+.settings-btn--danger-armed {
+  background: var(--color-error-strong);
+  border-color: var(--color-error-strong);
+  color: #fff;
+}
+.settings-btn--danger-armed:hover {
+  background: var(--color-error);
+  border-color: var(--color-error);
+  color: #fff;
+}

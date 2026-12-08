@@ -176,8 +176,24 @@ public class McpController {
             return fail("在" + (t == McpConfigStore.Target.USER ? "用户级" : "项目级")
                     + "配置中未找到 server「" + name + "」，请确认来源后重试");
         }
-        String reloadMessage = reloadQuietly();
-        Map<String, Object> m = snapshot("已删除 server「" + name + "」。" + reloadMessage);
+        // 定向移除而非全量 reload：删除不再被其他 server 的建连耗时拖住（页面卡顿事故根因）
+        McpConfigStore.Target other = t == McpConfigStore.Target.USER
+                ? McpConfigStore.Target.PROJECT : McpConfigStore.Target.USER;
+        String reloadMessage;
+        if (store.contains(name, other)) {
+            // 另一层级仍有同名条目：与全量 reload 同语义——按幸存定义重建并继续生效
+            manager.removeServer(name);
+            try {
+                manager.enableOne(name);
+                reloadMessage = "（另一层级仍有同名条目，已按其重建并继续生效）";
+            } catch (IllegalStateException e) {
+                reloadMessage = "（另一层级同名条目重建失败：" + e.getMessage() + "）";
+            }
+        } else {
+            manager.removeServer(name);
+            reloadMessage = "";
+        }
+        Map<String, Object> m = snapshot("已删除 server「" + name + "」" + reloadMessage);
         m.put("ok", true);
         m.put("name", name);
         return m;
@@ -216,11 +232,23 @@ public class McpController {
                 ? McpConfigStore.Target.PROJECT : McpConfigStore.Target.USER;
         String warn = store.contains(name, other)
                 ? "（另一层级也有同名条目，项目级优先，实际生效的是项目级）" : "";
-        String reloadMessage = reloadQuietly();
-        McpManager.ServerStatus now = manager.statuses().stream()
-                .filter(s -> s.name().equals(name)).findFirst().orElse(null);
+        // 定向启停而非全量 reload：禁用即刻返回（旧客户端异步关闭），启用只建本 server 的客户端；
+        // 另一层级同名覆盖时运行中的客户端语义不变，无需任何重建
+        McpManager.ServerStatus now;
+        String note;
+        if (enabled) {
+            try {
+                now = manager.enableOne(name);
+            } catch (IllegalStateException e) {
+                return fail(e.getMessage());
+            }
+            note = now.connected() ? "" : "（初始化失败，已标记为不可用，鼠标悬停状态点看原因）";
+        } else {
+            now = manager.disableOne(name);
+            note = "";
+        }
         Map<String, Object> m = snapshot("已" + (enabled ? "启用" : "禁用") + " server「" + name + "」"
-                + warn + "。" + reloadMessage);
+                + warn + (note.isEmpty() ? "" : "。" + note));
         m.put("ok", true);
         m.put("name", name);
         m.put("enabled", enabled);

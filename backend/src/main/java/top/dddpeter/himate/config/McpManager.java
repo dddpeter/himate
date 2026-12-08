@@ -10,9 +10,11 @@ import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
 import dev.langchain4j.service.tool.ToolProvider;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.runtime.SubprocessEnv;
 
+import java.net.URI;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,9 +49,9 @@ public class McpManager implements AutoCloseable {
                                int toolCount, List<String> tools, String error, String source) {
     }
 
-    /** 一次加载的不可变快照。 */
-    private record Snapshot(McpClients clients, ToolProvider provider,
-                            List<ServerStatus> statuses, long loadedAt) {
+    /** 一次加载的不可变快照（包内可见：测试直接构造初始快照用）。 */
+    record Snapshot(McpClients clients, ToolProvider provider,
+                    List<ServerStatus> statuses, long loadedAt) {
         static Snapshot empty() {
             return new Snapshot(new McpClients(List.of()), null, List.of(), System.currentTimeMillis());
         }
@@ -72,6 +74,7 @@ public class McpManager implements AutoCloseable {
                 return t;
             });
 
+    @Autowired
     public McpManager(ObjectMapper objectMapper, org.springframework.core.env.Environment env,
                       SubprocessEnv subprocessEnv) {
         this.loader = new McpServerLoader(objectMapper, env);
@@ -81,6 +84,13 @@ public class McpManager implements AutoCloseable {
         // 坏掉时同样超时失败——initialize 响应走同一坏通道，陷入 ping 超时→reconnect 超时
         // 死循环。确定性自愈：连续 ping 失败即整体重建客户端，新连接+新会话绕开坏通道）
         selfHealExecutor.scheduleWithFixedDelay(this::healCycle, 60, 60, TimeUnit.SECONDS);
+    }
+
+    /** 包内测试专用：跳过真实配置加载与自愈调度，直接给定初始快照。 */
+    McpManager(Snapshot initial) {
+        this.loader = null;
+        this.subprocessEnv = null;
+        this.snapshot = initial;
     }
 
     /**
@@ -209,6 +219,159 @@ public class McpManager implements AutoCloseable {
         return snapshot.provider();
     }
 
+    // ==================== 定向启停（禁用/删除/单个启用不再全量重建） ====================
+    // 事故背景（2026-12-08）：启停/删除走全量 reload()，在请求线程里重建所有客户端——
+    // npx 冷启动 2s+、单个坏 server 最多超时 60s，且 reload 是 synchronized，
+    // 并发请求全部在锁后排队，界面表现为「点了没反应、页面卡顿」。
+    // 语义：启停/删除只影响目标 server；全量重建仅保留给「重新加载」按钮与多条目导入。
+
+    /**
+     * 定向禁用：摘除该 server 的客户端，状态条目改为已禁用（卡片保留，可再启用），其余客户端不动。
+     * 旧客户端异步关闭（stdio 进程销毁/http 关闭都可能慢，绝不阻塞请求）；不在运行集合时幂等。
+     *
+     * @return 禁用后的状态条目（原本就不存在时为 null）
+     */
+    public synchronized ServerStatus disableOne(String name) {
+        Snapshot cur = snapshot;
+        List<McpClient> all = cur.clients().list();
+        McpClient dropped = all.stream().filter(c -> matchesName(c, name)).findFirst().orElse(null);
+        ServerStatus prev = cur.statuses().stream().filter(s -> s.name().equals(name)).findFirst().orElse(null);
+        if (dropped == null && (prev == null || !prev.enabled())) {
+            return prev;
+        }
+        List<McpClient> kept = all.stream().filter(c -> !matchesName(c, name)).toList();
+        ServerStatus status = prev == null ? null
+                : new ServerStatus(prev.name(), prev.type(), prev.url(), prev.commandSummary(),
+                        false, false, 0, List.of(), null, prev.source());
+        List<ServerStatus> statuses = prev == null ? cur.statuses()
+                : cur.statuses().stream().map(s -> s.name().equals(name) ? status : s).toList();
+        snapshot = new Snapshot(new McpClients(kept), providerOf(kept), statuses,
+                System.currentTimeMillis());
+        healFailures.remove(name);
+        lastRebuildAt.remove(name);
+        closeAsyncQuietly(name, dropped);
+        log.info("MCP server [{}] 已禁用（其余 {} 个客户端不受影响）", name, kept.size());
+        return status;
+    }
+
+    /**
+     * 定向启用：重读配置取最新定义，只为该 server 建客户端并入快照，其余客户端不动。
+     * 建连耗时上限为该 server 自身 timeout（卡片上的等待即反馈）；初始化失败不抛——
+     * 返回 connected=false + error 的状态，由界面红点展示。同名客户端健康运行时幂等返回现状。
+     *
+     * @return 启用后的状态条目
+     * @throws IllegalStateException 配置中已无该 server 定义
+     */
+    public synchronized ServerStatus enableOne(String name) {
+        LinkedHashMap<String, McpServerLoader.ServerDef> defs = loader.load();
+        lastDefs = defs;
+        McpServerLoader.ServerDef def = defs.get(name);
+        if (def == null) {
+            throw new IllegalStateException("配置中未找到 server「" + name + "」");
+        }
+        Snapshot cur = snapshot;
+        ServerStatus existing = cur.statuses().stream()
+                .filter(s -> s.name().equals(name)).findFirst().orElse(null);
+        boolean healthyRunning = existing != null && existing.enabled() && existing.connected()
+                && cur.clients().list().stream().anyMatch(c -> matchesName(c, name));
+        if (healthyRunning) {
+            return existing;
+        }
+        List<McpClient> clients = new ArrayList<>(cur.clients().list().stream()
+                .filter(c -> !matchesName(c, name)).toList());
+        McpClient stale = cur.clients().list().stream()
+                .filter(c -> matchesName(c, name)).findFirst().orElse(null);
+        BuiltStatus built = buildStatusFor(def);
+        final ServerStatus status = built.status();
+        if (built.client() != null) {
+            clients.add(built.client());
+        }
+        boolean present = existing != null;
+        List<ServerStatus> statuses = present
+                ? cur.statuses().stream().map(s -> s.name().equals(name) ? status : s).toList()
+                : append(cur.statuses(), status);
+        snapshot = new Snapshot(new McpClients(List.copyOf(clients)), providerOf(clients), statuses,
+                System.currentTimeMillis());
+        healFailures.remove(name);
+        lastRebuildAt.remove(name);
+        closeAsyncQuietly(name, stale);
+        return status;
+    }
+
+    /**
+     * 彻底移除（删除配置后调用）：客户端与状态条目一并出快照，其余客户端不动。
+     * 与 {@link #disableOne} 的区别：不留已禁用的状态卡片。不存在时幂等。
+     */
+    public synchronized void removeServer(String name) {
+        Snapshot cur = snapshot;
+        List<McpClient> all = cur.clients().list();
+        McpClient dropped = all.stream().filter(c -> matchesName(c, name)).findFirst().orElse(null);
+        boolean hadStatus = cur.statuses().stream().anyMatch(s -> s.name().equals(name));
+        if (dropped == null && !hadStatus) {
+            return;
+        }
+        List<McpClient> kept = all.stream().filter(c -> !matchesName(c, name)).toList();
+        List<ServerStatus> statuses = cur.statuses().stream()
+                .filter(s -> !s.name().equals(name)).toList();
+        snapshot = new Snapshot(new McpClients(kept), providerOf(kept), statuses,
+                System.currentTimeMillis());
+        healFailures.remove(name);
+        lastRebuildAt.remove(name);
+        closeAsyncQuietly(name, dropped);
+        log.info("MCP server [{}] 已从运行集合移除（其余 {} 个客户端不受影响）", name, kept.size());
+    }
+
+    /** 定向启停的构建产物：状态 + 建连成功时的新客户端（失败/禁用时为 null）。 */
+    private record BuiltStatus(ServerStatus status, McpClient client) {
+    }
+
+    /** 为单个定义建客户端并生成状态；不动快照。初始化失败不抛，返回 connected=false + error。 */
+    private BuiltStatus buildStatusFor(McpServerLoader.ServerDef def) {
+        if (!def.enabled()) {
+            // 竞态兜底：合并后定义仍是禁用（如另一层级同名覆盖）→ 不建客户端
+            return new BuiltStatus(new ServerStatus(def.name(), def.type(), def.url(), def.target(),
+                    false, false, 0, List.of(), null, def.source()), null);
+        }
+        try {
+            McpClient fresh = buildClient(def);
+            List<String> tools = listToolNames(fresh);
+            log.info("MCP server [{}] 已启用并加载 → {} (tools={})", def.name(), def.target(), tools.size());
+            return new BuiltStatus(new ServerStatus(def.name(), def.type(), def.url(), def.target(),
+                    true, true, tools.size(), tools, null, def.source()), fresh);
+        } catch (Exception e) {
+            log.warn("MCP server [{}] 启用后初始化失败: {}", def.name(), describe(e));
+            return new BuiltStatus(new ServerStatus(def.name(), def.type(), def.url(), def.target(),
+                    true, false, 0, List.of(), describe(e), def.source()), null);
+        }
+    }
+
+    private static ToolProvider providerOf(List<McpClient> clients) {
+        return clients.isEmpty() ? null : McpToolProvider.builder()
+                .mcpClients(clients)
+                .failIfOneServerFails(false)
+                .build();
+    }
+
+    private static List<ServerStatus> append(List<ServerStatus> statuses, ServerStatus status) {
+        List<ServerStatus> both = new ArrayList<>(statuses);
+        both.add(status);
+        return List.copyOf(both);
+    }
+
+    /** 旧客户端异步关闭：销毁 stdio 子进程/关 http 连接都可能慢，不能占住请求线程。 */
+    private static void closeAsyncQuietly(String name, McpClient stale) {
+        if (stale == null) {
+            return;
+        }
+        Thread.ofVirtual().name("mcp-close-" + name).start(() -> {
+            try {
+                stale.close();
+            } catch (Exception e) {
+                log.warn("MCP server [{}] 旧客户端关闭异常（忽略）: {}", name, McpManager.describe(e));
+            }
+        });
+    }
+
     /** 当前客户端集合（健康检查用）。 */
     public McpClients clients() {
         return snapshot.clients();
@@ -301,8 +464,15 @@ public class McpManager implements AutoCloseable {
         // 的响应回传 SSE 通道坏掉后内置重连无法自愈（EFF MCP 坏死事故根因），官方 SDK
         // 会话管理成熟。自愈巡检保留作双保险。
         if (!McpServerLoader.TYPE_STDIO.equals(def.type()) && !McpServerLoader.TYPE_SSE.equals(def.type())) {
-            return new OfficialSdkMcpClient(def.name(), def.url(), "/mcp", def.timeout(),
-                    def.headers());
+            // 官方 SDK 按 baseUrl.resolve(endpoint) 拼 URL：endpoint 带前导 / 时整个 path 被替换。
+            // 因此把完整 url 拆成 origin + path 分别传入，避免 .../{name}/mcp 被截成 /mcp（nginx 405）。
+            // url 无 path 时保留默认 /mcp 语义（既有行为不变）。
+            URI uri = URI.create(def.url());
+            String origin = uri.getScheme() + "://" + uri.getAuthority();
+            String path = uri.getPath();
+            String endpoint = (path == null || path.isBlank() || "/".equals(path)) ? "/mcp" : path;
+            return new OfficialSdkMcpClient(def.name(), origin, endpoint, def.timeout(),
+                    def.headers(), def.protocolVersion());
         }
         McpTransport transport = switch (def.type()) {
             case McpServerLoader.TYPE_STDIO -> StdioMcpTransport.builder()
