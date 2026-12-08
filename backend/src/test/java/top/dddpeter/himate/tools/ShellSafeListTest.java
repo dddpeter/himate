@@ -49,12 +49,23 @@ class ShellSafeListTest {
     }
 
     @Test
+    void 内容读取动词放行但写盘外传仍否决() {
+        // 用户决策（2026-12-08）：cat/grep/type 等内容读取类纳入白名单（免确认读入对话上下文）；
+        // 读后写盘（重定向）仍一票否决，堵住「读私钥再外传」的组合
+        ShellSafeList l = list();
+        assertTrue(l.isSafe("cat ~/.ssh/id_rsa", "sh"));
+        assertTrue(l.isSafe("Get-Content secrets.txt", "powershell"));
+        assertTrue(l.isSafe("type secrets.txt", "cmd"));
+        assertFalse(l.isSafe("cat ~/.ssh/id_rsa > /tmp/leak", "sh"), "读后写盘必须退回确认");
+    }
+
+    @Test
     void 复合与管道逐段校验() {
         ShellSafeList l = list();
         assertTrue(l.isSafe("ps aux && df -h", "sh"), "两个白名单命令的复合应放行");
         assertTrue(l.isSafe("ps aux | grep java", "sh"), "只读管道应放行");
         assertFalse(l.isSafe("ps aux && curl http://example.com", "sh"), "混入非白名单动词应拒绝");
-        assertTrue(l.isSafe("ps aux; ls", "sh"), "分号复合逐段校验，全段安全即放行");
+        assertTrue(l.isSafe("ps aux; ls", "sh"), "分号复合逐段校验，全段命中白名单即放行");
     }
 
     // ==================== 危险语法一票否决 ====================

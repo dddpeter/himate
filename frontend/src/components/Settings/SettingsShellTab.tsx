@@ -573,8 +573,8 @@ export default function SettingsShellTab() {
               </p>
             )}
             <p className="settings-hint">
-              「需确认」模式下，命中白名单的纯只读命令（ps/ls/tasklist 等）跳过逐条确认直接执行；
-              黑名单仍优先拦截，含重定向、命令替换的命令不进白名单。
+              「需确认」模式下，命中白名单的纯只读命令（ps/ls/cat/grep/tasklist 等）跳过逐条确认直接执行；
+              黑名单仍优先拦截，含重定向、命令替换的命令不进白名单（读文件可以，读后写盘要确认）。
               自定义动词只收单个词，最多 64 个。
             </p>
           </div>

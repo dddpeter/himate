@@ -28,7 +28,8 @@ import java.util.regex.Pattern;
  *       {@code cat ~/.ssh/id_rsa > /tmp/leak} 式泄密与 {@code echo $(wget ...)} 式夹带；</li>
  *   <li>内置表只收<b>纯只读</b>动词，按解析出的 shell 家族（{@code sh/bash/powershell/cmd}，见
  *       {@link ShellLocator}）分流；「常用但能写/能杀」的一律不收：{@code find}（-delete/-exec）、
- *       {@code kill/chmod/chown/mv/cp/tee/xargs/git/sudo}；</li>
+ *       {@code kill/chmod/chown/mv/cp/tee/xargs/git/sudo}；内容读取类（cat/grep/type 等）
+ *       按用户决策（2026-12-08）纳入白名单，读取结果只进对话上下文，写盘外传已被重定向否决挡住；</li>
  *   <li>用户扩展（{@link #KEY_EXTRA}）只收单个动词，拒收带空格/元字符的串，上限对齐
  *       {@link HitlPolicyService}（64 条、128 字符）。</li>
  * </ul>
@@ -48,7 +49,7 @@ public class ShellSafeList {
     private static final int MAX_EXTRA = 64;
     private static final int MAX_VERB_LEN = 128;
 
-    /** 命令分段：{@code ; && || | 换行}。管道连接的两条只读命令（ps | grep）整体放行。 */
+    /** 命令分段：{@code ; && || | 换行}。管道连接的两条白名单命令（ps | grep）整体放行。 */
     private static final Pattern SEGMENT_SPLIT = Pattern.compile("\\s*(?:&&|\\|\\||[;|]|\\r?\\n)\\s*");
 
     /** 危险字符：重定向 {@code > >> <} 与命令替换 {@code $ `}——段内出现任何一个即否决。 */
@@ -57,21 +58,28 @@ public class ShellSafeList {
     /** 动词清洗时额外拒绝的元字符（FORBIDDEN_CHARS 之外的注入面）。 */
     private static final String VERB_REJECT_CHARS = "><$`;|&()!'\"\\\n\r\t";
 
-    /** POSIX 家族（sh / Windows Git Bash；Linux 与 macOS 并集，纯只读诊断）。 */
+    /**
+     * POSIX 家族（sh / Windows Git Bash；Linux 与 macOS 并集，纯只读诊断）。
+     * 内容读取类（cat/grep/head/tail/file）按用户决策（2026-12-08）纳入——重定向否决已挡住
+     * 「读后写盘外传」，直接读入对话上下文属用户自担风险；黑名单/提权前缀仍前置拦截。
+     */
     private static final Set<String> POSIX = Set.of(
             "cat", "date", "df", "du", "file", "free", "grep", "head", "hostname", "id",
             "iostat", "ls", "lsblk", "lscpu", "lsof", "netstat", "ps", "pwd", "ss", "stat",
             "sw_vers", "system_profiler", "tail", "uname", "uptime", "vmstat", "wc",
             "whereis", "which", "whoami");
 
-    /** PowerShell 家族（存小写，匹配不区分大小写；别名与全名都收：gps/Get-Process 等）。 */
+    /**
+     * PowerShell 家族（存小写，匹配不区分大小写；别名与全名都收：gps/Get-Process 等）。
+     * 同 POSIX：内容读取类（cat/gc/get-content/select-string/sls）纳入白名单。
+     */
     private static final Set<String> POWERSHELL = Set.of(
             "cat", "dir", "driverquery", "gc", "gci", "get-childitem", "get-content",
             "get-date", "get-item", "get-location", "get-process", "get-service", "gl",
             "gps", "hostname", "ipconfig", "ls", "pwd", "select-string", "sls",
             "systeminfo", "tasklist", "tree", "where", "whoami");
 
-    /** cmd 家族（Windows 原生只读）。 */
+    /** cmd 家族（Windows 原生只读；findstr/type 等内容读取类同上纳入）。 */
     private static final Set<String> CMD = Set.of(
             "dir", "driverquery", "findstr", "hostname", "ipconfig", "systeminfo",
             "tasklist", "tree", "type", "ver", "where", "whoami");
