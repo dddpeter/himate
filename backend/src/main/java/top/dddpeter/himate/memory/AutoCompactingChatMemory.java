@@ -699,6 +699,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
                     memoryId, estBefore, oldMessages.size());
             return;
         }
+        log.info("开始压缩会话记忆: id={} 总 {} 条 ≈{} tok（摘要区 {} 条 ≈{} tok，阈值 {} tok）",
+                memoryId, current.size(), estBefore, oldMessages.size(), oldRegionTokens, effectiveThresholdTokens());
         notify(new CompactionEvent("compacting", current.size(), estBefore, 0, 0, 0));
 
         String summary = summarize(oldMessages, currentTaskText());

@@ -24,7 +24,7 @@ class ModelFactoryTest {
     }
 
     private ModelFactory newFactory() {
-        return new ModelFactory(newAiConfig(), "http://hqai.example/passthrough", "", "");
+        return new ModelFactory(newAiConfig(), "http://hqai.example/passthrough", "", "", true);
     }
 
     private ModelProfile profile(String protocol, String apiKey, String model) {

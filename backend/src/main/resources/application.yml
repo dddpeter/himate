@@ -187,6 +187,8 @@ himate:
     local-only: ${HIMATE_API_LOCAL_ONLY:true}   # 管理端点仅本机限制的首次默认值；「服务监听」保存后跟随 SQLite（localOnly 动态生效）
   log:
     dir: ${HIMATE_LOG_DIR:}
+  llm:
+    call-log: ${HIMATE_LLM_CALL_LOG:true}   # 大模型调用日志：每次模型请求一行流水（档案/模型/耗时/token，logger 名 LLM_CALL）；false 关闭（重启生效）
 
 logging:
   level:

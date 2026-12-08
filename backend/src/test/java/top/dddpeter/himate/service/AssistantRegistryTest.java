@@ -68,7 +68,7 @@ class AssistantRegistryTest {
         when(aiConfig.defaultProfile()).thenReturn(null);
         when(aiConfig.demoChatModel()).thenReturn(chatModel);
         when(aiConfig.demoStreamingChatModel()).thenReturn(streamingModel);
-        ModelFactory modelFactory = new ModelFactory(aiConfig, "http://hqai.example/passthrough", "", "");
+        ModelFactory modelFactory = new ModelFactory(aiConfig, "http://hqai.example/passthrough", "", "", true);
         FileChatMemoryStore memoryStore = mock(FileChatMemoryStore.class);
         when(memoryStore.getMessages(any())).thenReturn(List.of());
 

@@ -4,17 +4,20 @@ import dev.langchain4j.model.anthropic.AnthropicChatModel;
 import dev.langchain4j.model.anthropic.AnthropicStreamingChatModel;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
+import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.openai.OpenAiChatModel;
 import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.hqai.HqaiHttpClientBuilder;
+import top.dddpeter.himate.llm.LlmCallLogListener;
 import top.dddpeter.himate.llm.SelfHealingChatModel;
 import top.dddpeter.himate.llm.SelfHealingStreamingChatModel;
 import top.dddpeter.himate.model.ModelProfile;
 
 import java.time.Duration;
+import java.util.List;
 
 /**
  * 按档案动态构建模型实例（启动期与运行时唯一构建入口）。
@@ -40,15 +43,18 @@ public class ModelFactory {
     private final String hqaiBaseUrl;
     private final String hqaiKeyId;
     private final String hqaiSecretKey;
+    private final boolean llmCallLog;
 
     public ModelFactory(AiConfig aiConfig,
                         @Value("${hqai.base-url:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}") String hqaiBaseUrl,
                         @Value("${hqai.key-id:}") String hqaiKeyId,
-                        @Value("${hqai.secret-key:}") String hqaiSecretKey) {
+                        @Value("${hqai.secret-key:}") String hqaiSecretKey,
+                        @Value("${himate.llm.call-log:true}") boolean llmCallLog) {
         this.aiConfig = aiConfig;
         this.hqaiBaseUrl = hqaiBaseUrl;
         this.hqaiKeyId = hqaiKeyId;
         this.hqaiSecretKey = hqaiSecretKey;
+        this.llmCallLog = llmCallLog;
     }
 
     /** 按档案构建同步模型。 */
@@ -62,7 +68,8 @@ public class ModelFactory {
                         .temperature(temperature)
                         // 上游 reasoning 内容映射进 AiMessage.thinking（默认 false 时被静默丢弃）
                         .returnThinking(true)
-                        .timeout(DEFAULT_TIMEOUT);
+                        .timeout(DEFAULT_TIMEOUT)
+                        .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
                 }
@@ -76,13 +83,14 @@ public class ModelFactory {
                         .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
                         // 响应里的 thinking 块映射进 AiMessage.thinking（默认 false 时被静默丢弃）
                         .returnThinking(true)
-                        .timeout(DEFAULT_TIMEOUT);
+                        .timeout(DEFAULT_TIMEOUT)
+                        .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
                 }
                 yield builder.build();
             }
-            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT);
+            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT, callLogListeners(p));
             case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
             default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
         }, p);
@@ -102,7 +110,8 @@ public class ModelFactory {
                         .temperature(temperature)
                         // 上游 reasoning 增量映射到 onPartialThinking（默认 false 时不回调，思考流被静默丢弃）
                         .returnThinking(true)
-                        .timeout(DEFAULT_TIMEOUT);
+                        .timeout(DEFAULT_TIMEOUT)
+                        .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
                 }
@@ -116,13 +125,15 @@ public class ModelFactory {
                         .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
                         // 响应 thinking 增量映射到 onPartialThinking（默认 false 时不回调）
                         .returnThinking(true)
-                        .timeout(DEFAULT_TIMEOUT);
+                        .timeout(DEFAULT_TIMEOUT)
+                        .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
                 }
                 yield builder.build();
             }
-            case ModelProfile.PROTOCOL_HQAI -> hqaiStreamingChatModel(p, temperature, DEFAULT_TIMEOUT);
+            case ModelProfile.PROTOCOL_HQAI ->
+                    hqaiStreamingChatModel(p, temperature, DEFAULT_TIMEOUT, callLogListeners(p));
             case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoStreamingChatModel();
             default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
         }, p);
@@ -178,7 +189,7 @@ public class ModelFactory {
                 }
                 yield builder.build();
             }
-            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, 0.0, TEST_TIMEOUT);
+            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, 0.0, TEST_TIMEOUT, List.of());
             case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
             default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
         };
@@ -207,7 +218,17 @@ public class ModelFactory {
         return p.getProtocol() == null ? "" : p.getProtocol().toLowerCase();
     }
 
-    private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout) {
+    /**
+     * 大模型调用日志监听器（{@code himate.llm.call-log}，默认开）：正式模型每次请求一行流水
+     * （档案/协议/模型/耗时/token），见 {@link LlmCallLogListener}。关闭时返回空表不挂载。
+     * demo 预构建实例与连通性测试模型不挂（短调直出，保持原样）。
+     */
+    private List<ChatModelListener> callLogListeners(ModelProfile p) {
+        return llmCallLog ? List.of(new LlmCallLogListener(p.getId(), protocolOf(p))) : List.of();
+    }
+
+    private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout,
+                                    List<ChatModelListener> listeners) {
         String[] creds = hqaiCredentialsOf(p);
         return OpenAiChatModel.builder()
                 .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1]))
@@ -216,10 +237,12 @@ public class ModelFactory {
                 .temperature(temperature)
                 .returnThinking(true)    // 同 openai 协议：reasoning 映射进 AiMessage.thinking
                 .timeout(timeout)
+                .listeners(listeners)
                 .build();
     }
 
-    private StreamingChatModel hqaiStreamingChatModel(ModelProfile p, double temperature, Duration timeout) {
+    private StreamingChatModel hqaiStreamingChatModel(ModelProfile p, double temperature, Duration timeout,
+                                                      List<ChatModelListener> listeners) {
         String[] creds = hqaiCredentialsOf(p);
         return OpenAiStreamingChatModel.builder()
                 .httpClientBuilder(new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1]))
@@ -228,6 +251,7 @@ public class ModelFactory {
                 .temperature(temperature)
                 .returnThinking(true)    // 同 openai 协议：reasoning 增量映射到 onPartialThinking
                 .timeout(timeout)
+                .listeners(listeners)
                 .build();
     }
 
