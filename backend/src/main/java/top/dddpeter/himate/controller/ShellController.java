@@ -42,19 +42,22 @@ public class ShellController {
     private final ShellTools shellTools;
 
     private final top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService;
+    private final top.dddpeter.himate.tools.ShellSafeList safeList;
 
     public ShellController(ShellProperties properties,
                            ShellSettings settings,
                            ShellConfirmService confirmService,
                            ShellHistoryStore historyStore,
                            ShellTools shellTools,
-                           top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService) {
+                           top.dddpeter.himate.tools.HitlPolicyService hitlPolicyService,
+                           top.dddpeter.himate.tools.ShellSafeList safeList) {
         this.properties = properties;
         this.settings = settings;
         this.confirmService = confirmService;
         this.historyStore = historyStore;
         this.shellTools = shellTools;
         this.hitlPolicyService = hitlPolicyService;
+        this.safeList = safeList;
     }
 
     /** 会话级 HITL 档位查询（ask 默认）。 */
@@ -102,8 +105,30 @@ public class ShellController {
         m.put("shell", settings.shell());
         m.put("shells", ShellSettings.SHELLS.stream().sorted().toList());
         m.put("shellResolved", shellTools.resolvedShell());
+        m.put("safeCommands", safeList.extras());
+        m.put("builtinSafeVerbs", safeList.builtinVerbs(shellTools.resolvedShellKind()));
         m.put("pending", confirmService.pending());
         return m;
+    }
+
+    /**
+     * 安全命令白名单（confirm 模式免确认动词表）：{@code {commands: [动词...]}} 全量替换。
+     * 动词仅单个词（无空格/管道/重定向），上限 64 条、单条 128 字符；返回 {@code ok=false}
+     * 时携带 {@code error}。
+     */
+    @org.springframework.web.bind.annotation.PutMapping("/tools/shell/safe-commands")
+    public Map<String, Object> setSafeCommands(
+            @org.springframework.web.bind.annotation.RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("commands");
+        if (!(raw instanceof List<?> list)) {
+            return Map.of("ok", false, "error", "缺少 commands 参数");
+        }
+        try {
+            List<String> saved = safeList.setExtras(list.stream().map(String::valueOf).toList());
+            return Map.of("ok", true, "commands", saved);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        }
     }
 
     /**

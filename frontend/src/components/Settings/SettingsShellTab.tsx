@@ -8,6 +8,7 @@ import {
   setShellDirs,
   setShellEnabled,
   setShellMode,
+  setShellSafeCommands,
   setTerminalEnabled,
   settleShellConfirm,
 } from '../../api/client'
@@ -55,6 +56,12 @@ export default function SettingsShellTab() {
   const dirBaselineRef = useRef<string[]>([])
   const dirDraftRef = useRef<string[]>([])
   const [dirInput, setDirInput] = useState('')
+  // 安全命令白名单编辑态（同允许目录：baseline/draft + ref 镜像脏保护，防 2s 轮询冲掉草稿）
+  const [safeBaseline, setSafeBaseline] = useState<string[]>([])
+  const [safeDraft, setSafeDraftState] = useState<string[]>([])
+  const safeBaselineRef = useRef<string[]>([])
+  const safeDraftRef = useRef<string[]>([])
+  const [safeInput, setSafeInput] = useState('')
   // 自定义 shell 路径的输入态（与关键字选择互不干扰：填写后点「使用该路径」）
   const [shellPath, setShellPath] = useState('')
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
@@ -63,6 +70,12 @@ export default function SettingsShellTab() {
   const applyDraft = (v: string[]) => {
     dirDraftRef.current = v
     setDirDraftState(v)
+  }
+
+  /** 安全命令白名单草稿写入（同 applyDraft） */
+  const applySafeDraft = (v: string[]) => {
+    safeDraftRef.current = v
+    setSafeDraftState(v)
   }
 
   const load = useCallback(async () => {
@@ -79,6 +92,12 @@ export default function SettingsShellTab() {
     }
     dirBaselineRef.current = s.dirs
     setDirBaseline(s.dirs)
+    // 安全命令白名单：同样的脏保护（confirm 模式 2s 轮询不能冲掉编辑中的动词）
+    if (safeDraftRef.current.join('\n') === safeBaselineRef.current.join('\n')) {
+      applySafeDraft(s.safeCommands ?? [])
+    }
+    safeBaselineRef.current = s.safeCommands ?? []
+    setSafeBaseline(s.safeCommands ?? [])
   }, [])
 
   const loadHistory = useCallback(async () => {
@@ -237,6 +256,37 @@ export default function SettingsShellTab() {
   }
 
   const dirsDirty = dirDraft.join('\n') !== dirBaseline.join('\n')
+  const safeDirty = safeDraft.join('\n') !== safeBaseline.join('\n')
+
+  const addSafeVerb = () => {
+    const value = safeInput.trim().toLowerCase()
+    if (!value) return
+    if (safeDraft.includes(value)) {
+      fail('该动词已在白名单中')
+      return
+    }
+    applySafeDraft([...safeDraft, value])
+    setSafeInput('')
+    setMsg(null)
+    setError(null)
+  }
+
+  const removeSafeVerb = (verb: string) => {
+    applySafeDraft(safeDraft.filter((v) => v !== verb))
+  }
+
+  const saveSafeCommands = async () => {
+    if (busy) return
+    setBusy(true)
+    const r = await setShellSafeCommands(safeDraft)
+    setBusy(false)
+    if (!r.ok) {
+      fail(r.error || '保存失败')
+      return
+    }
+    flash(`已保存安全命令白名单（${r.commands?.length ?? safeDraft.length} 个自定义动词）`)
+    await load()
+  }
 
   return (
     <div className="settings-tab settings-skill">
@@ -459,6 +509,73 @@ export default function SettingsShellTab() {
             <p className="settings-hint">
               默认工作目录 <code>{status.cwd}</code>，超时 {status.maxTimeoutSeconds}s 强杀，
               输出各截断 {status.maxOutputBytes} 字节。
+            </p>
+          </div>
+
+          <div className="settings-memory__card">
+            <div className="settings-memory__head">
+              <span className="settings-memory__title">安全命令白名单</span>
+              <span className="settings-memory__meta">
+                {safeDraft.length} 个自定义动词{safeDirty ? ' · 未保存' : ''}
+              </span>
+            </div>
+            <ul className="settings-skill__list">
+              {safeDraft.map((verb) => (
+                <li key={verb} className="settings-skill__item">
+                  <div className="settings-skill__main">
+                    <code className="settings-shell__cmd">{verb}</code>
+                  </div>
+                  <div className="settings-shell__actions">
+                    <button
+                      type="button"
+                      className="settings-btn settings-btn--danger"
+                      disabled={busy}
+                      onClick={() => removeSafeVerb(verb)}
+                    >
+                      移除
+                    </button>
+                  </div>
+                </li>
+              ))}
+              {!safeDraft.length && <li className="settings-hint">暂无自定义动词。</li>}
+            </ul>
+
+            <div className="settings-shell__dir-input">
+              <label className="settings-field">
+                <input
+                  placeholder="单个命令动词，例如 uptime、tree"
+                  value={safeInput}
+                  onChange={(e) => setSafeInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      addSafeVerb()
+                    }
+                  }}
+                />
+              </label>
+              <button type="button" className="settings-btn" disabled={busy || !safeInput.trim()} onClick={addSafeVerb}>
+                添加
+              </button>
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary"
+                disabled={busy || !safeDirty}
+                onClick={() => void saveSafeCommands()}
+              >
+                保存白名单
+              </button>
+            </div>
+            {!!status.builtinSafeVerbs?.length && (
+              <p className="settings-hint">
+                内置只读动词（随 shell 家族变化，命中即免确认直接执行）：
+                <code>{status.builtinSafeVerbs.join('、')}</code>
+              </p>
+            )}
+            <p className="settings-hint">
+              「需确认」模式下，命中白名单的纯只读命令（ps/ls/tasklist 等）跳过逐条确认直接执行；
+              黑名单仍优先拦截，含重定向、命令替换的命令不进白名单。
+              自定义动词只收单个词，最多 64 个。
             </p>
           </div>
         </>

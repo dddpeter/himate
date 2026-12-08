@@ -552,6 +552,10 @@ export interface ShellStatus {
   shells?: string[]
   /** auto 探测/降级后实际使用的 shell（展示用，含路径） */
   shellResolved?: string
+  /** 用户扩展的安全命令动词（confirm 模式免确认；仅单个词，后端清洗校验） */
+  safeCommands?: string[]
+  /** 内置只读动词表（按当前解析 shell 家族返回，仅展示） */
+  builtinSafeVerbs?: string[]
   pending: ShellPending[]
 }
 
@@ -592,6 +596,8 @@ export interface ShellResult {
   enabled?: boolean
   /** 保存后的允许目录列表 */
   dirs?: string[]
+  /** 保存后的安全命令白名单动词 */
+  commands?: string[]
   /** 清空历史删除条数 */
   removed?: number
   items?: ShellHistoryItem[]

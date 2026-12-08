@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>三层安全门：①总闸 {@code agent.shell.allowed}/管理界面开关（关闭时调用直接拒绝）
  * ②运行模式 off/confirm/auto（SQLite 存储，可在管理界面切换）③{@link ShellGuard} 黑名单。
+ * confirm 模式下 {@link ShellSafeList} 白名单命中的纯只读命令免人工确认（黑名单仍前置拦截）。
  *
  * <p>硬约束：超时钳制 {@code max-timeout-seconds}（默认 120s）且到点连同子孙进程强杀；
  * 工作目录必须落在 {@link ShellSettings} 的允许目录内（默认 {@code ~/.himate} 与用户目录，
@@ -46,6 +47,8 @@ public class ShellTools {
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
     /** 会话级 HITL 策略（allow_all/allow_tools 白名单跳过确认；null=单测等无装配场景不生效）。 */
     private final HitlPolicyService hitlPolicyService;
+    /** 安全命令白名单（confirm 模式下纯只读命令免确认；null=单测等无装配场景不生效）。 */
+    private final ShellSafeList safeList;
     /** 确认请求的监听（流式链路据此往聊天窗口推确认卡），按会话持有（对齐 FileTools 同款机制）。 */
     private final java.util.concurrent.ConcurrentHashMap<String, ConfirmNotifier> notifiers =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -68,6 +71,7 @@ public class ShellTools {
                       SubprocessEnv subprocessEnv,
                       top.dddpeter.himate.chat.ChatModeService chatModeService,
                       HitlPolicyService hitlPolicyService,
+                      ShellSafeList safeList,
                       StopSignalRegistry stopSignals) {
         StopCheck.bind(stopSignals);
         this.properties = properties;
@@ -78,6 +82,7 @@ public class ShellTools {
         this.subprocessEnv = subprocessEnv;
         this.chatModeService = chatModeService;
         this.hitlPolicyService = hitlPolicyService;
+        this.safeList = safeList;
     }
 
     /**
@@ -178,6 +183,10 @@ public class ShellTools {
             if (hitlBypass) {
                 history.append(command, mode, -1, 0, true, "会话 HITL 档位放行（"
                         + hitlPolicyService.policyOf(sessionId).mode() + "）");
+            } else if (safeList != null && safeList.isSafe(command, resolvedShellCached().kind())) {
+                // 安全命令白名单：纯只读诊断命令免确认（黑名单已在其上方判定，绕不过；审计留痕）
+                history.append(command, mode, -1, 0, true, "安全命令白名单放行");
+                log.info("本地命令白名单放行: command={}", command);
             } else {
             // 带会话登记：审批写活跃回合（审计）；同时推确认卡到聊天窗口（此前只有管理界面能确认）
             String id = confirmService.request(sessionId, command, null, "shell");
@@ -333,6 +342,11 @@ public class ShellTools {
     /** 当前实际使用的 shell 展示名（设置界面「当前实际使用」；含降级后的结果）。 */
     public String resolvedShell() {
         return resolvedShellCached().display();
+    }
+
+    /** 当前实际使用的 shell 种类（sh/bash/powershell/cmd；安全命令白名单按家族选表）。 */
+    public String resolvedShellKind() {
+        return resolvedShellCached().kind();
     }
 
     /** 解析并缓存：探测 PATH 取子进程将看到的合并 PATH（与实际执行环境一致）。 */

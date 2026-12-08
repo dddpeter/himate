@@ -703,6 +703,16 @@ export async function setShellDirs(dirs: string[]): Promise<ShellResult> {
   }
 }
 
+/** 整体替换安全命令白名单（confirm 模式免确认动词表）；不抛错，失败时携带服务端原因 */
+export async function setShellSafeCommands(commands: string[]): Promise<ShellResult> {
+  try {
+    const { data } = await http.put<ShellResult>('/tools/shell/safe-commands', { commands })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
+  }
+}
+
 /** 确认/拒绝待执行的命令；不抛错 */
 export async function settleShellConfirm(confirmId: string, approve: boolean): Promise<ShellResult> {
   try {

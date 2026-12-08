@@ -87,6 +87,7 @@ class ShellToolsTest {
     private ShellTools tools(ShellProperties p, ShellSettings s) throws Exception {
         return new ShellTools(p, new ShellGuard(p), new ShellConfirmService(null), s,
                 new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null, null,
+                new ShellSafeList(memoryStore()),
                 new top.dddpeter.himate.service.StopSignalRegistry());
     }
 
@@ -149,10 +150,12 @@ class ShellToolsTest {
         ShellHistoryStore history = new ShellHistoryStore(jdbc(), props(false, "auto"));
         ShellTools closed = new ShellTools(props(false, "auto"), new ShellGuard(props(false, "auto")),
                 new ShellConfirmService(null), settings(props(false, "auto")), history, new SubprocessEnv(), null, null,
+                new ShellSafeList(memoryStore()),
                 new top.dddpeter.himate.service.StopSignalRegistry());
         ShellProperties offProps = props(true, "off");
         ShellTools off = new ShellTools(offProps, new ShellGuard(offProps),
                 new ShellConfirmService(null), settings(offProps), history, new SubprocessEnv(), null, null,
+                new ShellSafeList(memoryStore()),
                 new top.dddpeter.himate.service.StopSignalRegistry());
 
         assertTrue(closed.executeCommand("echo hi", 1).contains("未开启"));
@@ -162,6 +165,46 @@ class ShellToolsTest {
         assertEquals(2, items.size(), "两次拒绝都应留痕: " + items);
         assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("未开启")));
         assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("总闸关闭")));
+    }
+
+    // ==================== 安全命令白名单 ====================
+
+    @Test
+    void confirm模式安全命令免确认直接执行() throws Exception {
+        // whoami 在 POSIX/PowerShell/cmd 三个内置表中都存在且瞬时返回，跨平台稳定
+        ShellTools t = tools(props(true, "confirm"));
+        String result = t.executeCommand("whoami", 5);
+        assertTrue(result.contains("exitCode: 0"), "白名单命令应免确认直接执行: " + result);
+    }
+
+    @Test
+    void confirm模式非白名单命令仍需确认() throws Exception {
+        // echo 不在白名单：等待确认超时（props 里 2s）后按拒绝处理
+        ShellTools t = tools(props(true, "confirm"));
+        String result = t.executeCommand("echo hi", 5);
+        assertTrue(result.contains("用户未确认"), "非白名单命令应走确认流程: " + result);
+    }
+
+    @Test
+    void 白名单不绕过黑名单拦截() throws Exception {
+        // 黑名单在白名单之前判定：即使首段是白名单命令，整条含 sudo 依然被拒
+        ShellTools t = tools(props(true, "confirm"));
+        String result = t.executeCommand("whoami; sudo ls", 5);
+        assertTrue(result.contains("已被安全策略拒绝"), "黑名单应优先于白名单: " + result);
+    }
+
+    @Test
+    void 白名单放行仍写入执行历史() throws Exception {
+        ShellProperties p = props(true, "confirm");
+        ShellHistoryStore history = new ShellHistoryStore(jdbc(), p);
+        ShellTools t = new ShellTools(p, new ShellGuard(p), new ShellConfirmService(null),
+                settings(p), history, new SubprocessEnv(), null, null,
+                new ShellSafeList(memoryStore()),
+                new top.dddpeter.himate.service.StopSignalRegistry());
+        t.executeCommand("whoami", 5);
+        var items = history.recent(10);
+        assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("安全命令白名单放行")),
+                "白名单放行要留痕: " + items);
     }
 
     @Test
