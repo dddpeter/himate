@@ -633,6 +633,26 @@
 .sidebar__session-live--on .sidebar__session-live-core {
   animation: sessionLiveCore 1.2s ease-in-out infinite;
 }
+/* 完成勾：静态、主题 success 色（勾路径 inline stroke），淡入即可见 */
+.sidebar__session-live--done {
+  opacity: 1;
+}
+.sidebar__session-done-check {
+  stroke-dasharray: 22;
+  stroke-dashoffset: 0;
+}
+.sidebar__session-live--done .sidebar__session-done-check {
+  animation: sessionDoneDraw 0.35s ease-out;
+}
+@keyframes sessionDoneDraw {
+  from { stroke-dashoffset: 22; opacity: 0.4; }
+  to { stroke-dashoffset: 0; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .sidebar__session-live--done .sidebar__session-done-check {
+    animation: none;
+  }
+}
 .sidebar__session-live-arc {
   transform-origin: 12px 12px;
 }

@@ -36,13 +36,15 @@ function sessionTooltip(s: SessionMeta, projectName?: string): string {
   return lines.filter(Boolean).join('\n')
 }
 
-/** 会话"正在聊天"动效：渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）。
- *  常驻占位，靠 opacity 显隐——条件渲染会让标题在聊天开始/结束时左右跳动。 */
-function LiveIndicator({ on }: { on: boolean }) {
+/** 会话状态指示器：三态常驻占位（条件渲染会让标题左右跳动）。
+ *  loading=渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）；
+ *  done=成功勾（--color-success 主题色，静态）——本轮对话完成后的稳定终态；
+ *  空闲=不显示。切换只动 opacity/类名，位置不跳。 */
+function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
   const gradId = useId()
   return (
     <svg
-      className={`sidebar__session-live ${on ? 'sidebar__session-live--on' : ''}`}
+      className={`sidebar__session-live ${on ? 'sidebar__session-live--on' : ''} ${done && !on ? 'sidebar__session-live--done' : ''}`}
       width="14"
       height="14"
       viewBox="0 0 24 24"
@@ -55,21 +57,35 @@ function LiveIndicator({ on }: { on: boolean }) {
           <stop offset="100%" stopColor="var(--color-cyan)" stopOpacity="0.15" />
         </linearGradient>
       </defs>
-      {/* 底环：淡色轨道 */}
-      <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.4" />
-      {/* 旋转弧：渐变缺口光弧 */}
-      <circle
-        className="sidebar__session-live-arc"
-        cx="12"
-        cy="12"
-        r="9"
-        stroke={`url(#${gradId})`}
-        strokeWidth="2.4"
-        strokeLinecap="round"
-        strokeDasharray="40 17"
-      />
-      {/* 中心呼吸核 */}
-      <circle className="sidebar__session-live-core" cx="12" cy="12" r="2.6" fill="var(--color-cyan)" />
+      {/* 成功勾：终态专用（与 loading 互斥渲染） */}
+      {done && !on ? (
+        <path
+          className="sidebar__session-done-check"
+          d="M5 12.5l4.5 4.5L19 7.5"
+          stroke="var(--color-success)"
+          strokeWidth="2.4"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+        />
+      ) : (
+        <>
+          {/* 底环：淡色轨道 */}
+          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.4" />
+          {/* 旋转弧：渐变缺口光弧 */}
+          <circle
+            className="sidebar__session-live-arc"
+            cx="12"
+            cy="12"
+            r="9"
+            stroke={`url(#${gradId})`}
+            strokeWidth="2.4"
+            strokeLinecap="round"
+            strokeDasharray="40 17"
+          />
+          {/* 中心呼吸核 */}
+          <circle className="sidebar__session-live-core" cx="12" cy="12" r="2.6" fill="var(--color-cyan)" />
+        </>
+      )}
     </svg>
   )
 }
@@ -323,6 +339,25 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     ...visibleActiveStreams({ activeStreams, dismissedStreams }).map((s) => s.sessionId),
   ])
 
+  // 完成勾状态：live → 非 live 的过渡态（本轮对话完成）。渲染期间同步记录
+  // 曾 live 的会话 id；当它从 live 集合消失且 updatedAt 在冷却窗内，显示成功勾。
+  // 冷却后勾隐去（会话回到纯标题态）——避免列表里全是陈年绿勾
+  const recentlyLive = useRef<Set<string>>(new Set())
+  for (const id of liveSessionIds) {
+    recentlyLive.current.add(id)
+  }
+  const RECENT_DONE_MS = 60_000
+  const doneSessionIds = new Set<string>()
+  for (const id of recentlyLive.current) {
+    if (liveSessionIds.has(id)) continue
+    const meta = sessions.find((s) => s.id === id)
+    if (meta && Date.now() - meta.updatedAt < RECENT_DONE_MS) {
+      doneSessionIds.add(id)
+    } else {
+      recentlyLive.current.delete(id)
+    }
+  }
+
   // 项目清单：挂载时拉取一次（创建/编辑/删除后由 store 同步更新）
   useEffect(() => {
     void loadProjects()
@@ -439,7 +474,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
             title={tooltipOf(s)}
           >
             <span className="sidebar__session-title-wrap">
-              <LiveIndicator on={liveSessionIds.has(s.id)} />
+              <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
               <span className="sidebar__session-title">{s.title}</span>
             </span>
           </button>
@@ -806,7 +841,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                 >
                   <span className="sidebar__flyout-main">
                     <span className="sidebar__flyout-title">
-                      <LiveIndicator on={liveSessionIds.has(s.id)} />
+                      <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
                       {s.title}
                     </span>
                   </span>
@@ -912,7 +947,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                           >
                             <span className="sidebar__flyout-main">
                               <span className="sidebar__flyout-title">
-                                <LiveIndicator on={liveSessionIds.has(s.id)} />
+                                <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
                                 {s.title}
                               </span>
                             </span>
