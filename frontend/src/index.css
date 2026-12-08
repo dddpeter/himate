@@ -807,15 +807,17 @@ a:hover {
   text-decoration: underline;
 }
 
-/* 全局快速 tooltip（data-tip 属性驱动，utils/tooltip.ts 挂载）：替代原生 title 的约 1s 延迟 */
+/* 全局快速 tooltip（data-tip 属性驱动，utils/tooltip.ts 挂载）：替代原生 title 的约 1s 延迟。
+   颜色全走主题变量（悬浮面档），10 套主题自动适配 */
 .global-tip {
   position: fixed;
   z-index: 9999;
   max-width: min(420px, calc(100vw - 16px));
   padding: 6px 9px;
   border-radius: 8px;
-  background: oklch(0.2 0.02 260 / 0.96);
-  color: oklch(0.93 0.01 260);
+  background: var(--color-surface-2);
+  color: var(--color-text);
+  border: 1px solid var(--color-border);
   font-size: 12px;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -823,7 +825,7 @@ a:hover {
   pointer-events: none;
   opacity: 0;
   transition: opacity 0.12s ease;
-  box-shadow: 0 4px 16px oklch(0 0 0 / 0.3);
+  box-shadow: 0 4px 16px var(--shadow-scrim);
 }
 .global-tip--visible {
   opacity: 1;

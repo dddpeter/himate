@@ -65,7 +65,9 @@ function show(target: Element): void {
 
 function onOver(e: Event): void {
   const target = (e.target as Element | null)?.closest?.('[data-tip]') ?? null
-  if (!target || target === current) return
+  if (!target) return
+  // 不做同元素早退：悬停中元素被 React 重渲染替换时 mouseout 不会来，
+  // current 会钉死在旧节点上——始终重置计时器，保证同一元素可重复触发
   current = target
   window.clearTimeout(timer)
   timer = window.setTimeout(() => {
