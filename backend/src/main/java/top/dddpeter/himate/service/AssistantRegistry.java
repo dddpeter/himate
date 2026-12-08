@@ -1,10 +1,13 @@
 package top.dddpeter.himate.service;
 
+import dev.langchain4j.agent.tool.ToolSpecification;
+import dev.langchain4j.agent.tool.ToolSpecifications;
 import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.SystemMessage;
 import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.config.McpFirstToolProvider;
 import top.dddpeter.himate.config.McpManager;
+import top.dddpeter.himate.llm.HallucinatedToolRecovery;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
@@ -29,11 +32,13 @@ import top.dddpeter.himate.web.WebFetchTools;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 
 /**
  * AiService 实例注册表：按「模型档案 × 链路 × 同步/流式」构建并缓存 assistant。
@@ -377,11 +382,20 @@ public class AssistantRegistry {
                 // 内置 + MCP 工具统一由 McpFirstToolProvider 组装：MCP server 提供与内置同名的
                 // 工具时 MCP 版本优先（内置遮蔽），且不再触发框架的重名冲突异常；每次 provideTools
                 // 都取 McpManager 当前 provider，MCP 重载对已缓存 assistant 即时生效。
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.CHAT)))
+                List<Object> chatTools = builtinToolsFor(Family.CHAT);
+                Set<String> chatToolNames = builtinToolNames(chatTools);
+                // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
+                HallucinatedToolRecovery.registerKnownNames(chatToolNames);
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools))
+                        .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             }
             case RESEARCH -> {
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.RESEARCH)))
+                List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
+                Set<String> researchToolNames = builtinToolNames(researchTools);
+                HallucinatedToolRecovery.registerKnownNames(researchToolNames);
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools))
+                        .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
             }
@@ -397,13 +411,22 @@ public class AssistantRegistry {
                 .streamingChatModel(streamingChatModelOf(profileId, profile))
                 .chatMemoryProvider(id -> memoryFor(id.toString()));
         if (family == Family.RESEARCH) {
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.RESEARCH)))
+            List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
+            Set<String> researchToolNames = builtinToolNames(researchTools);
+            HallucinatedToolRecovery.registerKnownNames(researchToolNames);
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools))
+                    .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
         } else {
             builder.chatRequestTransformer(roundCounting(baseTransformers()));
             // MCP 工具挂 CHAT 流式链路（同 buildSync：同名 MCP 优先，合并进同一工具列表）
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, builtinToolsFor(Family.CHAT)))
+            List<Object> chatTools = builtinToolsFor(Family.CHAT);
+            Set<String> chatToolNames = builtinToolNames(chatTools);
+            // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
+            HallucinatedToolRecovery.registerKnownNames(chatToolNames);
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools))
+                    .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
         }
         return builder.build();
@@ -727,6 +750,18 @@ public class AssistantRegistry {
         if (tool != null) {
             tools.add(tool);
         }
+    }
+
+    /**
+     * 反射收集内置工具的真实名清单（@Tool 无显式 name 时取方法名，如 writeFile），
+     * 供 {@link HallucinatedToolRecovery} 做幻觉名归一校验；构建期执行一次
+     * （assistant 按「档案×链路」缓存，重建频率低）。
+     */
+    private static Set<String> builtinToolNames(List<Object> tools) {
+        return tools.stream()
+                .flatMap(tool -> ToolSpecifications.toolSpecificationsFrom(tool).stream())
+                .map(ToolSpecification::name)
+                .collect(Collectors.toSet());
     }
 
     /**

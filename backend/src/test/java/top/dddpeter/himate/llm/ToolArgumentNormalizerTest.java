@@ -8,6 +8,7 @@ import dev.langchain4j.model.output.FinishReason;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -77,6 +78,27 @@ class ToolArgumentNormalizerTest {
         ChatResponse resp = responseOf(FinishReason.STOP,
                 ToolExecutionRequest.builder().id("1").name("readFile").arguments("{}").build());
         assertSame(resp, ToolArgumentNormalizer.normalizeResponse(resp));
+    }
+
+    // ==================== 工具名垫片 ====================
+
+    @Test
+    void 幻觉工具名在响应内被归一() {
+        HallucinatedToolRecovery.registerKnownNames(Set.of("writeFile"));
+        ChatResponse resp = responseOf(FinishReason.STOP,
+                ToolExecutionRequest.builder().id("1").name("write_file")
+                        .arguments("{\"path\": \"a\"}").build());
+        ChatResponse out = ToolArgumentNormalizer.normalizeResponse(resp);
+        assertEquals("writeFile", out.aiMessage().toolExecutionRequests().get(0).name(), "名字必须改写为真实名");
+        assertEquals("{\"path\": \"a\"}", out.aiMessage().toolExecutionRequests().get(0).arguments());
+    }
+
+    @Test
+    void 合法工具名与臆造名原样透传() {
+        ChatResponse resp = responseOf(FinishReason.STOP,
+                ToolExecutionRequest.builder().id("1").name("zap_mystery_tool").arguments("{}").build());
+        ChatResponse out = ToolArgumentNormalizer.normalizeResponse(resp);
+        assertEquals("zap_mystery_tool", out.aiMessage().toolExecutionRequests().get(0).name());
     }
 
     // ==================== LENGTH 判废 ====================

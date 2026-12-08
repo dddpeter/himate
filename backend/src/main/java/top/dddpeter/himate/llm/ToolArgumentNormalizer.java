@@ -13,7 +13,8 @@ import java.util.List;
 /**
  * 工具调用出站响应守卫（借鉴 pi 的两道机制，均只在「明显畸形」时出手，合法参数原样透传）：
  *
- * <p>① 参数垫片（prepareArguments 思路）：在框架解析/执行前归一化常见模型怪癖——
+ * <p>① 工具名+参数垫片（prepareArguments 思路）：在框架解析/执行前归一化常见模型怪癖——
+ * 幻觉工具名（write_file→writeFile，经 {@link HallucinatedToolRecovery#tryNormalizeName}）、
  * 整段参数被 markdown 代码围栏包裹、双重编码（arguments 是「内容为 JSON 对象的字符串」）。
  * 修正发生在工具执行与记忆落库之前，避免一整轮 wasted 在参数解析失败上。
  *
@@ -63,7 +64,7 @@ public final class ToolArgumentNormalizer {
         return current.equals(arguments) ? arguments : current;
     }
 
-    /** 归一化响应内全部工具调用参数；无修正时返回原引用。 */
+    /** 归一化响应内全部工具调用的工具名与参数（幻觉名经 {@link HallucinatedToolRecovery} 归一改写）；无修正时返回原引用。 */
     public static ChatResponse normalizeResponse(ChatResponse response) {
         AiMessage msg = response.aiMessage();
         if (msg == null || msg.toolExecutionRequests() == null || msg.toolExecutionRequests().isEmpty()) {
@@ -73,15 +74,29 @@ public final class ToolArgumentNormalizer {
         List<ToolExecutionRequest> normalized = null;
         for (int i = 0; i < reqs.size(); i++) {
             ToolExecutionRequest req = reqs.get(i);
-            String fixed = normalizeArguments(req.arguments());
-            if (fixed != req.arguments()) {
-                if (normalized == null) {
-                    normalized = new ArrayList<>(reqs);
-                }
-                log.info("工具参数垫片修正: tool={} {} 字符 → {} 字符",
-                        req.name(), req.arguments().length(), fixed.length());
-                normalized.set(i, req.toBuilder().arguments(fixed).build());
+            String fixedArgs = normalizeArguments(req.arguments());
+            String fixedName = HallucinatedToolRecovery.tryNormalizeName(req.name());
+            if (fixedArgs == req.arguments() && fixedName == null) {
+                continue;
             }
+            if (normalized == null) {
+                normalized = new ArrayList<>(reqs);
+            }
+            if (fixedName != null) {
+                log.info("工具名垫片归一: '{}' → '{}'", req.name(), fixedName);
+            }
+            if (fixedArgs != req.arguments()) {
+                log.info("工具参数垫片修正: tool={} {} 字符 → {} 字符",
+                        fixedName != null ? fixedName : req.name(), req.arguments().length(), fixedArgs.length());
+            }
+            ToolExecutionRequest fixed = req;
+            if (fixedName != null) {
+                fixed = fixed.toBuilder().name(fixedName).build();
+            }
+            if (fixedArgs != req.arguments()) {
+                fixed = fixed.toBuilder().arguments(fixedArgs).build();
+            }
+            normalized.set(i, fixed);
         }
         if (normalized == null) {
             return response;
