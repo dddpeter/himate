@@ -463,15 +463,69 @@
 
 /* ==================== 渠道 Tab ==================== */
 
-/* 保存行：主操作 + 内联结果反馈，不再把消息弹在卡片外 */
+/* 卡片化折叠：已配置渠道默认收起，头部点击展开编辑，保存成功后收回（MCP Tab 同款交互） */
+.settings-channel__card { gap: 6px; }
+
+/* 折叠头：单行卡片（logo+名称 | 徽章+快捷开关），点击展开/收起 */
+.settings-channel__card-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 6px;
+  margin: -3px -6px;
+  border-radius: 8px;
+}
+.settings-channel__card-toggle:hover { background: var(--color-surface); }
+.settings-channel__card-toggle:focus-visible { outline: 1px solid var(--color-primary); }
+
+/* 渠道 logo：去背透明正方形图，深浅主题通用 */
+.settings-channel__logo {
+  width: 22px;
+  height: 22px;
+  flex: none;
+  object-fit: contain;
+}
+
+.settings-channel__head-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* 展开编辑表单：统一分区节奏，字段行两列等宽；淡主题色底衬出面板区域 */
+.settings-channel__form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 10px 12px;
+  background: color-mix(in oklch, var(--color-primary) 7%, transparent);
+  border: 1px solid color-mix(in oklch, var(--color-primary) 15%, transparent);
+  border-radius: 10px;
+}
+
+.settings-channel__form .settings-shell__dir-input {
+  gap: 12px;
+  flex-wrap: nowrap;
+  align-items: stretch;
+}
+
+.settings-channel__form .settings-field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+/* 结果反馈行：折叠/展开都固定在卡片底部 */
+.settings-channel__feedback { margin: 0; }
+
+/* 保存行：主操作按钮靠右下；反馈不挤在按钮旁（在卡片底部单独一行） */
 .settings-channel__save-row {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 10px;
 }
-
-.settings-channel__save-row .settings-error,
-.settings-channel__save-row .settings-ok { margin: 0; }
 
 .settings-channel .settings-hint {
   padding-left: 10px;

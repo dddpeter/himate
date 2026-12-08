@@ -5,15 +5,19 @@ import {
   unbindChannel,
 } from '../../api/client'
 import type { FeishuChannelStatus } from '../../api/client'
+import feishuLogo from '../../assets/feishu-logo.png'
 
 /**
  * 渠道 Tab（PLAN-CHANNEL-GATEWAY P1）：飞书通道开关、凭证、入站白名单、绑定列表。
  * 配置存 ~/.himate/channels/feishu.json（权限 600），保存后服务端 diff 启停即时生效。
  * secret 编辑框不回传明文：留空 = 不修改。
+ * 卡片化折叠：已配置渠道默认收起成单行状态卡片（logo + 名称 + 连接徽章 + 启停开关，
+ * 开关常驻头部、点击立即生效，展开编辑后也在同一行）；点卡片展开编辑，保存成功后收回。
+ * 未配置（无 App ID）时默认展开。以后加渠道不挤一屏。
  */
 export default function SettingsChannelTab() {
   const [status, setStatus] = useState<FeishuChannelStatus | null>(null)
-  const [enabled, setEnabled] = useState(false)
+  const [expanded, setExpanded] = useState(false)
   const [appId, setAppId] = useState('')
   const [appSecret, setAppSecret] = useState('')
   const [senders, setSenders] = useState('')
@@ -22,6 +26,7 @@ export default function SettingsChannelTab() {
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
   const secretDirtyRef = useRef(false)
+  const loadedRef = useRef(false)
 
   const load = useCallback(async () => {
     const s = await fetchChannelStatus()
@@ -31,21 +36,29 @@ export default function SettingsChannelTab() {
     }
     setError(null)
     setStatus(s)
-    setEnabled(s.enabled)
     setAppId(s.appId)
     setSenders(s.allowedSenderIds.join('\n'))
     setChats(s.allowedChatIds.join('\n'))
+    if (!loadedRef.current) {
+      loadedRef.current = true
+      setExpanded(!s.appId) // 已配置收起成卡片，未配置直接展开编辑
+    }
   }, [])
 
   useEffect(() => {
     void load()
   }, [load])
 
+  const toggleExpand = () => {
+    if (!expanded) setMsg(null) // 展开时清掉上一轮结果反馈
+    setExpanded(!expanded)
+  }
+
   const save = async () => {
     if (busy) return
     setBusy(true)
     const r = await saveChannelConfig({
-      enabled,
+      enabled: status?.enabled ?? false, // 开关只活在头部，点击即生效，保存沿用其状态
       appId: appId.trim(),
       appSecret: secretDirtyRef.current ? appSecret : undefined,
       allowedSenderIds: senders.split('\n').map((s) => s.trim()).filter(Boolean),
@@ -59,6 +72,27 @@ export default function SettingsChannelTab() {
     setAppSecret('')
     secretDirtyRef.current = false
     setMsg(r.running ? '已保存，通道已连接' : '已保存（通道未运行：检查开关与凭证）')
+    await load()
+    setExpanded(false) // 保存成功收回卡片，反馈留在卡片底部
+  }
+
+  /** 折叠头快捷启停：不动表单，用服务端现值 diff enabled（仅凭证就绪时可用） */
+  const quickToggle = async () => {
+    if (busy || !status || !status.credsReady) return
+    const next = !status.enabled
+    setBusy(true)
+    const r = await saveChannelConfig({
+      enabled: next,
+      appId: status.appId,
+      allowedSenderIds: status.allowedSenderIds,
+      allowedChatIds: status.allowedChatIds,
+    })
+    setBusy(false)
+    if (!r.ok) {
+      setError(r.error || '切换失败')
+      return
+    }
+    setMsg(next ? '已启用' : '已停用')
     await load()
   }
 
@@ -75,106 +109,145 @@ export default function SettingsChannelTab() {
     await load()
   }
 
+  const stateBadge =
+    status !== null && (
+      <span
+        className={`settings-mcp__state ${
+          status.running
+            ? 'settings-mcp__state--ok'
+            : status.enabled && status.credsReady
+              ? 'settings-mcp__state--warn'
+              : 'settings-mcp__state--off'
+        }`}
+      >
+        <span className="settings-mcp__dot" />
+        {status.running
+          ? '已连接（WS 长在线）'
+          : status.enabled && status.credsReady
+            ? '已启用但未连接'
+            : '未启用'}
+      </span>
+    )
+
   return (
     <div className="settings-tab settings-skill settings-channel">
-      <div className="settings-memory__card">
-        <div className="settings-memory__head">
-          <span className="settings-memory__title">飞书通道</span>
-          {status !== null && (
-            <span
-              className={`settings-mcp__state ${
-                status.running
-                  ? 'settings-mcp__state--ok'
-                  : status.enabled && status.credsReady
-                    ? 'settings-mcp__state--warn'
-                    : 'settings-mcp__state--off'
-              }`}
+      <div className="settings-memory__card settings-channel__card">
+        {/* 折叠头：名称 + 状态徽章 + 快捷开关，单行卡片；点击展开/收起 */}
+        <div
+          className="settings-channel__card-toggle"
+          role="button"
+          tabIndex={0}
+          aria-expanded={expanded}
+          title={expanded ? '点击收起' : '点击展开编辑'}
+          onClick={toggleExpand}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault()
+              toggleExpand()
+            }
+          }}
+        >
+          <span className="settings-skill__head">
+            <span className={`settings-mcp__chevron ${expanded ? 'settings-mcp__chevron--open' : ''}`}>▸</span>
+            <img src={feishuLogo} alt="" className="settings-channel__logo" />
+            <span className="settings-memory__title">飞书通道</span>
+          </span>
+          <span className="settings-channel__head-right">
+            {stateBadge}
+            <button
+              type="button"
+              role="switch"
+              aria-checked={status?.enabled ?? false}
+              aria-label="飞书通道开关"
+              className={`settings-switch settings-switch--sm ${status?.enabled ? 'settings-switch--on' : ''}`}
+              disabled={busy || status === null || !status.credsReady}
+              title={
+                status === null
+                  ? '后端未连接'
+                  : !status.credsReady
+                    ? '凭证未就绪：先展开填写 App ID / Secret'
+                    : status.enabled
+                      ? '点击停用（立即生效）'
+                      : '点击启用（立即生效）'
+              }
+              onClick={(e) => {
+                e.stopPropagation()
+                void quickToggle()
+              }}
             >
-              <span className="settings-mcp__dot" />
-              {status.running
-                ? '已连接（WS 长在线）'
-                : status.enabled && status.credsReady
-                  ? '已启用但未连接'
-                  : '未启用'}
-            </span>
-          )}
-        </div>
-        <div className="settings-shell__switch-row">
-          <button
-            type="button"
-            role="switch"
-            aria-checked={enabled}
-            aria-label="飞书通道开关"
-            className={`settings-switch ${enabled ? 'settings-switch--on' : ''}`}
-            disabled={busy || !status}
-            onClick={() => setEnabled((v) => !v)}
-          >
-            <span className="settings-switch__track">
-              <span className="settings-switch__thumb" />
-            </span>
-          </button>
-          <span className="settings-memory__meta">
-            启用后用飞书自建应用的 WebSocket 长连接收发消息（无需公网回调）
+              <span className="settings-switch__track">
+                <span className="settings-switch__thumb" />
+              </span>
+            </button>
           </span>
         </div>
-        <div className="settings-shell__dir-input">
-          <label className="settings-field">
-            <span>App ID</span>
-            <input
-              placeholder="cli_ 开头"
-              value={appId}
-              onChange={(e) => setAppId(e.target.value)}
-            />
-          </label>
-          <label className="settings-field">
-            <span>App Secret</span>
-            <input
-              placeholder={status?.credsReady ? '已保存（留空 = 不修改）' : '首次填写'}
-              type="password"
-              value={appSecret}
-              onChange={(e) => {
-                setAppSecret(e.target.value)
-                secretDirtyRef.current = true
-              }}
-            />
-          </label>
-        </div>
-        <div className="settings-shell__dir-input">
-          <label className="settings-field">
-            <span>入站白名单（发送者 open_id，每行一个；留空 = 全允许）</span>
-            <textarea
-              placeholder={'ou_xxx\n留空 = 允许所有发送者'}
-              value={senders}
-              onChange={(e) => setSenders(e.target.value)}
-              rows={3}
-            />
-          </label>
-          <label className="settings-field">
-            <span>允许的会话（chat_id，每行一个；留空 = 全允许）</span>
-            <textarea
-              placeholder={'oc_xxx\n留空 = 允许所有 p2p 会话（群聊不响应）'}
-              value={chats}
-              onChange={(e) => setChats(e.target.value)}
-              rows={3}
-            />
-          </label>
-        </div>
-        <p className="settings-hint">
-          白名单留空 = 全允许（个人代理默认开放口径）；填了名单则双命中才响应（发送者 × 会话）。仅 p2p，群聊不响应。
-          渠道会话与本地同一套工具面与确认面——危险命令照常弹确认卡，在本地界面拍板。
-        </p>
-        <div className="settings-channel__save-row">
-          <button
-            type="button"
-            className="settings-btn settings-btn--primary"
-            disabled={busy || !status}
-            onClick={() => void save()}
-          >
-            {busy ? '保存中…' : '保存并生效'}
-          </button>
-          {error && <span className="settings-error">{error}</span>}
-          {!error && msg && <span className="settings-ok">{msg}</span>}
-        </div>
+
+        {expanded && (
+          <div className="settings-channel__form">
+            <div className="settings-shell__dir-input">
+              <label className="settings-field">
+                <span>App ID</span>
+                <input
+                  placeholder="cli_ 开头"
+                  value={appId}
+                  onChange={(e) => setAppId(e.target.value)}
+                />
+              </label>
+              <label className="settings-field">
+                <span>App Secret</span>
+                <input
+                  placeholder={status?.credsReady ? '已保存（留空 = 不修改）' : '首次填写'}
+                  type="password"
+                  value={appSecret}
+                  onChange={(e) => {
+                    setAppSecret(e.target.value)
+                    secretDirtyRef.current = true
+                  }}
+                />
+              </label>
+            </div>
+            <div className="settings-shell__dir-input">
+              <label className="settings-field">
+                <span>发送者白名单（open_id，每行一个）</span>
+                <textarea
+                  placeholder={'ou_xxx\n留空 = 全允许'}
+                  value={senders}
+                  onChange={(e) => setSenders(e.target.value)}
+                  rows={3}
+                />
+              </label>
+              <label className="settings-field">
+                <span>会话白名单（chat_id，每行一个）</span>
+                <textarea
+                  placeholder={'oc_xxx\n留空 = 全允许（仅 p2p，群聊不响应）'}
+                  value={chats}
+                  onChange={(e) => setChats(e.target.value)}
+                  rows={3}
+                />
+              </label>
+            </div>
+            <p className="settings-hint">
+              启用后用飞书自建应用的 WebSocket 长连接收发消息（无需公网回调），开关在卡片头部、点击立即生效。白名单填了则双命中才响应（发送者 × 会话），留空全允许；仅 p2p。渠道会话与本地同一套工具面与确认面——危险命令照常弹确认卡，在本地界面拍板。
+            </p>
+            <div className="settings-channel__save-row">
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary"
+                disabled={busy || !status}
+                onClick={() => void save()}
+              >
+                {busy ? '保存中…' : '保存并生效'}
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* 结果反馈：折叠/展开都留在卡片底部（保存成功收起后仍可见） */}
+        {(error || msg) && (
+          <p className={`settings-channel__feedback ${error ? 'settings-error' : 'settings-ok'}`}>
+            {error || msg}
+          </p>
+        )}
       </div>
 
       {status && status.bindings.length > 0 && (
@@ -210,8 +283,6 @@ export default function SettingsChannelTab() {
           <p className="settings-hint">绑定指向既有会话；解绑后该飞书会话下次发消息会新建 HiMate 会话。</p>
         </div>
       )}
-
-      {error && !status && <p className="settings-error">{error}</p>}
     </div>
   )
 }
