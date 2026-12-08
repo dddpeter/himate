@@ -37,9 +37,16 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
     private static final int MAX_REPAIR_ATTEMPTS = 2;
 
     private final StreamingChatModel delegate;
+    /** 可空（测试构造）：重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）。 */
+    private final LlmStreamCancellation cancellation;
 
     public SelfHealingStreamingChatModel(StreamingChatModel delegate) {
+        this(delegate, null);
+    }
+
+    public SelfHealingStreamingChatModel(StreamingChatModel delegate, LlmStreamCancellation cancellation) {
         this.delegate = delegate;
+        this.cancellation = cancellation;
     }
 
     @Override
@@ -170,6 +177,12 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
                         MAX_REPAIR_ATTEMPTS - repairsLeft, MAX_REPAIR_ATTEMPTS, error.getMessage());
                 lastRequest = retryRequest;
                 settled.set(false); // 重试后重新进入"未决"状态
+                // 重试绕过 chatRequestTransformer（不会重新 arm）——先丢弃回调线程上可能
+                // 滞留的陈旧会话归属（评审黄档）：防后续无关调用经 wrap() 把流登记到
+                // 错误会话名下，cancelStream 杀错流
+                if (cancellation != null) {
+                    cancellation.consumeArmed();
+                }
                 delegate.chat(retryRequest, this);
                 return;
             }

@@ -273,4 +273,66 @@ class ToolRepetitionGuardTest {
                 () -> assertEquals("ok", s, "空请求放行走 delegate"),
                 () -> assertEquals(2, executions.get()));
     }
+
+    @Test
+    void 结果不同不熔断_编辑测试循环不误杀() {
+        AtomicInteger executions = new AtomicInteger();
+        // 每次真实执行返回不同结果（模拟「改了代码重跑同一命令」：输出随修复变化）
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest req, Object mem) {
+                return "run-" + executions.incrementAndGet();
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest req, InvocationContext ctx) {
+                return ToolExecutionResult.builder().resultText("run-" + executions.incrementAndGet()).build();
+            }
+        });
+        ToolExecutionRequest request = req("executeCommand", "{\"command\":\"mvn test\"}");
+        String sess = "sess-1";
+
+        for (int i = 0; i < 10; i++) {
+            ToolExecutionResult r = guard.executeWithContext(request, context(sess));
+            assertFalse(r.isError(), "第 " + (i + 1) + " 次结果都不同，不得拦截编辑-测试循环");
+        }
+        assertEquals(10, executions.get(), "同签名不同结果全程放行");
+    }
+
+    @Test
+    void 键序漂移同签名_漂移不绕过熔断() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        String sess = "sess-1";
+
+        guard.executeWithContext(req("t", "{\"b\":2,\"a\":1}"), context(sess));
+        guard.executeWithContext(req("t", "{\"a\":1,\"b\":2}"), context(sess));
+        ToolExecutionResult third = guard.executeWithContext(req("t", "{ \"a\": 1, \"b\": 2 }"), context(sess));
+
+        assertAll(
+                () -> assertTrue(third.isError(), "键序漂移应归一为同一签名，第 3 次拦截"),
+                () -> assertEquals(2, executions.get()));
+    }
+
+    @Test
+    void 同结果死循环拦截后超窗恢复放行() {
+        AtomicInteger executions = new AtomicInteger();
+        AtomicLong clock = new AtomicLong(1_000_000L);
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions), clock::get);
+        ToolExecutionRequest request = req("t", "{}");
+        String sess = "sess-1";
+
+        guard.executeWithContext(request, context(sess));
+        guard.executeWithContext(request, context(sess));
+        ToolExecutionResult blocked = guard.executeWithContext(request, context(sess));
+        clock.addAndGet(ToolRepetitionGuard.STREAK_WINDOW_MS + 1);
+        ToolExecutionResult later = guard.executeWithContext(request, context(sess));
+
+        assertAll(
+                () -> assertTrue(blocked.isError(), "两次同结果后第 3 次预判重放拦截"),
+                () -> assertFalse(later.isError(), "超窗视为新一轮意图，放行"),
+                () -> assertEquals(3, executions.get()));
+    }
 }

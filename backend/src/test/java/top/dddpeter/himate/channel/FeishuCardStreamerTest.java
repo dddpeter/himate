@@ -397,6 +397,9 @@ class FeishuCardStreamerTest {
         FeishuCardStreamer s = newStreamer(api);
         s.onFinal(null, "USER_STOPPED", null);
         assertNotNull(api.lastOp("deleteMessage"), "空卡撤回");
+        // 评审 R2 契约锁定：撤回必须携带真实 messageId（生产 postInteractive 提取 om_xxx，
+        // fake 的 ok("om_1") 即生产契约镜像——此前生产 ok(null) 时撤回必失败、卡永久残留）
+        assertEquals("om_1", api.lastOp("deleteMessage").a(), "撤回携带卡片消息 id");
         assertTrue(api.byOp("sendText").isEmpty(), "停止已有命令回执，不重复发文案");
     }
 

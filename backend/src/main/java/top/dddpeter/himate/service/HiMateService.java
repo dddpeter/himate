@@ -78,7 +78,8 @@ public class HiMateService {
      * 叫停兑底看门狗登记表：回合尚未走到 streamToken（收尾器未登记）时，cancelStream 用它
      * 保证 STOP_GRACE_MS 后至少有一次强制放锁（幂等防重复登记）。收尾器登记后由标准宽限窗接管。
      */
-    private final ConcurrentHashMap<String, Boolean> preStreamStopWatchdogs = new ConcurrentHashMap<>();
+    /** 前置叫停看门狗槽位：值=登记时的 hub 快照（复审 Y1——布尔会让跨代际 cancel 偷走槽位，新回合失去兜底）。 */
+    private final ConcurrentHashMap<String, StreamHub> preStreamStopWatchdogs = new ConcurrentHashMap<>();
     /** 用户停止后余热幽灵流的锁归还宽限窗：窗内自然收尾照常，超时看门狗强制放锁。 */
     static final long STOP_GRACE_MS = 15_000L;
     /** 幽灵流看门狗：abort 后仍未自然收尾的流，到点强制放锁（单守护线程足够）。 */
@@ -693,6 +694,10 @@ public class HiMateService {
             // 入口线程的 ThreadLocal 即用即清：委托后请求构建已完毕（流内各轮读会话键表），
             // 回调线程上的 remove 清不到这里，残留值会驻留在池化线程上
             AssistantRegistry.CURRENT_SESSION_ID.remove();
+            // armedSession 同点兜底清理（评审黄档）：请求构建中途抛异常（工具装配/记忆等）时
+            // armCurrent 已置位但 HttpClient 入口没机会消费——残留值驻留池化线程，被后续无关
+            // 调用的 wrap() 消费会把别的会话的流登记到陈旧会话名下，cancelStream 杀错流
+            llmCancellation.consumeArmed();
         }
     }
 
@@ -1212,7 +1217,7 @@ public class HiMateService {
             // 此前这里是空操作，「15s 看门狗兑底归还」承诺落空——锁被幽灵占着，前端
             // blockedByStopped 排队重发变成无限风暴（2026-12-08 事故：81s 刷了上百条请求）。
             // 到点仍未登记则强制放锁；幽灵中途登记了收尾器则移交标准宽限窗，避免双流并发。
-            schedulePreStreamStopWatchdog(sessionId);
+            schedulePreStreamStopWatchdog(sessionId, hub);
         }
     }
 
@@ -1220,14 +1225,27 @@ public class HiMateService {
      * 前置阶段叫停兑底：登记一次性看门狗，STOP_GRACE_MS 后收尾器仍未出现则强制放锁+清挂件。
      * 与 {@link StreamFinale#abandonAfter} 同一执行器；幽灵若在窗口内登记了收尾器，转交其
      * 宽限窗接管（本看门狗到点空转）。幂等：同一会话重复 cancel 不重复登记。
+     *
+     * <p>身份校验（评审 R1）：{@code hubAtStop} 是 cancelStream 时刻的 hub 快照。到点时若
+     * 停止标记已被消费（新回合拿锁即清）或 hub 已被新流顶替 → 幽灵场景不再成立（会话已被
+     * 接管），看门狗空转——绝不 detach 新回合的收尾器、绝不强制放锁，防误杀健康回合与
+     * 双流并发写记忆。幽灵自己永远不会再换 hub（hub 每流只建一次），快照比对可靠。
      */
-    private void schedulePreStreamStopWatchdog(String sessionId) {
-        if (preStreamStopWatchdogs.putIfAbsent(sessionId, Boolean.TRUE) != null) {
+    private void schedulePreStreamStopWatchdog(String sessionId, StreamHub hubAtStop) {
+        // 复审 Y1：槽位值=hub 快照。同代际重复 cancel 幂等不重登；跨代际（hub 已换）替换
+        // 快照并补登新看门狗——防旧槽位被偷走后，新回合的前置叫停失去唯一强制放锁兜底。
+        // 旧回调到点经身份比对自然空转，两参 remove 只摘自己的条目，互不踩踏。
+        StreamHub prev = preStreamStopWatchdogs.put(sessionId, hubAtStop);
+        if (prev == hubAtStop) {
             return;
         }
         try {
             ghostWatchdog.schedule(() -> {
-                preStreamStopWatchdogs.remove(sessionId);
+                preStreamStopWatchdogs.remove(sessionId, hubAtStop);
+                if (watchdogSessionTakenOver(stoppedTurns, streamHubs, sessionId, hubAtStop)) {
+                    log.info("前置叫停看门狗到点：会话已被新回合接管，跳过强制放锁: sessionId={}", sessionId);
+                    return;
+                }
                 StreamFinale later = streamFinishers.get(sessionId);
                 if (later != null) {
                     later.detach();
@@ -1250,9 +1268,19 @@ public class HiMateService {
                 notifyObserverFinal(sessionId, null, "INTERRUPTED", null);
             }, STOP_GRACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
         } catch (Exception e) {
-            preStreamStopWatchdogs.remove(sessionId);
+            preStreamStopWatchdogs.remove(sessionId, hubAtStop);
             log.warn("叫停兑底看门狗登记失败（跳过）: sessionId={} error={}", sessionId, e.getMessage());
         }
+    }
+
+    /**
+     * 看门狗到点身份判定（评审 R1，抽包可见便于测试）：停止标记已被消费（新回合拿锁即清）
+     * 或 hub 已被新流顶替 → 会话已被接管，看门狗应空转。
+     */
+    static boolean watchdogSessionTakenOver(ConcurrentHashMap<String, Boolean> stoppedTurns,
+                                            ConcurrentHashMap<String, StreamHub> streamHubs,
+                                            String sessionId, StreamHub hubAtStop) {
+        return stoppedTurns.get(sessionId) == null || streamHubs.get(sessionId) != hubAtStop;
     }
 
     /**

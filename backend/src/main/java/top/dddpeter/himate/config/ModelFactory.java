@@ -160,8 +160,9 @@ public class ModelFactory {
         return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw : new SelfHealingChatModel(raw);
     }
 
-    private static StreamingChatModel heal(StreamingChatModel raw, ModelProfile p) {
-        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw : new SelfHealingStreamingChatModel(raw);
+    private StreamingChatModel heal(StreamingChatModel raw, ModelProfile p) {
+        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw
+                : new SelfHealingStreamingChatModel(raw, llmCancellation);
     }
 
     /** 档案是否可走流式：档案 streaming 开关关闭、或 demo 档案（流式返回 '?'）均需降级为同步分句推送。null=默认档案，按 DB 指针判定。 */

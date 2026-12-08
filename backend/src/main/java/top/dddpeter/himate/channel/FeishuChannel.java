@@ -23,6 +23,7 @@ import com.lark.oapi.service.im.v1.model.CreateMessageReactionReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
+import com.lark.oapi.service.im.v1.model.CreateMessageResp;
 import com.lark.oapi.service.im.v1.model.DeleteMessageReactionReq;
 import com.lark.oapi.service.im.v1.model.DeleteMessageReq;
 import com.lark.oapi.service.im.v1.model.DeleteMessageResp;
@@ -35,6 +36,7 @@ import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReqBody;
+import com.lark.oapi.service.im.v1.model.ReplyMessageResp;
 import com.lark.oapi.ws.Client;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -776,7 +778,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                             .build());
                 }
                 if (resp.success()) {
-                    return FeishuCardApi.ApiResult.ok(null);
+                    // 评审 R2：必须回传 messageId——空卡撤回（USER_STOPPED/忙态/空输出）靠它调
+                    // deleteMessage，此前恒回 null 导致撤回必失败、「正在思考…」卡永久残留
+                    return FeishuCardApi.ApiResult.ok(extractMessageId(resp));
                 }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
@@ -791,6 +795,20 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             }
         }
         return FeishuCardApi.ApiResult.fail(RATE_LIMIT_CODE, "rate limited");
+    }
+
+    /**
+     * 从 create/reply 响应提取 messageId（评审 R2）：两 Resp 均 extends
+     * BaseResponse&lt;RespBody&gt;（复审核实，非自引用），RespBody 各自带 message_id（om_xxx）。
+     */
+    static String extractMessageId(BaseResponse<?> resp) {
+        if (resp instanceof CreateMessageResp cr && cr.getData() != null) {
+            return cr.getData().getMessageId();
+        }
+        if (resp instanceof ReplyMessageResp rr && rr.getData() != null) {
+            return rr.getData().getMessageId();
+        }
+        return null;
     }
 
     @Override
