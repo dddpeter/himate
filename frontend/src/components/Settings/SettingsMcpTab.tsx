@@ -39,10 +39,11 @@ export default function SettingsMcpTab() {
     const d = await fetchMcp()
     if (!d) {
       setLoadError('加载失败：无法连接后端服务')
-      return
+      return null
     }
     setLoadError(null)
     setData(d)
+    return d
   }, [])
 
   useEffect(() => {
@@ -151,15 +152,21 @@ export default function SettingsMcpTab() {
     const r = await setMcpEnabled(server.name, next, source)
     setToggling(null)
     if (!r.ok) {
+      // 启用类失败常见于「配置已写入但连接失败」（如远端 405）：后端状态已翻转，
+      // 重拉列表让卡片状态徽章变「不可用」+ 红点（hover 带完整出错信息），
+      // 不再弹整条异常横幅；仅当状态确实未生效且无连接错误可看时才报错
+      const fresh = await load()
+      const refreshed = fresh?.servers.find((x) => x.name === server.name)
+      if (refreshed?.enabled && refreshed?.error) return
       setError(r.error || '启停失败')
       return
     }
-    mergeImport(r)
     if (next && r.serverConnected === false) {
-      const detail = r.connectError ? `：${r.connectError}` : ''
-      setError(`已启用「${server.name}」，但连接失败，当前不可用${detail}`)
+      // 同口径：重拉确保卡片上的 connectError 已就位（红点 hover 用），不弹横幅
+      await load()
       return
     }
+    mergeImport(r)
     setMsg(r.message || (next ? '已启用' : '已禁用'))
   }
 
@@ -308,10 +315,16 @@ export default function SettingsMcpTab() {
                     <span className="settings-mcp__dot" />
                     {stateLabel(s)}
                   </span>
+                  {s.error && (
+                    <span
+                      className="settings-mcp__err-dot"
+                      title={s.error}
+                      aria-label={`${s.name} 连接失败详情`}
+                    />
+                  )}
                   {source && <span className="settings-skill__source">{source === 'user' ? '用户级' : '项目级'}</span>}
                 </div>
                 <p className="settings-memory__path">{s.command || s.url}</p>
-                {s.error && <p className="settings-error">{s.error}</p>}
                 {isExpanded && !!s.tools.length && (
                   <div className="settings-mcp__tools">
                     {s.tools.map((t) => (
