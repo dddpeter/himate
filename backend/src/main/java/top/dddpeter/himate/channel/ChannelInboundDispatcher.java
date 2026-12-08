@@ -90,7 +90,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
      */
     static final String SCENE_PREAMBLE = "[本会话经飞书渠道远控：你的回复将以流式卡片实时展示，"
             + "正文逐字更新、思考与工具过程进折叠面板，最终回答需完整自洽；"
-            + "请避免 markdown 表格（卡片不渲染）。可发「状态」查询进度、「停止」叫停当前任务。]";
+            + "请避免 markdown 表格（卡片不渲染）。可发「新会话」另起对话、「状态」查询进度、「停止」叫停当前任务。]";
 
     /** 场景注入（PLAN-FEISHU-UPGRADE §二.5）：仅新绑定会话的首条渠道消息前置场景块。 */
     static String withScenePreamble(boolean newBinding, String text) {
@@ -303,31 +303,48 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         return switch (t) {
             case "停止", "stop" -> "stop";
             case "状态", "status" -> "status";
+            case "new", "新会话" -> "new";
             default -> null;
         };
     }
 
-    /** 执行频道命令（快操作，WS 回调线程内联）：stop 映射 {@link HiMateService#cancelStream}（PLAN-CHANNEL-GATEWAY §三预留）。 */
+    /** 频道命令（快操作，WS 回调线程内联）：stop 映射 {@link HiMateService#cancelStream}；new 解绑当前绑定，下一条消息建新会话。 */
     private void executeCommand(InboundMessage msg, String command) {
         try {
             String sessionId = bindings.resolve(msg.channelType(), msg.chatId()).orElse(null);
             boolean streaming = sessionId != null && isStreaming(sessionId);
             String reply;
-            if ("stop".equals(command)) {
-                if (!streaming) {
-                    reply = "当前没有正在生成的任务。";
-                } else {
-                    hiMateService.cancelStream(sessionId);
-                    reply = "已叫停当前任务。";
+            switch (command) {
+                case "stop" -> {
+                    if (!streaming) {
+                        reply = "当前没有正在生成的任务。";
+                    } else {
+                        hiMateService.cancelStream(sessionId);
+                        reply = "已叫停当前任务。";
+                    }
                 }
-            } else {
-                if (sessionId == null) {
-                    reply = "尚未绑定会话：发任意消息即自动创建。";
-                } else if (streaming) {
-                    String head = activeUserMessage(sessionId);
-                    reply = "生成中：" + (head == null ? "（任务摘要获取失败）" : head);
-                } else {
-                    reply = "空闲（会话 " + sessionId.substring(0, Math.min(8, sessionId.length())) + "）";
+                case "new" -> {
+                    if (sessionId == null) {
+                        reply = "尚未绑定会话：发任意消息即自动创建。";
+                    } else if (streaming) {
+                        // 生成中不解绑：解绑后「停止」命令将够不到旧会话的流（绑定是命令寻址的唯一途径）
+                        reply = "任务生成中：先发「停止」叫停，或等它完成后再新建会话。";
+                    } else if (bindings.unbind(msg.channelType(), msg.chatId())) {
+                        reply = "已新建会话，下一条消息开始新对话（原会话保留，可在 HiMate 本地窗口回看）。";
+                        log.info("渠道新建会话: chat={} 原会话={}", msg.chatId(), sessionId);
+                    } else {
+                        reply = "新建会话失败（绑定不存在），重试或直接发消息。";
+                    }
+                }
+                default -> {
+                    if (sessionId == null) {
+                        reply = "尚未绑定会话：发任意消息即自动创建。";
+                    } else if (streaming) {
+                        String head = activeUserMessage(sessionId);
+                        reply = "生成中：" + (head == null ? "（任务摘要获取失败）" : head);
+                    } else {
+                        reply = "空闲（会话 " + sessionId.substring(0, Math.min(8, sessionId.length())) + "）";
+                    }
                 }
             }
             sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(), reply));

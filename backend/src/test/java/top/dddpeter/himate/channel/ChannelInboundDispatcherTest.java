@@ -30,6 +30,14 @@ class ChannelInboundDispatcherTest {
     }
 
     @Test
+    void 新会话命令中英文与斜杠前缀() {
+        assertEquals("new", ChannelInboundDispatcher.parseCommand("新会话"));
+        assertEquals("new", ChannelInboundDispatcher.parseCommand("/new"));
+        assertEquals("new", ChannelInboundDispatcher.parseCommand(" /NEW "));
+        assertNull(ChannelInboundDispatcher.parseCommand("帮我新建一个表格"), "带前后文的不是命令");
+    }
+
+    @Test
     void 非命令返回null() {
         assertNull(ChannelInboundDispatcher.parseCommand(null));
         assertNull(ChannelInboundDispatcher.parseCommand(""));
@@ -107,6 +115,7 @@ class ChannelInboundDispatcherTest {
         assertTrue(injected.endsWith(text), "原文在后");
         assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「状态」"), "应提示状态命令");
         assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「停止」"), "应提示停止命令");
+        assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「新会话」"), "应提示新建会话命令");
         assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("流式卡片"), "应说明流式展示（PLAN-FEISHU-STREAMING-CARD）");
         assertEquals(text, ChannelInboundDispatcher.withScenePreamble(false, text), "既有绑定不注入");
     }
