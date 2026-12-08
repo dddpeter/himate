@@ -146,17 +146,34 @@ public class AutoStartService {
 
     /** 定位壳 exe；找不到返回 null（开发环境常态）。 */
     private Path resolveExe() {
-        return resolveExe(appHome(), isWindows(), isMac());
+        return resolveExe(appHome(), isWindows(), isMac(), binFallbacks());
+    }
+
+    /** Linux 标准 bin 兜底目录（测试覆写为空/临时目录，避免命中真机安装）。 */
+    protected List<String> binFallbacks() {
+        return DEFAULT_BIN_FALLBACKS;
     }
 
     // ==================== exe 定位（纯函数，供单测） ====================
+
+    /** Linux deb/rpm 布局的标准 bin 目录：壳装在 PATH 上，安装根目录里没有 exe。 */
+    static final List<String> DEFAULT_BIN_FALLBACKS = List.of("/usr/bin", "/usr/local/bin");
 
     /**
      * 从 appHome 向上逐级找壳可执行文件：Windows 找 {@code himate.exe}；
      * Linux 找 {@code himate}；macOS 先试 bundle 布局 {@code <level>/Contents/MacOS/himate}
      * 再试裸 {@code himate}。首层命中即返回。
+     *
+     * <p>Linux 补充：deb/rpm 把壳装进 {@code /usr/bin}（PATH 标准目录），安装根
+     * {@code /usr/lib/HiMate} 里只有 resources——向上走永远查不到，故 walk-up 落空后
+     * 逐个试 {@code binFallbacks}（默认 {@code /usr/bin}、{@code /usr/local/bin}）。
      */
+    /** 三参便利重载（既有单测口径）：用默认 bin 兜底列表。 */
     static Path resolveExe(Path appHome, boolean windows, boolean mac) {
+        return resolveExe(appHome, windows, mac, DEFAULT_BIN_FALLBACKS);
+    }
+
+    static Path resolveExe(Path appHome, boolean windows, boolean mac, List<String> binFallbacks) {
         Path cur = appHome;
         for (int i = 0; i < MAX_WALK_UP && cur != null; i++, cur = cur.getParent()) {
             if (windows) {
@@ -175,6 +192,14 @@ public class AutoStartService {
             Path p = cur.resolve(EXE_UNIX);
             if (Files.isRegularFile(p)) {
                 return p;
+            }
+        }
+        if (!windows) {
+            for (String dir : binFallbacks) {
+                Path p = Path.of(dir).resolve(EXE_UNIX);
+                if (Files.isRegularFile(p)) {
+                    return p;
+                }
             }
         }
         return null;

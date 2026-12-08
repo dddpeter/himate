@@ -88,11 +88,31 @@ class AutoStartServiceTest {
     }
 
     @Test
+    void Linux安装根落空时兜底到标准bin目录() throws Exception {
+        // deb 布局：安装根 /usr/lib/HiMate/resources 无 exe，壳在 /usr/bin
+        Path root = Files.createDirectories(tempDir.resolve("usr").resolve("lib").resolve("HiMate").resolve("resources"));
+        Path binDir = Files.createDirectories(tempDir.resolve("usr").resolve("bin"));
+        Path exe = Files.createFile(binDir.resolve("himate"));
+        assertEquals(exe, AutoStartService.resolveExe(root, false, false,
+                List.of(binDir.toString())));
+    }
+
+    @Test
+    void Linux兜底目录也落空时返回null() {
+        assertNull(AutoStartService.resolveExe(tempDir, false, false,
+                List.of(tempDir.resolve("nope").toString())));
+    }
+
+    @Test
     void 开发环境无exe时状态unsupported且开启被拒() {
         AutoStartService svc = new AutoStartService() {
             @Override
             protected Path appHome() {
                 return tempDir; // 空目录 = 开发布局
+            }
+            @Override
+            protected List<String> binFallbacks() {
+                return List.of(tempDir.resolve("no-bin").toString()); // 隔离真机 /usr/bin/himate
             }
         };
         Status s = svc.status(tempDir, AutoStartService.RUN_VALUE_NAME);
