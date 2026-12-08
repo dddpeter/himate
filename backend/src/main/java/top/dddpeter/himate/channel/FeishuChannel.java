@@ -4,6 +4,19 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lark.oapi.core.response.BaseResponse;
 import com.lark.oapi.event.EventDispatcher;
+import com.lark.oapi.service.cardkit.v1.model.Card;
+import com.lark.oapi.service.cardkit.v1.model.ContentCardElementReq;
+import com.lark.oapi.service.cardkit.v1.model.ContentCardElementReqBody;
+import com.lark.oapi.service.cardkit.v1.model.ContentCardElementResp;
+import com.lark.oapi.service.cardkit.v1.model.CreateCardReq;
+import com.lark.oapi.service.cardkit.v1.model.CreateCardReqBody;
+import com.lark.oapi.service.cardkit.v1.model.CreateCardResp;
+import com.lark.oapi.service.cardkit.v1.model.SettingsCardReq;
+import com.lark.oapi.service.cardkit.v1.model.SettingsCardReqBody;
+import com.lark.oapi.service.cardkit.v1.model.SettingsCardResp;
+import com.lark.oapi.service.cardkit.v1.model.UpdateCardReq;
+import com.lark.oapi.service.cardkit.v1.model.UpdateCardReqBody;
+import com.lark.oapi.service.cardkit.v1.model.UpdateCardResp;
 import com.lark.oapi.service.im.ImService;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionReqBody;
@@ -11,6 +24,8 @@ import com.lark.oapi.service.im.v1.model.CreateMessageReactionResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.DeleteMessageReactionReq;
+import com.lark.oapi.service.im.v1.model.DeleteMessageReq;
+import com.lark.oapi.service.im.v1.model.DeleteMessageResp;
 import com.lark.oapi.service.im.v1.model.Emoji;
 import com.lark.oapi.service.im.v1.model.GetMessageResourceReq;
 import com.lark.oapi.service.im.v1.model.GetMessageResourceResp;
@@ -35,7 +50,7 @@ import java.util.concurrent.CopyOnWriteArraySet;
  * 线程纪律：WS 回调线程只做解析与投递，绝不进聊天链路（阻塞区在 {@link ChannelInboundDispatcher} 的执行器里）。
  */
 @Component
-public class FeishuChannel implements Channel {
+public class FeishuChannel implements Channel, FeishuCardApi {
 
     public static final String TYPE = "feishu";
     /** 出站单条上限（飞书文本消息 ~150KB，保守 4000 字符），超长按段拆分连发。 */
@@ -700,5 +715,192 @@ public class FeishuChannel implements Channel {
 
     private static String mask(String appId) {
         return appId.length() <= 6 ? "***" : appId.substring(0, 6) + "***";
+    }
+
+    // ==================== CardKit 卡片传输（FeishuCardApi 实现，PLAN-FEISHU-STREAMING-CARD §3.6） ====================
+    // 约定：不抛异常（一律转 ApiResult）；99991400 退避 1.5s 重试一次；200850/300309 等语义码原样透传。
+
+    @Override
+    public FeishuCardApi.ApiResult createCard(String cardJson) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                CreateCardResp resp = api().cardkit().v1().card().create(CreateCardReq.newBuilder()
+                        .createCardReqBody(CreateCardReqBody.newBuilder().type("card_json").data(cardJson).build())
+                        .build());
+                if (resp.success() && resp.getData() != null && resp.getData().getCardId() != null) {
+                    return FeishuCardApi.ApiResult.ok(resp.getData().getCardId());
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                return FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return FeishuCardApi.ApiResult.fail(-1, "interrupted");
+            } catch (Exception e) {
+                return FeishuCardApi.ApiResult.fail(-1, e.getMessage());
+            }
+        }
+        return FeishuCardApi.ApiResult.fail(RATE_LIMIT_CODE, "rate limited");
+    }
+
+    @Override
+    public FeishuCardApi.ApiResult sendCardMessage(String chatId, String cardId, String replyToMessageId) {
+        String content = "{\"type\":\"card\",\"data\":{\"card_id\":\"" + jsonEscape(cardId) + "\"}}";
+        // 引用回复失败（原消息撤回/超期）降级普通发送，保送达优先
+        if (replyToMessageId != null) {
+            FeishuCardApi.ApiResult replied = postInteractive(chatId, replyToMessageId, content);
+            if (replied.ok()) {
+                return replied;
+            }
+        }
+        return postInteractive(chatId, null, content);
+    }
+
+    private FeishuCardApi.ApiResult postInteractive(String chatId, String replyToMessageId, String content) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                BaseResponse<?> resp;
+                if (replyToMessageId == null) {
+                    resp = api().im().v1().message().create(CreateMessageReq.newBuilder()
+                            .receiveIdType("chat_id")
+                            .createMessageReqBody(CreateMessageReqBody.newBuilder()
+                                    .receiveId(chatId).msgType("interactive").content(content).build())
+                            .build());
+                } else {
+                    resp = api().im().v1().message().reply(ReplyMessageReq.newBuilder()
+                            .messageId(replyToMessageId)
+                            .replyMessageReqBody(ReplyMessageReqBody.newBuilder()
+                                    .msgType("interactive").content(content).build())
+                            .build());
+                }
+                if (resp.success()) {
+                    return FeishuCardApi.ApiResult.ok(null);
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                return FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return FeishuCardApi.ApiResult.fail(-1, "interrupted");
+            } catch (Exception e) {
+                return FeishuCardApi.ApiResult.fail(-1, e.getMessage());
+            }
+        }
+        return FeishuCardApi.ApiResult.fail(RATE_LIMIT_CODE, "rate limited");
+    }
+
+    @Override
+    public FeishuCardApi.ApiResult elementContent(String cardId, String elementId, String content, int sequence) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                ContentCardElementResp resp = api().cardkit().v1().cardElement().content(
+                        ContentCardElementReq.newBuilder()
+                                .cardId(cardId)
+                                .elementId(elementId)
+                                .contentCardElementReqBody(ContentCardElementReqBody.newBuilder()
+                                        .content(content).sequence(sequence).build())
+                                .build());
+                if (resp.success()) {
+                    return FeishuCardApi.ApiResult.ok(null);
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                return FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return FeishuCardApi.ApiResult.fail(-1, "interrupted");
+            } catch (Exception e) {
+                return FeishuCardApi.ApiResult.fail(-1, e.getMessage());
+            }
+        }
+        return FeishuCardApi.ApiResult.fail(RATE_LIMIT_CODE, "rate limited");
+    }
+
+    @Override
+    public FeishuCardApi.ApiResult updateCard(String cardId, String cardJson, int sequence) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                UpdateCardResp resp = api().cardkit().v1().card().update(UpdateCardReq.newBuilder()
+                        .cardId(cardId)
+                        .updateCardReqBody(UpdateCardReqBody.newBuilder()
+                                .card(Card.newBuilder().type("card_json").data(cardJson).build())
+                                .sequence(sequence).build())
+                        .build());
+                if (resp.success()) {
+                    return FeishuCardApi.ApiResult.ok(null);
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                return FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return FeishuCardApi.ApiResult.fail(-1, "interrupted");
+            } catch (Exception e) {
+                return FeishuCardApi.ApiResult.fail(-1, e.getMessage());
+            }
+        }
+        return FeishuCardApi.ApiResult.fail(RATE_LIMIT_CODE, "rate limited");
+    }
+
+    @Override
+    public FeishuCardApi.ApiResult cardSettings(String cardId, String settingsJson, int sequence) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                SettingsCardResp resp = api().cardkit().v1().card().settings(SettingsCardReq.newBuilder()
+                        .cardId(cardId)
+                        .settingsCardReqBody(SettingsCardReqBody.newBuilder()
+                                .settings(settingsJson).sequence(sequence).build())
+                        .build());
+                if (resp.success()) {
+                    return FeishuCardApi.ApiResult.ok(null);
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                return FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return FeishuCardApi.ApiResult.fail(-1, "interrupted");
+            } catch (Exception e) {
+                return FeishuCardApi.ApiResult.fail(-1, e.getMessage());
+            }
+        }
+        return FeishuCardApi.ApiResult.fail(RATE_LIMIT_CODE, "rate limited");
+    }
+
+    @Override
+    public FeishuCardApi.ApiResult deleteMessage(String messageId) {
+        try {
+            DeleteMessageResp resp = api().im().v1().message().delete(
+                    DeleteMessageReq.newBuilder().messageId(messageId).build());
+            return resp.success()
+                    ? FeishuCardApi.ApiResult.ok(null)
+                    : FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
+        } catch (Exception e) {
+            return FeishuCardApi.ApiResult.fail(-1, e.getMessage());
+        }
+    }
+
+    @Override
+    public FeishuCardApi.ApiResult sendTextMessage(String chatId, String replyToMessageId, String text) {
+        List<String> chunks = chunkText(text, MAX_OUT_CHARS);
+        int total = chunks.size();
+        for (int i = 0; i < total; i++) {
+            String body = total > 1 ? chunks.get(i) + "\n（" + (i + 1) + "/" + total + "）" : chunks.get(i);
+            String replyTo = i == 0 ? replyToMessageId : null;
+            if (!postText(chatId, replyTo, body) && replyTo != null) {
+                postText(chatId, null, body);
+            }
+        }
+        return FeishuCardApi.ApiResult.ok(null);
     }
 }
