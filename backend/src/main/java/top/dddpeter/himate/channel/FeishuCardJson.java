@@ -285,17 +285,18 @@ final class FeishuCardJson {
 
     // ==================== 三张卡 ====================
 
-    /** 初始卡：面板占位 + 空答案 + loading。 */
+    /** 初始卡：面板占位（默认折叠，用户点击展开） + 空答案 + loading。 */
     static String initialCard() {
         List<Object> elements = new ArrayList<>();
-        elements.add(panel("🧠 Agent 过程", List.of(), true));
+        elements.add(panel("🧠 Agent 过程", List.of(), false));
         elements.add(markdownElement(ANSWER_ELEMENT_ID, ""));
         elements.add(loadingElement(""));
         return write(card(streamingConfig(), elements));
     }
 
     /**
-     * 刷新卡（流式期全卡更新）：面板展开 + answer 快照 + 状态行。
+     * 刷新卡（流式期全卡更新）：面板默认折叠（用户可点击展开；真机若遇面板刷新把展开态
+     * 打回去，再评估回调记忆展开态的方案） + answer 快照 + 状态行。
      *
      * @param streamingLost true 时 config 换降级配置（update_multi）
      */
@@ -308,7 +309,7 @@ final class FeishuCardJson {
     private static String refreshCardBudget(String phase, String header, PanelState state, String answerSnapshot,
                                             boolean streamingLost, int panelBudget) {
         List<Object> elements = new ArrayList<>();
-        elements.add(panel(header, panelChildren(state, panelBudget), true));
+        elements.add(panel(header, panelChildren(state, panelBudget), false));
         elements.add(markdownElement(ANSWER_ELEMENT_ID, clamp(answerSnapshot, REFRESH_SNAPSHOT_BUDGET,
                 "\n\n…（内容过长已省略，完成后见下文）")));
         elements.add(loadingElement(phase));
