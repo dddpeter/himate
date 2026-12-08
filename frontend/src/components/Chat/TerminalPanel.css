@@ -40,10 +40,9 @@
   height: auto;
 }
 
-.terminal-panel--collapsed .terminal-panel__host {
+.terminal-panel--collapsed .terminal-panel__hosts {
   flex: 0 0 auto;
   height: 0;
-  padding: 0;
   overflow: hidden;
 }
 
@@ -94,12 +93,109 @@
 }
 
 /* 连接中/已结束时终端区压暗，避免空黑框误导用户以为卡死 */
-.terminal-panel__host {
+.terminal-panel__host--dim {
+  opacity: 0.35;
+}
+
+/* ==================== 多标签（2026-12-08） ==================== */
+
+/* 标签条：空间不足时横向滚动（标签多不挤状态区） */
+.terminal-panel__tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.terminal-panel__tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+  padding-left: 9px;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-border) 40%, transparent);
+  flex-shrink: 0;
+}
+
+.terminal-panel__tab--active {
+  background: color-mix(in srgb, var(--color-primary) 16%, transparent);
+}
+
+.terminal-panel__tab-name {
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary, var(--color-text));
+  font-size: var(--text-xs);
+  padding: 3px 3px 3px 1px;
+  cursor: pointer;
+  white-space: nowrap;
+  border-radius: var(--radius-full);
+  transition: color 0.15s, background 0.15s;
+}
+
+.terminal-panel__tab--active .terminal-panel__tab-name {
+  color: var(--color-primary);
+  font-weight: 600;
+}
+
+.terminal-panel__tab-close {
+  border: none;
+  background: transparent;
+  color: var(--color-faint);
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+  display: inline-flex;
+  align-items: center;
+  padding: 5px;
+  border-radius: 50%;
+}
+
+.terminal-panel__tab-close:hover {
+  color: var(--color-error);
+  background: color-mix(in srgb, var(--color-error) 14%, transparent);
+}
+
+/* 标签宿主区：全部标签同时挂载，非激活仅 display:none（PTY 会话保持） */
+.terminal-panel__hosts {
   flex: 1;
   min-height: 0;
+  display: flex;
+}
+
+.terminal-tab {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.terminal-tab--hidden {
+  display: none;
+}
+
+.terminal-tab__host {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
   padding: 2px 6px;
 }
 
-.terminal-panel__host--dim {
-  opacity: 0.35;
+/* 会话退出覆盖层：不占用布局高度，重连按钮就地可用 */
+.terminal-tab__exited {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: color-mix(in srgb, var(--color-bg) 72%, transparent);
+  z-index: 1;
+}
+
+.terminal-tab__exited-text {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary, var(--color-text));
 }

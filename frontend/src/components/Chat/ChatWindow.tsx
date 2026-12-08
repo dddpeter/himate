@@ -225,10 +225,18 @@ export default function ChatWindow() {
           <button
             type="button"
             className="chat-header__settings"
-            onClick={() => setTerminalOpen(!terminalOpen)}
-            title={terminalOpen ? '关闭终端 (Ctrl+`)' : '打开终端 (Ctrl+`)'}
-            aria-label="切换终端"
-            aria-pressed={terminalOpen}
+            onClick={() => {
+              // 多标签语义（评审 2026-12-08）：收起/关闭已内移到面板，图标重复点击
+              // 就是新建终端标签；面板未开时先开面板并补一个标签
+              if (!terminalOpen) {
+                setTerminalOpen(true)
+                useUiStore.getState().ensureTerminalTab()
+              } else {
+                useUiStore.getState().openTerminalTab()
+              }
+            }}
+            title={terminalOpen ? '新建终端标签' : '打开终端 (Ctrl+`)'}
+            aria-label={terminalOpen ? '新建终端标签' : '打开终端'}
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <polyline points="4 17 10 11 4 5" />

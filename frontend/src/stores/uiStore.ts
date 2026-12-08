@@ -114,6 +114,16 @@ interface UiState {
   /** 内嵌终端面板开关（持久化；后端总闸默认关，见 TerminalSettings） */
   terminalOpen: boolean
   setTerminalOpen: (open: boolean) => void
+  /** 内嵌终端标签 id 列表（内存态不持久化——PTY 不能跨刷新存活）；上限 8 对齐后端 MAX_SESSIONS */
+  terminalTabs: number[]
+  /** 当前激活的终端标签 id */
+  terminalActiveId: number | null
+  /** 新建终端标签并激活（顶栏图标重复点击即此入口） */
+  openTerminalTab: () => void
+  /** 关闭单个标签（杀其 PTY）；清空时连带收起面板 */
+  closeTerminalTab: (id: number) => void
+  /** 面板开但无标签时补一个（重启恢复场景，PTY 已死需新开） */
+  ensureTerminalTab: () => void
   /** 聊天窗口正文字号（px，持久化；经 --chat-font-size 变量注入消息区） */
   chatFontSize: number
   setChatFontSize: (px: number) => void
@@ -142,7 +152,48 @@ export const useUiStore = create<UiState>((set) => ({
   terminalOpen: readTerminalOpen(),
   setTerminalOpen: (open) => {
     try { localStorage.setItem(TERMINAL_OPEN_KEY, open ? '1' : '0') } catch { /* ignore */ }
-    set({ terminalOpen: open })
+    if (!open) {
+      // 关面板即结束全部会话（PTY 随卸载死亡）——标签同步清零，
+      // 否则重开面板时旧标签 id 会逐个重连出僵尸 shell（评审自审）
+      set({ terminalOpen: false, terminalTabs: [], terminalActiveId: null })
+    } else {
+      set({ terminalOpen: true })
+    }
+  },
+  // 标签内存态：PTY 不能跨刷新存活，持久化无意义；id 自增不复用，避免 React key 撞车
+  terminalTabs: [],
+  terminalActiveId: null,
+  openTerminalTab: () => {
+    const { terminalTabs, terminalActiveId } = useUiStore.getState()
+    // 上限 8：对齐后端 TerminalWebSocketHandler.MAX_SESSIONS，超限不再新建
+    if (terminalTabs.length >= 8) {
+      set({ terminalActiveId: terminalActiveId ?? terminalTabs[terminalTabs.length - 1] })
+      return
+    }
+    const seq = (terminalTabs.length > 0 ? Math.max(...terminalTabs) : 0) + 1
+    set({ terminalTabs: [...terminalTabs, seq], terminalActiveId: seq })
+  },
+  closeTerminalTab: (id) => {
+    const { terminalTabs, terminalActiveId } = useUiStore.getState()
+    const idx = terminalTabs.indexOf(id)
+    const rest = terminalTabs.filter((t) => t !== id)
+    if (rest.length === 0) {
+      // 最后一个标签被关：连带收起面板（与旧单终端「关闭即结束」语义一致）
+      try { localStorage.setItem(TERMINAL_OPEN_KEY, '0') } catch { /* ignore */ }
+      set({ terminalTabs: [], terminalActiveId: null, terminalOpen: false })
+      return
+    }
+    // 关闭的是激活标签则激活相邻（右邻优先，否则左邻）
+    const next = terminalActiveId === id ? (rest[Math.min(idx, rest.length - 1)] ?? rest[0]) : terminalActiveId
+    set({ terminalTabs: rest, terminalActiveId: next })
+  },
+  ensureTerminalTab: () => {
+    const { terminalTabs } = useUiStore.getState()
+    if (terminalTabs.length === 0) {
+      useUiStore.getState().openTerminalTab()
+    } else {
+      set({ terminalActiveId: terminalTabs[terminalTabs.length - 1] })
+    }
   },
   chatFontSize: readChatFontSize(),
   setChatFontSize: (px) => {
