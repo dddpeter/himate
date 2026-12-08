@@ -516,6 +516,10 @@ export function useSSE() {
     }
     watchRetries.current.set(sid, retried + 1)
     const enqueuedAt = Date.now()
+    // 指数退避：800ms 起步保「立马响应」（2026-12-06 用户反馈），封顶 12.8s——后端看门狗
+    // 承诺 15s 归还锁，前 3 次重试（~5.6s 内）覆盖常规窗口；后端真被拖死（如压缩卡死）
+    // 时不再 1.5s 一次硬轮询刷出请求风暴（2026-12-08 事故：81s 内上百条 chatStream）
+    const delayMs = Math.min(800 * 2 ** (retried - 1), 12_800)
     setTimeout(() => {
       const st = useChatStore.getState()
       // 窗口内用户已发新消息：旧消息作废，安静放弃——此时重发会在 streamChat 开头
@@ -540,7 +544,7 @@ export function useSSE() {
         return
       }
       void streamChatRef.current?.(req, sid)
-    }, 1500)
+    }, delayMs)
   }
 
   const streamChat = useCallback(
