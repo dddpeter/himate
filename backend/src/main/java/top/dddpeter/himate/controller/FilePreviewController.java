@@ -175,9 +175,16 @@ public class FilePreviewController {
             trimmed = trimmed.substring("/files/".length());
         }
         Path p = Path.of(trimmed);
-        return p.isAbsolute() ? trimmed : fileStorage.getRootPath().endsWith("/")
-                ? fileStorage.getRootPath() + trimmed
-                : fileStorage.getRootPath() + "/" + trimmed;
+        if (p.isAbsolute()) {
+            return trimmed;
+        }
+        // 存储相对路径拼到根目录下：分隔符跟随 root 风格（Windows 反斜杠 / POSIX 斜杠），
+        // 拼接结果保持单一风格，避免混用分隔符的路径在展示与下游比较时形态漂移
+        String root = fileStorage.getRootPath();
+        if (root.endsWith("/") || root.endsWith("\\")) {
+            return root + trimmed;
+        }
+        return root.contains("\\") ? root + "\\" + trimmed : root + "/" + trimmed;
     }
 
     /** 预览分类：前端渲染器分发的唯一依据（X-File-Kind）。 */

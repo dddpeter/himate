@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import SyntaxHighlighter from 'react-syntax-highlighter'
 import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
-import { openFilePreview } from '../../stores/previewStore'
+import { openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
 import { sanitizeSvg } from '../../utils/svgSanitize'
 import './FilePreview.css'
@@ -111,8 +111,8 @@ export async function fetchPreview(path: string, filename: string): Promise<Prev
   return { kind, path, filename, text: truncated ? body.slice(0, TEXT_DISPLAY_LIMIT) : body, truncated }
 }
 
-/** 源码视图（渲染/源码切换的源码侧、text 类文件主体）：hljs 高亮随主题 */
-function CodeSource({ code, ext }: { code: string; ext: string }) {
+/** 源码视图（渲染/源码切换的源码侧、text 类文件主体）：hljs 高亮随主题，行号常开、换行随全局偏好 */
+function CodeSource({ code, ext, wrap }: { code: string; ext: string; wrap: boolean }) {
   const themePref = useThemeStore((s) => s.themePref)
   const systemDark = useThemeStore((s) => s.systemDark)
   const lightMode = resolveTheme(themePref, systemDark).startsWith('light')
@@ -121,6 +121,8 @@ function CodeSource({ code, ext }: { code: string; ext: string }) {
       style={lightMode ? atelierForestLight : atelierForestDark}
       language={ext || 'text'}
       PreTag="div"
+      showLineNumbers
+      wrapLongLines={wrap}
       customStyle={{
         margin: 0,
         minHeight: '100%',
@@ -130,7 +132,6 @@ function CodeSource({ code, ext }: { code: string; ext: string }) {
         border: 'none',
       }}
       codeTagProps={{ style: { textShadow: 'none' } }}
-      wrapLongLines
     >
       {code}
     </SyntaxHighlighter>
@@ -186,7 +187,12 @@ function humanSize(n: number): string {
 function DirectoryListing({ data }: { data: PreviewFetch }) {
   const entries = data.entries ?? []
   const base = data.path ?? ''
-  const join = (name: string) => (base.endsWith('/') ? base + name : base + '/' + name)
+  // 子项拼接跟随 base 的分隔符风格（Windows 反斜杠 / POSIX 斜杠），避免混用分隔符的路径在
+  // 展示与后续按路径判重时形态漂移；Java 后端虽能容忍混用，但用户可见路径保持原生风格
+  const join = (name: string) => {
+    const sep = base.includes('\\') ? '\\' : '/'
+    return base.endsWith('/') || base.endsWith('\\') ? base + name : base + sep + name
+  }
   if (!entries.length) return <div className="file-preview__empty">（空目录）</div>
   return (
     <div className="file-preview__dir">
@@ -208,9 +214,43 @@ function DirectoryListing({ data }: { data: PreviewFetch }) {
   )
 }
 
-/** 预览主体（FileDock 各 tab 复用）：错误态 / 渲染·源码切换 / 按格式分发 */
+/** 剪贴板：clipboard API 优先，execCommand 兑底（WebView2 权限拒绝/老路径） */
+async function copyText(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text)
+    return true
+  } catch {
+    try {
+      const ta = document.createElement('textarea')
+      ta.value = text
+      ta.style.position = 'fixed'
+      ta.style.opacity = '0'
+      document.body.appendChild(ta)
+      ta.select()
+      const ok = document.execCommand('copy')
+      ta.remove()
+      return ok
+    } catch {
+      return false
+    }
+  }
+}
+
+/** 预览主体（FileDock 各 tab 复用）：错误态 / 右下浮动工具簇（渲染·源码分段 + 复制/换行）/ 按格式分发 */
 export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloadUrl: string }) {
   const [showSource, setShowSource] = useState(false)
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<number | null>(null)
+  const sourceWrap = usePreviewStore((s) => s.sourceWrap)
+  const setSourceWrap = usePreviewStore((s) => s.setSourceWrap)
+
+  // 卸载时清「已复制」回落定时器，避免对已卸载组件 setState
+  useEffect(
+    () => () => {
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+    },
+    [],
+  )
 
   if (data.error) {
     return (
@@ -221,23 +261,32 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
     )
   }
 
-  // 渲染/源码双模式的三类：markdown / html / svg
+  // 渲染/源码双模式的三类：markdown / html / svg；text 类常驻源码形态（只有复制/换行）
   const toggleable = data.kind === 'markdown' || data.kind === 'html' || data.kind === 'svg'
+  const onCopy = () => {
+    void copyText(data.text ?? '').then((ok) => {
+      if (!ok) return
+      setCopied(true)
+      if (copiedTimer.current !== null) window.clearTimeout(copiedTimer.current)
+      copiedTimer.current = window.setTimeout(() => setCopied(false), 1500)
+    })
+  }
+
   let body: ReactNode
   switch (data.kind) {
     case 'markdown':
       body = showSource
-        ? <CodeSource code={data.text ?? ''} ext="markdown" />
+        ? <CodeSource code={data.text ?? ''} ext="markdown" wrap={sourceWrap} />
         : <div className="file-preview__md"><MarkdownContent text={data.text ?? ''} className="message-text" /></div>
       break
     case 'svg':
       body = showSource
-        ? <CodeSource code={data.text ?? ''} ext="svg" />
+        ? <CodeSource code={data.text ?? ''} ext="svg" wrap={sourceWrap} />
         : <div className="file-preview__svg" dangerouslySetInnerHTML={{ __html: sanitizeSvg(data.text ?? '') }} />
       break
     case 'html':
       body = showSource
-        ? <CodeSource code={data.text ?? ''} ext="html" />
+        ? <CodeSource code={data.text ?? ''} ext="html" wrap={sourceWrap} />
         : <iframe
             title={data.filename}
             className="file-preview__html"
@@ -258,7 +307,7 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
       body = (
         <div className="file-preview__text">
           {data.truncated && <div className="file-preview__truncated">文件过大，仅展示前 1MB</div>}
-          <CodeSource code={data.text ?? ''} ext={extOf(data.filename)} />
+          <CodeSource code={data.text ?? ''} ext={extOf(data.filename)} wrap={sourceWrap} />
         </div>
       )
       break
@@ -272,16 +321,52 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
   }
 
   return (
-    <>
-      {toggleable && (
-        <div className="file-preview__modes">
-          <button type="button" className="file-preview__mode-btn" onClick={() => setShowSource((v) => !v)}>
-            {showSource ? '渲染' : '源码'}
-          </button>
+    <div className="file-preview__root">
+      <div className="file-preview__body">{body}</div>
+      {(toggleable || data.kind === 'text') && (
+        <div className="file-preview__bar">
+          {(data.kind === 'text' || showSource) && (
+            <>
+              <button
+                type="button"
+                className="file-preview__bar-btn"
+                title="复制预览内容"
+                onClick={onCopy}
+              >
+                {copied ? '已复制' : '复制'}
+              </button>
+              <button
+                type="button"
+                className={`file-preview__bar-btn ${sourceWrap ? 'file-preview__bar-btn--on' : ''}`}
+                title="自动换行"
+                aria-pressed={sourceWrap}
+                onClick={() => setSourceWrap(!sourceWrap)}
+              >
+                换行
+              </button>
+            </>
+          )}
+          {toggleable && (
+            <div className="file-preview__seg" role="group" aria-label="渲染/源码切换">
+              <button
+                type="button"
+                className={`file-preview__seg-btn ${!showSource ? 'file-preview__seg-btn--active' : ''}`}
+                onClick={() => setShowSource(false)}
+              >
+                渲染
+              </button>
+              <button
+                type="button"
+                className={`file-preview__seg-btn ${showSource ? 'file-preview__seg-btn--active' : ''}`}
+                onClick={() => setShowSource(true)}
+              >
+                源码
+              </button>
+            </div>
+          )}
         </div>
       )}
-      <div className="file-preview__body">{body}</div>
-    </>
+    </div>
   )
 }
 
