@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
-import { settleShellConfirm } from '../../api/client'
+import { fetchShellStatus, settleShellConfirm } from '../../api/client'
 import type { ConfirmRequest } from '../../types'
 import './TurnProcess.css'
 
@@ -57,6 +57,18 @@ export default function ConfirmPanel() {
       }
     }, 1000)
     return () => clearInterval(tick)
+    // 与服务端对账：历史遗留的确认项服务端早已超时移除，不能挂成可点却必失败的按钮
+    void fetchShellStatus().then((s) => {
+      if (!s) return
+      const stillPending = s.pending.some((p) => p.id === pendingId && p.state === 'pending')
+      if (stillPending) return
+      const cur = pendingRef.current
+      if (!cur) return
+      setError('确认项已过期（服务端已自动拒绝），该操作未执行')
+      setTimeout(() => {
+        updateToolCall(cur.messageId, cur.toolId, { confirm: { ...cur.confirm, settled: true } }, sessionId)
+      }, 2000)
+    })
     // pendingId 变化（新确认项）才重置倒计时；同一项内 messages 变动不应重启
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingId])
