@@ -323,6 +323,26 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
+    void countTriggerCompactsEvenWhenTokenThresholdUnreachable() {
+        // 172 条短消息：token 远够不着 1e9 阈值（复刻 1M 窗口下 token 线不可达），
+        // 但条数越过 160 条线——修复前不压缩，修复后必须压
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        String body = "内容".repeat(60); // 每条约 38 tok，摘要区 ≈160 条 ≈6k tok ≥ 500 起摘线
+        for (int i = 0; i < 170; i++) {
+            seed.add(UserMessage.from("问题" + i + body));
+        }
+        Fixture f = fixture("条数触发摘要。", seed, newStore(newDb(true)), Double.POSITIVE_INFINITY);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertTrue(phases(f).contains("compacted"), "条数越线必须触发摘要压缩: " + phases(f));
+        List<ChatMessage> msgs = f.memory().messages();
+        assertInstanceOf(AiMessage.class, msgs.get(1), "摘要 AiMessage 紧随 system");
+        assertTrue(((AiMessage) msgs.get(1)).text().contains("条数触发摘要。"));
+    }
+
+    @Test
     void hardTrimNeverDropsUserMessagesWhenUnderProtectBudget() {
         // UserMessage 永不整删（PLAN-CONTEXT-ANCHOR L1）：硬裁只吃非 user 消息——
         // 事故实证：第一刀裁掉的正是 13 token 的原始意图，目标从此蒸发

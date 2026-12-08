@@ -85,6 +85,13 @@ public class AutoCompactingChatMemory implements ChatMemory {
      */
     static final double COMPACT_CONTEXT_RATIO = 0.6;
     /**
+     * 压缩触发的条数线（0.8×硬上限）：token 线（窗口×比例）在超大窗口模型上数学上不可达——
+     * 1M 窗口的 0.6 线是 62.9 万 tok，而 {@link #HARD_MAX_MESSAGES} 上限的窗口最多装 4~5 万 tok，
+     * 摘要压缩永远轮不到，条数硬裁成了唯一裁剪路径（2026-12-08 会话 1796609282040-a9y3wd 实证：
+     * 66 条 HARD_TRIM、0 条 COMPACT）。条数到线也必须触发摘要压缩。
+     */
+    static final int COMPACT_TRIGGER_MESSAGES = (int) Math.round(HARD_MAX_MESSAGES * 0.8);
+    /**
      * 单次压缩（全部分块合计）的时间上限。压缩在 {@code add()} 里同步执行、挡着下一次模型请求，
      * 摘要模型迟迟不回时不能让整轮聊天跟着等：超时按压缩失败处理（窗口不动、退避后再试）。
      * 取值要小于前端 SSE 的 5 分钟超时。
@@ -627,7 +634,10 @@ public class AutoCompactingChatMemory implements ChatMemory {
     private void compactIfNeeded() {
         List<ChatMessage> current = messages.get();
         double threshold = effectiveThresholdTokens();
-        if (estimateTokens(current) < threshold || current.size() <= KEEP_RECENT / 2) {
+        // 触发条件取「或」：token 越线（常规窗口的路径）或条数越线（超大窗口模型的现实路径）
+        boolean overTokens = estimateTokens(current) >= threshold;
+        boolean overCount = current.size() >= COMPACT_TRIGGER_MESSAGES;
+        if ((!overTokens && !overCount) || current.size() <= KEEP_RECENT / 2) {
             return;
         }
         if (System.currentTimeMillis() < noCompactBeforeAt || !compacting.compareAndSet(false, true)) {
