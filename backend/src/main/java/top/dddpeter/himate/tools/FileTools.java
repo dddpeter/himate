@@ -884,7 +884,7 @@ public class FileTools {
             try {
                 n.onRequested(id, description, kind);
             } catch (Exception e) {
-                log.debug("确认通知失败: {}", e.getMessage());
+                log.warn("确认通知失败: session={} confirmId={} {}", sid, id, e.getMessage());
             }
         }
         boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());

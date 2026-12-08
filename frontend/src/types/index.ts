@@ -527,6 +527,12 @@ export interface McpOverview {
 export interface ShellPending {
   id: string
   command: string
+  /** 给人看的操作说明（shell 类确认可能缺省，回退展示 command） */
+  description?: string | null
+  /** 操作类别：write_file / edit_file / shell */
+  kind?: string
+  /** 归属会话（服务端待确认列表归会话用；旧后端载荷可能缺省） */
+  sessionId?: string | null
   createdAt: number
   state: string
   /** 确认截止时刻（epoch ms；0=未登记），倒计时以它为准 */

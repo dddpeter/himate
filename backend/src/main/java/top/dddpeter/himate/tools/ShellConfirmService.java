@@ -189,17 +189,37 @@ public class ShellConfirmService {
         }
         List<Map<String, Object>> out = new ArrayList<>();
         for (Pending p : pending.values()) {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("id", p.id());
-            m.put("command", p.command());
-            m.put("description", p.description());
-            m.put("kind", p.kind());
-            m.put("createdAt", p.createdAt());
-            m.put("state", p.state());
-            m.put("deadlineAt", p.deadlineAt());
-            out.add(m);
+            out.add(toMap(p));
         }
         return out;
+    }
+
+    /** 会话仍在等待回执的确认项（断线重连补发确认卡用）：一次性工具调用场景通常至多一条。 */
+    public List<Map<String, Object>> pendingFor(String sessionId) {
+        if (sessionId == null) {
+            return List.of();
+        }
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (Pending p : pending.values()) {
+            if (sessionId.equals(p.sessionId()) && "pending".equals(p.state())) {
+                out.add(toMap(p));
+            }
+        }
+        return out;
+    }
+
+    /** 确认项快照（含 sessionId——前端据此把服务端待确认列表归到对应会话）。 */
+    private static Map<String, Object> toMap(Pending p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", p.id());
+        m.put("command", p.command());
+        m.put("description", p.description());
+        m.put("kind", p.kind());
+        m.put("sessionId", p.sessionId());
+        m.put("createdAt", p.createdAt());
+        m.put("state", p.state());
+        m.put("deadlineAt", p.deadlineAt());
+        return m;
     }
 
     /** 测试/停止时清理所有待确认项（拒绝放行，避免线程悬挂；不落盘——对账统一置 EXPIRED）。 */

@@ -158,6 +158,8 @@ interface ChatState {
   draft: SessionMeta | null
   /** 每会话的消息缓存（后台会话的流式输出继续写入这里，切回即见） */
   messagesBySession: Record<string, Message[]>
+  /** 会话级兜底确认卡：SSE confirm_required 丢失且无 running 工具调用时，面板数据源 */
+  sessionConfirms: Record<string, ConfirmRequest | undefined>
   /** 各会话生成中的计数（含当前会话；任一>0 时全局 isProcessing=true） */
   busySessions: Record<string, number>
   /** 兼容保留：任一会话生成中即 true（全局动效用） */
@@ -213,9 +215,12 @@ interface ChatState {
   clearPendingRetry: () => void
   /**
    * 把待确认的危险操作挂到某会话「正在运行的最新工具调用」上。
-   * 同一会话同一时刻只有一个工具在执行；找不到运行中的调用时不做任何事。
+   * 同一会话同一时刻只有一个工具在执行；找不到运行中的调用时落到会话级兜底槽
+   * （断线重连丢 tool_call 帧的场景，确认面板仍可渲染并回执）。
    */
   attachConfirm: (sessionId: string, request: ConfirmRequest) => void
+  /** 清除会话级兜底确认卡（回执/超时收尾时调用） */
+  clearSessionConfirm: (sessionId: string) => void
 
   addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
   updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
@@ -457,6 +462,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     sessions: init.list,
     draft: init.draft,
     messagesBySession: {},
+    /** 会话级兜底确认卡（SSE 事件丢失/无 running 工具调用时）：sessionId → 确认请求 */
+    sessionConfirms: {},
     busySessions: {},
     isProcessing: false,
     streamingSessions: streamingInit,
@@ -562,7 +569,12 @@ export const useChatStore = create<ChatState>((set, get) => {
           }
         }
       }
-      if (!targetMessageId || !targetToolId) return
+      if (!targetMessageId || !targetToolId) {
+        // 找不到可挂载的 running 工具调用（断线重连丢了 tool_call 帧 / 工具行已被收尾）：
+        // 会话级兜底槽存一份（2026-12-08 事故：此前静默 return，确认卡整场不展示，工具挂到超时）
+        set({ sessionConfirms: { ...get().sessionConfirms, [sessionId]: request } })
+        return
+      }
       const next = source.map((m) =>
         m.id === targetMessageId
           ? {
@@ -574,11 +586,21 @@ export const useChatStore = create<ChatState>((set, get) => {
           : m,
       )
       if (inCurrent) {
-        set({ messages: next })
+        set({ messages: next, sessionConfirms: { ...get().sessionConfirms, [sessionId]: undefined } })
       } else {
-        set({ messagesBySession: { ...get().messagesBySession, [sessionId]: next } })
+        set({
+          messagesBySession: { ...get().messagesBySession, [sessionId]: next },
+          sessionConfirms: { ...get().sessionConfirms, [sessionId]: undefined },
+        })
       }
       persistAndSync(sessionId, next)
+    },
+
+    clearSessionConfirm: (sessionId) => {
+      if (get().sessionConfirms[sessionId] === undefined) return
+      const next = { ...get().sessionConfirms }
+      delete next[sessionId]
+      set({ sessionConfirms: next })
     },
 
     setSessionStreaming: (sessionId, streaming) => {

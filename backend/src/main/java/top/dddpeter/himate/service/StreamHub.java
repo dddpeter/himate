@@ -228,6 +228,8 @@ class StreamHub {
             try {
                 subscriber.send(event);
             } catch (Exception e) {
+                // 确认卡等阻塞性事件在订阅者已死时即丢（2026-12-08 事故）：留痕否则无线索
+                log.warn("SSE 非文本事件发送失败，订阅者已移除: {}", e.getMessage());
                 subscribers.remove(subscriber);
             }
         }

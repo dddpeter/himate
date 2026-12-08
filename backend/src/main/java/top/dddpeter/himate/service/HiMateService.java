@@ -82,6 +82,8 @@ public class HiMateService {
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
     /** 定时任务调度（删除会话时级联清理该会话的任务）。 */
     private final top.dddpeter.himate.cron.CronManager cronManager;
+    /** 本地命令/文件写入确认登记处：断线重连补发确认卡的数据源。 */
+    private final top.dddpeter.himate.tools.ShellConfirmService confirmService;
 
     public HiMateService(AssistantRegistry registry,
                                   top.dddpeter.himate.config.ModelFactory modelFactory,
@@ -98,10 +100,12 @@ public class HiMateService {
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
                                   top.dddpeter.himate.cron.CronManager cronManager,
+                                  top.dddpeter.himate.tools.ShellConfirmService confirmService,
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
         this.cronManager = cronManager;
+        this.confirmService = confirmService;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -927,7 +931,33 @@ public class HiMateService {
                 (confirmId, description, kind) -> hub.send(SseEvent.confirmRequired(confirmId, description, kind)));
         registry.setShellConfirmNotifier(sessionId,
                 (confirmId, description, kind) -> hub.send(SseEvent.confirmRequired(confirmId, description, kind)));
+        // 上个回合遗留的未回执确认项（如用户停止后确认卡仍挂着）：新流首帧即补发，
+        // 覆盖「确认卡广播时该窗口不在场、后续也未再 join」的丢失窗口
+        replayPendingConfirms(sessionId, hub);
         return hub;
+    }
+
+    /**
+     * 补发该会话仍在等待回执的确认卡。
+     *
+     * <p>confirm_required 是 fire-and-forget SSE 事件：广播时不在场的窗口（断线/刷新/
+     * 新开的观看窗）永远收不到，而工具仍在阻塞等回执直到超时自动拒绝（2026-12-08 事故：
+     * 前端 51 秒后 joinStream 只重放正文文本，确认卡整场未展示）。接入/开流时刻统一补发，
+     * 配合前端 3 秒服务端发现轮询双保险。
+     */
+    private void replayPendingConfirms(String sessionId, StreamHub hub) {
+        try {
+            for (Map<String, Object> item : confirmService.pendingFor(sessionId)) {
+                String description = item.get("description") != null
+                        ? String.valueOf(item.get("description"))
+                        : String.valueOf(item.get("command"));
+                hub.send(SseEvent.confirmRequired(
+                        String.valueOf(item.get("id")), description, String.valueOf(item.get("kind"))));
+                log.info("补发确认卡: session={} confirmId={}", sessionId, item.get("id"));
+            }
+        } catch (Exception e) {
+            log.warn("补发确认卡失败: session={} {}", sessionId, e.getMessage());
+        }
     }
 
     /** 压缩进度 → SSE notice 载荷（type=compacting/compacted/compaction_failed/degraded，前端顶栏提示）。 */
@@ -983,6 +1013,8 @@ public class HiMateService {
     public void joinStream(String sessionId, SseEmitter emitter) {
         StreamHub hub = streamHubs.get(sessionId);
         if (hub != null && hub.join(emitter)) {
+            // join 只重放正文文本：广播早于接入的确认卡在此补发（否则阻塞工具等不到回执）
+            replayPendingConfirms(sessionId, hub);
             return;
         }
         try {

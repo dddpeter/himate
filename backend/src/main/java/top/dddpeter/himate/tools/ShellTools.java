@@ -120,7 +120,7 @@ public class ShellTools {
             try {
                 n.onRequested(confirmId, description, kind);
             } catch (Exception e) {
-                log.debug("确认卡推送失败: {}", e.getMessage());
+                log.warn("确认卡推送失败: session={} confirmId={} {}", sessionId, confirmId, e.getMessage());
             }
         }
     }

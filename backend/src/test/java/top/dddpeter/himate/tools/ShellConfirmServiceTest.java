@@ -89,6 +89,33 @@ class ShellConfirmServiceTest {
     }
 
     @Test
+    void 待确认列表携带会话id供前端归会话() {
+        ShellConfirmService service = new ShellConfirmService(null);
+        service.request("s-a", "git status", null, "shell");
+        service.request("s-b", "ls", null, "shell");
+        List<Map<String, Object>> pending = service.pending();
+        assertEquals(2, pending.size());
+        assertEquals("s-a", pending.stream().filter(m -> "git status".equals(m.get("command")))
+                .findFirst().orElseThrow().get("sessionId"));
+        assertEquals("s-b", pending.stream().filter(m -> "ls".equals(m.get("command")))
+                .findFirst().orElseThrow().get("sessionId"));
+    }
+
+    @Test
+    void 会话待确认列表按会话过滤且只含未回执项() {
+        ShellConfirmService service = new ShellConfirmService(null);
+        String a1 = service.request("s-a", "git status", null, "shell");
+        service.request("s-a", "ls", null, "shell");
+        service.request("s-b", "df -h", null, "shell");
+        assertEquals(2, service.pendingFor("s-a").size(), "只含本会话的项");
+        assertEquals(1, service.pendingFor("s-b").size(), "只含本会话的项");
+        assertTrue(service.pendingFor("s-nope").isEmpty(), "无归属会话为空");
+        assertTrue(service.pendingFor(null).isEmpty(), "null 会话为空");
+        service.settle(a1, true);
+        assertEquals(1, service.pendingFor("s-a").size(), "回执后不再出现在补发列表");
+    }
+
+    @Test
     void 并发等待与回执正确配对() throws Exception {
         ShellConfirmService service = new ShellConfirmService(null);
         String id = service.request("echo hi");
