@@ -1,7 +1,14 @@
 package top.dddpeter.himate.channel;
 
 import com.lark.oapi.event.EventDispatcher;
+import com.lark.oapi.service.im.ImService;
+import com.lark.oapi.service.im.v1.model.CreateMessageReactionReq;
+import com.lark.oapi.service.im.v1.model.CreateMessageReactionReqBody;
+import com.lark.oapi.service.im.v1.model.CreateMessageReactionResp;
+import com.lark.oapi.service.im.v1.model.DeleteMessageReactionReq;
+import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
+import com.lark.oapi.service.im.v1.model.Emoji;
 import com.lark.oapi.ws.Client;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -47,10 +54,30 @@ public class FeishuChannel implements Channel {
             return; // 已在跑（多 listener 场景共用一条连接）
         }
         EventDispatcher dispatcher = EventDispatcher.newBuilder("", "")
-                .onP2MessageReceiveV1(new com.lark.oapi.service.im.ImService.P2MessageReceiveV1Handler() {
+                .onP2MessageReceiveV1(new ImService.P2MessageReceiveV1Handler() {
                     @Override
                     public void handle(P2MessageReceiveV1 event) {
                         onReceive(event);
+                    }
+                })
+                // 已读回执等未注册事件：空 handler 吸收，消掉 HandlerNotFoundException ERROR 噪音
+                .onP2MessageReadV1(new ImService.P2MessageReadV1Handler() {
+                    @Override
+                    public void handle(P2MessageReadV1 event) {
+                        // 已读不需要动作
+                    }
+                })
+                // 表情回应事件（Typing 回应自身会触发 created/deleted 推送，自激噪音）
+                .onP2MessageReactionCreatedV1(new ImService.P2MessageReactionCreatedV1Handler() {
+                    @Override
+                    public void handle(com.lark.oapi.service.im.v1.model.P2MessageReactionCreatedV1 event) {
+                        // 不动作
+                    }
+                })
+                .onP2MessageReactionDeletedV1(new ImService.P2MessageReactionDeletedV1Handler() {
+                    @Override
+                    public void handle(com.lark.oapi.service.im.v1.model.P2MessageReactionDeletedV1 event) {
+                        // 不动作
                     }
                 })
                 .build();
@@ -105,6 +132,53 @@ public class FeishuChannel implements Channel {
         }
     }
 
+    /**
+     * 「正在处理」视觉反馈：给用户原消息加 Typing 表情回应（飞书无原生 bot typing API，
+     * 社区通行方案即 reaction 模拟：OpenClaw/Hermes/CherryStudio 同款）。
+     *
+     * @return reactionId（删除用）；失败返回 null（反馈失败不影响主链路）
+     */
+    String addTypingReaction(String messageId) {
+        FeishuSettings.Config cfg = settings.current();
+        if (cfg.appId().isBlank() || cfg.appSecret().isBlank()) {
+            return null;
+        }
+        try {
+            com.lark.oapi.Client api = com.lark.oapi.Client.newBuilder(cfg.appId(), cfg.appSecret()).build();
+            CreateMessageReactionReq req = CreateMessageReactionReq.newBuilder()
+                    .messageId(messageId)
+                    .createMessageReactionReqBody(CreateMessageReactionReqBody.newBuilder()
+                            .reactionType(Emoji.newBuilder().emojiType("Typing").build())
+                            .build())
+                    .build();
+            CreateMessageReactionResp resp = api.im().v1().messageReaction().create(req);
+            if (resp.success() && resp.getData() != null) {
+                return resp.getData().getReactionId();
+            }
+            log.debug("Typing 回应失败: code={} msg={}", resp.getCode(), resp.getMsg());
+        } catch (Exception e) {
+            log.debug("Typing 回应异常: {}", e.getMessage());
+        }
+        return null;
+    }
+
+    /** 移除 Typing 回应（回复发出/失败后调用）；reactionId 无效时静默。 */
+    void removeTypingReaction(String messageId, String reactionId) {
+        if (reactionId == null || reactionId.isBlank()) {
+            return;
+        }
+        try {
+            FeishuSettings.Config cfg = settings.current();
+            com.lark.oapi.Client api = com.lark.oapi.Client.newBuilder(cfg.appId(), cfg.appSecret()).build();
+            api.im().v1().messageReaction().delete(DeleteMessageReactionReq.newBuilder()
+                    .messageId(messageId)
+                    .reactionId(reactionId)
+                    .build());
+        } catch (Exception e) {
+            log.debug("Typing 回应移除失败: {}", e.getMessage());
+        }
+    }
+
     /** WS 事件回调：只解析与转发，不阻塞（线程纪律）。 */
     private void onReceive(P2MessageReceiveV1 event) {
         try {
@@ -120,7 +194,8 @@ public class FeishuChannel implements Channel {
                 // 时间戳解析失败用当前时间，仅影响展示
             }
             boolean mentionMe = "p2p".equals(chatType); // 群聊 @判定一期不做（p2p only），群聊事件由派发器白名单+mention 双门拦
-            InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts);
+            InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts,
+                    msg.getMessageId());
             for (ChannelListener l : listeners) {
                 l.onMessage(inbound);
             }

@@ -37,16 +37,20 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
     private final ChannelBindingRegistry bindings;
     private final FeishuSettings feishuSettings;
     private final HiMateService hiMateService;
+    /** 飞书通道直引（Typing 回应等消息级操作；null=非飞书实现，null 安全） */
+    private final FeishuChannel feishuChannel;
     private final ThreadPoolExecutor executor;
 
     public ChannelInboundDispatcher(ChannelManager channels,
                                     ChannelBindingRegistry bindings,
                                     FeishuSettings feishuSettings,
-                                    HiMateService hiMateService) {
+                                    HiMateService hiMateService,
+                                    FeishuChannel feishuChannel) {
         this.channels = channels;
         this.bindings = bindings;
         this.feishuSettings = feishuSettings;
         this.hiMateService = hiMateService;
+        this.feishuChannel = feishuChannel;
         this.executor = new ThreadPoolExecutor(2, 2, 60, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(MAX_PENDING),
                 r -> {
@@ -82,6 +86,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
     }
 
     private void dispatch(InboundMessage msg) {
+        // 「正在处理」反馈：用户原消息加 Typing 表情回应（飞书无原生 typing API 的通行模拟方案）
+        String typingReactionId = feishuChannel.addTypingReaction(msg.messageId());
         try {
             if (!allowed(msg)) {
                 log.info("渠道消息被白名单拦截: type={} chat={} sender={}",
@@ -118,6 +124,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
             } catch (Exception ignore) {
                 // 回执失败只留日志
             }
+        } finally {
+            feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
         }
     }
 

@@ -11,6 +11,7 @@ package top.dddpeter.himate.channel;
  * @param text        消息文本（已剥 @ 前缀）
  * @param mentionMe   群聊 @机器人判定（p2p 恒 true）
  * @param ts          事件时间戳（epoch ms）
+ * @param messageId   渠道侧消息 id（飞书 om_xxx；Typing 回应等消息级操作需要）
  */
 public record InboundMessage(
         String channelType,
@@ -19,5 +20,6 @@ public record InboundMessage(
         String senderId,
         String text,
         boolean mentionMe,
-        long ts) {
+        long ts,
+        String messageId) {
 }
