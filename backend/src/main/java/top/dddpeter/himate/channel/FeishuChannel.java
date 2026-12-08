@@ -489,6 +489,32 @@ public class FeishuChannel implements Channel {
         return result.stream().filter(m -> m.createTimeMs() < endMs).toList();
     }
 
+    /** 会话最新一条消息（补投递基线锚定用，ByCreateTimeDesc 取 1 条）；失败/无消息返回空列表。 */
+    public List<HistoryMessage> listLatest(String chatId) {
+        try {
+            ListMessageResp resp = api().im().v1().message().list(ListMessageReq.newBuilder()
+                    .containerIdType("chat")
+                    .containerId(chatId)
+                    .sortType("ByCreateTimeDesc")
+                    .pageSize(1)
+                    .build());
+            if (!resp.success() || resp.getData() == null
+                    || resp.getData().getItems() == null || resp.getData().getItems().length == 0) {
+                return List.of();
+            }
+            var m = resp.getData().getItems()[0];
+            if (m.getBody() == null || m.getBody().getContent() == null) {
+                return List.of();
+            }
+            String senderId = m.getSender() == null ? "" : m.getSender().getId();
+            return List.of(new HistoryMessage(m.getMessageId(), toEpochMs(m.getCreateTime(), 0L),
+                    senderId, extractText(m.getBody().getContent())));
+        } catch (Exception e) {
+            log.warn("飞书最新消息拉取失败（基线不锚定）: chat={} {}", chatId, e.getMessage());
+            return List.of();
+        }
+    }
+
     /**
      * content JSON 里取纯文本：post 富文本（递归收集 text tag）优先，
      * 其次 {@code {"text":"..."}} 纯文本结构，解析失败回退原文。

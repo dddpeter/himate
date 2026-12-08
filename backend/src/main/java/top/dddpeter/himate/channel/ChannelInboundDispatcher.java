@@ -102,14 +102,20 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     }
 
     /**
-     * 表就绪后（绑定表 {@code @Order(10)} 建表补列）再启通道与补投递：
-     * 先启 WS（实时消息恢复），再按游标补投递断线/重启期间的消息——
-     * 补投递构建时即做消息级去重（{@link #seenMessages}），与 WS 实时事件竞态安全。
+     * 表就绪后（绑定表 {@code @Order(10)} 建表补列）启通道与补投递（评审修正 P1-D）：
+     * 全程挪到后台守护线程——不阻塞启动；补投递（拉历史→标已见）完成后才启 WS，
+     * 单线程串行消掉与实时事件的竞态窗口；seen-LRU 继续兜底 WS 重放。
      */
     @Override
     public void run(ApplicationArguments args) {
-        channels.startEnabled();
-        catchUpMissed();
+        Thread.ofPlatform().daemon().name("channel-catchup").start(() -> {
+            try {
+                catchUpMissed();
+            } catch (Exception e) {
+                log.warn("渠道补投递失败: {}", e.getMessage());
+            }
+            channels.startEnabled();
+        });
     }
 
     @PreDestroy
@@ -185,10 +191,24 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     /** 单绑定补投递：游标后的合格（非命令、非空、未见）消息合成一批，最新一条为触发消息。 */
     private void catchUpOne(String chatId) {
         ChannelBindingRegistry.Cursor cursor = bindings.cursor(FeishuChannel.TYPE, chatId).orElse(null);
-        long from = cursor == null ? 0L : cursor.time();
+        if (cursor == null) {
+            // 首次补投递基线（评审修正 P0-C）：绑定是旧版本建的、无游标——若从 0 拉全量历史
+            // 会把几个月的聊天灌进一个输入。锚定最新一条为游标，从现在起只补增量。
+            List<FeishuChannel.HistoryMessage> latest = feishuChannel.listLatest(chatId);
+            if (!latest.isEmpty()) {
+                FeishuChannel.HistoryMessage newest = latest.get(0);
+                bindings.setCursor(FeishuChannel.TYPE, chatId, newest.messageId(), newest.createTimeMs());
+                log.info("渠道补投递基线锚定: chat={} -> {}", chatId, newest.messageId());
+            }
+            return;
+        }
+        long from = cursor.time();
+        String cursorId = cursor == null ? null : cursor.messageId();
         List<FeishuChannel.HistoryMessage> history = feishuChannel.listMessages(
                 chatId, from, System.currentTimeMillis() + 60_000L);
         List<FeishuChannel.HistoryMessage> missed = history.stream()
+                // 游标消息本身剔除：start_time 是否含端点口径不定，按 id 兜底防重启重放
+                .filter(m -> cursorId == null || !m.messageId().equals(cursorId))
                 .filter(m -> m.text() != null && !m.text().isBlank())
                 .filter(m -> parseCommand(m.text()) == null) // 命令是过期即弃的（对齐 Pi），不触发也不进批
                 .filter(m -> !alreadySeen(m.messageId()))    // 与 WS 实时事件竞态：已派发的剔除
@@ -198,8 +218,6 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
         String batch = buildCatchUpBatch(missed);
         FeishuChannel.HistoryMessage trigger = missed.get(missed.size() - 1);
-        long newest = missed.stream().mapToLong(FeishuChannel.HistoryMessage::createTimeMs)
-                .max().orElse(trigger.createTimeMs());
         InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
                 trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId(),
                 null, null, null);
@@ -213,11 +231,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
         log.info("渠道补投递: chat={} 新增 {} 条", chatId, missed.size());
         try {
-            executor.execute(() -> {
-                dispatch(inbound);
-                // 派发完成再推进游标（dispatch 内部自兜异常，正常返回即算处理过）
-                bindings.setCursor(FeishuChannel.TYPE, chatId, trigger.messageId(), newest);
-            });
+            // 游标由 dispatch 内部推进（实时/补投递共用同一推进点，避免双写口径漂移）
+            executor.execute(() -> dispatch(inbound));
         } catch (java.util.concurrent.RejectedExecutionException e) {
             log.warn("渠道补投递被忙队列拒绝（跳过，等下轮触发）: chat={}", chatId);
         }
@@ -366,17 +381,22 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             String storedFile = null;
             String fileType = null;
             if (msg.fileKey() != null && !msg.fileKey().isBlank()) {
-                byte[] bytes = feishuChannel.downloadResource(msg.messageId(), msg.fileKey(), msg.msgType());
-                if (bytes == null) {
-                    text = appendNote(text, "（附件下载失败：可能超过 25MB 或应用无「获取消息中的资源文件」权限）");
-                } else {
-                    try {
-                        storedFile = storage.store(bytes, attachmentExtension(msg.fileName(), msg.msgType()));
-                        fileType = attachmentFileType(msg.msgType(), msg.fileName());
-                    } catch (Exception e) {
-                        log.warn("渠道附件落盘失败: {}", e.getMessage());
-                        text = appendNote(text, "（附件保存失败：" + e.getMessage() + "）");
+                if ("image".equals(msg.msgType()) || "file".equals(msg.msgType())) {
+                    byte[] bytes = feishuChannel.downloadResource(msg.messageId(), msg.fileKey(), msg.msgType());
+                    if (bytes == null) {
+                        text = appendNote(text, "（附件下载失败：可能超过 25MB 或应用无「获取消息中的资源文件」权限）");
+                    } else {
+                        try {
+                            storedFile = storage.store(bytes, attachmentExtension(msg.fileName(), msg.msgType()));
+                            fileType = attachmentFileType(msg.msgType(), msg.fileName());
+                        } catch (Exception e) {
+                            log.warn("渠道附件落盘失败: {}", e.getMessage());
+                            text = appendNote(text, "（附件保存失败：" + e.getMessage() + "）");
+                        }
                     }
+                } else {
+                    // audio/media 一期不下载（PLAN-FEISHU-UPGRADE §二.7）：转写/视频链路没有，直接说明
+                    text = appendNote(text, "（语音/视频暂不支持，请发文字或文件）");
                 }
             }
             if (text.isBlank() && storedFile == null) {
@@ -386,13 +406,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 text = defaultAttachmentPrompt(msg.msgType());
             }
             boolean newBinding = bindings.resolve(msg.channelType(), msg.chatId()).isEmpty();
-            String sessionId = bindings.resolve(msg.channelType(), msg.chatId())
-                    .orElseGet(() -> {
-                        String sid = UUID.randomUUID().toString();
-                        bindings.bind(msg.channelType(), msg.chatId(), sid);
-                        log.info("渠道新会话: type={} chat={} -> session={}", msg.channelType(), msg.chatId(), sid);
-                        return sid;
-                    });
+            String sessionId = resolveOrCreate(msg);
             text = withScenePreamble(newBinding, text);
             ChatRequest request = new ChatRequest();
             request.setMessage(text);
@@ -412,6 +426,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                         ? "（本轮没有产出可见回复）" : response.getContent();
             }
             channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), reply);
+            advanceCursor(msg);
         } catch (Exception e) {
             log.warn("渠道消息派发失败: type={} chat={} {}", msg.channelType(), msg.chatId(), e.getMessage());
             try {
@@ -419,9 +434,31 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             } catch (Exception ignore) {
                 // 回执失败只留日志
             }
+            // 处理失败也推进游标：失败的批次重投无益（对齐 Pi「投递即记录」口径），失败原因已回执给用户
+            advanceCursor(msg);
         } finally {
             feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
         }
+    }
+
+    /** 推进补投递游标（实时与补投递共用；重启后补投递只看游标之后，不重放已处理会话）。 */
+    private void advanceCursor(InboundMessage msg) {
+        try {
+            bindings.setCursor(msg.channelType(), msg.chatId(), msg.messageId(), msg.ts());
+        } catch (Exception e) {
+            log.warn("补投递游标推进失败（重启后该批可能重投）: chat={} {}", msg.chatId(), e.getMessage());
+        }
+    }
+
+    /** 锁内的 resolve+bind（评审修正：2 线程池下同 chat 并发首条消息不再建出双会话）。 */
+    private synchronized String resolveOrCreate(InboundMessage msg) {
+        return bindings.resolve(msg.channelType(), msg.chatId())
+                .orElseGet(() -> {
+                    String sid = UUID.randomUUID().toString();
+                    bindings.bind(msg.channelType(), msg.chatId(), sid);
+                    log.info("渠道新会话: type={} chat={} -> session={}", msg.channelType(), msg.chatId(), sid);
+                    return sid;
+                });
     }
 
     /**
