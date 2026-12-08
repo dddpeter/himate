@@ -82,9 +82,12 @@ public class McpToolGuard implements ToolExecutor {
      * 保证两条传输通道错误口径一致。包内可见，供同包 OfficialSdkMcpClient 调用。 */
     static String failureGuidance(String toolName, String reason) {
         return "【工具调用失败】MCP 工具「" + toolName + "」本次调用失败（原因：" + reason + "）。"
-                + "该工具当前不可用，不代表任务本身失败。请："
-                + "①若有其他工具（含内置工具）可达成同一目标，改用其他工具继续完成任务；"
-                + "②若无替代方案，向用户如实说明该功能暂不可用。不要对同一工具原地反复重试。";
+                + "该工具当前不可用，不代表任务本身失败。请按顺序换路："
+                + "①检查参数是否可修正后重试一次；"
+                + "②迅速改用其他工具（含内置工具）或命令达成同一目标；"
+                + "③必要时自己写脚本获取；"
+                + "④若所有办法都不奏效，停止尝试，向用户如实说明该部分暂不可用并直接收尾作答。"
+                + "不要对同一工具原地反复重试。";
     }
 
     private static String rootMessage(Throwable e) {

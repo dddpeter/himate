@@ -1,0 +1,208 @@
+package top.dddpeter.himate.config;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutor;
+import org.junit.jupiter.api.Test;
+
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * ToolRepetitionGuard 单测（2026-12-08 飞书死循环事故）：
+ * 同参连击前 N 次放行、超限拦截且不再真实执行、换参/换工具/换会话/超窗重置、
+ * execute() 旧路径同口径、拦截指引带完整行为链（换路→写脚本→收尾）。
+ */
+class ToolRepetitionGuardTest {
+
+    /** 计数桩：记录真实执行次数，返回固定结果。 */
+    private record CountingDelegate(ToolExecutionResult result, AtomicInteger executions) implements ToolExecutor {
+        @Override
+        public String execute(ToolExecutionRequest req, Object mem) {
+            executions.incrementAndGet();
+            return result.resultText();
+        }
+
+        @Override
+        public ToolExecutionResult executeWithContext(ToolExecutionRequest req, InvocationContext ctx) {
+            executions.incrementAndGet();
+            return result;
+        }
+    }
+
+    private static ToolExecutionRequest req(String name, String args) {
+        return ToolExecutionRequest.builder().id("1").name(name).arguments(args).build();
+    }
+
+    private static InvocationContext context(String memoryId) {
+        return InvocationContext.builder()
+                .invocationId(UUID.randomUUID())
+                .timestampNow()
+                .chatMemoryId(memoryId)
+                .build();
+    }
+
+    @Test
+    void 同参前两次放行第三次拦截且不再真实执行() {
+        AtomicInteger executions = new AtomicInteger();
+        CountingDelegate delegate = new CountingDelegate(
+                ToolExecutionResult.builder().resultText("").build(), executions);
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(delegate);
+
+        ToolExecutionResult r1 = guard.executeWithContext(req("executeCommand", "{\"command\":\"git log\"}"),
+                context("sess-1"));
+        ToolExecutionResult r2 = guard.executeWithContext(req("executeCommand", "{\"command\":\"git log\"}"),
+                context("sess-1"));
+        ToolExecutionResult r3 = guard.executeWithContext(req("executeCommand", "{\"command\":\"git log\"}"),
+                context("sess-1"));
+        ToolExecutionResult r4 = guard.executeWithContext(req("executeCommand", "{\"command\":\"git log\"}"),
+                context("sess-1"));
+
+        assertAll(
+                () -> assertFalse(r1.isError()),
+                () -> assertFalse(r2.isError()),
+                () -> assertEquals(2, executions.get(), "第 3 次起不得真实执行"),
+                () -> assertTrue(r3.isError(), "第 3 次同参调用应被拦截"),
+                () -> assertTrue(r3.resultText().contains("重复调用熔断")),
+                () -> assertTrue(r3.resultText().contains("第 3 次")),
+                () -> assertTrue(r4.isError(), "无视指引继续重发应继续拦截"),
+                () -> assertTrue(r4.resultText().contains("第 4 次"), "拦截计数继续累加"),
+                () -> assertEquals(2, executions.get(), "拦截不产生真实执行"));
+    }
+
+    @Test
+    void 换参数重置计数() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        String sess = "sess-1";
+
+        guard.executeWithContext(req("executeCommand", "{\"command\":\"a\"}"), context(sess));
+        guard.executeWithContext(req("executeCommand", "{\"command\":\"a\"}"), context(sess));
+        ToolExecutionResult retry = guard.executeWithContext(req("executeCommand", "{\"command\":\"b\"}"),
+                context(sess));
+
+        assertAll(
+                () -> assertFalse(retry.isError(), "参数有变化=新签名，重新计数放行"),
+                () -> assertEquals(3, executions.get()));
+    }
+
+    @Test
+    void 换工具重置计数() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        String sess = "sess-1";
+
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context(sess));
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context(sess));
+        ToolExecutionResult other = guard.executeWithContext(req("webSearch", "{\"a\":1}"), context(sess));
+
+        assertAll(
+                () -> assertFalse(other.isError(), "换工具即换签名，放行"),
+                () -> assertEquals(3, executions.get()));
+    }
+
+    @Test
+    void 会话间互相隔离() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context("sess-1"));
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context("sess-1"));
+        ToolExecutionResult fresh = guard.executeWithContext(req("executeCommand", "{\"a\":1}"),
+                context("sess-2"));
+
+        assertAll(
+                () -> assertFalse(fresh.isError(), "另一会话的同参首次调用不受连击影响"),
+                () -> assertEquals(3, executions.get()));
+    }
+
+    @Test
+    void 参数空白归一同签名() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        String sess = "sess-1";
+
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context(sess));
+        guard.executeWithContext(req("executeCommand", "{ \"a\" : 1 }"), context(sess));
+        ToolExecutionResult third = guard.executeWithContext(req("executeCommand", "  {\"a\":1}  "),
+                context(sess));
+
+        assertAll(
+                () -> assertTrue(third.isError(), "排版不同的同内容参数应视为同一签名"),
+                () -> assertEquals(2, executions.get()));
+    }
+
+    @Test
+    void 超窗重置计数() {
+        AtomicInteger executions = new AtomicInteger();
+        AtomicLong clock = new AtomicLong(1_000_000L);
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions), clock::get);
+        String sess = "sess-1";
+
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context(sess));
+        guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context(sess));
+        clock.addAndGet(ToolRepetitionGuard.STREAK_WINDOW_MS + 1);
+        ToolExecutionResult later = guard.executeWithContext(req("executeCommand", "{\"a\":1}"), context(sess));
+
+        assertAll(
+                () -> assertFalse(later.isError(), "超窗后视为新一轮意图，放行"),
+                () -> assertEquals(3, executions.get()));
+    }
+
+    @Test
+    void execute旧路径同口径拦截() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        String sess = "sess-1";
+
+        String r1 = guard.execute(req("executeCommand", "{\"a\":1}"), sess);
+        String r2 = guard.execute(req("executeCommand", "{\"a\":1}"), sess);
+        String r3 = guard.execute(req("executeCommand", "{\"a\":1}"), sess);
+
+        assertAll(
+                () -> assertEquals("ok", r1),
+                () -> assertEquals("ok", r2),
+                () -> assertTrue(r3.contains("重复调用熔断"), "旧路径同样拦截"),
+                () -> assertEquals(2, executions.get()));
+    }
+
+    @Test
+    void 拦截指引携带完整行为链() {
+        String text = ToolRepetitionGuard.blockGuidance("executeCommand", 3);
+
+        assertAll(
+                () -> assertTrue(text.contains("修正参数")),
+                () -> assertTrue(text.contains("改用其他工具或命令")),
+                () -> assertTrue(text.contains("写脚本")),
+                () -> assertTrue(text.contains("收尾作答")),
+                () -> assertTrue(text.contains("向用户如实说明")));
+    }
+
+    @Test
+    void 空请求与空会话直接放行() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+
+        ToolExecutionResult r = guard.executeWithContext(req("t", "{}"), null);
+        String s = guard.execute(null, "sess-1");
+
+        assertAll(
+                () -> assertFalse(r.isError(), "无会话无状态可计，放行"),
+                () -> assertEquals("ok", s, "空请求放行走 delegate"),
+                () -> assertEquals(2, executions.get()));
+    }
+}

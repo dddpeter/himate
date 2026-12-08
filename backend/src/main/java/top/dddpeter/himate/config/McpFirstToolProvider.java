@@ -57,10 +57,12 @@ public class McpFirstToolProvider implements ToolProvider {
             ToolProviderResult mcpResult = current.provideTools(request);
             if (mcpResult != null) {
                 for (AiServiceTool tool : mcpResult.aiServiceTools()) {
-                    // MCP 工具全部包一层失败守卫：异常/超时改写成带重试指引的结构化错误，
-                    // 避免「裸异常喂回模型 → 模型直接放弃」。见 McpToolGuard 类注释。
+                    // MCP 工具全部包两层：外层重复调用熔断（2026-12-08 死循环事故，拦截优先于
+                    // 执行——熔断的调用不产生真实网络开销），内层失败守卫（异常/超时改写成带
+                    // 重试指引的结构化错误）。见各自类注释。
                     tools.add(tool.toBuilder()
-                            .toolExecutor(new McpToolGuard(tool.name(), tool.toolExecutor()))
+                            .toolExecutor(new ToolRepetitionGuard(
+                                    new McpToolGuard(tool.name(), tool.toolExecutor())))
                             .build());
                 }
             }
@@ -72,7 +74,10 @@ public class McpFirstToolProvider implements ToolProvider {
                 log.debug("工具 [{}] 同名冲突，MCP 版本优先，内置版本被遮蔽", builtin.name());
                 continue;
             }
-            tools.add(builtin);
+            // 内置工具同样包重复调用熔断：死循环不分内外（事故样本正是内置 shell 工具）
+            tools.add(builtin.toBuilder()
+                    .toolExecutor(new ToolRepetitionGuard(builtin.toolExecutor()))
+                    .build());
         }
         return ToolProviderResult.builder().addAll(tools).build();
     }
