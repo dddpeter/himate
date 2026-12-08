@@ -190,14 +190,30 @@ public class OpenVikingClient {
         if (msg.contains("404")) {
             return "服务地址可达，但接口路径不存在（请确认是 OpenViking 服务）";
         }
-        if (e instanceof java.net.ConnectException || msg.contains("Connection refused")
-                || msg.contains("connect timed out") || msg.contains("UnknownHost")) {
+        // 连接类错误看 cause 链（评审）：外层是 ResourceAccessException，其 message 随系统
+        // Locale 本地化（中文环境是「连接被拒绝」），按 message 匹配英文会漏判落到原文分支
+        if (hasCause(e, java.net.ConnectException.class)
+                || msg.contains("Connection refused") || msg.contains("connect timed out")
+                || msg.contains("UnknownHost")) {
             return "无法连接服务（检查地址/端口/网络）";
         }
         if (msg.contains("timed out") || msg.contains("Read timed out")) {
             return "连接超时（服务无响应）";
         }
         return msg;
+    }
+
+    /** cause 链（防自引用环）里是否存在目标类型。 */
+    private static boolean hasCause(Throwable e, Class<? extends Throwable> type) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (type.isInstance(t)) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
     }
 
     /** 复用缓存客户端：仅当 baseUrl 或 apiKey 变化时重建。 */

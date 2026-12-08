@@ -238,6 +238,8 @@ class MemoryControllerTest {
         MemoryController c = newController(false);
         Map<String, Object> result = c.testSharedConfig(Map.of("baseUrl", "http://127.0.0.1:1"));
         assertFalse((Boolean) result.get("ok"));
-        assertTrue(String.valueOf(result.get("error")).contains("无法连接"));
+        // readableError 按 cause 链判连接类错误（OpenVikingClient），不受系统 Locale 文案影响
+        assertTrue(String.valueOf(result.get("error")).contains("无法连接"),
+                "连接拒绝应译为「无法连接服务」，实际: " + result.get("error"));
     }
 }
