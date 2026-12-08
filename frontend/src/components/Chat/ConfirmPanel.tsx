@@ -37,7 +37,16 @@ export default function ConfirmPanel() {
     const res = await settleShellConfirm(pending!.confirm.confirmId, approve)
     setBusy(false)
     if (!res.ok) {
+      // 确认项多半已超时自动拒绝/被别处回执：同样收掉面板，错误短暂提示后消失
       setError(res.error ?? '回执失败')
+      setTimeout(() => {
+        updateToolCall(
+          pending!.messageId,
+          pending!.toolId,
+          { confirm: { ...pending!.confirm, settled: true } },
+          sessionId,
+        )
+      }, 2500)
       return
     }
     updateToolCall(
