@@ -2,8 +2,12 @@ package top.dddpeter.himate.channel;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** ChannelInboundDispatcher 纯逻辑单测：频道命令解析（PLAN-FEISHU-UPGRADE §二.1）。 */
 class ChannelInboundDispatcherTest {
@@ -34,5 +38,35 @@ class ChannelInboundDispatcherTest {
         assertNull(ChannelInboundDispatcher.parseCommand("stop the server"));
         assertNull(ChannelInboundDispatcher.parseCommand("帮我看看状态页"));
         assertNull(ChannelInboundDispatcher.parseCommand("/stop extra"));
+    }
+
+    @Test
+    void 补投递单条直发不加头部() {
+        String batch = ChannelInboundDispatcher.buildCatchUpBatch(List.of(
+                new FeishuChannel.HistoryMessage("om_2", 2L, "ou_a", "帮我查下天气")));
+        assertEquals("帮我查下天气", batch);
+    }
+
+    @Test
+    void 补投递多条加头部与列表() {
+        String batch = ChannelInboundDispatcher.buildCatchUpBatch(List.of(
+                new FeishuChannel.HistoryMessage("om_1", 1L, "ou_a", "第一条"),
+                new FeishuChannel.HistoryMessage("om_2", 2L, "ou_a", "第二条")));
+        assertTrue(batch.startsWith("[飞书补投递：距上次处理新增 2 条]"), batch);
+        assertTrue(batch.contains("\n- 第一条"));
+        assertTrue(batch.contains("\n- 第二条"));
+    }
+
+    @Test
+    void 补投递超上限保留最新并注明省略() {
+        List<FeishuChannel.HistoryMessage> missed = new java.util.ArrayList<>();
+        for (int i = 1; i <= 60; i++) {
+            missed.add(new FeishuChannel.HistoryMessage("om_" + i, i, "ou_a", "消息" + i));
+        }
+        String batch = ChannelInboundDispatcher.buildCatchUpBatch(missed);
+        assertTrue(batch.contains("新增 60 条"), batch);
+        assertTrue(batch.contains("最早 10 条已省略，以下为最新 50 条"), batch);
+        assertFalse(batch.contains("消息10\n") && batch.contains("- 消息1\n"), "最旧的应被省略");
+        assertTrue(batch.contains("- 消息60"), "最新的保留");
     }
 }

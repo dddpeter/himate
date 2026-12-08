@@ -70,6 +70,16 @@ class FeishuChannelTest {
         assertEquals("兜底", FeishuChannel.extractText("{\"post\":{},\"text\":\"兜底\"}"));
     }
 
+    // ==================== toEpochMs（时间口径归一） ====================
+
+    @Test
+    void 时间口径归一到毫秒() {
+        assertEquals(1700000000000L, FeishuChannel.toEpochMs("1700000000000", 1L), "13 位已是 ms");
+        assertEquals(1700000000000L, FeishuChannel.toEpochMs("1700000000", 1L), "10 位按秒补 000");
+        assertEquals(1L, FeishuChannel.toEpochMs("garbage", 1L), "解析失败回退 fallback");
+        assertEquals(1L, FeishuChannel.toEpochMs(null, 1L));
+    }
+
     // ==================== chunkText（分段发送） ====================
 
     @Test

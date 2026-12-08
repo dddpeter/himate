@@ -12,6 +12,8 @@ import com.lark.oapi.service.im.v1.model.CreateMessageReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReqBody;
 import com.lark.oapi.service.im.v1.model.DeleteMessageReactionReq;
 import com.lark.oapi.service.im.v1.model.Emoji;
+import com.lark.oapi.service.im.v1.model.ListMessageReq;
+import com.lark.oapi.service.im.v1.model.ListMessageResp;
 import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
@@ -260,12 +262,7 @@ public class FeishuChannel implements Channel {
             String chatId = msg.getChatId();
             String chatType = "p2p".equals(msg.getChatType()) ? "p2p" : "group";
             String text = extractText(msg.getContent());
-            long ts = System.currentTimeMillis();
-            try {
-                ts = Long.parseLong(msg.getCreateTime()) / 1000;
-            } catch (Exception ignore) {
-                // 时间戳解析失败用当前时间，仅影响展示
-            }
+            long ts = toEpochMs(msg.getCreateTime(), System.currentTimeMillis());
             boolean mentionMe = "p2p".equals(chatType); // 群聊 @判定一期不做（p2p only），群聊事件由派发器白名单+mention 双门拦
             InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts,
                     msg.getMessageId());
@@ -275,6 +272,83 @@ public class FeishuChannel implements Channel {
         } catch (Exception e) {
             log.warn("飞书事件解析失败: {}", e.getMessage());
         }
+    }
+
+    /**
+     * 时间口径归一到 epoch ms：飞书不同接口的 create_time 单位不一致（事件/历史混用秒与毫秒），
+     * 按量级判定（≥1e12 已是 ms；≥1e9 按秒补 000；再小按 ms 兜底）。解析失败回退 fallback。
+     */
+    static long toEpochMs(String createTime, long fallback) {
+        try {
+            long v = Long.parseLong(createTime);
+            if (v >= 1_000_000_000_000L) {
+                return v; // 已是 ms
+            }
+            if (v >= 1_000_000_000L) {
+                return v * 1000; // 秒
+            }
+            return v;
+        } catch (Exception e) {
+            return fallback;
+        }
+    }
+
+    /** 历史消息（补投递用）：已提取纯文本。 */
+    public record HistoryMessage(String messageId, long createTimeMs, String senderId, String text) {
+    }
+
+    /**
+     * 拉取会话 {@code [startMs, endMs]} 的消息（时间升序，分页拉全，上限 10 页）。
+     * 失败返回空列表（补投递降级为不补，不炸启动）。无聊天历史权限时同样空列表（见 PLAN §四风险）。
+     */
+    public List<HistoryMessage> listMessages(String chatId, long startMs, long endMs) {
+        List<HistoryMessage> result = new ArrayList<>();
+        try {
+            com.lark.oapi.Client api = api();
+            String pageToken = null;
+            for (int page = 0; page < 10; page++) {
+                ListMessageReq.Builder req = ListMessageReq.newBuilder()
+                        .containerIdType("chat")
+                        .containerId(chatId)
+                        .sortType("ByCreateTimeAsc")
+                        .pageSize(50);
+                if (startMs > 0) {
+                    req.startTime(String.valueOf(startMs));
+                }
+                if (pageToken != null && !pageToken.isBlank()) {
+                    req.pageToken(pageToken);
+                }
+                ListMessageResp resp = api.im().v1().message().list(req.build());
+                if (!resp.success() || resp.getData() == null) {
+                    log.warn("飞书历史消息拉取失败: chat={} code={} msg={}",
+                            chatId, resp.getCode(), resp.getMsg());
+                    return List.of();
+                }
+                com.lark.oapi.service.im.v1.model.ListMessageRespBody data = resp.getData();
+                if (data.getItems() != null) {
+                    for (var m : data.getItems()) {
+                        if (m.getDeleted() != null && m.getDeleted()) {
+                            continue;
+                        }
+                        if (m.getBody() == null || m.getBody().getContent() == null) {
+                            continue;
+                        }
+                        String senderId = m.getSender() == null ? "" : m.getSender().getId();
+                        result.add(new HistoryMessage(m.getMessageId(),
+                                toEpochMs(m.getCreateTime(), 0L), senderId, extractText(m.getBody().getContent())));
+                    }
+                }
+                if (data.getHasMore() == null || !data.getHasMore() || data.getPageToken() == null) {
+                    break;
+                }
+                pageToken = data.getPageToken();
+            }
+        } catch (Exception e) {
+            log.warn("飞书历史消息拉取异常: chat={} {}", chatId, e.getMessage());
+            return List.of();
+        }
+        // 排除 endMs 之后的消息（接口 end_time 不传则不设界，这里内存过滤兜底）
+        return result.stream().filter(m -> m.createTimeMs() < endMs).toList();
     }
 
     /**

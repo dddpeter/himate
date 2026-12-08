@@ -59,4 +59,28 @@ class ChannelBindingRegistryTest {
         assertTrue(r.resolve("dingtalk", "oc_1").isPresent(), "解绑 feishu 不影响 dingtalk");
         assertFalse(r.unbind("feishu", "oc_1"), "重复解绑返回 false");
     }
+
+    @Test
+    void 游标读写与迁移幂等() throws Exception {
+        ChannelBindingRegistry r = registry();
+        r.run(null);
+        assertTrue(r.cursor("feishu", "oc_1").isEmpty(), "无绑定游标 empty");
+
+        r.bind("feishu", "oc_1", "sess-a");
+        assertTrue(r.cursor("feishu", "oc_1").isEmpty(), "刚绑定未处理过游标 empty");
+
+        r.setCursor("feishu", "oc_1", "om_1", 1700000000000L);
+        ChannelBindingRegistry.Cursor c = r.cursor("feishu", "oc_1").orElseThrow();
+        assertEquals("om_1", c.messageId());
+        assertEquals(1700000000000L, c.time());
+
+        r.setCursor("feishu", "oc_1", "om_2", 1700000009999L);
+        assertEquals("om_2", r.cursor("feishu", "oc_1").orElseThrow().messageId(), "游标可推进");
+
+        r.run(null); // 二次 run：迁移幂等不炸
+        assertEquals("om_2", r.cursor("feishu", "oc_1").orElseThrow().messageId(), "迁移不动数据");
+        // 渠道隔离：另一渠道游标独立
+        r.bind("dingtalk", "oc_1", "sess-b");
+        assertTrue(r.cursor("dingtalk", "oc_1").isEmpty());
+    }
 }

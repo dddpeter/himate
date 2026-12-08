@@ -2,6 +2,9 @@ package top.dddpeter.himate.channel;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.boot.ApplicationArguments;
+import org.springframework.boot.ApplicationRunner;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
 import jakarta.annotation.PostConstruct;
@@ -10,7 +13,9 @@ import top.dddpeter.himate.model.ChatRequest;
 import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.service.HiMateService;
 
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -19,19 +24,25 @@ import java.util.concurrent.TimeUnit;
 import java.util.stream.Collectors;
 
 /**
- * 渠道入站派发器（PLAN-CHANNEL-GATEWAY §二入站流）：白名单过滤 → 绑定解析/建会话 →
- * 调 {@link HiMateService#chat}（同步聊天链路，会话锁天然串行）→ 收尾把最终文本回渠道。
+ * 渠道入站派发器（PLAN-CHANNEL-GATEWAY §二入站流 / PLAN-FEISHU-UPGRADE §二.1、§二.4）：
+ * 命令内联路由 → 白名单过滤 → 绑定解析/建会话 → 调 {@link HiMateService#chat}（同步聊天链路，
+ * 会话锁天然串行）→ 收尾把最终文本引用回复回渠道；启动时游标补投递断线/重启期间的消息。
  *
- * <p>线程纪律：WS 回调线程只做解析转发；真正进聊天链路的活在这里的<b>有界池</b>里干——
+ * <p>线程纪律：WS 回调线程只做解析转发与命令快操作；真正进聊天链路的活在这里的<b>有界池</b>里干——
  * 逐会话串行由 HiMateService 会话锁保证，本池只保证「不占 WS 回调线程」与「队列满即回忙」，
  * 永不堆积。
  */
 @Component
-public class ChannelInboundDispatcher implements Channel.ChannelListener {
+@Order(20)
+public class ChannelInboundDispatcher implements Channel.ChannelListener, ApplicationRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ChannelInboundDispatcher.class);
     /** 有界队列容量：个人代理场景同时在跑的渠道消息极少，8 足够。 */
     private static final int MAX_PENDING = 8;
+    /** 补投递单批消息上限（头部注明省略数，对齐 Pi BATCH_CAP 口径）。 */
+    private static final int CATCH_UP_CAP = 50;
+    /** 最近已派发消息 id（LRU）：WS 重放、补投递与实时事件竞态的精确去重。 */
+    private static final int SEEN_CAP = 500;
 
     private final ChannelManager channels;
     private final ChannelBindingRegistry bindings;
@@ -63,17 +74,54 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
                 new ThreadPoolExecutor.AbortPolicy());
     }
 
-    /** 启动时把自身挂到全局监听并按配置启动已启用通道。 */
+    /** 最近已派发消息 id（访问序 LRU，超容量淘汰最旧）。 */
+    private final LinkedHashMap<String, Boolean> seenMessages = new LinkedHashMap<>(256, 0.75f, false);
+
+    /** 启动期把自身挂到全局监听（先于建表，不做任何 DB 动作）。 */
     @PostConstruct
     public void attach() {
         channels.setListener(this);
+    }
+
+    /**
+     * 表就绪后（绑定表 {@code @Order(10)} 建表补列）再启通道与补投递：
+     * 先启 WS（实时消息恢复），再按游标补投递断线/重启期间的消息——
+     * 补投递构建时即做消息级去重（{@link #seenMessages}），与 WS 实时事件竞态安全。
+     */
+    @Override
+    public void run(ApplicationArguments args) {
         channels.startEnabled();
+        catchUpMissed();
     }
 
     @PreDestroy
     public void detach() {
         executor.shutdownNow();
         channels.stopAll();
+    }
+
+    /** 标记消息已派发；返回 false 表示重复（跳过）。 */
+    private boolean markSeen(String messageId) {
+        if (messageId == null || messageId.isBlank()) {
+            return true;
+        }
+        synchronized (seenMessages) {
+            if (seenMessages.put(messageId, Boolean.TRUE) != null) {
+                return false;
+            }
+            while (seenMessages.size() > SEEN_CAP) {
+                Map.Entry<String, Boolean> eldest = seenMessages.entrySet().iterator().next();
+                seenMessages.remove(eldest.getKey());
+            }
+            return true;
+        }
+    }
+
+    /** 消息是否已在本次进程内派发过（只读，不落标记）。 */
+    private boolean alreadySeen(String messageId) {
+        synchronized (seenMessages) {
+            return seenMessages.containsKey(messageId);
+        }
     }
 
     @Override
@@ -88,11 +136,97 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener {
             }
             return;
         }
+        if (!markSeen(msg.messageId())) {
+            log.debug("渠道重复消息跳过: id={}", msg.messageId());
+            return;
+        }
         try {
             executor.execute(() -> dispatch(msg));
         } catch (java.util.concurrent.RejectedExecutionException e) {
             channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), "忙：已有任务在处理，稍后再发。");
         }
+    }
+
+    /**
+     * 启动补投递（PLAN-FEISHU-UPGRADE §二.4，对齐 Pi catchUp）：逐绑定按游标拉历史，
+     * 合格消息合成一批投给绑定会话。单绑定失败只跳过自身。
+     */
+    void catchUpMissed() {
+        for (Map<String, Object> row : bindings.list()) {
+            if (!FeishuChannel.TYPE.equals(String.valueOf(row.get("channel_type")))) {
+                continue;
+            }
+            try {
+                catchUpOne(String.valueOf(row.get("chat_id")));
+            } catch (Exception e) {
+                log.warn("渠道补投递失败: chat={} {}", row.get("chat_id"), e.getMessage());
+            }
+        }
+    }
+
+    /** 单绑定补投递：游标后的合格（非命令、非空、未见）消息合成一批，最新一条为触发消息。 */
+    private void catchUpOne(String chatId) {
+        ChannelBindingRegistry.Cursor cursor = bindings.cursor(FeishuChannel.TYPE, chatId).orElse(null);
+        long from = cursor == null ? 0L : cursor.time();
+        List<FeishuChannel.HistoryMessage> history = feishuChannel.listMessages(
+                chatId, from, System.currentTimeMillis() + 60_000L);
+        List<FeishuChannel.HistoryMessage> missed = history.stream()
+                .filter(m -> m.text() != null && !m.text().isBlank())
+                .filter(m -> parseCommand(m.text()) == null) // 命令是过期即弃的（对齐 Pi），不触发也不进批
+                .filter(m -> !alreadySeen(m.messageId()))    // 与 WS 实时事件竞态：已派发的剔除
+                .toList();
+        if (missed.isEmpty()) {
+            return;
+        }
+        String batch = buildCatchUpBatch(missed);
+        FeishuChannel.HistoryMessage trigger = missed.get(missed.size() - 1);
+        long newest = missed.stream().mapToLong(FeishuChannel.HistoryMessage::createTimeMs)
+                .max().orElse(trigger.createTimeMs());
+        InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
+                trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId());
+        // 批内消息先标已见：WS 并发送达同一批消息时按重复跳过
+        for (FeishuChannel.HistoryMessage m : missed) {
+            markSeen(m.messageId());
+        }
+        if (!allowed(inbound)) {
+            log.info("渠道补投递被白名单拦截: chat={}", chatId);
+            return;
+        }
+        log.info("渠道补投递: chat={} 新增 {} 条", chatId, missed.size());
+        try {
+            executor.execute(() -> {
+                dispatch(inbound);
+                // 派发完成再推进游标（dispatch 内部自兜异常，正常返回即算处理过）
+                bindings.setCursor(FeishuChannel.TYPE, chatId, trigger.messageId(), newest);
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            log.warn("渠道补投递被忙队列拒绝（跳过，等下轮触发）: chat={}", chatId);
+        }
+    }
+
+    /**
+     * 补投递批文本：单条直发（最常见：重启期间就一条），多条加头部注明条数，
+     * 超过 {@link #CATCH_UP_CAP} 保留最新并注明省略数（对齐 Pi BatchWindow 口径）。
+     */
+    static String buildCatchUpBatch(List<FeishuChannel.HistoryMessage> missed) {
+        List<FeishuChannel.HistoryMessage> kept = missed;
+        int omitted = 0;
+        if (missed.size() > CATCH_UP_CAP) {
+            kept = missed.subList(missed.size() - CATCH_UP_CAP, missed.size());
+            omitted = missed.size() - CATCH_UP_CAP;
+        }
+        if (kept.size() == 1 && omitted == 0) {
+            return kept.get(0).text();
+        }
+        StringBuilder sb = new StringBuilder("[飞书补投递：距上次处理新增 ").append(missed.size()).append(" 条");
+        if (omitted > 0) {
+            sb.append("，最早 ").append(omitted).append(" 条已省略，以下为最新 ").append(kept.size()).append(" 条");
+        }
+        sb.append("]");
+        for (FeishuChannel.HistoryMessage m : kept) {
+            sb.append("\n- ").append(m.text());
+        }
+        return sb.toString();
     }
 
     /**

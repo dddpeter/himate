@@ -30,7 +30,7 @@ public class ChannelBindingRegistry implements ApplicationRunner {
         this.jdbc = jdbc;
     }
 
-    /** 幂等建表（随 bean 初始化，先于任何业务调用）。 */
+    /** 幂等建表 + 游标列迁移（先于任何业务调用；PLAN-FEISHU-UPGRADE §二.4）。 */
     @Override
     public void run(ApplicationArguments args) {
         jdbc.execute("""
@@ -41,7 +41,19 @@ public class ChannelBindingRegistry implements ApplicationRunner {
                     created_at   INTEGER NOT NULL DEFAULT 0,
                     PRIMARY KEY (channel_type, chat_id)
                 )""");
+        addColumnIfMissing("last_message_id", "TEXT");
+        addColumnIfMissing("last_message_time", "INTEGER");
         log.info("channel_bindings 表就绪");
+    }
+
+    /** SQLite 补列（旧表 ALTER 迁移；已存在则跳过）。 */
+    private void addColumnIfMissing(String column, String type) {
+        List<Map<String, Object>> cols = jdbc.queryForList("PRAGMA table_info(channel_bindings)");
+        boolean exists = cols.stream().anyMatch(c -> column.equals(String.valueOf(c.get("name"))));
+        if (!exists) {
+            jdbc.execute("ALTER TABLE channel_bindings ADD COLUMN " + column + " " + type);
+            log.info("channel_bindings 补列: {}", column);
+        }
     }
 
     /** 解析绑定；无绑定返回 empty（调用方决定建会话并调 {@link #bind}）。 */
@@ -79,5 +91,36 @@ public class ChannelBindingRegistry implements ApplicationRunner {
             log.info("渠道解绑: type={} chat={}", channelType, chatId);
         }
         return n > 0;
+    }
+
+    /**
+     * 补投递游标（PLAN-FEISHU-UPGRADE §二.4）：该绑定最后已处理消息的时间与 id。
+     * 飞书 om_id 是无序 opaque 串，时间为主判据、id 兜底同刻去重。
+     */
+    public record Cursor(String messageId, long time) {
+    }
+
+    /** 读游标；无记录/从未处理过返回 empty。 */
+    public Optional<Cursor> cursor(String channelType, String chatId) {
+        List<Map<String, Object>> rows = jdbc.queryForList("""
+                SELECT last_message_id, last_message_time FROM channel_bindings
+                WHERE channel_type=? AND chat_id=?""", channelType, chatId);
+        if (rows.isEmpty()) {
+            return Optional.empty();
+        }
+        Object id = rows.get(0).get("last_message_id");
+        Object time = rows.get(0).get("last_message_time");
+        if (id == null || time == null) {
+            return Optional.empty();
+        }
+        return Optional.of(new Cursor(String.valueOf(id), Long.parseLong(String.valueOf(time))));
+    }
+
+    /** 写游标（补投递派发完成后调用；绑定不存在则静默跳过——解绑竞态）。 */
+    public void setCursor(String channelType, String chatId, String messageId, long time) {
+        jdbc.update("""
+                UPDATE channel_bindings SET last_message_id=?, last_message_time=?
+                WHERE channel_type=? AND chat_id=?""",
+                messageId, time, channelType, chatId);
     }
 }
