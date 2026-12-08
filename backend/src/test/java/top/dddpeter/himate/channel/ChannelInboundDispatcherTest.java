@@ -107,6 +107,7 @@ class ChannelInboundDispatcherTest {
         assertTrue(injected.endsWith(text), "原文在后");
         assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「状态」"), "应提示状态命令");
         assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("「停止」"), "应提示停止命令");
+        assertTrue(ChannelInboundDispatcher.SCENE_PREAMBLE.contains("流式卡片"), "应说明流式展示（PLAN-FEISHU-STREAMING-CARD）");
         assertEquals(text, ChannelInboundDispatcher.withScenePreamble(false, text), "既有绑定不注入");
     }
 
@@ -114,14 +115,14 @@ class ChannelInboundDispatcherTest {
 
     @Test
     void 白名单空名单全允许() {
-        var cfg = new FeishuSettings.Config(true, "app", "secret", List.of(), List.of());
+        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, List.of(), List.of());
         var m = new InboundMessage("feishu", "oc_1", "p2p", "OU_A", "hi", true, 1L, "om_1", null, null, null);
         assertTrue(ChannelInboundDispatcher.allowed(cfg, m), "空=全允许（2026-12-08 口径）");
     }
 
     @Test
     void 白名单双命中与拦截() {
-        var cfg = new FeishuSettings.Config(true, "app", "secret", List.of("OU_A"), List.of("oc_1"));
+        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, List.of("OU_A"), List.of("oc_1"));
         assertTrue(ChannelInboundDispatcher.allowed(cfg,
                 new InboundMessage("feishu", "oc_1", "p2p", "ou_A", "hi", true, 1L, "om_1", null, null, null)),
                 "大小写不敏感双命中");

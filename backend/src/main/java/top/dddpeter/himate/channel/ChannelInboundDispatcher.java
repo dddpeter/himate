@@ -84,12 +84,13 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     private final LinkedHashMap<String, Boolean> seenMessages = new LinkedHashMap<>(256, 0.75f, false);
 
     /**
-     * 场景注入块（新绑定会话首条渠道消息前置，对齐 Pi discordPrompt：告诉 agent 回复整段送达飞书，
-     * 最终回答要完整自洽）。只注入一次落历史，后续消息裸文本。
+     * 场景注入块（新绑定会话首条渠道消息前置，对齐 Pi discordPrompt）。流式卡片口径：
+     * 回复实时上卡（正文打字机 + 过程面板），最终回答仍需完整自洽；卡片不渲染 markdown 表格；
+     * 超长自动截断+分段补发，无需刻意压缩。只注入一次落历史，后续消息裸文本。
      */
-    static final String SCENE_PREAMBLE = "[本会话经飞书渠道远控：你的整段回复将作为一条消息发送到飞书，"
-            + "中间过程与思考不会送达，最终回答需完整自洽；请控制长度（约 4000 字内）、避免 markdown 表格。"
-            + "可发「状态」查询进度、「停止」叫停当前任务。]";
+    static final String SCENE_PREAMBLE = "[本会话经飞书渠道远控：你的回复将以流式卡片实时展示，"
+            + "正文逐字更新、思考与工具过程进折叠面板，最终回答需完整自洽；"
+            + "请避免 markdown 表格（卡片不渲染）。可发「状态」查询进度、「停止」叫停当前任务。]";
 
     /** 场景注入（PLAN-FEISHU-UPGRADE §二.5）：仅新绑定会话的首条渠道消息前置场景块。 */
     static String withScenePreamble(boolean newBinding, String text) {
@@ -438,6 +439,14 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 request.setFilePath(storedFile);
                 request.setFileType(fileType);
             }
+            // 流式卡片路径（PLAN-FEISHU-STREAMING-CARD §3.1）：卡片取代收尾全文回复，
+            // 游标推进由 onDone 在封卡后执行；建卡失败/配置关闭 → 同步路径（现状行为）
+            if (useStreamingCard(msg)) {
+                if (startStreamedTurn(msg, request, typingReactionId)) {
+                    return;
+                }
+                // 建卡失败：落到下方同步路径（Typing 反应保留，由同步收尾删除）
+            }
             ChatResponse response = hiMateService.chat(request);
             String reply;
             if (response == null) {
@@ -462,6 +471,41 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         } finally {
             feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
         }
+    }
+
+    /** 流式卡片开关：配置开启且为飞书通道（dispatch 当前仅飞书入站，防御性校验）。 */
+    private boolean useStreamingCard(InboundMessage msg) {
+        return feishuSettings.current().streamingEnabled()
+                && FeishuChannel.TYPE.equals(msg.channelType());
+    }
+
+    /**
+     * 流式回合启动（评审 P0-1 修订）：建卡 → 建卡成功即删 Typing（卡片取代进度指示）→
+     * 交给 chatStreamObserved（异步，dispatch 立即返回）。游标推进由 onDone 在封卡后执行
+     * （streamer executor 线程内），<b>绝不在 dispatch 线程同步推进</b>。
+     *
+     * @return true=流式路径已接管；false=建卡失败，调用方降级同步路径
+     */
+    private boolean startStreamedTurn(InboundMessage msg, ChatRequest request, String typingReactionId) {
+        // onDone：封卡完成后推进游标（含 Typing 双删兜底，幂等无害）
+        Runnable onDone = () -> {
+            feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
+            advanceCursor(msg);
+        };
+        FeishuCardStreamer streamer = FeishuCardStreamer.tryCreate(
+                feishuChannel, msg.chatId(), msg.messageId(), onDone);
+        if (streamer == null) {
+            return false;
+        }
+        feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
+        try {
+            hiMateService.chatStreamObserved(request, streamer);
+        } catch (RuntimeException e) {
+            // chatStreamObserved 内部已兜底 onFinal(INTERNAL)；此处防御（如 ensureSession 失败）
+            log.warn("渠道流式回合同步异常: chat={} {}", msg.chatId(), e.getMessage());
+            streamer.onFinal(null, "INTERNAL", String.valueOf(e.getMessage()));
+        }
+        return true;
     }
 
     /** 推进补投递游标（实时与补投递共用；重启后补投递只看游标之后，不重放已处理会话）。 */

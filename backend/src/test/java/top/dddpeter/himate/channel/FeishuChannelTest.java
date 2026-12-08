@@ -208,15 +208,33 @@ class FeishuChannelTest {
     void 保存配置写文件且重读一致() throws Exception {
         Path path = tempDir.resolve("channels/feishu.json");
         FeishuSettings s = new FeishuSettings(path.toString(), false, "", "");
-        s.save(new FeishuSettings.Config(true, "cli_a", "s1",
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.TRUE,
                 List.of("ou_1", "ou_2"), List.of("oc_x")));
         // 新实例重读同一文件
         FeishuSettings s2 = new FeishuSettings(path.toString(), false, "ignored", "ignored");
         FeishuSettings.Config c = s2.current();
         assertTrue(c.enabled());
         assertEquals("cli_a", c.appId());
+        assertTrue(c.streamingEnabled());
         assertEquals(List.of("ou_1", "ou_2"), c.allowedSenderIds());
         assertEquals(List.of("oc_x"), c.allowedChatIds());
+    }
+
+    @Test    // PLAN-FEISHU-STREAMING-CARD §四：旧配置缺字段默认开启；显式关闭后不被表单回写翻转
+    void streaming缺字段默认开启且显式关闭保持() throws Exception {
+        Path path = tempDir.resolve("channels/streaming.json");
+        Files.createDirectories(path.getParent());
+        // 模拟旧版本 feishu.json（无 streaming 字段）
+        Files.writeString(path, "{\"enabled\":true,\"appId\":\"cli_a\",\"appSecret\":\"s1\","
+                + "\"allowedSenderIds\":[],\"allowedChatIds\":[]}");
+        FeishuSettings s = new FeishuSettings(path.toString(), false, "", "");
+        assertTrue(s.current().streamingEnabled(), "旧配置缺字段默认开启");
+        // 显式关闭
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.FALSE, List.of(), List.of()));
+        assertFalse(s.current().streamingEnabled());
+        // 表单回写缺 streaming 字段 → 沿用当前值（保持关闭，不翻转）
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", null, List.of(), List.of()));
+        assertFalse(s.current().streamingEnabled(), "save 缺字段沿用当前值");
     }
 
     @Test

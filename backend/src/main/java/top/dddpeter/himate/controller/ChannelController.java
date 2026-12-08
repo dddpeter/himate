@@ -58,11 +58,16 @@ public class ChannelController {
             }
             FeishuSettings.Config next = new FeishuSettings.Config(
                     enabled, appId, secret,
+                    // streaming 未回传 = 沿用当前值（save 内再兜底）
+                    body.containsKey("streaming")
+                            ? Boolean.parseBoolean(String.valueOf(body.get("streaming")))
+                            : null,
                     strList(body.get("allowedSenderIds")),
                     strList(body.get("allowedChatIds")));
             FeishuSettings.Config saved = channels.saveConfig(next);
-            log.info("飞书通道配置已更新: enabled={} senders={} chats={}",
-                    saved.enabled(), saved.allowedSenderIds().size(), saved.allowedChatIds().size());
+            log.info("飞书通道配置已更新: enabled={} streaming={} senders={} chats={}",
+                    saved.enabled(), saved.streamingEnabled(),
+                    saved.allowedSenderIds().size(), saved.allowedChatIds().size());
             return Map.of("ok", true, "running", channels.status().get("running"));
         } catch (IllegalArgumentException | IllegalStateException e) {
             return Map.of("ok", false, "error", e.getMessage());
