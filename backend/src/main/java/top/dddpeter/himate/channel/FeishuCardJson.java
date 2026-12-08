@@ -93,11 +93,16 @@ final class FeishuCardJson {
 
     // ==================== config ====================
 
-    /** 流式配置：飞书原生打字机节奏。流式期每张全卡必带（刷新卡/初始卡同源产出，不可能漏）。 */
+    /**
+     * 流式配置：飞书原生打字机节奏（print_step 8 字 / print_frequency_ms 50ms ≈ 160 字/秒，
+     * 2026-12-08 用户实测 4 字/70ms≈57 字/秒偏慢上调；官方文档未设数值上下限，
+     * 客户端 7.20-7.22 忽略自定义参数走平台默认，无解不管）。流式期每张全卡必带
+     * （刷新卡/初始卡同源产出，不可能漏）；官方建议流式全程参数不变，故固定为静态常量口径。
+     */
     static Map<String, Object> streamingConfig() {
         Map<String, Object> streaming = new LinkedHashMap<>();
-        streaming.put("print_frequency_ms", Map.of("default", 70));
-        streaming.put("print_step", Map.of("default", 4));
+        streaming.put("print_frequency_ms", Map.of("default", 50));
+        streaming.put("print_step", Map.of("default", 8));
         streaming.put("print_strategy", "delay");
         Map<String, Object> config = new LinkedHashMap<>();
         config.put("width_mode", "fill");

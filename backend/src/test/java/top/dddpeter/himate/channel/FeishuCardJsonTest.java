@@ -43,7 +43,8 @@ class FeishuCardJsonTest {
         JsonNode card = parse(FeishuCardJson.initialCard());
         assertEquals("2.0", card.path("schema").asText());
         assertTrue(card.path("config").path("streaming_mode").asBoolean());
-        assertEquals(70, card.path("config").path("streaming_config").path("print_frequency_ms").path("default").asInt());
+        assertEquals(50, card.path("config").path("streaming_config").path("print_frequency_ms").path("default").asInt());
+        assertEquals(8, card.path("config").path("streaming_config").path("print_step").path("default").asInt());
         var elements = card.path("body").path("elements");
         assertEquals(3, elements.size());
         assertEquals(FeishuCardJson.PANEL_ELEMENT_ID, elements.get(0).path("element_id").asText());
