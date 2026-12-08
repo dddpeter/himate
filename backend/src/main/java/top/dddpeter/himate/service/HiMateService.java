@@ -61,6 +61,12 @@ public class HiMateService {
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
     /**
+     * 渠道流式回合观察者：sessionId → StreamCardObserver（PLAN-FEISHU-STREAMING-CARD §3.3）。
+     * 生命周期与会话锁同步：chatStreamObserved 注册、notifyObserverFinal 摘除（幂等，done 双守卫）；
+     * 本地 SSE 回合不注册，全部挂点零开销旁路。
+     */
+    private final ConcurrentHashMap<String, StreamCardObserver> streamObservers = new ConcurrentHashMap<>();
+    /**
      * 会话流的收尾控制：sessionId → StreamFinale（abort/detach/release 三段分离）。
      * SSE 超时时 abortStream 只走 abort()（幽灵流保活：不摘挂件，仅登记看门狗）——
      * 锁与回合终态留给幽灵流自己的自然收尾（完整摘除+放锁），杜绝"放锁的幽灵流"并发写记忆。
@@ -558,6 +564,52 @@ public class HiMateService {
 
     // ======================== 流式聊天 ========================
 
+    /**
+     * 渠道流式回合入口（PLAN-FEISHU-STREAMING-CARD §3.3）：与 {@link #chatStream} 完全同管线，
+     * 仅以 {@link DiscardingSseEmitter} 吸收 SSE 输出、并注册 observer 承接结构化事件。
+     *
+     * <p>终态契约：所有路径恰好一次 {@link StreamCardObserver#onFinal}（同步分支在本次调用内
+     * 同步回调；流式接管路径在 TokenStream 回调线程回调；busy 立即回调）——observer 的 onFinal
+     * 自行异步收尾（封卡等），本方法不阻塞等待。
+     */
+    public void chatStreamObserved(ChatRequest request, StreamCardObserver observer) {
+        String sessionId = ensureSession(request.getSessionId());
+        request.setSessionId(sessionId);
+        streamObservers.put(sessionId, observer);
+        try {
+            chatStream(request, new DiscardingSseEmitter());
+        } catch (RuntimeException e) {
+            log.error("渠道流式回合同步异常兜底: sessionId={}", sessionId, e);
+            notifyObserverFinal(sessionId, null, "INTERNAL", String.valueOf(e.getMessage()));
+        }
+    }
+
+    /** 观察者事件旁路：未注册时零开销（本地 SSE 回合照常）。回调异常吞掉记日志（铁律：不炸流）。 */
+    private void notifyObserver(String sessionId, java.util.function.Consumer<StreamCardObserver> action) {
+        StreamCardObserver obs = streamObservers.get(sessionId);
+        if (obs == null) {
+            return;
+        }
+        try {
+            action.accept(obs);
+        } catch (Exception e) {
+            log.debug("流式观察者回调异常（忽略）: sessionId={} {}", sessionId, e.getMessage());
+        }
+    }
+
+    /** 观察者终态统一出口：onFinal → 摘除（幂等；并发终态竞态由实现方 done 双守卫兜住，先到者封卡）。 */
+    private void notifyObserverFinal(String sessionId, String fullText, String errorCode, String errorMessage) {
+        StreamCardObserver obs = streamObservers.remove(sessionId);
+        if (obs == null) {
+            return;
+        }
+        try {
+            obs.onFinal(fullText, errorCode, errorMessage);
+        } catch (Exception e) {
+            log.warn("流式观察者终态回调异常: sessionId={} {}", sessionId, e.getMessage());
+        }
+    }
+
     public void chatStream(ChatRequest request, SseEmitter emitter) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
@@ -568,6 +620,8 @@ public class HiMateService {
             // join=false 表示 hub 恰好已收尾（自然结束进行中）——落到 SESSION_BUSY 兜底
         StreamHub hub = streamHubs.get(sessionId);
         if (hub != null && hub.join(emitter)) {
+            // 渠道观察者：本地流占锁 → 渠道消息按忙收口（静默观看对渠道无意义）
+            notifyObserverFinal(sessionId, null, "SESSION_BUSY", "该会话正在处理上一个请求，请稍候再发送。");
             return;
         }
         try {
@@ -579,6 +633,7 @@ public class HiMateService {
             emitter.send(SseEvent.done(sessionId));
             emitter.complete();
         } catch (Exception ignored) {}
+        notifyObserverFinal(sessionId, null, "SESSION_BUSY", "该会话正在处理上一个请求，请稍候再发送。");
         return;
         }
         // 拿锁即清停止标记：上一轮余热的废弃窗口已结束（或被本流顶替），后续撞锁不再误判 blockedByStopped。
@@ -662,11 +717,13 @@ public class HiMateService {
             if (intent == Intent.MEDIA_GENERATION) {
                 // 只读档（ask/plan）：生图算「动手」，降级为提示文案（与 sync chat 同口径）
                 if (chatModeService.readOnly(sessionId)) {
+                    String deniedText = mediaDeniedInReadOnly(sessionId).getContent();
                     try {
-                        emitter.send(SseEvent.text(mediaDeniedInReadOnly(sessionId).getContent()));
+                        emitter.send(SseEvent.text(deniedText));
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
                     } catch (Exception ignored) {}
+                    notifyObserverFinal(sessionId, deniedText, null, null);
                     return false;
                 }
                 // 媒体生成不走 LLM 流式，先推状态再执行，最后推 media 事件；
@@ -681,6 +738,7 @@ public class HiMateService {
                         // 叫停发生在生成开跑前：直接静默收尾（锁已被 cancelStream 提前释放），不再烧生图配额
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
+                        notifyObserverFinal(sessionId, "", "USER_STOPPED", null);
                         return false;
                     }
                     ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(emitter));
@@ -689,14 +747,20 @@ public class HiMateService {
                         // 媒体不写会话记忆，早放锁无污染风险——「停止后继续」可即刻开新流
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
+                        notifyObserverFinal(sessionId, "", "USER_STOPPED", null);
                         return false;
                     }
+                    String mediaText = r.getContent();
                     emitter.send(SseEvent.text(r.getContent()));
                     if (r.getFileUrl() != null) {
                         emitter.send(SseEvent.media(r.getMediaType(), r.getFileUrl()));
+                        // 渠道卡片收尾文本拼媒体链接（本机地址外网不可达，仅作占位提示；PLAN §3.2 已知限制）
+                        mediaText = mediaText + "\n\n[" + (r.getMediaType() == null ? "媒体" : r.getMediaType())
+                                + "](" + r.getFileUrl() + ")";
                     }
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
+                    notifyObserverFinal(sessionId, mediaText, null, null);
                     return false;
                 } finally {
                     noHubTurnKinds.remove(sessionId);
@@ -721,6 +785,7 @@ public class HiMateService {
                     emitter.send(SseEvent.error(e.getMessage(), "IMAGE_INVALID"));
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
+                    notifyObserverFinal(sessionId, null, "IMAGE_INVALID", e.getMessage());
                     return false;
                 }
             }
@@ -759,6 +824,7 @@ public class HiMateService {
                     emitter.send(SseEvent.error("文件解析失败: " + e.getMessage(), "FILE_PARSE"));
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
+                    notifyObserverFinal(sessionId, null, "FILE_PARSE", "文件解析失败: " + e.getMessage());
                     return false;
                 }
                 try {
@@ -793,6 +859,8 @@ public class HiMateService {
                 emitter.send(SseEvent.error(msg, "UPSTREAM_FAIL"));
             } catch (Exception ignored) {}
             emitter.completeWithError(e);
+            notifyObserverFinal(sessionId, null, "UPSTREAM_FAIL",
+                    e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             return false;
         }
     }
@@ -819,6 +887,7 @@ public class HiMateService {
                         "RESUME_TURN_INVALID"));
                 emitter.send(SseEvent.done(sessionId));
                 emitter.complete();
+                notifyObserverFinal(sessionId, null, "RESUME_TURN_INVALID", "找不到可续跑的中断回合。");
                 return false;
             }
             var turn = turnOpt.get();
@@ -828,6 +897,7 @@ public class HiMateService {
                         "RESUME_NOT_STREAMING"));
                 emitter.send(SseEvent.done(sessionId));
                 emitter.complete();
+                notifyObserverFinal(sessionId, null, "RESUME_NOT_STREAMING", "当前模型档案不支持流式。");
                 return false;
             }
             String goal = turn.taskGoal() == null || turn.taskGoal().isBlank()
@@ -879,10 +949,12 @@ public class HiMateService {
 
         for (String chunk : splitForStreaming(fullText)) {
             emitter.send(SseEvent.text(chunk));
+            notifyObserver(sessionId, o -> o.onToken(chunk));
             Thread.sleep(40); // 轻微延迟，营造打字感
         }
         emitter.send(SseEvent.done(sessionId));
         emitter.complete();
+        notifyObserverFinal(sessionId, fullText, null, null);
     }
 
     /** 按句末标点/换行切成流式片段，保留分隔符。支持中英文标点。 */
@@ -928,9 +1000,15 @@ public class HiMateService {
                 event -> hub.send(SseEvent.of("notice", compactionPayload(event))));
         // 危险文件写入/危险命令的确认卡：工具登记确认后经此把 id 推给聊天窗口（多窗口经 hub 同步看到）
         registry.setFileConfirmNotifier(sessionId,
-                (confirmId, description, kind) -> hub.send(SseEvent.confirmRequired(confirmId, description, kind)));
+                (confirmId, description, kind) -> {
+                    hub.send(SseEvent.confirmRequired(confirmId, description, kind));
+                    notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
+                });
         registry.setShellConfirmNotifier(sessionId,
-                (confirmId, description, kind) -> hub.send(SseEvent.confirmRequired(confirmId, description, kind)));
+                (confirmId, description, kind) -> {
+                    hub.send(SseEvent.confirmRequired(confirmId, description, kind));
+                    notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
+                });
         // 上个回合遗留的未回执确认项（如用户停止后确认卡仍挂着）：新流首帧即补发，
         // 覆盖「确认卡广播时该窗口不在场、后续也未再 join」的丢失窗口
         replayPendingConfirms(sessionId, hub);
@@ -953,6 +1031,8 @@ public class HiMateService {
                         : String.valueOf(item.get("command"));
                 hub.send(SseEvent.confirmRequired(
                         String.valueOf(item.get("id")), description, String.valueOf(item.get("kind"))));
+                notifyObserver(sessionId, o -> o.onConfirmRequired(String.valueOf(item.get("id")),
+                        description, String.valueOf(item.get("kind"))));
                 log.info("补发确认卡: session={} confirmId={}", sessionId, item.get("id"));
             }
         } catch (Exception e) {
@@ -1088,6 +1168,8 @@ public class HiMateService {
                 + STOP_GRACE_MS / 1000 + "s 看门狗兑底归还）: sessionId={}", sessionId);
         hub.markUserStopped();
         hub.completeAll();
+        // 渠道观察者立即收口（尾流 token 因 done 守卫不再上卡）；本地窗口的取消不涉及观察者
+        notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
         // stoppedTurns：窗口内撞锁重发走 blockedByStopped（前端静默重试而非手动重试错误卡）；新流拿锁时清除
         stoppedTurns.put(sessionId, Boolean.TRUE);
         StreamFinale finale = streamFinishers.get(sessionId);
@@ -1217,6 +1299,7 @@ public class HiMateService {
             try {
                 hub.send(SseEvent.round(round));
             } catch (Exception ignored) {}
+            notifyObserver(sessionId, o -> o.onRound(round));
             if (turnId != null) {
                 turnStore.updateRounds(turnId, round);
             }
@@ -1244,6 +1327,7 @@ public class HiMateService {
                             log.warn("SSE 发送失败: {}", e.getMessage());
                         }
                     }
+                    notifyObserver(sessionId, o -> o.onToken(token));
                 })
                 .onPartialThinking(thinking -> {
                     // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
@@ -1251,17 +1335,21 @@ public class HiMateService {
                     try {
                         hub.send(SseEvent.thinking(thinking.text()));
                     } catch (Exception ignored) {}
+                    notifyObserver(sessionId, o -> o.onThinking(thinking.text()));
                 })
                 .beforeToolExecution(before -> {
                     // 工具调用开始：先在上一轮旁白后补段落分隔（多轮文本会被框架直接拼接）
                     try {
                         hub.ensureParagraphBreak();
                     } catch (Exception ignored) {}
+                    notifyObserver(sessionId, o -> o.onBeforeTool());
                     try {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
                         String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();
                         toolStarts.put(id, System.nanoTime());
                         hub.send(SseEvent.toolCall(id, req.name(), req.arguments(),
+                                roundTracker.current(sessionId)));
+                        notifyObserver(sessionId, o -> o.onToolCall(id, req.name(), req.arguments(),
                                 roundTracker.current(sessionId)));
                         if (turnId != null) {
                             turnStore.addPendingTool(turnId,
@@ -1290,7 +1378,9 @@ public class HiMateService {
                         String id = req.id() == null ? req.name() : req.id();
                         Long start = toolStarts.remove(id);
                         Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
-                        hub.send(SseEvent.toolResult(id, req.name(), toolExecution.result(), durationMs));
+                        String result = toolExecution.result();
+                        hub.send(SseEvent.toolResult(id, req.name(), result, durationMs));
+                        notifyObserver(sessionId, o -> o.onToolResult(id, req.name(), result, durationMs));
                         int[] progress = registry.progressSnapshot(sessionId);
                         int roundsUsed = roundTracker.current(sessionId);
                         int roundsMax = tuningSettings.roundTripsFor(family);
@@ -1315,6 +1405,8 @@ public class HiMateService {
                                 roundTracker.current(sessionId), totalMs)));
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
+                    // 渠道观察者终态（fullText=null：正文以 onToken 累积为准，与 hub 重放同源）
+                    notifyObserverFinal(sessionId, null, null, null);
                     self.run();
                 })
                 .onError(err -> {
@@ -1329,6 +1421,8 @@ public class HiMateService {
                             // 「继续」走断点续跑（继承 task_goal + 记忆里的工具证据链）
                             log.info("回合因用户停止终止（工具边界自杀）: sessionId={} turnId={}", sessionId, turnId);
                             stopSignals.clear(sessionId);
+                            // 渠道观察者终态（cancelStream 的 USER_STOPPED 通常先到，此处幂等空转）
+                            notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
                             // 评审 P1-4：不再向 hub 发 USER_STOPPED/done——自杀只能由 cancelStream
                             // 置位触发，而它已 completeAll 清空订阅者与缓冲，这里是发向空集的死发送；
                             // 终态经 turnStore.finishTurn(INTERRUPTED) 直写，两端 SSE 循环均已随 complete 关闭
@@ -1361,20 +1455,12 @@ public class HiMateService {
                             //（时间线图事故：裸「继续」让 turn2 把绘图目标漂移成文档摘要报告）
                             keepInterjections.set(true);
                             int rounds = roundTracker.current(sessionId);
-                            String msg = "本轮工具轮数预算已用完（" + rounds + " 轮）。"
-                                    + "已完成进度已保留，发送「继续」可在现有基础上接着做。";
-                            String resumeGoal = turnId == null ? null : turnStore.goalOfTurn(turnId);
-                            if (resumeGoal != null && resumeGoal.length() > 200) {
-                                resumeGoal = resumeGoal.substring(0, 200) + "…";
-                            }
-                            java.util.Map<String, Object> extras = new java.util.LinkedHashMap<>();
+                            String msg = "本轮工具轮数预算已用完（" + rounds + " 轮）。已完成进度已保留，发送「继续」可在现有基础上接着做。";
+                            java.util.Map<String, Object> extras = autoResumeExtras(turnId);
                             extras.put("rounds", rounds);
                             extras.put("roundsMax", tuningSettings.roundTripsFor(family));
-                            extras.put("autoResume", tuningSettings.autoResumeEnabled());
-                            if (resumeGoal != null) {
-                                extras.put("resumeGoal", resumeGoal);
-                            }
                             hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, extras));
+                            notifyObserverFinal(sessionId, null, "BUDGET_EXHAUSTED", msg);
                         } else if (!userStopped) {
                             boolean transientFailure = isTransientStreamError(err);
                             String msg;
@@ -1386,13 +1472,7 @@ public class HiMateService {
                                 keepInterjections.set(true);
                                 msg = "模型服务暂时无响应（超时/断连），已完成进度已保留。";
                                 code = "UPSTREAM_TRANSIENT";
-                                extras = new java.util.LinkedHashMap<>();
-                                extras.put("autoResume", tuningSettings.autoResumeEnabled());
-                                String resumeGoal = turnId == null ? null : turnStore.goalOfTurn(turnId);
-                                if (resumeGoal != null) {
-                                    extras.put("resumeGoal", resumeGoal.length() > 200
-                                            ? resumeGoal.substring(0, 200) + "…" : resumeGoal);
-                                }
+                                extras = autoResumeExtras(turnId);
                             } else {
                                 msg = paramError
                                         ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
@@ -1400,6 +1480,7 @@ public class HiMateService {
                                 code = paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL";
                             }
                             hub.send(SseEvent.error(msg, code, raw, extras));
+                            notifyObserverFinal(sessionId, null, code, msg);
                         }
                         // 先落终态（userStopped 已写 INTERRUPTED；其余写 FAILED）再走收尾器
                         // （收尾的 COMPLETED 兕底被单向终态拦下，不会覆盖）
@@ -1418,6 +1499,7 @@ public class HiMateService {
                 hub.send(SseEvent.error("流启动失败：" + e.getMessage(), "INTERNAL", String.valueOf(e)));
                 hub.send(SseEvent.done(sessionId));
             } catch (Exception ignored) {}
+            notifyObserverFinal(sessionId, null, "INTERNAL", "流启动失败：" + e.getMessage());
             if (turnId != null) {
                 turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, String.valueOf(e));
             }
@@ -1480,6 +1562,26 @@ public class HiMateService {
             log.debug("回合开启落盘失败（忽略）: {}", e.getMessage());
             return null;
         }
+    }
+
+    /** 回合任务链目标（截 200）：随 BUDGET_EXHAUSTED/UPSTREAM_TRANSIENT 载荷下发，前端自动续跑据此发「继续当前任务：…」。 */
+    private String resumeGoalOf(String turnId) {
+        String goal = turnId == null ? null : turnStore.goalOfTurn(turnId);
+        if (goal != null && goal.length() > 200) {
+            goal = goal.substring(0, 200) + "…";
+        }
+        return goal;
+    }
+
+    /** 自动续跑载荷（autoResume + resumeGoal）：预算耗尽与瞬态失败共用。 */
+    private java.util.Map<String, Object> autoResumeExtras(String turnId) {
+        java.util.Map<String, Object> extras = new java.util.LinkedHashMap<>();
+        extras.put("autoResume", tuningSettings.autoResumeEnabled());
+        String resumeGoal = resumeGoalOf(turnId);
+        if (resumeGoal != null) {
+            extras.put("resumeGoal", resumeGoal);
+        }
+        return extras;
     }
 
     /**
