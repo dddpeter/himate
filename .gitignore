@@ -123,3 +123,4 @@ desktop/src-tauri/resources/
 # ===== local agent tooling state & deploy artifacts (do not commit) =====
 .ohmyagent/
 desktop/deploy-result.txt
+.superpowers/
