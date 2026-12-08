@@ -44,7 +44,7 @@ export default function SettingsShellTab() {
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
-  // 内嵌终端总闸（拍板 Q2=默认关）：独立于本地命令总闸，同存后端 SQLite
+  // 内嵌终端总闸（2026-12-08 拍板改默认开）：独立于本地命令总闸，同存后端 SQLite
   const [terminalEnabled, setTerminalEnabledState] = useState<boolean | null>(null)
 
   // 允许目录的编辑态（baseline = 服务端已保存，draft = 编辑中）。
@@ -142,7 +142,7 @@ export default function SettingsShellTab() {
     await load()
   }
 
-  /** 切内嵌终端总闸（拍板 Q2=默认关）：即时生效，关闭后新建终端连接被拒。 */
+  /** 切内嵌终端总闸（默认开）：即时生效，关闭后新建终端连接被拒。 */
   const toggleTerminal = async () => {
     if (busy || terminalEnabled === null) return
     setBusy(true)
@@ -268,7 +268,7 @@ export default function SettingsShellTab() {
         </button>
       </div>
 
-      {/* 内嵌终端总闸（拍板 Q2=默认关，独立于本地命令总闸） */}
+      {/* 内嵌终端总闸（默认开，独立于本地命令总闸） */}
       <div className="settings-skill__bar">
         <div className="settings-shell__switch-row">
           <button
@@ -289,7 +289,7 @@ export default function SettingsShellTab() {
               ? '加载中…'
               : terminalEnabled
                 ? '内嵌终端已启用 · 顶栏终端按钮可用'
-                : '内嵌终端已关闭（默认关闭，手动开启）'}
+                : '内嵌终端已关闭（默认开启，此处手动关闭）'}
           </span>
         </div>
       </div>

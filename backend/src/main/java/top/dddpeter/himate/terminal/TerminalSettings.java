@@ -7,10 +7,11 @@ import org.springframework.stereotype.Component;
 import top.dddpeter.himate.db.SessionMetaStore;
 
 /**
- * 内嵌终端总闸（PLAN-TERMINAL，拍板 Q2=默认关）：终端是绕过 ShellGuard 的全权
- * 交互式 shell，与本地命令工具同口径——默认关闭，设置里显式开启才注册可用的
- * PTY 会话。持久化进 SQLite（{@link SessionMetaStore#putConfig}），改完即时生效：
- * 关闭后新建 WS 连接在鉴权阶段即被拒，已在跑的会话不受影响（用户可自行退出）。
+ * 内嵌终端总闸（PLAN-TERMINAL，2026-12-08 拍板改为默认开）：终端是绕过 ShellGuard 的
+ * 全权交互式 shell，但面板本身懒加载（PTY 仅在用户打开终端面板、WS 鉴权通过后才
+ * spawn），默认开启即「打开开关就能用」，仍可在设置里随时关闭。持久化进 SQLite
+ * （{@link SessionMetaStore#putConfig}），改完即时生效：关闭后新建 WS 连接在鉴权
+ * 阶段即被拒，已在跑的会话不受影响（用户可自行退出）。
  */
 @Component
 public class TerminalSettings {
@@ -48,9 +49,9 @@ public class TerminalSettings {
     private boolean readStored() {
         try {
             String v = store.getConfig(KEY_ENABLED);
-            return v != null && Boolean.parseBoolean(v.trim());
+            return v == null || Boolean.parseBoolean(v.trim()); // 未设置过 = 默认开
         } catch (Exception e) {
-            return false;
+            return true;
         }
     }
 }
