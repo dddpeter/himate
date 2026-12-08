@@ -54,17 +54,17 @@ class FeishuCardJsonTest {
     }
 
     @Test
-    void 初始卡与刷新卡面板默认折叠() throws Exception {
+    void 初始卡与刷新卡面板默认展开() throws Exception {
         JsonNode initial = parse(FeishuCardJson.initialCard());
-        assertFalse(initial.path("body").path("elements").get(0).path("expanded").asBoolean(),
-                "初始卡面板默认折叠（用户点击展开）");
+        assertTrue(initial.path("body").path("elements").get(0).path("expanded").asBoolean(),
+                "初始卡面板默认展开");
         FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(List.of(), List.of(),
                 "webSearch", "{\"q\":\"飞书\"}", "", false, null);
         JsonNode card = parse(FeishuCardJson.refreshCard("answer", "🧠 Agent 过程 · 1 轮",
                 st, "正文快照", false));
         assertTrue(card.path("config").path("streaming_mode").asBoolean(), "流式期全卡必带 streaming_config（漏带打字机死亡）");
-        assertFalse(card.path("body").path("elements").get(0).path("expanded").asBoolean(),
-                "刷新卡面板默认折叠（用户点击展开）");
+        assertTrue(card.path("body").path("elements").get(0).path("expanded").asBoolean(),
+                "刷新卡面板默认展开");
         assertEquals("正文快照", card.path("body").path("elements").get(1).path("content").asText());
         // 运行中工具渲染在面板里（⏳ + 等宽名 + 参数预览）
         String panelJson = card.path("body").path("elements").get(0).toString();
