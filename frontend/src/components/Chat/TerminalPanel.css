@@ -35,6 +35,64 @@
   color: #e5484d;
 }
 
+/* 收起态：整面板折成一条标题栏（host 高度钳 0，会话保持连接） */
+.terminal-panel--collapsed {
+  height: auto;
+}
+
+.terminal-panel--collapsed .terminal-panel__host {
+  flex: 0 0 auto;
+  height: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* 标题栏右侧动作区：收起/关闭两个图标按钮 */
+.terminal-panel__actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.terminal-panel__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-text-secondary, var(--color-text));
+  cursor: pointer;
+  opacity: 0.75;
+  transition: opacity 0.15s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.terminal-panel__btn:hover {
+  opacity: 1;
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+  color: var(--color-primary);
+}
+
+.terminal-panel__btn:focus-visible {
+  outline: 1px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+/* 错误边界兜底条：面板子树崩溃时占住 300px 高度给出重试，不白屏整个应用 */
+.panel-error-boundary {
+  height: 300px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  border-top: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-secondary, var(--color-text));
+}
+
 /* 连接中/已结束时终端区压暗，避免空黑框误导用户以为卡死 */
 .terminal-panel__host {
   flex: 1;

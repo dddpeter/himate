@@ -13,6 +13,7 @@ import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
 import FileDock from './FileDock'
 import TerminalPanel from './TerminalPanel'
+import PanelErrorBoundary from './PanelErrorBoundary'
 import { usePreviewStore } from '../../stores/previewStore'
 import './ChatWindow.css'
 
@@ -266,8 +267,13 @@ export default function ChatWindow() {
               <FileDock />
             </div>
 
-            {/* 内嵌终端面板（拍板 Q1=B 底部固定高度）：WS 断开即杀 PTY，关闭面板结束进程 */}
-            {terminalOpen && <TerminalPanel sessionId={sessionId} />}
+            {/* 内嵌终端面板（拍板 Q1=B 底部固定高度）：WS 断开即杀 PTY，关闭面板结束进程；
+                错误边界兜底——面板崩溃只塌面板，可重试，不白屏整个应用 */}
+            {terminalOpen && (
+              <PanelErrorBoundary>
+                <TerminalPanel sessionId={sessionId} />
+              </PanelErrorBoundary>
+            )}
           </>
         )}
       </main>
