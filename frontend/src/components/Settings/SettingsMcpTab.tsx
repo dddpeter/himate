@@ -311,17 +311,13 @@ export default function SettingsMcpTab() {
                   <span className={`settings-mcp__chevron ${isExpanded ? 'settings-mcp__chevron--open' : ''}`}>▸</span>
                   <span className="settings-skill__name">{s.name}</span>
                   <span className="settings-skill__source">{s.type === 'stdio' ? 'stdio 本地' : s.type.toUpperCase()}</span>
-                  <span className={`settings-mcp__state settings-mcp__state--${serverState(s)}`}>
+                  <span
+                    className={`settings-mcp__state settings-mcp__state--${serverState(s)}`}
+                    title={s.error || undefined}
+                  >
                     <span className="settings-mcp__dot" />
                     {stateLabel(s)}
                   </span>
-                  {s.error && (
-                    <span
-                      className="settings-mcp__err-dot"
-                      title={s.error}
-                      aria-label={`${s.name} 连接失败详情`}
-                    />
-                  )}
                   {source && <span className="settings-skill__source">{source === 'user' ? '用户级' : '项目级'}</span>}
                 </div>
                 <p className="settings-memory__path">{s.command || s.url}</p>

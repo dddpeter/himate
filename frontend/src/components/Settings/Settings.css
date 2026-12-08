@@ -886,20 +886,11 @@
 .settings-mcp__state--err {
   color: var(--color-error);
   border-color: color-mix(in oklch, var(--color-error) 40%, transparent);
+  /* 「不可用」徽章 hover 直接看完整出错信息（title 挂在状态徽章上） */
+  cursor: help;
 }
 
 .settings-mcp__state--off { color: var(--color-faint); }
-
-/* 连接失败小红点：弱化错误展示（替代整段红色错误文本），hover 出完整出错信息 */
-.settings-mcp__err-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--color-error);
-  box-shadow: 0 0 0 2px color-mix(in oklch, var(--color-error) 18%, transparent);
-  flex: none;
-  cursor: help;
-}
 
 .settings-mcp__server-actions {
   display: flex;
