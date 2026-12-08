@@ -18,6 +18,8 @@ export default function ConfirmPanel() {
   const updateToolCall = useChatStore((s) => s.updateToolCall)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // 错误/倒计时绑定到具体确认项：换新确认项时不会被上一次的残留带进来
+  const errorForRef = useRef<string | null>(null)
   // 服务端确认项 120s 超时自动拒绝，这里同步倒计时：到点收卡并提示，不留可点但已失效的按钮
   const timeoutAtRef = useRef(0)
   const [remain, setRemain] = useState(0)
@@ -42,12 +44,14 @@ export default function ConfirmPanel() {
     if (!pendingId) return
     timeoutAtRef.current = Date.now() + CONFIRM_TIMEOUT_MS
     setError(null)
+    errorForRef.current = null
     const tick = setInterval(() => {
       const left = timeoutAtRef.current - Date.now()
       setRemain(Math.max(0, Math.ceil(left / 1000)))
       if (left <= 0) {
         clearInterval(tick)
         setError('确认已超时自动拒绝，该操作未执行')
+        errorForRef.current = pendingId
         const cur = pendingRef.current
         if (cur) {
           setTimeout(() => {
@@ -65,6 +69,7 @@ export default function ConfirmPanel() {
       const cur = pendingRef.current
       if (!cur) return
       setError('确认项已过期（服务端已自动拒绝），该操作未执行')
+      errorForRef.current = pendingId
       setTimeout(() => {
         updateToolCall(cur.messageId, cur.toolId, { confirm: { ...cur.confirm, settled: true } }, sessionId)
       }, 2000)
@@ -73,6 +78,8 @@ export default function ConfirmPanel() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pendingId])
   if (!pending) return null
+  // 上一次确认项的残留错误不带进新面板
+  const shownError = errorForRef.current === pendingId ? error : null
 
   const settle = async (approve: boolean) => {
     setBusy(true)
@@ -82,6 +89,7 @@ export default function ConfirmPanel() {
     if (!res.ok) {
       // 确认项多半已超时自动拒绝/被别处回执：同样收掉面板，错误短暂提示后消失
       setError(res.error ?? '回执失败')
+      errorForRef.current = pending?.confirm.confirmId ?? null
       setTimeout(() => {
         updateToolCall(
           pending!.messageId,
@@ -124,7 +132,7 @@ export default function ConfirmPanel() {
           {remain > 0 ? `${remain} 秒后自动拒绝` : '无操作 2 分钟后将自动拒绝'}
         </span>
       </div>
-      {error && <div className="turn-process__confirm-error">{error}</div>}
+      {shownError && <div className="turn-process__confirm-error">{shownError}</div>}
     </div>
   )
 }
