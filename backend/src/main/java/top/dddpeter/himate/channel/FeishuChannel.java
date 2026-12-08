@@ -41,12 +41,22 @@ public class FeishuChannel implements Channel {
     /** 飞书开放平台频控错误码（频率受限）：退避后重试一次（PLAN-FEISHU-UPGRADE §二.10）。 */
     static final int RATE_LIMIT_CODE = 99991400;
     private static final long RATE_LIMIT_BACKOFF_MS = 1500;
+    /** 凭证预检端点（拿一次 tenant_access_token；比 SDK auth 服务更薄，失败原因直读 code）。 */
+    private static final String TOKEN_ENDPOINT =
+            "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal";
+
+    /** 通道状态（PLAN-FEISHU-UPGRADE §二.6）：WS SDK 无连接回调，CONNECTED 为预检通过的乐观标记。 */
+    enum State {
+        DISABLED, ERROR, CONNECTED
+    }
 
     private static final Logger log = LoggerFactory.getLogger(FeishuChannel.class);
     private static final ObjectMapper POST_JSON = new ObjectMapper();
 
     private final FeishuSettings settings;
     private volatile Client wsClient;
+    private volatile State state = State.DISABLED;
+    private volatile String lastError;
     /** REST 客户端按凭证指纹缓存复用：SDK 每个 Client 独立 token 缓存，逐条新建会反复走取 token 往返。 */
     private volatile com.lark.oapi.Client apiClient;
     private volatile String apiClientKey;
@@ -65,7 +75,16 @@ public class FeishuChannel implements Channel {
     public void start(ChannelListener listener) {
         FeishuSettings.Config cfg = settings.current();
         if (!cfg.enabled() || cfg.appId().isBlank() || cfg.appSecret().isBlank()) {
-            throw new IllegalStateException("飞书通道未启用或凭证缺失（设置 → 渠道 配置后重试）");
+            lastError = "未启用或凭证缺失（设置 → 渠道 配置后重试）";
+            state = State.DISABLED;
+            throw new IllegalStateException(lastError);
+        }
+        // 凭证预检：失败不启 WS（原实现 WS 异步连接、错误只埋在 SDK 日志里，用户无从知晓）
+        String precheckError = precheckError(cfg.appId(), cfg.appSecret());
+        if (precheckError != null) {
+            lastError = precheckError;
+            state = State.ERROR;
+            throw new IllegalStateException(precheckError);
         }
         listeners.add(listener);
         if (wsClient != null) {
@@ -105,6 +124,8 @@ public class FeishuChannel implements Channel {
         // SDK 内置重连（autoReconnect 默认开）；start 不阻塞（连接异步建立，失败由 SDK 重试，日志可见）
         client.start();
         this.wsClient = client;
+        this.state = State.CONNECTED; // 预检通过的乐观标记；连接抖动由 SDK 自动重连，无回调可挂
+        this.lastError = null;
         log.info("飞书 WS 长连接已启动: appId={} senders={} chats={}",
                 mask(cfg.appId()), cfg.allowedSenderIds().size(), cfg.allowedChatIds().size());
     }
@@ -113,12 +134,57 @@ public class FeishuChannel implements Channel {
     public void stop() {
         listeners.clear();
         wsClient = null; // SDK WS Client 无显式 close：进程内引用即弃，连接由 SDK 生命周期管理
+        state = State.DISABLED;
+        lastError = null;
         log.info("飞书 WS 长连接已停止");
     }
 
     @Override
     public boolean running() {
         return wsClient != null;
+    }
+
+    @Override
+    public java.util.Map<String, Object> status() {
+        if (lastError != null) {
+            return java.util.Map.of("state", state.name().toLowerCase(), "lastError", lastError);
+        }
+        return java.util.Map.of("state", state.name().toLowerCase());
+    }
+
+    /**
+     * 凭证预检（PLAN-FEISHU-UPGRADE §二.6）：拿一次 tenant_access_token。
+     *
+     * @return null=通过；否则返回面向人的错误文案（凭证错/网络不通）
+     */
+    static String precheckError(String appId, String appSecret) {
+        try {
+            java.net.http.HttpClient client = java.net.http.HttpClient.newBuilder()
+                    .connectTimeout(java.time.Duration.ofSeconds(5))
+                    .build();
+            String body = "{\"app_id\":\"" + jsonEscape(appId) + "\",\"app_secret\":\"" + jsonEscape(appSecret) + "\"}";
+            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(TOKEN_ENDPOINT))
+                    .header("Content-Type", "application/json")
+                    .timeout(java.time.Duration.ofSeconds(5))
+                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
+                    .build();
+            java.net.http.HttpResponse<String> resp =
+                    client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            JsonNode node = POST_JSON.readTree(resp.body());
+            if (node.path("code").asInt(-1) == 0 && !node.path("tenant_access_token").asText("").isBlank()) {
+                return null;
+            }
+            int code = node.path("code").asInt(-1);
+            log.warn("飞书凭证预检失败: code={} msg={}", code, node.path("msg").asText(""));
+            if (code == 10003 || code == 10014 || code == 10015) {
+                return "飞书拒绝了凭证：appId/appSecret 不对，或应用已停用（设置 → 渠道 重新填写）";
+            }
+            return "飞书凭证预检失败（code=" + code + "）：请检查凭证与应用权限后重试";
+        } catch (Exception e) {
+            log.warn("飞书凭证预检异常: {}", e.getMessage());
+            return "连不上飞书开放平台（网络/代理问题）：" + e.getMessage();
+        }
     }
 
     @Override

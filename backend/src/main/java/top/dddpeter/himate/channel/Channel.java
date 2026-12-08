@@ -19,6 +19,14 @@ public interface Channel {
     /** 已启动且连接健康。 */
     boolean running();
 
+    /**
+     * 通道状态（设置页展示）：{@code state}=disabled/error/connecting/connected，
+     * 失败时带面向人的 {@code lastError}。默认实现无细分状态。
+     */
+    default java.util.Map<String, Object> status() {
+        return java.util.Map.of("state", running() ? "connected" : "disabled");
+    }
+
     /** 发文本到目标会话；超长内容由实现分段（单条上限见各通道实现）。 */
     void sendText(ChannelTarget target, String text);
 

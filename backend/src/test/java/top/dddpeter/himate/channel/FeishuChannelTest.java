@@ -6,9 +6,12 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** FeishuChannel 纯逻辑单测：文本提取/截断/转义 + FeishuSettings 文件读写。 */
@@ -129,6 +132,27 @@ class FeishuChannelTest {
                 FeishuChannel.jsonEscape("a\"b\\c\nd\te"));
         // 控制字符转 unicode 转义
         assertEquals("\\u0001", FeishuChannel.jsonEscape("\u0001"));
+    }
+
+    // ==================== 状态机（PLAN-FEISHU-UPGRADE §二.6） ====================
+
+    @Test
+    void start未启用抛错且状态disabled带面向人文案() {
+        FeishuChannel ch = new FeishuChannel(new FeishuSettings(
+                tempDir.resolve("channels/fs.json").toString(), false, "", ""));
+        IllegalStateException ex = assertThrows(IllegalStateException.class, () -> ch.start(msg -> { }));
+        assertTrue(ex.getMessage().contains("凭证缺失"), ex.getMessage());
+        assertEquals("disabled", ch.status().get("state"));
+        assertNotNull(ch.status().get("lastError"), "失败文案应暴露给设置页");
+    }
+
+    @Test
+    void 停止后状态回disabled() {
+        FeishuChannel ch = new FeishuChannel(new FeishuSettings(
+                tempDir.resolve("channels/fs2.json").toString(), false, "", ""));
+        ch.stop();
+        assertEquals("disabled", ch.status().get("state"));
+        assertFalse(ch.status().containsKey("lastError"), "正常停止无错误文案");
     }
 
     // ==================== FeishuSettings 文件读写 ====================

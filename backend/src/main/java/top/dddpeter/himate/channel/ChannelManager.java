@@ -97,20 +97,22 @@ public class ChannelManager {
         log.warn("渠道不存在，丢弃出站: type={} chat={}", channelType, chatId);
     }
 
-    /** 渠道运行状态（设置页展示）。 */
+    /** 渠道运行状态（设置页展示；含通道状态机 state/lastError，PLAN-FEISHU-UPGRADE §二.6）。 */
     public Map<String, Object> status() {
         FeishuSettings.Config cfg = settings.current();
         Channel feishu = channels.get(0);
         boolean credsReady = !cfg.appId().isBlank() && !cfg.appSecret().isBlank();
-        return Map.of(
-                "type", feishu.type(),
-                "enabled", cfg.enabled(),
-                "running", feishu.running(),
-                "credsReady", credsReady,
-                "appId", cfg.appId(),
-                "allowedSenderIds", cfg.allowedSenderIds(),
-                "allowedChatIds", cfg.allowedChatIds(),
-                "bindings", bindings.list());
+        Map<String, Object> out = new java.util.LinkedHashMap<>();
+        out.put("type", feishu.type());
+        out.put("enabled", cfg.enabled());
+        out.put("running", feishu.running());
+        out.putAll(feishu.status());
+        out.put("credsReady", credsReady);
+        out.put("appId", cfg.appId());
+        out.put("allowedSenderIds", cfg.allowedSenderIds());
+        out.put("allowedChatIds", cfg.allowedChatIds());
+        out.put("bindings", bindings.list());
+        return out;
     }
 
     /** 保存配置并 diff 启停（设置页保存后调用）。 */
