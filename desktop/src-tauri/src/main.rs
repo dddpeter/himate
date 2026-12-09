@@ -1,6 +1,7 @@
 // HiMate 桌面壳（PLAN-DESKTOP）：Spring Boot 后端作为 sidecar。
 // 壳负责：选空闲端口 → 拉起 JVM → 轮询 /runtime/ready → 导航主窗口；
-// 窗口加载的是后端伺服的 UI（同源，不用 Tauri IPC，页面零改动）。
+// 窗口加载的是后端伺服的 UI（同源）。「页面零改动」原则下仅开一个 IPC 例外：
+// 预览面板「另存为」命令 save_file_as（capabilities/remote 放行给 127.0.0.1 端口段）。
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::io::{Read, Write};
@@ -36,6 +37,8 @@ fn main() {
         }))
         .plugin(tauri_plugin_notification::init())
         .manage(Backend(Mutex::new(None)))
+        // 页面经 window.__TAURI__.core.invoke 调用的命令（壳对页面的唯一暴露面）
+        .invoke_handler(tauri::generate_handler![save_file_as])
         .setup(move |app| {
             setup_tray(app.handle())?;
             let handle = app.handle().clone();
@@ -61,6 +64,52 @@ fn main() {
                 reap_backend(app, "应用退出");
             }
         });
+}
+
+// ==================== 页面 IPC 命令（唯一暴露面，capabilities/remote 放行） ====================
+
+/// 预览面板「另存为」：弹系统保存对话框，把页面带来的文件字节写入选定路径。
+/// 页面在桌面壳里与后端同源，自己 fetch 预览端点时带鉴权头，所以壳只管挑路径 + 写盘，
+/// 不为下载另开免鉴权端点。返回 Ok(None) = 用户取消；Some = 实际写入路径（页面可提示）。
+#[tauri::command]
+async fn save_file_as(file_base64: String, file_name: String) -> Result<Option<String>, String> {
+    use base64::Engine as _;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(file_base64.as_bytes())
+        .map_err(|e| format!("文件数据解码失败: {e}"))?;
+    if bytes.is_empty() {
+        return Err("文件内容为空".into());
+    }
+    // 文件名只做对话框默认建议：剥掉平台非法字符，别让一个怪名字把保存搞挂
+    let suggested: String = file_name
+        .chars()
+        .map(|c| {
+            if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let suggested = suggested.trim();
+    let suggested = if suggested.is_empty() { "file" } else { suggested };
+    // GTK 对话框必须回主线程：AsyncFileDialog 自带线程编排，tokio worker 里 await 安全
+    let picked = rfd::AsyncFileDialog::new()
+        .set_file_name(suggested)
+        .save_file()
+        .await;
+    let Some(handle) = picked else {
+        log_line("[desktop] 另存为：用户取消");
+        return Ok(None);
+    };
+    let target = handle.path();
+    std::fs::write(target, &bytes).map_err(|e| format!("写入 {} 失败: {e}", target.display()))?;
+    log_line(&format!(
+        "[desktop] 另存为完成: {}（{} 字节）",
+        target.display(),
+        bytes.len()
+    ));
+    Ok(Some(target.display().to_string()))
 }
 
 /// 显示并置前主窗口：托盘单击、托盘菜单、单实例二次启动共用。

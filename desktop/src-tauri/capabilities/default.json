@@ -1,7 +1,21 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "主窗口基础能力；壳不向页面暴露任何 Tauri API，页面只与同源后端通信",
+  "description": "主窗口能力：本地兜底页 + 后端伺服 UI（http://127.0.0.1:18089-18098，与 main.rs 的端口探测段一致）。远程来源仅放行核心默认权限与另存为命令 save_file_as（页面唯一可用的 IPC 面）。",
   "windows": ["main"],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:18089",
+      "http://127.0.0.1:18090",
+      "http://127.0.0.1:18091",
+      "http://127.0.0.1:18092",
+      "http://127.0.0.1:18093",
+      "http://127.0.0.1:18094",
+      "http://127.0.0.1:18095",
+      "http://127.0.0.1:18096",
+      "http://127.0.0.1:18097",
+      "http://127.0.0.1:18098"
+    ]
+  },
   "permissions": ["core:default"]
 }
