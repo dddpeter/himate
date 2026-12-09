@@ -13,7 +13,7 @@
 
     <groupId>top.dddpeter</groupId>
     <artifactId>himate</artifactId>
-    <version>0.2.42</version>
+    <version>0.2.43</version>
     <name>himate</name>
     <description>HiMate - LangChain4j + MCP Personal Agent</description>
 
