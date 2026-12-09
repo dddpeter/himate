@@ -1,8 +1,13 @@
-import { useState } from 'react'
-import { discoverEndpointModels } from '../../api/client'
-import type { DiscoveredModel, ModelProfile } from '../../types'
+import { useEffect, useState } from 'react'
+import { discoverEndpointModels, fetchModelProviders } from '../../api/client'
+import type { DiscoveredModel, ModelProfile, ModelProviderDto } from '../../types'
 
-/** 从用户填写的 OpenAI 兼容端点导入模型：填 baseUrl+key → 发现模型 → 勾选（可多选批量导入）。 */
+/** 「手动填写端点」选项值 */
+const MANUAL = '__manual__'
+
+/** 从端点导入模型：已有提供商直接选择（端点与 Key 自动带出，免重复输入），也可手动填写
+ *  baseUrl+key → 发现模型 → 勾选（可多选批量导入）。导入草稿带 providerId（挂现有提供商，
+ *  服务端从提供商带出凭证）；手动填写则按凭证指纹 find-or-create 自动归组。 */
 export default function ModelImportWizard({ onPick, onImport, onCancel }: {
   /** 单选导入 */
   onPick?: (draft: ModelProfile) => void
@@ -10,6 +15,8 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
   onImport?: (drafts: ModelProfile[]) => void
   onCancel: () => void
 }) {
+  const [providers, setProviders] = useState<ModelProviderDto[]>([])
+  const [providerSel, setProviderSel] = useState('') // ''=未手动选择，用派生默认（第一个可用提供商）
   const [baseUrl, setBaseUrl] = useState('')
   const [apiKey, setApiKey] = useState('')
   const [models, setModels] = useState<DiscoveredModel[] | null>(null)
@@ -18,8 +25,18 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
   const [loading, setLoading] = useState(false)
   const [filter, setFilter] = useState('')
 
+  useEffect(() => {
+    void fetchModelProviders().then(setProviders)
+  }, [])
+
+  // 可发现的提供商：必须有 baseUrl（demo 无端点、hqai 空端点进不了 /models 协议）
+  const discoverable = providers.filter((g) => g.baseUrl)
+  const activeSel = providerSel || discoverable[0]?.id || MANUAL
+  const usingProvider = activeSel !== MANUAL
+  const picked = providers.find((g) => g.id === activeSel)
+
   const discover = async () => {
-    if (!baseUrl.trim()) {
+    if (!usingProvider && !baseUrl.trim()) {
       setError('请填写端点地址，如 https://api.deepseek.com/v1')
       return
     }
@@ -27,7 +44,9 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
     setError(null)
     setModels(null)
     setChecked(new Set())
-    const r = await discoverEndpointModels(baseUrl.trim(), apiKey.trim())
+    const r = usingProvider
+      ? await discoverEndpointModels('', '', activeSel)
+      : await discoverEndpointModels(baseUrl.trim(), apiKey.trim())
     setLoading(false)
     if (!r.ok || !r.models) {
       setError(r.error ?? '发现失败')
@@ -42,9 +61,11 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
 
   const buildDraft = (m: DiscoveredModel): ModelProfile => ({
     name: m.id,
-    protocol: 'openai',
-    baseUrl: baseUrl.trim(),
-    apiKey: apiKey.trim(),
+    protocol: usingProvider ? (picked?.protocol ?? 'openai') : 'openai',
+    // 挂现有提供商：端点/凭证留空，服务端 fillFromProvider 从提供商带出（提供商是事实源）
+    baseUrl: usingProvider ? '' : baseUrl.trim(),
+    apiKey: usingProvider ? '' : apiKey.trim(),
+    providerId: usingProvider ? picked?.id : undefined,
     model: m.id,
     // 端点自报优先；拿不到就留空，交给服务端/用户在设置里确定——
     // 写死一个数会与模型真实能力不符（例如实际 96K 输出被记成 32K）
@@ -75,20 +96,42 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
   return (
     <div className="settings-tab">
       <p className="settings-hint">
-        填写 OpenAI 兼容端点（/v1/models 协议），从该端点发现真实可用的模型并导入。
-        导入的模型自动归入同一提供商（凭证共享，换 Key 一次生效）。
+        已有提供商直接选择导入（地址与 Key 自动带出）；没有合适的就手动填写 OpenAI 兼容端点（/v1/models 协议）。
+        导入的模型归入所选/同端点提供商（凭证共享，换 Key 一次生效）。
         <br />端点示例：https://api.deepseek.com/v1 · https://hqai-gw.xxx/openai/v1
       </p>
       <div className="settings-form">
         <label>
-          端点地址
-          <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
-            placeholder="https://api.deepseek.com/v1" />
+          模型提供商
+          <select value={activeSel} onChange={(e) => {
+            setProviderSel(e.target.value)
+            setModels(null) // 换来源后旧发现结果已失效
+            setError(null)
+          }}>
+            {discoverable.map((g) => (
+              <option key={g.id} value={g.id}>{g.name}（{g.baseUrl}）</option>
+            ))}
+            <option value={MANUAL}>手动填写端点…</option>
+          </select>
         </label>
-        <label>
-          API Key
-          <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." />
-        </label>
+        {usingProvider ? (
+          <p className="settings-hint">
+            端点与 API Key 使用提供商「{picked?.name}」的配置
+            {picked?.apiKeyMasked ? `（${picked.apiKeyMasked}）` : ''}，直接发现模型即可；换 Key 请编辑该提供商。
+          </p>
+        ) : (
+          <>
+            <label>
+              端点地址
+              <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)}
+                placeholder="https://api.deepseek.com/v1" />
+            </label>
+            <label>
+              API Key
+              <input type="password" value={apiKey} onChange={(e) => setApiKey(e.target.value)} placeholder="sk-..." />
+            </label>
+          </>
+        )}
         <div className="settings-form__actions">
           <span />
           <button type="button" className="settings-btn settings-btn--primary" onClick={discover} disabled={loading}>

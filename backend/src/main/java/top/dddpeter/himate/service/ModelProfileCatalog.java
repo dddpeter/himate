@@ -131,11 +131,16 @@ public class ModelProfileCatalog {
             // 没有 0 这档时，用户把填错的上下文窗口改回"留空"会被静默忽略、清不掉。
             boolean clearMaxTokens = profile.getMaxTokens() != null && profile.getMaxTokens() <= 0;
             boolean clearContextWindow = profile.getContextWindow() != null && profile.getContextWindow() <= 0;
+            // 换挂提供商且新提供商无端点（demo/hqai 空端点形态）时，baseUrl=null 不是
+            // 「保留原值」而是「跟随提供商（无端点）」——照旧还原会把旧端点混进新提供商凭证
+            boolean providerSwitched = old != null && profile.getProviderId() != null
+                    && !profile.getProviderId().isBlank()
+                    && !profile.getProviderId().equals(old.getProviderId());
             if (old != null) {
                 if (profile.getApiKey() == null) {
                     profile.setApiKey(old.getApiKey());
                 }
-                if (profile.getBaseUrl() == null) {
+                if (profile.getBaseUrl() == null && !providerSwitched) {
                     profile.setBaseUrl(old.getBaseUrl());
                 }
                 // HQAI 凭证：null = 不修改（打码回显约定，界面空值提交不上来）

@@ -1,4 +1,4 @@
-/* 模型提供商徽章：品牌色圆点 + 短名（选择器/聊天气泡/设置页三处统一） */
+/* 模型提供商徽章：首字文字 logo（品牌色底 + 白字首字）+ 短名（选择器/聊天气泡/设置页三处统一） */
 
 .provider-badge {
   display: inline-flex;
@@ -23,17 +23,27 @@
   font-size: 10px;
 }
 
-.provider-badge__dot {
+/* 首字文字 logo：品牌色圆角底 + 白字首字（如 DeepSeek→D、智谱→智） */
+.provider-badge__logo {
   flex-shrink: 0;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 4px;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1;
+  color: #fff;
+  text-transform: uppercase;
 }
 
-.provider-badge--sm .provider-badge__dot {
-  width: 5px;
-  height: 5px;
+.provider-badge--sm .provider-badge__logo {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  font-size: 8px;
 }
 
 .provider-badge__name {

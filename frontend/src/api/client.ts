@@ -445,10 +445,10 @@ export async function testModelProfile(profile: ModelProfile): Promise<ModelTest
 
 // ==================== OpenAI 兼容端点模型发现（后端代理） ====================
 
-/** 从用户填写的 OpenAI 兼容端点拉取模型清单；网络/HTTP 错误返回 ok:false */
-export async function discoverEndpointModels(baseUrl: string, apiKey: string): Promise<DiscoverResult> {
+/** 拉取模型清单；网络/HTTP 错误返回 ok:false。带 providerId 时端点与 Key 缺省由服务端从已存提供商带出 */
+export async function discoverEndpointModels(baseUrl: string, apiKey: string, providerId?: string): Promise<DiscoverResult> {
   try {
-    const { data } = await http.post<DiscoverResult>('/model-catalog/discover', { baseUrl, apiKey }, {
+    const { data } = await http.post<DiscoverResult>('/model-catalog/discover', { baseUrl, apiKey, providerId }, {
       timeout: 30_000,
     })
     return data

@@ -211,10 +211,23 @@ public class ModelProfileController {
                     profile.setSecretKey(existing.getSecretKey());
                 }
             }
-            // 用户在表单里把档案换挂到其他提供商：凭证跟着新提供商走
+            // 用户在表单里把档案换挂到其他提供商：协议/端点无条件跟随新提供商——providerId
+            // 变了之后旧档案行的 protocol/baseUrl 是脏数据（若提供商 baseUrl 为空，留空保留
+            // 语义会把旧端点混着新提供商的凭证存库，读回「旧端点+新 key」的混拼配置）。
+            // 凭证字段仍只填空（有明文提交时不覆盖用户输入）；随后 validate 钳制。
             if (existing != null && profile.getProviderId() != null
+                    && !profile.getProviderId().isBlank()
                     && !profile.getProviderId().equals(existing.getProviderId())) {
-                fillFromProvider(profile);
+                ModelProvider newProvider = providerStore.findById(profile.getProviderId());
+                if (newProvider == null) {
+                    // 提供商在表单打开期间被删（幽灵 id）：回退为「未换挂」，沿用原挂靠，
+                    // 端点照旧保留——不能拿空端点把原值抹掉
+                    profile.setProviderId(existing.getProviderId());
+                } else {
+                    profile.setProtocol(newProvider.getProtocol());
+                    profile.setBaseUrl(newProvider.getBaseUrl());
+                    fillFromProvider(profile);
+                }
             }
             modelFactory.validate(profile);
         }
@@ -306,12 +319,29 @@ public class ModelProfileController {
     /**
      * 从 OpenAI 兼容端点发现模型：服务端代理 GET {baseUrl}/models（标准 /v1/models 协议），
      * 返回该端点真实可用的模型清单。凭证只经服务端转发，不落库（测试用途）。
+     * 指定 providerId 时端点/凭证从已存提供商带出（界面选提供商导入，免重复输入）。
      */
     @PostMapping("/model-catalog/discover")
     public Map<String, Object> discover(@RequestBody Map<String, Object> body) {
         String baseUrl = String.valueOf(body.getOrDefault("baseUrl", "")).trim();
         String apiKey = String.valueOf(body.getOrDefault("apiKey", "")).trim();
-        if (baseUrl.isBlank()) {
+        // 注意 getOrDefault 对「键存在但值为 null」返回 null，String.valueOf 会得到 "null" 字面量
+        String providerId = String.valueOf(body.getOrDefault("providerId", "")).trim();
+        if (providerId.isBlank() || "null".equals(providerId)) {
+            providerId = "";
+        }
+        if (!providerId.isEmpty()) {
+            ModelProvider g = providerStore.findById(providerId);
+            if (g != null) {
+                if (baseUrl.isEmpty() && g.getBaseUrl() != null) {
+                    baseUrl = g.getBaseUrl().trim();
+                }
+                if (apiKey.isEmpty() && g.getApiKey() != null) {
+                    apiKey = g.getApiKey().trim();
+                }
+            }
+        }
+        if (baseUrl.isEmpty()) {
             return Map.of("ok", false, "error", "baseUrl 不能为空");
         }
         String url = baseUrl.endsWith("/") ? baseUrl + "models" : baseUrl + "/models";
