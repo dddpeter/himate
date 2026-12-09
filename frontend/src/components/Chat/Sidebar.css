@@ -600,6 +600,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* 比界面基准字号小一号（--ui-font-size 设置可调，跟随缩放），下限守 --text-xs 评审线 */
+  font-size: max(var(--text-xs), calc(var(--ui-font-size, 14px) - 1px));
   color: var(--color-text-secondary);
   transition: color 0.15s ease;
 }
