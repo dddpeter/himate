@@ -242,7 +242,13 @@ interface SidebarProps {
  * 位置由 JS 量取（useLayoutEffect，绘制前同步，避免闪烁）；过渡只动 transform，
  * 走合成层不触发布局。列表滚动 / 窗口缩放 / 会话增删时重新定位。
  */
-function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTMLDivElement>; activeId: string }) {
+function SessionIndicator({ listRef, activeId, contentVersion }: {
+  listRef: React.RefObject<HTMLDivElement>
+  activeId: string
+  /** 内容代数：会话列表内容/折叠状态变化计数——驱动重定位。不用具体数据结构做依赖
+   *  （对象每次引用都变会过度触发），只传「变了」这一事实 */
+  contentVersion: number
+}) {
   const [rect, setRect] = useState<{ top: number; height: number } | null>(null)
   // 是否已落位：首次定位（页面打开 / 侧栏展开）直接出现，之后的位移才启用滑动过渡。
   // 用 state 而非 ref——置位后要触发重渲染把过渡类挂上去
@@ -255,10 +261,11 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
     if (item) {
       setRect({ top: item.offsetTop, height: item.offsetHeight })
     } else if (placed) {
-      // 选中项已不在列表里（被删/列表尚未同步）：先隐藏，等下一次内容变化再找
+      // 选中项已不在列表里（分区折叠 / 被删 / 列表尚未同步）：先隐藏，
+      // 等下一次内容变化（展开/列表同步）再找。折叠时若不清，浮块会悬空挂在旧坐标上
       setRect(null)
     }
-  }, [listRef, activeId, placed])
+  }, [listRef, activeId, placed, contentVersion])
 
   // 列表内容变化（会话增删、标题换行、删除确认条出现）后重量一次；
   // 同时观察列表容器本身：rail↔宽栏切换有 0.2s 宽度过渡，列表在 rail 宽度下挂载，
@@ -269,7 +276,13 @@ function SessionIndicator({ listRef, activeId }: { listRef: React.RefObject<HTML
     if (!list) return
     const measure = () => {
       const item = list.querySelector<HTMLElement>('[data-session-id].sidebar__session--active')
-      if (item) setRect({ top: item.offsetTop, height: item.offsetHeight })
+      if (item) {
+        setRect({ top: item.offsetTop, height: item.offsetHeight })
+      } else {
+        // 选中行不在列表里（分区折叠 / 被删）：清空位置，否则浮块悬空挂在旧坐标上
+        //（2026-12-09 实测：折叠未分组后 active 高亮残留在分区头附近）
+        setRect(null)
+      }
     }
     const observer = new ResizeObserver(measure)
     observer.observe(list)
@@ -531,6 +544,13 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       ungrouped.push(s)
     }
   }
+  /** 列表内容代数（SessionIndicator 重定位触发器）：会话数/项目数/归档数/折叠状态
+   *  任何一项变化都意味着 DOM 行集合变了；只取「变了」事实，避免对象引用做依赖过度触发。
+   *  折叠状态用成员拼串（仅 size/length 会在成员互换时碰撞出相同版本号） */
+  const collapseKey = [...collapsedProjects].sort().join(',')
+  const sidebarContentVersion = sessions.length + projects.length + archivedSessions.length + collapseKey.length
+    + (collapseKey ? collapseKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7) : 0)
+
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
   const archivedProjectsCollapsed = collapsedProjects.has(ARCHIVED_PROJECTS_ID)
@@ -821,7 +841,11 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       {/* 项目 + 会话列表（窄屏完全隐藏态与桌面 rail 态都收起） */}
       {!collapsed && !rail && (
         <div className="sidebar__sessions" ref={sessionListRef}>
-          <SessionIndicator listRef={sessionListRef} activeId={sessionId} />
+          <SessionIndicator
+              listRef={sessionListRef}
+              activeId={sessionId}
+              contentVersion={sidebarContentVersion}
+            />
 
           {/* 项目区常驻：保证零项目时也有创建入口；有项目时带「全部展开/折叠」一键操作 */}
           <div className="sidebar__project-bar">
