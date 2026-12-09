@@ -66,8 +66,10 @@ function fmtTokensShort(n?: number): string {
 }
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
- *  用户上滑离底（>64px）即暂停跟随——流式思考很长时可以安心往回看；点「回到底部」
- *  浮标或手动滚回底部附近（≤64px）自动恢复跟随。 */
+ *  回合开始（本会话流式由无到有）无条件瞬时跳回最底部并恢复跟随——长会话发送瞬间
+ *  折叠窗口全量展开，内容在视口上方暴增会把视口留在半空；用户上滑离底（>64px）
+ *  即暂停跟随——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回
+ *  底部附近（≤64px）自动恢复跟随。 */
 /** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
 const COLLAPSE_PAGE = 20
 
@@ -80,6 +82,8 @@ export default function MessageList() {
   const bannerNotice = compactionNotice && !stale ? compactionNotice : null
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
+  /** 上一轮渲染时本会话是否在流式：用于判定「回合开始」（false→true 翻转） */
+  const prevStreamingRef = useRef(false)
   /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
   const stickToBottom = useRef(true)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
@@ -98,6 +102,7 @@ export default function MessageList() {
     setExpandedCount(0)
     stickToBottom.current = true
     setShowBackToBottom(false)
+    prevStreamingRef.current = false
   }, [sessionId])
 
   // 折叠窗口（仅「非活动会话」启用）：当前会话正在生成/有活跃流时不折叠——加载更多
@@ -157,6 +162,17 @@ export default function MessageList() {
   useEffect(() => {
     const countChanged = messages.length !== lastCount.current
     lastCount.current = messages.length
+    // 回合开始（本会话流式由无到有）：无条件瞬时跳回最底部并恢复跟随。
+    // 长会话默认只渲染最近 20 条，发送瞬间 activeNow 翻真、更早消息全量展开，内容在
+    // 视口上方暴增，视口会被「留在」半空；且此时若发起长距离 smooth 滚动，动画途中的
+    // scroll 事件会把 stick 判成 false，流式跟随随之停摆——必须开局一次跳到位。
+    const roundStarted = currentStreaming && !prevStreamingRef.current
+    prevStreamingRef.current = currentStreaming
+    if (roundStarted) {
+      stickToBottom.current = true
+      setShowBackToBottom(false)
+      bottomRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
+    }
     // 新消息平滑滚动；流式期间任何更新都跟随底部——content 长度只是高度的近似，
     // 工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路。
     // 用户已上滑（stickToBottom=false）时不强拽：思考过程想看多久看多久。
