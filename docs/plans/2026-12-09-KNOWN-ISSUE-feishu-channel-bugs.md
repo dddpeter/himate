@@ -39,5 +39,5 @@
 - langchain4j 多模态消息构造（UserMessage 的 image 内容类型）在飞书路径是否接上
 
 ## 状态
-- [ ] BUG-1 未修
-- [ ] BUG-2 未修
+- [x] BUG-1 已修（8455bd6）：isStreaming 含余热流，余热期「停止」幂等加速掐断
+- [x] BUG-2 已修（8455bd6）：chatWithImage 提示词明示图已注入视觉+禁识别工具+禁 base64 当路径
