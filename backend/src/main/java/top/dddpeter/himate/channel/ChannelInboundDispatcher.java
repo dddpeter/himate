@@ -320,7 +320,11 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                         reply = "当前没有正在生成的任务。";
                     } else {
                         hiMateService.cancelStream(sessionId);
-                        reply = "已叫停当前任务。";
+                        // 已叫停过的流（余热收尾期）重复取消：给用户与「首次停止」不同的确认文案，
+                        // 表明这条流已在加速掐断（StopSignalRegistry/LlmStreamCancellation 均幂等）
+                        reply = activeUserMessageStopped(sessionId)
+                                ? "任务已再次叫停：正在加速收尾，旧卡片马上停止。"
+                                : "已叫停当前任务。";
                     }
                 }
                 case "new" -> {
@@ -354,9 +358,13 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
     }
 
-    /** 绑定会话当前是否有流在生成。 */
+    /** 绑定会话当前是否有流在生成（含已叫停的余热流）。
+     *  含余热的原因（2026-12-09 飞书反馈）：cancelStream 后流进入收尾期（工具边界自杀/看门狗兑底），
+     *  期间用户再发「停止」，若只查不含余热的列表会误报「当前没有正在生成的任务」——
+     *  而飞书侧旧卡片仍在转（封卡异步），用户感知就是「停止失灵」。余热期重复 cancel 幂等无害
+     *  （StopSignalRegistry.stop 幂等刷新时刻、LlmStreamCancellation.cancel 幂等关流），还能加速掐断。 */
     private boolean isStreaming(String sessionId) {
-        return hiMateService.activeStreams().stream()
+        return hiMateService.activeStreams(true).stream()
                 .anyMatch(m -> sessionId.equals(String.valueOf(m.get("sessionId"))));
     }
 
@@ -368,6 +376,13 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 .findFirst()
                 .map(s -> s.length() > 40 ? s.substring(0, 40) + "…" : s)
                 .orElse(null);
+    }
+
+    /** 该会话的流是否已处于「用户已叫停」余热态（isStreaming 含余热后的二次细分，供停止回执文案）。 */
+    private boolean activeUserMessageStopped(String sessionId) {
+        return hiMateService.activeStreams(true).stream()
+                .filter(m -> sessionId.equals(String.valueOf(m.get("sessionId"))))
+                .anyMatch(m -> Boolean.TRUE.equals(m.get("stopped")));
     }
 
     /** 附件 fileType：图片固定 image（进视觉分支），文件取扩展名（无扩展名 bin，交给解析链路报错）。 */

@@ -163,7 +163,12 @@ public interface HiMateAssistant {
      */
     @SystemMessage(ROLE + "\n"
             + CAPABILITIES + "\n"
-            + "用户会附上一张图片。请先看清图中内容再回答；看不清或信息不足时直接说明，不要凭想象补全。\n"
+            + "用户会附上一张图片，图片已直接注入本消息（你的视觉能力可直接看到），"
+            + "请直接看图回答；看不清或信息不足时直接说明，不要凭想象补全。\n"
+            + "【图片回合硬性规则】\n"
+            + "- 禁止调用 analyze_image 等任何图片识别/OCR 类工具去「再识别」图片——图已在你的上下文里；\n"
+            + "- 严禁把图片的 base64 数据串当作文件路径或 URL 使用（任何工具参数都不接受它）；\n"
+            + "- 工具参数需要文件路径时，只使用用户消息或历史里出现过的真实路径。\n"
             + LIMITS
             + OUTPUT_FORMAT)
     String chatWithImage(@UserMessage dev.langchain4j.data.message.UserMessage message,
