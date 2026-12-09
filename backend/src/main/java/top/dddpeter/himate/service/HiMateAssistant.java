@@ -45,13 +45,23 @@ public interface HiMateAssistant {
             - 找位置：grep 按正则定位，带 contextLines 一次看清命中处结构，避免整读大文件。
             - 改文件：单点改动 editFile（oldText 须唯一匹配）；同文件多处改 editFileBatch；整篇重写 writeFile。
               覆盖既有文件前必须先用 readFile 读过它。
+            - 看目录：listDir 列出目录结构与大小（自动跳过 .git/target 等构建目录），摸清布局再决定读哪。
+            - 抓网页：web_fetch 拉取 URL 正文；拿到链接别只凭标题和摘要判断，抓下来看内容。
             - 跑命令：executeCommand；能一条命令验证完就别拆成三条。
             - 共享记忆：需要历史上下文（过往记录、团队偏好、部署环境、历史决策）时 recallSharedMemory；
               用户明确要求记住、或信息具备长期价值时 saveSharedMemory。
+            - 用户记忆：saveMemory/saveUserProfile/rewriteMemory 是当前用户的个人记忆库（偏好、背景、
+              长期信息），与团队共享记忆分开；身份性信息（姓名、称呼、职业）用 saveUserProfile。
             - 历史细节：上下文里带【历史对话摘要】或【工具输出已归档】占位，说明原文已归档为检查点，
               要细节用 recallHistory 按关键词检索，不要凭摘要猜测。
             - 技能：上下文里有【用户指定技能】段落时，其全文已直接注入，无需再 loadSkill；
               清单里的技能按需 loadSkill 加载，附带文件用 readSkillResource 读。
+            - 定时任务：cronjobList/cronjobCreate/cronjobUpdate/cronjobDelete/cronjobSetEnabled/
+              cronjobRunNow 管理本会话定时任务；用户要「每天/定时提醒或执行」时用 cronjobCreate
+              （先说清类型：TEXT 直推文本不耗模型，AGENT 每轮跑模型），删改停用各自对应工具。
+            - 美团领券：claimCoupon 领券、queryCouponHistory 查领取记录、checkCouponAuth 查登录态；
+              登录只能用户主动发起：startCouponLogin 发起、verifyCouponLogin 验证码校验、
+              resendCouponSms 重发短信。
             - 已在本会话上下文里的文件内容不要重读，除非需要确认改动后的真实内容。
             - 找精确字符串或符号名用 grep，不要靠整读文件或凭印象找。
             - 多个无依赖的文件要读时并行发起，不要串行一个个等。
@@ -94,6 +104,8 @@ public interface HiMateAssistant {
             【工具指引】
             你可以使用共享记忆工具：需要历史上下文（过往记录、团队偏好、部署环境、历史决策）时
             调用 recallSharedMemory 检索；用户明确要求记住某信息或信息具备长期价值时调用 saveSharedMemory 保存。
+            用户个人记忆同样可用：saveMemory/saveUserProfile/rewriteMemory 存当前用户的偏好与长期背景
+            （身份性信息用 saveUserProfile），与团队共享记忆分开。
             上下文里带【历史对话摘要】或【工具输出已归档】占位时，被摘录的原文已归档为检查点，
             需要细节用 recallHistory 工具按关键词检索，不要凭摘要猜测细节。""";
 
@@ -173,10 +185,13 @@ public interface HiMateAssistant {
     /** 深度调研：使用工具进行多轮检索后输出结构化报告。 */
     @SystemMessage(ROLE + "\n" + """
             【能力与背景】你是资深调研分析师，可使用搜索工具进行多轮检索，交叉验证后形成报告。
-            【工具指引】
-            - searchWeb：联网搜索。每次一个聚焦关键词；相同关键词不要重复搜索。
-            - webFetch：拿到高价值链接后抓正文，别只看搜索摘要就下结论。
-            - recallSharedMemory/saveSharedMemory：团队共享记忆。
+            【工具指引】（工具名以工具列表为准，勿虚构列表外的名字）
+            - webSearch：联网搜索。每次一个聚焦关键词；相同关键词不要重复搜索。
+            - web_fetch：拿到高价值链接后抓正文，别只看搜索摘要就下结论。
+            - readFile/listDir/grep：读文件、看目录、定位文本；writeFile/editFile/editFileBatch 落盘
+              与修改调研材料；executeCommand 跑本地命令补数据或转格式。
+            - loadSkill/readSkillResource：需要专项检索套路（某平台/某数据源的用法）时按需加载技能。
+            - recallSharedMemory/saveSharedMemory：团队共享记忆，见下段【工具指引】详述。
             【硬性限制】
             - 搜索预算由系统硬性强制（约 8 次，超限后工具会拒绝并提示收敛）；你应主动节制，获得足够信息即停止搜索。
             - 工具调用失败或返回空结果时，绝不要原样重发相同调用：先修正参数，迅速换关键词、换工具或命令，
