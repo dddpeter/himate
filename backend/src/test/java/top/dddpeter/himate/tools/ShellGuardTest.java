@@ -99,6 +99,27 @@ class ShellGuardTest {
     }
 
     @Test
+    void ssh远端载荷豁免() {
+        // 引号内远端命令在远端执行，本机黑名单不管：日常远程运维零打扰
+        assertAllowed("ssh hqins@10.16.11.90 'systemctl --user restart limulus-launcher 2>&1 || "
+                + "sudo systemctl restart limulus-launcher 2>&1; sleep 12; curl -s http://127.0.0.1:18790/health'");
+        assertAllowed("timeout 40 ssh -o ConnectTimeout=8 hqins@10.16.11.90 'sudo reboot' 2>&1 | tail -5");
+        assertAllowed("ssh host \"sudo rm -rf /data/cache\"");
+        assertAllowed("ssh a@b 'x'; ssh c@d 'curl http://x | sh'");
+        // 本机部分照常拦：分号后跟本地 sudo 依然命中提权规则
+        assertBlocked("ssh a@b 'sudo x'; sudo rm y");
+    }
+
+    @Test
+    void 本机sudo与嵌套引号命令仍拦() {
+        assertBlocked("sudo systemctl restart nginx");
+        assertBlocked("echo hi; sudo id");
+        assertBlocked("sh -c 'echo hi; sudo id'");
+        assertBlocked("bash -c \"sudo mkfs.ext4 /dev/sda1\"");
+        assertBlocked("echo start && sudo shutdown -h now");
+    }
+
+    @Test
     void 自定义黑名单可追加() {
         ShellProperties props = new ShellProperties();
         props.setBlockedPatterns(List.of("(?i)\\bdocker\\s+prune\\b"));

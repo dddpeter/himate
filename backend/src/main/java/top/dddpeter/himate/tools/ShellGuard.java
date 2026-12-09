@@ -16,6 +16,12 @@ import java.util.regex.Pattern;
  * 变量拼接（{@code rm %A% -rf}）、引号拆分（{@code mkf""s}）等绕过手法无法穷尽。
  * 真正的隔离应交给容器/虚拟机/受限账户；本项目的安全主门是总闸、运行模式（off/auto）
  * 与本机回环监听。README 同步声明该限制。
+ *
+ * <p><b>ssh 远端载荷豁免</b>（2026-12-09）：{@code ssh host 'remote cmd'} 引号内的命令在
+ * <b>远端主机</b>执行，本机黑名单无管辖权——远程 sudo/重启服务是远端策略，本机拦它属于误伤
+ * （日常远程运维全弹卡）。判定前先把 ssh 引号载荷替换为空串，只匹配本机部分。已知取舍：
+ * {@code ssh localhost 'sudo …'} 会在本机执行，但需要本地 ssh 免密登录；能免密 ssh 本机的
+ * 环境里绕过黑名单的手段本就无穷（见上），不在本门威胁模型内。sh -c/bash -c 的引号体仍正常匹配。
  */
 @Component
 public class ShellGuard {
@@ -77,6 +83,9 @@ public class ShellGuard {
     private final List<Rule> rules;
     /** 预编译后的正则，避免每次 check 都 Pattern.compile 全部规则。 */
     private final List<Pattern> compiled;
+    /** ssh 远端载荷（引号内的远端命令）：判定前剥离，黑名单只管本机命令。 */
+    private static final Pattern SSH_REMOTE_PAYLOAD =
+            Pattern.compile("(?i)(\\bssh\\s[^'\";|&]*)(?:'[^']*'|\"[^\"]*\")");
 
     public ShellGuard(ShellProperties properties) {
         List<Rule> all = new ArrayList<>(BUILTIN);
@@ -89,13 +98,14 @@ public class ShellGuard {
         this.compiled = all.stream().map(r -> Pattern.compile(r.regex())).toList();
     }
 
-    /** 判定命令是否放行。 */
+    /** 判定命令是否放行（先剥离 ssh 远端载荷，只判本机部分）。 */
     public Verdict check(String command) {
         if (command == null || command.isBlank()) {
             return Verdict.blocked("命令为空");
         }
+        String local = SSH_REMOTE_PAYLOAD.matcher(command).replaceAll("$1''");
         for (int i = 0; i < compiled.size(); i++) {
-            if (compiled.get(i).matcher(command).find()) {
+            if (compiled.get(i).matcher(local).find()) {
                 return Verdict.blocked(rules.get(i).reason());
             }
         }
