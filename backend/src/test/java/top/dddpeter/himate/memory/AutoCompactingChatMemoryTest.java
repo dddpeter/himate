@@ -34,7 +34,8 @@ class AutoCompactingChatMemoryTest {
 
     /** 记录收到的 prompt 的 fake 摘要模型；reply 为 null 模拟空摘要。 */
     static class FakeSummaryModel implements ChatModel {
-        final List<String> prompts = new ArrayList<>();
+        // 并行分块摘要下多线程并发调用 chat，必须线程安全集合（普通 ArrayList 并发 add 会失索引）
+        final List<String> prompts = java.util.Collections.synchronizedList(new ArrayList<>());
         private final String reply;
         FakeSummaryModel(String reply) { this.reply = reply; }
         @Override public String chat(String prompt) { prompts.add(prompt); return reply; }

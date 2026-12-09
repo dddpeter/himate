@@ -993,46 +993,60 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
         List<java.util.concurrent.CompletableFuture<String>> futures = new ArrayList<>(jobs.size());
         final SummaryCall summaryCall = call; // call 非有效 final（流式/同步二选一赋值），lambda 捕获终值
-        for (ChunkJob job : jobs) {
-            try {
-                futures.add(java.util.concurrent.CompletableFuture.supplyAsync(
-                        () -> summarizeChunk(summaryCall, job.chunk, summaryTimeoutMs, job.task), SUMMARY_EXECUTOR));
-            } catch (java.util.concurrent.RejectedExecutionException rejected) {
-                // 线程池饱和（多会话同时压缩）：本块退化为调用线程内联执行（仍受独立限时保护）
-                futures.add(java.util.concurrent.CompletableFuture.completedFuture(
-                        summarizeChunk(summaryCall, job.chunk, summaryTimeoutMs, job.task)));
-            }
-        }
-        // 按块序号归并（并行执行不改拼接顺序）；任一块失败整次压缩失败（语义与串行版一致，
-        // 失败诊断带块序号随异常上行落 COMPACT_FAIL 检查点）
-        StringBuilder merged = new StringBuilder();
-        int summarized = 0;
-        for (int k = 0; k < jobs.size(); k++) {
-            String part;
-            try {
-                part = futures.get(k).join();
-            } catch (java.util.concurrent.CompletionException ce) {
-                Throwable cause = ce.getCause() == null ? ce : ce.getCause();
-                if (cause instanceof CompactionStoppedException stopped) {
-                    throw stopped;
+        // 分块层专用执行器：与内层 callSync 的 SUMMARY_EXECUTOR 隔离——两层共用同一有界池
+        // 会线程饥饿死锁（外层 4 job 占满池，等内层任务出队；内层排队等外层释放，120s 互等超时）
+        java.util.concurrent.ExecutorService chunkExecutor =
+                java.util.concurrent.Executors.newFixedThreadPool(
+                        Math.min(jobs.size(), MAX_SUMMARY_CHUNKS),
+                        r -> {
+                            Thread t = new Thread(r, "memory-summary-chunk");
+                            t.setDaemon(true);
+                            return t;
+                        });
+        try {
+            for (ChunkJob job : jobs) {
+                try {
+                    futures.add(java.util.concurrent.CompletableFuture.supplyAsync(
+                            () -> summarizeChunk(summaryCall, job.chunk, summaryTimeoutMs, job.task), chunkExecutor));
+                } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                    // 执行器已关（并发压缩同会话被 finally 关闭）：按失败处理，语义同单块失败
+                    futures.add(java.util.concurrent.CompletableFuture.failedFuture(rejected));
                 }
-                part = null;
             }
-            if (part == null) {
-                throw new IllegalStateException("摘要块 " + (jobs.get(k).index + 1) + "/" + total
-                        + " 失败（超时或模型错误，原因见前序日志）");
+            // 按块序号归并（并行执行不改拼接顺序）；任一块失败整次压缩失败（语义与串行版一致，
+            // 失败诊断带块序号随异常上行落 COMPACT_FAIL 检查点）
+            StringBuilder merged = new StringBuilder();
+            int summarized = 0;
+            for (int k = 0; k < jobs.size(); k++) {
+                String part;
+                try {
+                    part = futures.get(k).join();
+                } catch (java.util.concurrent.CompletionException ce) {
+                    Throwable cause = ce.getCause() == null ? ce : ce.getCause();
+                    if (cause instanceof CompactionStoppedException stopped) {
+                        throw stopped;
+                    }
+                    part = null;
+                }
+                if (part == null) {
+                    throw new IllegalStateException("摘要块 " + (jobs.get(k).index + 1) + "/" + total
+                            + " 失败（超时或模型错误，原因见前序日志）");
+                }
+                summarized++;
+                if (total > 1) {
+                    merged.append("〔第 ").append(summarized).append(" 段〕");
+                }
+                merged.append(part).append('\n');
             }
-            summarized++;
-            if (total > 1) {
-                merged.append("〔第 ").append(summarized).append(" 段〕");
+            int skipped = total - summarized;
+            if (skipped > 0) {
+                merged.append("（另有 ").append(skipped).append(" 段较早的对话未纳入摘要，原文在检查点里，可用 recallHistory 检索）\n");
             }
-            merged.append(part).append('\n');
+            return merged.toString().trim();
+        } finally {
+            // 立即打断还在跑的分块任务（正常路径此时已全部完成；异常路径防幽灵任务占线程）
+            chunkExecutor.shutdownNow();
         }
-        int skipped = total - summarized;
-        if (skipped > 0) {
-            merged.append("（另有 ").append(skipped).append(" 段较早的对话未纳入摘要，原文在检查点里，可用 recallHistory 检索）\n");
-        }
-        return merged.toString().trim();
     }
 
     /** 单块摘要执行器：prompt → 摘要文本；在 {@code remainingMs} 内未回/失败返回 null（实现内记日志）。 */
