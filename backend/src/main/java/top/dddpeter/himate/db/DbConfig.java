@@ -240,6 +240,21 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_cron_jobs_session ON cron_jobs(session_id)");
+        // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS llm_providers (
+                    id          TEXT PRIMARY KEY,
+                    name        TEXT NOT NULL,
+                    protocol    TEXT NOT NULL,
+                    base_url    TEXT,
+                    api_key     TEXT,
+                    key_id      TEXT,
+                    secret_key  TEXT,
+                    color       TEXT,
+                    created_at  INTEGER NOT NULL DEFAULT 0,
+                    updated_at  INTEGER NOT NULL DEFAULT 0
+                )""");
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN provider_id TEXT");
                 // 一次性迁移：上一版把 vision 建成 NOT NULL DEFAULT 0，存量档案全被当成「不支持」。
         // SQLite 不能改列约束（NOT NULL 无法通过 UPDATE 置空），只能重建表：
         // 重建时把历史 0 映射成 NULL（未标注 = 按支持处理），用户显式关闭的档案无需保留
@@ -252,6 +267,13 @@ public class DbConfig {
         }
         // 旧版 JSON 数组存 app_config(model_profiles) 的迁移：一条档案一行
         migrateModelProfilesJson(jdbc);
+        // 存量无主档案按指纹自动建提供商（幂等；必须排在 JSON 迁移之后，接住刚入表的行）
+        try {
+            top.dddpeter.himate.db.ModelProviderStore.migrateOrphanProfiles(jdbc);
+        } catch (Exception e) {
+            // 迁移失败不能阻断启动，下次启动会重试（provider_id 为空的行就是待迁移标记）
+            log.warn("模型提供商自动迁移跳过: {}", e.getMessage());
+        }
     }
 
     /** 补列：仅「duplicate column」视为正常（已有库），其余异常记 warn 留痕。 */
@@ -312,17 +334,18 @@ public class DbConfig {
                             vision      INTEGER,
                             enabled     INTEGER NOT NULL DEFAULT 1,
                             context_window INTEGER,
+                            provider_id TEXT,
                             created_at  INTEGER NOT NULL DEFAULT 0,
                             updated_at  INTEGER NOT NULL DEFAULT 0
                         )""");
                 copied[0] = st.executeUpdate("""
                         INSERT INTO model_providers
                             (id, name, protocol, base_url, api_key, key_id, secret_key, model, max_tokens, streaming,
-                             reasoning, vision, enabled, context_window, created_at, updated_at)
+                             reasoning, vision, enabled, context_window, provider_id, created_at, updated_at)
                         SELECT id, name, protocol, base_url, api_key, key_id, secret_key, model, max_tokens, streaming,
                                reasoning,
                                CASE WHEN vision = 0 THEN NULL ELSE vision END,
-                               enabled, context_window, created_at, updated_at
+                               enabled, context_window, provider_id, created_at, updated_at
                         FROM model_providers_legacy""");
                 st.execute("DROP TABLE model_providers_legacy");
                 con.commit();

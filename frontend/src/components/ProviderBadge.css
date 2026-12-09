@@ -1,0 +1,42 @@
+/* 模型提供商徽章：品牌色圆点 + 短名（选择器/聊天气泡/设置页三处统一） */
+
+.provider-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 130px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--color-hover, rgba(128, 128, 128, 0.12));
+  font-style: normal;
+  font-size: var(--text-xs, 11px);
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--color-text-secondary, inherit);
+  white-space: nowrap;
+  vertical-align: middle;
+}
+
+.provider-badge--sm {
+  gap: 3px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+
+.provider-badge__dot {
+  flex-shrink: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08);
+}
+
+.provider-badge--sm .provider-badge__dot {
+  width: 5px;
+  height: 5px;
+}
+
+.provider-badge__name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}

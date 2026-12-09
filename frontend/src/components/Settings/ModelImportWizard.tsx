@@ -76,6 +76,7 @@ export default function ModelImportWizard({ onPick, onImport, onCancel }: {
     <div className="settings-tab">
       <p className="settings-hint">
         填写 OpenAI 兼容端点（/v1/models 协议），从该端点发现真实可用的模型并导入。
+        导入的模型自动归入同一提供商（凭证共享，换 Key 一次生效）。
         <br />端点示例：https://api.deepseek.com/v1 · https://hqai-gw.xxx/openai/v1
       </p>
       <div className="settings-form">

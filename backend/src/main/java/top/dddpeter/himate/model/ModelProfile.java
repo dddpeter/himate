@@ -56,6 +56,15 @@ public class ModelProfile {
     /** 保存后把该档案设为默认（前端"设为默认"按钮）。 */
     private Boolean setDefault;
 
+    /** 挂靠的提供商 id（llm_providers 表）；运行时保存链路为空时按凭证指纹 find-or-create。 */
+    private String providerId;
+
+    /** 提供商显示名（读时由 Catalog JOIN 回填；usage 事件徽章用）。 */
+    private String providerName;
+
+    /** 提供商品牌色（读时由 Catalog JOIN 回填；usage 事件徽章用）。 */
+    private String providerColor;
+
     public boolean isHqai() {
         return PROTOCOL_HQAI.equalsIgnoreCase(protocol);
     }

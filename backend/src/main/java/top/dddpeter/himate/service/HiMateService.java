@@ -1776,6 +1776,15 @@ public class HiMateService {
             model = p != null && p.getModel() != null ? p.getModel() : "default";
         }
         data.put("model", model);
+        // 提供商标识（聊天气泡徽章用；env 默认 demo 无档案时不带，前端优雅降级）
+        top.dddpeter.himate.model.ModelProfile profileMeta = ref.profile();
+        if (profileMeta != null && profileMeta.getProviderName() != null
+                && !profileMeta.getProviderName().isBlank()) {
+            data.put("provider", profileMeta.getProviderName());
+            if (profileMeta.getProviderColor() != null && !profileMeta.getProviderColor().isBlank()) {
+                data.put("providerColor", profileMeta.getProviderColor());
+            }
+        }
         // 推理强度档位（minimal/low/medium/high；空=模型默认）——渠道卡片 footer 展示用
         if (reasoningEffort != null && !reasoningEffort.isBlank()) {
             data.put("reasoningEffort", reasoningEffort);

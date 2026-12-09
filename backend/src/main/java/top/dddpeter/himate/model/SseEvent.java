@@ -28,7 +28,8 @@ import java.util.Map;
  *   <li>{@code media}       — 媒体生成 {@code {type,fileUrl}}</li>
  *   <li>{@code round}       — agent 循环进入第 n 轮 LLM 调用 {@code {round}}，见 {@link #round}</li>
  *   <li>{@code usage}       — 本轮 token 用量（done 前推送）
- *       {@code {model,inputTokens,outputTokens,cachedTokens?,contextWindow?,rounds?}}</li>
+ *       {@code {model,provider?,providerColor?,inputTokens,outputTokens,cachedTokens?,contextWindow?,rounds?}}
+ *       （provider/providerColor 提供商徽章用，无档案时缺省）</li>
  *   <li>{@code done}        — 流结束 {@code {sessionId}}</li>
  *   <li>{@code error}       — 错误 {@code {message,code,detail?}}；code ∈ SESSION_BUSY/
  *       FILE_PARSE/IMAGE_INVALID/UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/INTERNAL，

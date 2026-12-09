@@ -11,7 +11,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import top.dddpeter.himate.config.ModelFactory;
+import top.dddpeter.himate.db.ModelProviderStore;
 import top.dddpeter.himate.model.ModelProfile;
+import top.dddpeter.himate.model.ModelProvider;
 import top.dddpeter.himate.service.AssistantRegistry;
 import top.dddpeter.himate.service.ModelProfileCatalog;
 
@@ -32,15 +34,18 @@ public class ModelProfileController {
     private final ModelProfileCatalog catalog;
     private final ModelFactory modelFactory;
     private final AssistantRegistry registry;
+    private final ModelProviderStore providerStore;
     private final top.dddpeter.himate.service.ContextWindowResolver contextWindowResolver;
 
     public ModelProfileController(ModelProfileCatalog catalog,
                                   ModelFactory modelFactory,
                                   AssistantRegistry registry,
+                                  ModelProviderStore providerStore,
                                   top.dddpeter.himate.service.ContextWindowResolver contextWindowResolver) {
         this.catalog = catalog;
         this.modelFactory = modelFactory;
         this.registry = registry;
+        this.providerStore = providerStore;
         this.contextWindowResolver = contextWindowResolver;
     }
 
@@ -72,10 +77,69 @@ public class ModelProfileController {
                     m.put("vision", p.visionEnabled());
                     m.put("visionExplicit", p.getVision() != null);
                     m.put("enabled", p.enabledOrDefault());
+                    // 提供商标识（徽章三处统一：选择器/聊天气泡/设置页）
+                    m.put("providerId", p.getProviderId());
+                    m.put("providerName", p.getProviderName());
+                    m.put("providerColor", p.getProviderColor());
                     return m;
                 })
                 .toList();
-        return Map.of("profiles", profiles, "defaultId", defaultId == null ? "" : defaultId);
+        return Map.of("profiles", profiles, "defaultId", defaultId == null ? "" : defaultId,
+                "providers", providerViews());
+    }
+
+    /** 提供商视图（apiKey/keyId/secretKey 脱敏 + 挂靠档案数）。 */
+    private List<Map<String, Object>> providerViews() {
+        return providerStore.list().stream()
+                .map(g -> {
+                    Map<String, Object> m = new java.util.LinkedHashMap<>();
+                    m.put("id", g.getId());
+                    m.put("name", g.getName());
+                    m.put("protocol", g.getProtocol());
+                    m.put("baseUrl", g.getBaseUrl());
+                    m.put("apiKeyMasked", maskKey(g.getApiKey()));
+                    m.put("hasApiKey", hasText(g.getApiKey()));
+                    m.put("keyIdMasked", maskKey(g.getKeyId()));
+                    m.put("hasKeyId", hasText(g.getKeyId()));
+                    m.put("hasSecretKey", hasText(g.getSecretKey()));
+                    m.put("color", g.getColor());
+                    m.put("modelCount", providerStore.countProfiles(g.getId()));
+                    return m;
+                })
+                .toList();
+    }
+
+    /** 提供商列表（独立端点：设置页提供商管理区用）。 */
+    @GetMapping("/model-providers-groups")
+    public Map<String, Object> listProviders() {
+        return Map.of("providers", providerViews());
+    }
+
+    /** 新增/更新提供商（无 id 自动生成；name/color 留空按注册表推导；凭证留空 = 保留原值）。 */
+    @PostMapping("/model-providers-groups")
+    public Map<String, Object> upsertProvider(@RequestBody ModelProvider provider) {
+        if (provider.getProtocol() == null || provider.getProtocol().isBlank()) {
+            return Map.of("ok", false, "error", "协议不能为空");
+        }
+        ModelProvider saved = providerStore.upsert(provider);
+        // 提供商凭证变了，其下所有档案的模型缓存全部失效（凭证是提供商事实源）
+        for (ModelProfile p : catalog.list()) {
+            if (saved.getId().equals(p.getProviderId())) {
+                registry.invalidateProfile(p.getId());
+            }
+        }
+        return Map.of("status", "ok", "id", saved.getId(), "name", saved.getName(), "color", saved.getColor());
+    }
+
+    /** 删除提供商：下面还挂有模型档案时拒绝，避免凭证悬空。 */
+    @DeleteMapping("/model-providers-groups/{id}")
+    public Map<String, Object> deleteProvider(@PathVariable String id) {
+        long count = providerStore.countProfiles(id);
+        if (count > 0) {
+            return Map.of("ok", false, "error", "该提供商下还有 " + count + " 个模型，先删除它们再删提供商");
+        }
+        boolean removed = providerStore.delete(id);
+        return Map.of("ok", removed, "error", removed ? "" : "提供商不存在");
     }
 
     /** apiKey 脱敏：只留前 4 后 4。 */
@@ -93,16 +157,46 @@ public class ModelProfileController {
         return s != null && !s.isBlank();
     }
 
+    /** 保存/测试前的凭证预填：providerId 已指定且凭证字段为空时，从提供商带出（凭证是提供商事实源）。 */
+    private void fillFromProvider(ModelProfile profile) {
+        if (profile.getProviderId() == null || profile.getProviderId().isBlank()) {
+            return;
+        }
+        ModelProvider g = providerStore.findById(profile.getProviderId());
+        if (g == null) {
+            return;
+        }
+        if (!hasText(profile.getProtocol())) {
+            profile.setProtocol(g.getProtocol());
+        }
+        if (!hasText(profile.getBaseUrl())) {
+            profile.setBaseUrl(g.getBaseUrl());
+        }
+        if (!hasText(profile.getApiKey())) {
+            profile.setApiKey(g.getApiKey());
+        }
+        if (!hasText(profile.getKeyId())) {
+            profile.setKeyId(g.getKeyId());
+        }
+        if (!hasText(profile.getSecretKey())) {
+            profile.setSecretKey(g.getSecretKey());
+        }
+    }
+
     /** 新增/更新档案（无 id 自动生成）。更新时 apiKey 留空 = 保留原值。setDefault=true 同时设为默认。 */
     @PostMapping("/model-profiles")
     public Map<String, Object> upsert(@RequestBody ModelProfile profile) {
         boolean isNew = profile.getId() == null || profile.getId().isBlank();
         if (isNew) {
+            fillFromProvider(profile);
             modelFactory.validate(profile);
         } else {
             // 编辑：apiKey / baseUrl 留空时保留原值后再校验
             ModelProfile existing = catalog.findById(profile.getId());
             if (existing != null) {
+                if (profile.getProviderId() == null || profile.getProviderId().isBlank()) {
+                    profile.setProviderId(existing.getProviderId());
+                }
                 if (profile.getApiKey() == null || profile.getApiKey().isBlank()) {
                     profile.setApiKey(existing.getApiKey());
                 }
@@ -116,6 +210,11 @@ public class ModelProfileController {
                 if (profile.getSecretKey() == null || profile.getSecretKey().isBlank()) {
                     profile.setSecretKey(existing.getSecretKey());
                 }
+            }
+            // 用户在表单里把档案换挂到其他提供商：凭证跟着新提供商走
+            if (existing != null && profile.getProviderId() != null
+                    && !profile.getProviderId().equals(existing.getProviderId())) {
+                fillFromProvider(profile);
             }
             modelFactory.validate(profile);
         }
@@ -179,7 +278,8 @@ public class ModelProfileController {
         return Map.of("status", "ok", "removed", removed);
     }
 
-    /** 连通性测试：用档案发一条最小请求（15s 超时）。已有档案 apiKey 留空 = 用库中原值测试。 */
+    /** 连通性测试：用档案发一条最小请求（15s 超时）。已有档案 apiKey 留空 = 用库中原值测试；
+     *  未保存的新档案指定 providerId 时用提供商凭证测试。 */
     @PostMapping("/model-profiles/test")
     public Map<String, Object> test(@RequestBody ModelProfile profile) {
         if (profile.getId() != null && !profile.getId().isBlank()
@@ -188,6 +288,8 @@ public class ModelProfileController {
             if (existing != null) {
                 profile.setApiKey(existing.getApiKey());
             }
+        } else {
+            fillFromProvider(profile);
         }
         modelFactory.validate(profile);
         try {

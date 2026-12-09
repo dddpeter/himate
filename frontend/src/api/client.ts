@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -360,7 +360,7 @@ export async function putConfig(key: string, value: string): Promise<void> {
 
 // ==================== 模型档案 ====================
 
-/** 档案列表（apiKey 脱敏 + 默认档案标注）；失败返回 null（UI 降级为仅"默认模型"） */
+/** 档案列表（apiKey 脱敏 + 默认档案标注 + 提供商列表）；失败返回 null（UI 降级为仅"默认模型"） */
 export async function fetchModelProfiles(): Promise<ModelProfilesResponse | null> {
   try {
     const { data } = await http.get<ModelProfilesResponse>('/model-profiles')
@@ -398,6 +398,37 @@ export async function deleteModelProfile(id: string): Promise<void> {
   try {
     await http.delete(`/model-profiles/${id}`)
   } catch { /* ignore */ }
+}
+
+// ==================== 模型提供商（llm_providers） ====================
+
+/** 提供商列表；失败返回空数组 */
+export async function fetchModelProviders(): Promise<ModelProviderDto[]> {
+  try {
+    const { data } = await http.get<{ providers: ModelProviderDto[] }>('/model-providers-groups')
+    return Array.isArray(data?.providers) ? data.providers : []
+  } catch {
+    return []
+  }
+}
+
+/** 新增/更新提供商；失败抛错。name/color 留空服务端按注册表推导；凭证留空 = 保留原值。 */
+export async function saveModelProvider(provider: Partial<ModelProviderDto> & { protocol: ModelProtocol; apiKey?: string; keyId?: string; secretKey?: string }): Promise<{ id: string; name: string; color?: string }> {
+  const { data } = await http.post<{ status: string; id: string; name: string; color?: string }>(
+    '/model-providers-groups',
+    { ...provider, apiKey: provider.apiKey || undefined },
+  )
+  return { id: data.id, name: data.name, color: data.color }
+}
+
+/** 删除提供商；下面还挂有模型时失败（后端守卫），返回错误信息 */
+export async function deleteModelProvider(id: string): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { data } = await http.delete<{ ok: boolean; error?: string }>(`/model-providers-groups/${id}`)
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '删除失败' }
+  }
 }
 
 export interface ModelTestResult {

@@ -6,8 +6,10 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.db.DbConfig;
+import top.dddpeter.himate.db.ModelProviderStore;
 import top.dddpeter.himate.db.SessionMetaStore;
 import top.dddpeter.himate.model.ModelProfile;
+import top.dddpeter.himate.model.ModelProvider;
 
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -15,7 +17,8 @@ import java.util.List;
 import java.util.UUID;
 
 /**
- * 模型提供商/档案目录：SQLite 表 model_providers（一提供商一行）。
+ * 模型档案目录：SQLite 表 model_providers（一模型档案一行），凭证字段读时由
+ * LEFT JOIN llm_providers 回填（提供商是事实源；COALESCE 保留旧列作回滚兑底）。
  *
  * <p>替代早期 app_config JSON 数组方案（DbConfig.initSchema 负责旧数据迁移）。
  * default_profile_id 等指针仍走 app_config KV。
@@ -27,6 +30,21 @@ public class ModelProfileCatalog {
 
     private final JdbcTemplate jdbc;
     private final SessionMetaStore metaStore;
+    private final ModelProviderStore providerStore;
+
+    /** 凭证字段以提供商为准（COALESCE 别名保持列名不变，ROW_MAPPER 零改动兼容）。 */
+    private static final String SELECT_SQL = """
+            SELECT p.id, p.name,
+                coalesce(g.protocol, p.protocol) AS protocol,
+                coalesce(g.base_url, p.base_url) AS base_url,
+                coalesce(g.api_key, p.api_key)   AS api_key,
+                coalesce(g.key_id, p.key_id)     AS key_id,
+                coalesce(g.secret_key, p.secret_key) AS secret_key,
+                p.model, p.max_tokens, p.streaming, p.reasoning, p.context_window, p.vision, p.enabled,
+                p.provider_id, g.name AS provider_name, g.color AS provider_color,
+                p.created_at, p.updated_at
+            FROM model_providers p LEFT JOIN llm_providers g ON p.provider_id = g.id
+            """;
 
     private static final RowMapper<ModelProfile> ROW_MAPPER = new RowMapper<>() {
         @Override
@@ -59,15 +77,24 @@ public class ModelProfileCatalog {
             } catch (SQLException e) {
                 // 旧表未升级列（启动早期），按默认值
             }
+            try {
+                p.setProviderId(rs.getString("provider_id"));
+                p.setProviderName(rs.getString("provider_name"));
+                p.setProviderColor(rs.getString("provider_color"));
+            } catch (SQLException ignored) {
+                // 旧表未升级 provider_id 列（启动早期），按无主处理
+            }
             return p;
         }
     };
 
-    public ModelProfileCatalog(JdbcTemplate appJdbcTemplate, SessionMetaStore metaStore) {
+    public ModelProfileCatalog(JdbcTemplate appJdbcTemplate, SessionMetaStore metaStore,
+            ModelProviderStore providerStore) {
         // 触发一次建表/旧数据迁移（与 DbConfig 初始化幂等重复，无害）
         DbConfig.initSchema(appJdbcTemplate);
         this.jdbc = appJdbcTemplate;
         this.metaStore = metaStore;
+        this.providerStore = providerStore;
     }
 
     /** KV 存取（默认档案指针等复用）。 */
@@ -75,9 +102,9 @@ public class ModelProfileCatalog {
         return metaStore;
     }
 
-    /** 全部档案（按创建时间正序）。 */
+    /** 全部档案（按创建时间正序；凭证/提供商元数据已 JOIN 回填）。 */
     public List<ModelProfile> list() {
-        return jdbc.query("SELECT * FROM model_providers ORDER BY created_at, id", ROW_MAPPER);
+        return jdbc.query(SELECT_SQL + " ORDER BY p.created_at, p.id", ROW_MAPPER);
     }
 
     /** 按 id 查找；不存在返回 null。 */
@@ -85,11 +112,12 @@ public class ModelProfileCatalog {
         if (id == null || id.isBlank()) {
             return null;
         }
-        var rows = jdbc.query("SELECT * FROM model_providers WHERE id = ?", ROW_MAPPER, id);
+        var rows = jdbc.query(SELECT_SQL + " WHERE p.id = ?", ROW_MAPPER, id);
         return rows.isEmpty() ? null : rows.get(0);
     }
 
-    /** 新增或更新（无 id 自动生成）。更新时 apiKey/baseUrl/maxTokens/streaming/reasoning/contextWindow 为 null = 保留原值。 */
+    /** 新增或更新（无 id 自动生成）。更新时 apiKey/baseUrl/maxTokens/streaming/reasoning/contextWindow 为 null = 保留原值。
+     *  provider_id 为空时按凭证指纹 find-or-create 挂靠（「从端点导入」批量导入因此同端点同组）。 */
     public ModelProfile upsert(ModelProfile profile) {
         if (profile.getId() == null || profile.getId().isBlank()) {
             profile.setId(UUID.randomUUID().toString());
@@ -136,28 +164,44 @@ public class ModelProfileCatalog {
             if (clearContextWindow) {
                 profile.setContextWindow(null);
             }
+            resolveProvider(profile);
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
                         model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,
-                        vision = ?, enabled = ?, key_id = ?, secret_key = ?, updated_at = ? WHERE id = ?""",
+                        vision = ?, enabled = ?, key_id = ?, secret_key = ?, provider_id = ?,
+                        updated_at = ? WHERE id = ?""",
                     profile.getName(), profile.getProtocol(), profile.getBaseUrl(), profile.getApiKey(),
                     profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
                     visionToStore(profile), profile.enabledOrDefault() ? 1 : 0,
-                    profile.getKeyId(), profile.getSecretKey(), now, profile.getId());
+                    profile.getKeyId(), profile.getSecretKey(), profile.getProviderId(), now, profile.getId());
         } else {
+            resolveProvider(profile);
             jdbc.update("""
                     INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
                         streaming, reasoning, context_window, vision, enabled, key_id, secret_key,
-                        created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        provider_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     profile.getId(), profile.getName(), profile.getProtocol(), profile.getBaseUrl(),
                     profile.getApiKey(), profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
                     visionToStore(profile), profile.enabledOrDefault() ? 1 : 0,
-                    profile.getKeyId(), profile.getSecretKey(), now, now);
+                    profile.getKeyId(), profile.getSecretKey(), profile.getProviderId(), now, now);
         }
         return profile;
+    }
+
+    /** provider_id 为空时按凭证指纹 find-or-create 挂靠（必须在 null=保留合并之后调，指纹才完整）。 */
+    private void resolveProvider(ModelProfile profile) {
+        if (profile.getProviderId() != null && !profile.getProviderId().isBlank()) {
+            return;
+        }
+        ModelProvider g = providerStore.resolveForProfile(profile);
+        if (g != null) {
+            profile.setProviderId(g.getId());
+            profile.setProviderName(g.getName());
+            profile.setProviderColor(g.getColor());
+        }
     }
 
     /** 删除档案；返回是否确实删除了。 */

@@ -24,7 +24,7 @@
 | 本地命令 | 三层安全门（总闸/模式/黑名单）+ 危险命令人工确认 + 执行历史；普通命令零确认直接执行，黑名单命中的真正危险命令（删除/格式化/关机等）在聊天输入框上方弹确认浮卡由用户拍板（多条待确认时胶囊切换，回执即消失），未确认 60 秒自动拒绝；ssh 远端载荷不参与本机黑名单判定；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切） | 需 `agent.shell.allowed=true` |
 | 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
-| 模型档案 | 多模型档案管理（设置 → 模型增删改即时生效，支持连通性测试与端点发现） | SQLite（内置） |
+| 模型档案 | 多模型管理：提供商（凭证收归）+ 模型档案按提供商分组（设置增删改即时生效，连通性测试与端点发现，导入自动归组） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
 | 项目上下文 | 会话归属带工作目录的项目时，自动读取项目主目录下的约定文档（AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md）注入 system message；单文件 ≤8K 字符、整段 ≤20K、内容相同去重，文件改动即时生效 | 无 |
 | Agent Skills | 目录式技能（SKILL.md），清单注入 system message，模型按需读取正文 | 技能目录（可选） |
@@ -140,9 +140,11 @@ services:
 | POST | `/api/v1/himate/chat/interject` | 生成中插话（不打断）：注入活跃流每轮请求尾部，模型从下一轮看到；无活跃流返回 NO_ACTIVE_STREAM |
 | GET | `/api/v1/himate/chat/streams/active` | 活跃流列表（多窗口自动接入） |
 | GET/PUT | `/api/v1/himate/config/{key}` | app_config KV 读写 |
-| GET/POST | `/api/v1/himate/model-profiles` | 模型档案列表/新增 |
+| GET/POST | `/api/v1/himate/model-profiles` | 模型档案列表（含提供商）/新增 |
 | DELETE | `/api/v1/himate/model-profiles/{id}` | 删除模型档案 |
 | POST | `/api/v1/himate/model-profiles/test` | 模型档案连通性测试 |
+| GET/POST | `/api/v1/himate/model-providers-groups` | 模型提供商列表/新增更新 |
+| DELETE | `/api/v1/himate/model-providers-groups/{id}` | 删除提供商（挂有模型时拒绝） |
 | POST | `/api/v1/himate/model-catalog/discover` | 端点发现（导入向导） |
 | GET/PUT | `/api/v1/himate/memory/user-profile` | 用户画像（USER.md）读写，8KB 钳制 |
 | GET/PUT | `/api/v1/himate/memory/longterm` | 长期记忆（MEMORY.md）读写，16KB 钳制 |

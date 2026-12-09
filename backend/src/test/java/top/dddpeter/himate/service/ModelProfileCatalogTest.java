@@ -5,8 +5,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import top.dddpeter.himate.db.DbConfig;
+import top.dddpeter.himate.db.ModelProviderStore;
 import top.dddpeter.himate.db.SessionMetaStore;
 import top.dddpeter.himate.model.ModelProfile;
+import top.dddpeter.himate.model.ModelProvider;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -34,7 +36,7 @@ class ModelProfileCatalogTest {
     private ModelProfileCatalog newCatalog() throws Exception {
         JdbcTemplate jdbc = newJdbc();
         DbConfig.initSchema(jdbc);
-        return new ModelProfileCatalog(jdbc, new SessionMetaStore(jdbc));
+        return new ModelProfileCatalog(jdbc, new SessionMetaStore(jdbc), new ModelProviderStore(jdbc));
     }
 
     private ModelProfile profile(String name) {
@@ -235,5 +237,41 @@ class ModelProfileCatalogTest {
         off.setApiKey(null);
         off.setVision(false);
         assertFalse(catalog.upsert(off).visionEnabled(), "显式关闭后不按支持处理");
+    }
+
+    @Test
+    void 档案保存自动挂靠提供商且读时回填凭证() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile saved = profile("DeepSeek 官方");
+        saved.setBaseUrl("https://api.deepseek.com/v1");
+        catalog.upsert(saved);
+        assertNotNull(saved.getProviderId(), "无主档案保存时应 find-or-create 挂靠提供商");
+
+        // 同凭证第二档案 → 同一提供商（「从端点导入」批量导入同组的关键语义）
+        ModelProfile second = profile("deepseek-reasoner");
+        second.setBaseUrl("https://api.deepseek.com/v1");
+        catalog.upsert(second);
+        assertEquals(saved.getProviderId(), second.getProviderId());
+        assertEquals(1, countProviders());
+
+        // 读时凭证以提供商为准（JOIN 回填），档案名/模型名各自独立
+        ModelProfile loaded = catalog.findById(saved.getId());
+        assertEquals("sk-test", loaded.getApiKey());
+        assertEquals("DeepSeek", loaded.getProviderName(), "按 baseUrl 注册表推导");
+        assertNotNull(loaded.getProviderColor());
+
+        // 提供商改 key → 两个档案读时都拿到新 key（提供商是事实源）
+        ModelProviderStore store = new ModelProviderStore(newJdbc());
+        ModelProvider g = store.findById(saved.getProviderId());
+        g.setApiKey("sk-new");
+        store.upsert(g);
+        assertEquals("sk-new", catalog.findById(saved.getId()).getApiKey());
+        assertEquals("sk-new", catalog.findById(second.getId()).getApiKey());
+    }
+
+    private long countProviders() throws Exception {
+        JdbcTemplate jdbc = newJdbc();
+        Long n = jdbc.queryForObject("SELECT COUNT(*) FROM llm_providers", Long.class);
+        return n == null ? 0 : n;
     }
 }

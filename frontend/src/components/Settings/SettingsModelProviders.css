@@ -1,0 +1,28 @@
+/* 模型 Tab 提供商分组（设置页；独立文件避免与并行改动冲突） */
+
+.settings-group-title {
+  margin: 18px 0 8px;
+  font-size: var(--text-xs, 12px);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-faint, var(--color-muted));
+  text-transform: uppercase;
+}
+.settings-group-title:first-of-type {
+  margin-top: 12px;
+}
+
+/* 按提供商分组的模型列表：组头徽章 + 组内列表 */
+.settings-provider-group {
+  margin-bottom: 14px;
+}
+.settings-provider-group__head {
+  display: flex;
+  align-items: center;
+  padding: 4px 2px 8px;
+}
+
+/* 模型行 meta 里的徽章与文字间距 */
+.settings-item__meta .provider-badge {
+  margin-right: 4px;
+}

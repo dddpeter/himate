@@ -69,6 +69,26 @@
   text-align: center;
 }
 
+/* 提供商分组（组头 = 徽章 + 模型数） */
+.model-picker__group + .model-picker__group {
+  margin-top: 4px;
+}
+.model-picker__group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px 2px;
+}
+.model-picker__group-count {
+  font-size: 10px;
+  color: var(--color-faint);
+}
+.model-picker__group-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
 .model-picker__option {
   display: flex;
   align-items: center;
@@ -116,6 +136,10 @@
 }
 
 .model-picker__option-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
   font-size: var(--text-xs);
   color: var(--color-faint);
   overflow: hidden;

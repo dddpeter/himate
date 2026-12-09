@@ -1,14 +1,18 @@
-import { useEffect, useState } from 'react'
-import type { ModelProfile, ModelProfileView, ModelProtocol } from '../../types'
+import { useEffect, useMemo, useState } from 'react'
+import type { ModelProfile, ModelProfileView, ModelProtocol, ModelProviderDto } from '../../types'
 import {
   deleteModelProfile,
+  deleteModelProvider,
   fetchModelProfiles,
   saveModelProfile,
+  saveModelProvider,
   setModelProfileEnabled,
   testModelProfile,
   type ModelTestResult,
 } from '../../api/client'
 import ModelImportWizard from './ModelImportWizard'
+import ProviderBadge from '../ProviderBadge'
+import './SettingsModelProviders.css'
 
 const PROTOCOLS: { value: ModelProtocol; label: string }[] = [
   { value: 'openai', label: 'OpenAI 兼容' },
@@ -23,6 +27,9 @@ const PROTOCOL_LABEL: Record<string, string> = {
   demo: '演示端点',
 }
 
+/** 手动新建时「新建提供商」选项值 */
+const NEW_PROVIDER = '__new__'
+
 const EMPTY_FORM: ModelProfile = {
   name: '',
   protocol: 'openai',
@@ -34,12 +41,31 @@ const EMPTY_FORM: ModelProfile = {
   vision: true,
 }
 
-/** 模型 Tab：档案 CRUD + 连通性测试 + 设为默认。
- *  列表为脱敏视图（apiKeyMasked）；编辑时 apiKey 留空 = 保留原值。
+const EMPTY_PROVIDER_FORM = {
+  id: '',
+  name: '',
+  protocol: 'openai' as ModelProtocol,
+  baseUrl: '',
+  apiKey: '',
+  keyId: '',
+  secretKey: '',
+  color: '',
+}
+
+type ProviderForm = typeof EMPTY_PROVIDER_FORM
+
+/** 模型 Tab：提供商管理（凭证收归）+ 模型档案按提供商分组展示 + 连通性测试 + 设为默认。
+ *  添加两入口不变（从端点导入 / 手动新建），档案按凭证指纹自动挂靠提供商。
  */
 export default function SettingsModelTab() {
   const [profiles, setProfiles] = useState<ModelProfileView[]>([])
+  const [providers, setProviders] = useState<ModelProviderDto[]>([])
+  /** 模型档案表单（null=列表态） */
   const [form, setForm] = useState<ModelProfile | null>(null)
+  /** 手动新建/编辑时选中的提供商 id（现有 id 或 NEW_PROVIDER） */
+  const [formProviderId, setFormProviderId] = useState<string>('')
+  /** 提供商管理表单（null=不展示） */
+  const [providerForm, setProviderForm] = useState<ProviderForm | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [msg, setMsg] = useState<string | null>(null)
   /** 正在切换启停的档案 id（防重复点击） */
@@ -47,28 +73,50 @@ export default function SettingsModelTab() {
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<ModelTestResult | null>(null)
   const [saving, setSaving] = useState(false)
+  const [savingProvider, setSavingProvider] = useState(false)
   /** 编辑中档案的 key 掩码（有值时 API Key 输入框 placeholder 显示，表明库里已有 key） */
   const [editingMask, setEditingMask] = useState('')
-  /** 编辑中档案的 HQAI 凭证掩码（keyId 明文掩码 / secretKey 仅占位提示） */
-  const [editingKeyId, setEditingKeyId] = useState('')
-  const [editingSecret, setEditingSecret] = useState(false)
   /** 导入向导打开时记录来源（编辑已有档案会被向导预填替换） */
   const [wizardOpen, setWizardOpen] = useState(false)
 
   const reload = async () => {
     const r = await fetchModelProfiles()
-    if (r) setProfiles(r.profiles)
+    if (r) {
+      setProfiles(r.profiles)
+      setProviders(r.providers ?? [])
+    }
   }
   useEffect(() => { void reload() }, [])
+
+  /** 模型按提供商分组（组序 = 提供商创建序；无主档案按协议名兜底成组） */
+  const groups = useMemo(() => {
+    const byName = new Map<string, { name: string; color?: string; profiles: ModelProfileView[] }>()
+    for (const p of profiles) {
+      const name = p.providerName
+        || providers.find((g) => g.id === p.providerId)?.name
+        || PROTOCOL_LABEL[p.protocol] || p.protocol
+      let g = byName.get(name)
+      if (!g) {
+        g = { name, color: p.providerColor, profiles: [] }
+        byName.set(name, g)
+      }
+      g.profiles.push(p)
+    }
+    return [...byName.values()]
+  }, [profiles, providers])
 
   const openForm = (view: ModelProfileView | null) => {
     setError(null)
     setTestResult(null)
+    setFormProviderId('')
     if (!view) {
-      setForm({ ...EMPTY_FORM })
+      // 默认选中第一个提供商（通常接着同一个端点加模型）；没有提供商则落「新建」
+      const first = providers[0]
+      setFormProviderId(first?.id ?? NEW_PROVIDER)
+      setForm(first
+        ? { ...EMPTY_FORM, protocol: first.protocol, baseUrl: first.baseUrl ?? '' }
+        : { ...EMPTY_FORM })
       setEditingMask('') // 新建无已存 key，清掉上次编辑残留的掩码，placeholder 回到 sk-...
-      setEditingKeyId('')
-      setEditingSecret(false)
       return
     }
     // 编辑：从视图重建表单（apiKey 不回填明文——留空表示保留原值，placeholder 显示掩码；
@@ -85,15 +133,21 @@ export default function SettingsModelTab() {
       reasoning: view.reasoning,
       vision: view.vision ?? true,
       contextWindow: view.contextWindow,
+      providerId: view.providerId,
     })
+    setFormProviderId(view.providerId || NEW_PROVIDER)
     setEditingMask(view.apiKeyMasked ?? '')
   }
-
   const save = async () => {
     if (!form) return
     setSaving(true)
     try {
-      await saveModelProfile(form)
+      // 挂现有提供商：providerId 传服务端（凭证跟提供商）；「新建提供商」走凭证指纹 find-or-create
+      await saveModelProfile(
+        formProviderId && formProviderId !== NEW_PROVIDER
+          ? { ...form, providerId: formProviderId }
+          : form,
+      )
       setForm(null)
       await reload()
     } catch (e) {
@@ -119,7 +173,7 @@ export default function SettingsModelTab() {
   }
 
   const remove = async (p: ModelProfileView) => {
-    if (!p.id || !window.confirm(`删除档案「${p.name}」？${p.isDefault ? '（该档案为默认，删除后聊天回退 demo 端点）' : ''}`)) return
+    if (!p.id || !window.confirm(`删除模型「${p.name}」？${p.isDefault ? '（该模型为默认，删除后聊天回退 demo 端点）' : ''}`)) return
     await deleteModelProfile(p.id)
     await reload()
   }
@@ -141,6 +195,7 @@ export default function SettingsModelTab() {
       reasoning: p.reasoning,
       vision: p.vision,
       contextWindow: p.contextWindow && p.contextWindow > 0 ? p.contextWindow : 0,
+      providerId: p.providerId,
     }, true)
     await reload()
   }
@@ -150,7 +205,11 @@ export default function SettingsModelTab() {
     setTesting(true)
     setTestResult(null)
     try {
-      setTestResult(await testModelProfile(form))
+      // 挂现有提供商且未保存过：凭证在提供商上，带 providerId 让服务端带出后测试
+      const payload = formProviderId && formProviderId !== NEW_PROVIDER
+        ? { ...form, providerId: formProviderId, apiKey: form.id ? form.apiKey : undefined }
+        : form
+      setTestResult(await testModelProfile(payload))
     } catch (e) {
       setTestResult({ ok: false, error: e instanceof Error ? e.message : '测试失败' })
     } finally {
@@ -158,62 +217,219 @@ export default function SettingsModelTab() {
     }
   }
 
+  // ==================== 提供商管理 ====================
+
+  const openProviderForm = (g: ModelProviderDto | null) => {
+    setError(null)
+    setMsg(null)
+    if (!g) {
+      setProviderForm({ ...EMPTY_PROVIDER_FORM })
+      return
+    }
+    setProviderForm({
+      id: g.id,
+      name: g.name,
+      protocol: g.protocol,
+      baseUrl: g.baseUrl ?? '',
+      apiKey: '',
+      keyId: '',
+      secretKey: '',
+      color: g.color ?? '',
+    })
+  }
+
+  const saveProvider = async () => {
+    if (!providerForm) return
+    setSavingProvider(true)
+    try {
+      await saveModelProvider({
+        id: providerForm.id || undefined,
+        name: providerForm.name || undefined,
+        protocol: providerForm.protocol,
+        baseUrl: providerForm.baseUrl || undefined,
+        apiKey: providerForm.apiKey || undefined,
+        keyId: providerForm.keyId || undefined,
+        secretKey: providerForm.secretKey || undefined,
+        color: providerForm.color || undefined,
+      })
+      setProviderForm(null)
+      await reload()
+      setMsg('提供商已保存')
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败')
+    } finally {
+      setSavingProvider(false)
+    }
+  }
+
+  const removeProvider = async (g: ModelProviderDto) => {
+    const count = g.modelCount ?? 0
+    if (!window.confirm(`删除提供商「${g.name}」？${count > 0 ? `下面还有 ${count} 个模型，需先删除。` : ''}`)) return
+    const r = await deleteModelProvider(g.id)
+    if (!r.ok) {
+      setError(r.error || '删除失败')
+      return
+    }
+    setError(null)
+    setMsg(`已删除提供商「${g.name}」`)
+    await reload()
+  }
+
+  // ==================== 表单态渲染 ====================
+
+  if (providerForm) {
+    const isHqai = providerForm.protocol === 'hqai'
+    const isDemo = providerForm.protocol === 'demo'
+    return (
+      <div className="settings-tab">
+        <p className="settings-hint">
+          提供商收纳协议、端点与凭证；模型挂靠在提供商下，改提供商凭证即对该提供商全部模型生效。
+        </p>
+        <div className="settings-form">
+          <label>
+            名称（留空按端点自动识别）
+            <input value={providerForm.name} onChange={(e) => setProviderForm({ ...providerForm, name: e.target.value })}
+              placeholder="如 DeepSeek / OpenAI / 公司网关" />
+          </label>
+          <label>
+            协议
+            <select value={providerForm.protocol} onChange={(e) => setProviderForm({ ...providerForm, protocol: e.target.value as ModelProtocol })}>
+              {PROTOCOLS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+            </select>
+          </label>
+          {!isDemo && !isHqai && (
+            <>
+              <label>
+                Base URL（留空用协议默认）
+                <input value={providerForm.baseUrl} onChange={(e) => setProviderForm({ ...providerForm, baseUrl: e.target.value })} placeholder="https://api.deepseek.com/v1" />
+              </label>
+              <label>
+                API Key{providerForm.id ? '（留空保留原值）' : ''}
+                <input type="password" value={providerForm.apiKey} onChange={(e) => setProviderForm({ ...providerForm, apiKey: e.target.value })}
+                  placeholder="sk-..." />
+              </label>
+            </>
+          )}
+          {isHqai && (
+            <>
+              <p className="settings-hint">
+                HQAI 凭证：优先使用下方 keyId/secretKey（存本机 SQLite）；留空时回退服务端 env 的 HQAI_*。
+              </p>
+              <label>
+                Key ID{providerForm.id ? '（留空保留原值）' : ''}
+                <input value={providerForm.keyId} onChange={(e) => setProviderForm({ ...providerForm, keyId: e.target.value })}
+                  placeholder="hq 档 keyId，如 ak-…" />
+              </label>
+              <label>
+                Secret Key{providerForm.id ? '（留空保留原值）' : ''}
+                <input type="password" value={providerForm.secretKey} onChange={(e) => setProviderForm({ ...providerForm, secretKey: e.target.value })}
+                  placeholder="hq 档 secretKey" />
+              </label>
+            </>
+          )}
+          {isDemo && <p className="settings-hint">演示端点无凭证（langchain4j 公共演示端点，无可用档案时兜底）。</p>}
+          {error && <p className="settings-error">{error}</p>}
+          <div className="settings-form__actions">
+            <span className="settings-form__spacer" />
+            <button type="button" className="settings-btn" onClick={() => setProviderForm(null)}>取消</button>
+            <button type="button" className="settings-btn settings-btn--primary" onClick={saveProvider} disabled={savingProvider}>
+              {savingProvider ? '保存中…' : '保存'}
+            </button>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   if (form) {
-    const isHqai = form.protocol === 'hqai'
+    const pickedProvider = providers.find((g) => g.id === formProviderId)
+    const isNewProvider = formProviderId === NEW_PROVIDER
+    const isHqai = isNewProvider && form.protocol === 'hqai'
     return (
       <div className="settings-tab">
         <div className="settings-form">
           <label>
+            提供商
+            <select value={formProviderId} onChange={(e) => {
+              const id = e.target.value
+              setFormProviderId(id)
+              const g = providers.find((p) => p.id === id)
+              // 挂现有提供商：协议/端点/凭证都跟提供商，表单只留模型级字段
+              if (g) {
+                setForm({ ...form, protocol: g.protocol, baseUrl: g.baseUrl ?? '', apiKey: '' })
+                setEditingMask(g.apiKeyMasked ?? '')
+              } else {
+                setForm({ ...form, protocol: 'openai', baseUrl: '', apiKey: '' })
+                setEditingMask('')
+              }
+              setTestResult(null)
+            }}>
+              {providers.map((g) => (
+                <option key={g.id} value={g.id}>{g.name}（{g.modelCount ?? 0} 个模型）</option>
+              ))}
+              <option value={NEW_PROVIDER}>＋ 新建提供商…</option>
+            </select>
+          </label>
+          <label>
             名称
             <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="如 DeepSeek 官方" />
           </label>
-          <label>
-            协议
-            <select value={form.protocol} onChange={(e) => setForm({ ...form, protocol: e.target.value as ModelProtocol })}>
-              {PROTOCOLS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-            </select>
-          </label>
-          {isHqai ? (
+          {isNewProvider ? (
             <>
-              <p className="settings-hint">
-                HQAI 凭证已界面化：优先使用下方 keyId/secretKey（存本机 SQLite）；留空时回退服务端 env 的 HQAI_*。
-              </p>
               <label>
-                Key ID{form.id ? (editingKeyId ? `（已保存 ${editingKeyId}，留空保留）` : '（留空保留原值）') : ''}
-                <input value={form.keyId ?? ''} onChange={(e) => setForm({ ...form, keyId: e.target.value })}
-                  placeholder={editingKeyId || 'hq 档 keyId，如 ak-…'} />
+                协议
+                <select value={form.protocol} onChange={(e) => setForm({ ...form, protocol: e.target.value as ModelProtocol })}>
+                  {PROTOCOLS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+                </select>
               </label>
-              <label>
-                Secret Key{form.id ? '（留空保留原值）' : ''}
-                <input type="password" value={form.secretKey ?? ''} onChange={(e) => setForm({ ...form, secretKey: e.target.value })}
-                  placeholder={editingSecret ? '已保存（输入新值覆盖）' : 'hq 档 secretKey'} />
-              </label>
+              {isHqai ? (
+                <>
+                  <label>
+                    Key ID
+                    <input value={form.keyId ?? ''} onChange={(e) => setForm({ ...form, keyId: e.target.value })} placeholder="hq 档 keyId，如 ak-…" />
+                  </label>
+                  <label>
+                    Secret Key
+                    <input type="password" value={form.secretKey ?? ''} onChange={(e) => setForm({ ...form, secretKey: e.target.value })} placeholder="hq 档 secretKey" />
+                  </label>
+                </>
+              ) : (
+                <>
+                  <label>
+                    Base URL（留空用协议默认）
+                    <input value={form.baseUrl ?? ''} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.deepseek.com/v1" />
+                  </label>
+                  <label>
+                    API Key{form.id ? (editingMask ? `（已保存 ${editingMask}，留空保留）` : '（留空保留原值）') : ''}
+                    <input type="password" value={form.apiKey ?? ''} onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
+                      placeholder={editingMask || 'sk-...'} />
+                  </label>
+                </>
+              )}
             </>
           ) : (
-            <>
-              <label>
-                Base URL（留空用协议默认）
-                <input value={form.baseUrl ?? ''} onChange={(e) => setForm({ ...form, baseUrl: e.target.value })} placeholder="https://api.deepseek.com/v1" />
-              </label>
-              <label>
-                API Key{form.id ? (editingMask ? `（已保存 ${editingMask}，留空保留）` : '（留空保留原值）') : ''}
-                <input type="password" value={form.apiKey ?? ''} onChange={(e) => setForm({ ...form, apiKey: e.target.value })}
-                  placeholder={editingMask || 'sk-...'} />
-              </label>
-              <label>
-                模型名
-                <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="deepseek-chat" />
-              </label>
-              <label>
-                Max Tokens（最大输出；留空用服务端默认）
-                <input type="number" value={form.maxTokens ?? ''} onChange={(e) => setForm({ ...form, maxTokens: e.target.value ? Number(e.target.value) : undefined })} placeholder="留空=默认" />
-              </label>
-              <label>
-                上下文窗口（tokens；留空则按端点 /models 探测，探测不到显示为估算）
-                <input type="number" value={form.contextWindow ?? ''} onChange={(e) => setForm({ ...form, contextWindow: e.target.value ? Number(e.target.value) : undefined })} placeholder="如 128000" />
-              </label>
-            </>
+            pickedProvider && (
+              <p className="settings-hint">
+                协议 / 端点 / API Key 跟随提供商「{pickedProvider.name}」（
+                {PROTOCOL_LABEL[pickedProvider.protocol] ?? pickedProvider.protocol}
+                {pickedProvider.baseUrl ? ` · ${pickedProvider.baseUrl}` : ''}
+                {pickedProvider.apiKeyMasked ? ` · ${pickedProvider.apiKeyMasked}` : ''}），
+                改凭证请编辑提供商。
+              </p>
+            )
           )}
+          <label>
+            模型名
+            <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="deepseek-chat" />
+          </label>
+          <label>
+            Max Tokens（最大输出；留空用服务端默认）
+            <input type="number" value={form.maxTokens ?? ''} onChange={(e) => setForm({ ...form, maxTokens: e.target.value ? Number(e.target.value) : undefined })} placeholder="留空=默认" />
+          </label>
+          <label>
+            上下文窗口（tokens；留空则按端点 /models 探测，探测不到显示为估算）
+            <input type="number" value={form.contextWindow ?? ''} onChange={(e) => setForm({ ...form, contextWindow: e.target.value ? Number(e.target.value) : undefined })} placeholder="如 128000" />
+          </label>
           {error && <p className="settings-error">{error}</p>}
           {testResult && (
             <p className={testResult.ok ? 'settings-ok' : 'settings-error'}>
@@ -250,6 +466,8 @@ export default function SettingsModelTab() {
     )
   }
 
+  // ==================== 列表态：提供商管理 + 模型分组列表 ====================
+
   return (
     <div className="settings-tab">
       <div className="settings-form__actions settings-new">
@@ -258,6 +476,10 @@ export default function SettingsModelTab() {
         </button>
         <button type="button" className="settings-btn" onClick={() => openForm(null)}>
           手动新建
+        </button>
+        <span className="settings-form__spacer" />
+        <button type="button" className="settings-btn" onClick={() => openProviderForm(null)}>
+          ＋ 新建提供商
         </button>
       </div>
       {wizardOpen && (
@@ -276,50 +498,88 @@ export default function SettingsModelTab() {
           onCancel={() => setWizardOpen(false)}
         />
       )}
-      {profiles.length === 0 && !wizardOpen && (
-        <p className="settings-hint">暂无档案，聊天走服务端默认模型。</p>
-      )}
       {msg && <p className="settings-ok">{msg}</p>}
-      <ul className="settings-list">
-        {profiles.map((p) => (
-          <li
-            key={p.id}
-            className={`settings-item ${p.isDefault ? 'settings-item--default' : ''} ${p.enabled === false ? 'settings-item--disabled' : ''}`}
-          >
-            <div className="settings-item__main">
-              <span className="settings-item__title">
-                {p.name}
-                {p.isDefault && <em className="settings-item__badge">默认</em>}
-                {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
-              </span>
-              <span className="settings-item__meta">
-                {PROTOCOL_LABEL[p.protocol] ?? p.protocol}
-                {p.model ? ` · ${p.model}` : ''}
-                {p.apiKeyMasked ? ` · ${p.apiKeyMasked}` : ''}
-                {p.reasoning ? ' · 推理' : ''}
-                {p.vision !== false ? ' · 视觉' : ''}
-                {p.streaming === false ? ' · 非流式' : ''}
-                {p.contextWindow ? ` · ${Math.round(p.contextWindow / 1000)}K ctx` : ''}
-              </span>
-            </div>
-            <div className="settings-item__actions">
-              <button
-                type="button"
-                className={`settings-btn ${p.enabled === false ? '' : 'settings-btn--ghost'}`}
-                disabled={busyId === p.id}
-                onClick={() => void toggleEnabled(p)}
+      {error && <p className="settings-error">{error}</p>}
+
+      {providers.length > 0 && (
+        <>
+          <p className="settings-group-title">提供商</p>
+          <ul className="settings-list">
+            {providers.map((g) => (
+              <li key={g.id} className="settings-item">
+                <div className="settings-item__main">
+                  <span className="settings-item__title">
+                    <ProviderBadge name={g.name} color={g.color} />
+                  </span>
+                  <span className="settings-item__meta">
+                    {PROTOCOL_LABEL[g.protocol] ?? g.protocol}
+                    {g.baseUrl ? ` · ${g.baseUrl}` : ''}
+                    {g.apiKeyMasked ? ` · ${g.apiKeyMasked}` : ''}
+                    {g.keyIdMasked ? ` · ${g.keyIdMasked}` : ''}
+                    {` · ${g.modelCount ?? 0} 个模型`}
+                  </span>
+                </div>
+                <div className="settings-item__actions">
+                  <button type="button" className="settings-btn" onClick={() => openProviderForm(g)}>编辑</button>
+                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void removeProvider(g)}>删除</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+
+      <p className="settings-group-title">模型</p>
+      {profiles.length === 0 && !wizardOpen && (
+        <p className="settings-hint">暂无模型，聊天走服务端默认模型。</p>
+      )}
+      {groups.map((g) => (
+        <div key={g.name} className="settings-provider-group">
+          <div className="settings-provider-group__head">
+            <ProviderBadge name={g.name} color={g.color} />
+          </div>
+          <ul className="settings-list">
+            {g.profiles.map((p) => (
+              <li
+                key={p.id}
+                className={`settings-item ${p.isDefault ? 'settings-item--default' : ''} ${p.enabled === false ? 'settings-item--disabled' : ''}`}
               >
-                {p.enabled === false ? '启用' : '关闭'}
-              </button>
-              {!p.isDefault && p.enabled !== false && (
-                <button type="button" className="settings-btn" onClick={() => setDefault(p)}>设为默认</button>
-              )}
-              <button type="button" className="settings-btn" onClick={() => openForm(p)}>编辑</button>
-              <button type="button" className="settings-btn settings-btn--danger" onClick={() => remove(p)}>删除</button>
-            </div>
-          </li>
-        ))}
-      </ul>
+                <div className="settings-item__main">
+                  <span className="settings-item__title">
+                    {p.name}
+                    {p.isDefault && <em className="settings-item__badge">默认</em>}
+                    {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
+                  </span>
+                  <span className="settings-item__meta">
+                    <ProviderBadge name={g.name} color={g.color} size="sm" />
+                    {p.model ? ` ${p.model}` : ''}
+                    {p.apiKeyMasked ? ` · ${p.apiKeyMasked}` : ''}
+                    {p.reasoning ? ' · 推理' : ''}
+                    {p.vision !== false ? ' · 视觉' : ''}
+                    {p.streaming === false ? ' · 非流式' : ''}
+                    {p.contextWindow ? ` · ${Math.round(p.contextWindow / 1000)}K ctx` : ''}
+                  </span>
+                </div>
+                <div className="settings-item__actions">
+                  <button
+                    type="button"
+                    className={`settings-btn ${p.enabled === false ? '' : 'settings-btn--ghost'}`}
+                    disabled={busyId === p.id}
+                    onClick={() => void toggleEnabled(p)}
+                  >
+                    {p.enabled === false ? '启用' : '关闭'}
+                  </button>
+                  {!p.isDefault && p.enabled !== false && (
+                    <button type="button" className="settings-btn" onClick={() => void setDefault(p)}>设为默认</button>
+                  )}
+                  <button type="button" className="settings-btn" onClick={() => openForm(p)}>编辑</button>
+                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void remove(p)}>删除</button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
     </div>
   )
 }

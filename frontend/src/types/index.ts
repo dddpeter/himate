@@ -75,6 +75,10 @@ export interface ThinkingStep {
 /** 单轮回复的 token 用量（SSE usage 事件；cachedTokens/contextWindow/contextTokens 服务端拿不到时不带） */
 export interface UsageInfo {
   model: string
+  /** 提供商名（徽章展示；服务端无档案/未迁移时缺省） */
+  provider?: string
+  /** 提供商品牌色（徽章圆点） */
+  providerColor?: string
   inputTokens?: number
   outputTokens?: number
   cachedTokens?: number
@@ -204,6 +208,8 @@ export interface ModelProfile {
   contextWindow?: number
   /** 保存后设为默认 */
   setDefault?: boolean
+  /** 挂靠的提供商 id；留空时服务端按凭证指纹 find-or-create 自动归组 */
+  providerId?: string
 }
 
 /** 列表接口返回的档案（apiKey 脱敏） */
@@ -228,6 +234,10 @@ export interface ModelProfileView {
   /** 是否启用（关闭后不进选择器、不参与默认回退） */
   enabled?: boolean
   contextWindow?: number
+  /** 挂靠提供商（徽章展示用；服务端 JOIN 回填） */
+  providerId?: string
+  providerName?: string
+  providerColor?: string
 }
 
 /** OpenAI 兼容端点发现的模型 */
@@ -252,6 +262,25 @@ export interface DiscoverResult {
 export interface ModelProfilesResponse {
   profiles: ModelProfileView[]
   defaultId: string
+  /** 提供商列表（同响应携带，选择器一次拉齐） */
+  providers?: ModelProviderDto[]
+}
+
+/** 模型提供商（llm_providers 表；凭证收归提供商，模型档案挂靠） */
+export interface ModelProviderDto {
+  id: string
+  name: string
+  protocol: ModelProtocol
+  baseUrl?: string
+  apiKeyMasked?: string
+  hasApiKey?: boolean
+  keyIdMasked?: string
+  hasKeyId?: boolean
+  hasSecretKey?: boolean
+  /** 品牌色（徽章圆点，如 #4D6BFE） */
+  color?: string
+  /** 挂靠在提供商下的模型档案数 */
+  modelCount?: number
 }
 
 /** 同步聊天请求 */

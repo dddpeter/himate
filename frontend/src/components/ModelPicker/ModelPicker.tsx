@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchModelProfiles } from '../../api/client'
 import type { ModelProfileView } from '../../types'
+import ProviderBadge from '../ProviderBadge'
 import './ModelPicker.css'
 
 const PROTOCOL_LABEL: Record<string, string> = {
@@ -11,7 +12,7 @@ const PROTOCOL_LABEL: Record<string, string> = {
   demo: '演示端点',
 }
 
-/** 输入框工具栏模型选择器：下拉卡片列出全部档案（协议/模型名/默认标记），底部直达设置。
+/** 输入框工具栏模型选择器：下拉卡片按提供商分组（组头=徽章+名称），底部直达设置。
  *  挂载与每次展开时重新拉取档案（设置抽屉改动后回到输入框即最新）。
  */
 export default function ModelPicker() {
@@ -55,6 +56,25 @@ export default function ModelPicker() {
   const current = selectable.find((p) => p.id === currentId)
   const currentLabel = current ? current.name : '默认模型'
 
+  // 按提供商分组（档案已按创建时间正序，组按首见顺序排列；无主档案按协议名兜底成组）
+  const groups = useMemo(() => {
+    const byName = new Map<string, ModelProfileView[]>()
+    for (const p of selectable) {
+      const key = p.providerName || PROTOCOL_LABEL[p.protocol] || p.protocol
+      const list = byName.get(key)
+      if (list) {
+        list.push(p)
+      } else {
+        byName.set(key, [p])
+      }
+    }
+    return [...byName.entries()].map(([name, list]) => ({
+      name,
+      color: list.find((p) => p.providerColor)?.providerColor,
+      profiles: list,
+    }))
+  }, [selectable])
+
   const choose = (id: string) => {
     setSessionModel(sessionId, id === defaultId ? '' : id)
     setOpen(false)
@@ -70,6 +90,9 @@ export default function ModelPicker() {
         aria-label="选择模型"
         aria-expanded={open}
       >
+        {current?.providerName && (
+          <ProviderBadge name={current.providerName} color={current.providerColor} size="sm" />
+        )}
         <span className="model-picker__name">{currentLabel}</span>
         <svg className="model-picker__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
           <polyline points="6 9 12 15 18 9" />
@@ -82,31 +105,41 @@ export default function ModelPicker() {
             {selectable.length === 0 && (
               <li className="model-picker__empty">没有启用的档案，去设置里启用或添加</li>
             )}
-            {selectable.map((p) => (
-              <li key={p.id}>
-                <button
-                  type="button"
-                  className={`model-picker__option ${p.id === currentId ? 'selected' : ''}`}
-                  role="option"
-                  aria-selected={p.id === currentId}
-                  onClick={() => choose(p.id)}
-                >
-                  <span className="model-picker__option-main">
-                    <span className="model-picker__option-name">
-                      {p.name}
-                      {p.isDefault && <em className="model-picker__badge">默认</em>}
-                    </span>
-                    <span className="model-picker__option-meta">
-                      {PROTOCOL_LABEL[p.protocol] ?? p.protocol}
-                      {p.model ? ` · ${p.model}` : ''}
-                    </span>
-                  </span>
-                  {p.id === currentId && (
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <polyline points="20 6 9 17 4 12" />
-                    </svg>
-                  )}
-                </button>
+            {groups.map((g) => (
+              <li key={g.name} className="model-picker__group">
+                <div className="model-picker__group-head">
+                  <ProviderBadge name={g.name} color={g.color} size="sm" />
+                  <span className="model-picker__group-count">{g.profiles.length}</span>
+                </div>
+                <ul className="model-picker__group-list">
+                  {g.profiles.map((p) => (
+                    <li key={p.id}>
+                      <button
+                        type="button"
+                        className={`model-picker__option ${p.id === currentId ? 'selected' : ''}`}
+                        role="option"
+                        aria-selected={p.id === currentId}
+                        onClick={() => choose(p.id)}
+                      >
+                        <span className="model-picker__option-main">
+                          <span className="model-picker__option-name">
+                            {p.name}
+                            {p.isDefault && <em className="model-picker__badge">默认</em>}
+                          </span>
+                          <span className="model-picker__option-meta">
+                            <ProviderBadge name={g.name} color={g.color} size="sm" />
+                            {p.model || PROTOCOL_LABEL[p.protocol] || p.protocol}
+                          </span>
+                        </span>
+                        {p.id === currentId && (
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="20 6 9 17 4 12" />
+                          </svg>
+                        )}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>

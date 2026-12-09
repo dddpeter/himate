@@ -278,7 +278,7 @@ Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非
 
 ### 5.8 模型档案化与动态构建
 
-模型配置入库（SQLite `model_profiles` 表），运行时全部经 DB 档案构建模型：`ModelProfileCatalog` 提供档案清单，`ModelFactory` 按协议（openai/anthropic/hqai）构建 ChatModel/StreamingChatModel，`AssistantRegistry` 缓存 assistant（默认档案走启动 Bean，其余动态构建）。前端「设置 → 模型」增删改即时生效，支持连通性测试与端点发现（`/model-catalog/discover`）。上下文窗口缺失时 `ContextWindowResolver` 按模型名内置表兜底。
+模型配置入库（SQLite `model_providers` 表，一行一模型档案）；提供商实体存 `llm_providers` 表（协议/端点/凭证收归提供商，存量档案启动期按凭证指纹自动归组迁移），档案经 `provider_id` 挂靠，读时 LEFT JOIN 回填凭证（COALESCE 旧列兜底）。运行时全部经 DB 档案构建模型：`ModelProfileCatalog` 提供档案清单（含提供商名/色），`ModelProviderStore` 负责提供商 CRUD 与指纹 find-or-create，`ModelFactory` 按协议（openai/anthropic/hqai）构建 ChatModel/StreamingChatModel，`AssistantRegistry` 缓存 assistant（默认档案走启动 Bean，其余动态构建）。前端「设置 → 模型」按提供商分组展示与增删改即时生效，支持连通性测试与端点发现（`/model-catalog/discover`，导入自动归组到同一提供商）。上下文窗口缺失时 `ContextWindowResolver` 按模型名内置表兜底。usage SSE 事件携带 `provider`/`providerColor`（聊天气泡徽章）。
 
 ## 6. 前端架构
 
@@ -289,7 +289,7 @@ src/
 │   ├── ChatWindow.tsx     → 组装：Sidebar + MessageList + InputArea + 设置抽屉
 │   ├── Sidebar.tsx        → 会话列表（切换/新建/删除，localStorage + 服务端 SQLite 双轨）
 │   ├── MessageList/Item   → 消息渲染（react-markdown + GFM + 代码高亮、头像、思考过程折叠）
-│   ├── ModelSelector.tsx  → 模型选择器（读取 /model-profiles，支持端点导入向导）
+│   ├── ModelPicker.tsx    → 模型选择器（按提供商分组读取 /model-profiles，支持端点导入向导）
 │   ├── SettingsMemoryTab  → 记忆 Tab（USER.md/MEMORY.md 编辑 + 共享记忆检索删除）
 │   ├── ToolTrace.tsx      → tool_call/tool_result 决策链可视化
 │   ├── InputArea.tsx      → 输入 + 文件上传 + 快捷动作 chip 行

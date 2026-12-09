@@ -8,6 +8,7 @@ import TurnProcess, { hasProcessContent } from './TurnProcess'
 import Lightbox from './Lightbox'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
+import ProviderBadge from '../ProviderBadge'
 import userAvatar from '../../assets/user-avatar.jpg'
 import himateAvatar from '../../assets/himate-avatar.png'
 import dayjs from 'dayjs'
@@ -123,6 +124,7 @@ function UsageBadge({ usage }: { usage: NonNullable<Message['usage']> }) {
       className="message-usage"
       data-tip={`输入 ${usage.inputTokens ?? '-'} · 输出 ${usage.outputTokens ?? '-'} · 缓存 ${usage.cachedTokens ?? '-'} tokens${duration ? ` · 总耗时 ${duration}` : ''}`}
     >
+      {usage.provider && <ProviderBadge name={usage.provider} color={usage.providerColor} size="sm" />}
       <span className="message-usage__model">{usage.model}</span>
       <span className="message-usage__sep">·</span>
       <span className="message-usage__tokens">{fmtTokens(usage.inputTokens)}/{fmtTokens(usage.outputTokens)}</span>
