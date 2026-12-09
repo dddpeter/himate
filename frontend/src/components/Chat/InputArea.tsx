@@ -119,7 +119,9 @@ export default function InputArea() {
       skills: userSkills,
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
-      chatMode: currentChatMode !== 'craft' ? currentChatMode : undefined,
+      // craft 必须显式发送：后端会话粘滞值可能残留 plan/ask（上一轮收紧），craft 不带
+      // 则 applyChatMode 空转、粘滞永不清除，工具门继续拦（模式切换失效 bug）
+      chatMode: currentChatMode,
     })
   }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, currentModelId, currentEffort, currentChatMode])
 
@@ -354,7 +356,9 @@ export default function InputArea() {
       skills,
       autoResumeSegment: opts?.autoResumeSegment,
       resumeTurnId: opts?.resumeTurnId,
-      chatMode: currentChatMode !== 'craft' ? currentChatMode : undefined,
+      // craft 必须显式发送：后端会话粘滞值可能残留 plan/ask（上一轮收紧），craft 不带
+      // 则 applyChatMode 空转、粘滞永不清除，工具门继续拦（模式切换失效 bug）
+      chatMode: currentChatMode,
     })
   }
 
