@@ -213,23 +213,46 @@ public class FilePreviewController {
         return sb.toString();
     }
 
-    /** 兼容两种 path 形态：绝对路径（agent 写的项目文件）/ 存储相对路径（上传附件，如 abc.docx）。 */
+    /** 兼容三种 path 形态：~ 开头（agent 的人话 home 记法，如 ~/ai_files/x.md）/
+     * 绝对路径（agent 写的项目文件）/ 存储相对路径（上传附件，如 abc.docx）。 */
     private String absoluteOf(String raw) {
+        return absoluteOf(raw, fileStorage.getRootPath());
+    }
+
+    /** 纯函数（便于单测）：~ 展开语义与 {@link FileTools} 的 expand 一致——`~`、`~/`、`~\` 均以 home 为基。
+     *  不展开时 agent 写出的 ~/... 会被当存储相对路径拼成 /data/files/~/...，预览必 404（2026-12-09 用户报障）。 */
+    static String absoluteOf(String raw, String storageRoot) {
         String trimmed = raw == null ? "" : raw.trim();
+        if (trimmed.isEmpty()) {
+            // Path.of("") 会抛异常：空 path 直接落存储根（与旧行为「拼根目录」兼容）
+            return joinStorageRelative(storageRoot, "");
+        }
         if (trimmed.startsWith("/files/")) {
             trimmed = trimmed.substring("/files/".length());
+        }
+        String home = System.getProperty("user.home");
+        if (trimmed.equals("~")) {
+            return home;
+        }
+        if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+            // substring(1) 保留 ~/ 后的原始分隔符；home 自身末尾不会带分隔符（OS 惯例）
+            return home + trimmed.substring(1);
         }
         Path p = Path.of(trimmed);
         if (p.isAbsolute()) {
             return trimmed;
         }
-        // 存储相对路径拼到根目录下：分隔符跟随 root 风格（Windows 反斜杠 / POSIX 斜杠），
-        // 拼接结果保持单一风格，避免混用分隔符的路径在展示与下游比较时形态漂移
-        String root = fileStorage.getRootPath();
+        // 存储相对路径拼到根目录下（分隔符跟随 root 风格，见 joinStorageRelative）
+        return joinStorageRelative(storageRoot, trimmed);
+    }
+
+    /** 存储相对路径拼根目录：分隔符跟随 root 风格（Windows 反斜杠 / POSIX 斜杠），
+     *  拼接结果保持单一风格，避免混用分隔符的路径在展示与下游比较时形态漂移。 */
+    private static String joinStorageRelative(String root, String rel) {
         if (root.endsWith("/") || root.endsWith("\\")) {
-            return root + trimmed;
+            return root + rel;
         }
-        return root.contains("\\") ? root + "\\" + trimmed : root + "/" + trimmed;
+        return root.contains("\\") ? root + "\\" + rel : root + "/" + rel;
     }
 
     /** 预览分类：前端渲染器分发的唯一依据（X-File-Kind）。 */
