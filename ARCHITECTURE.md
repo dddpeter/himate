@@ -260,15 +260,15 @@ Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非
 
 按链路配置采样温度（`agent.profiles.*.temperature`）：chat 0.5 / research 0.2 / docqa 0.2 / classify 0.0（贪心，保证分类可复现）。环境变量可覆盖（`LLM_TEMP_*`）。
 
-### 5.6 会话记忆：自动压缩替代硬丢窗口
+### 5.6 会话记忆：增量折叠替代硬丢窗口
 
-`AutoCompactingChatMemory` 按顺序保留全部消息，按 **CJK 感知估算 token**（汉字 ~1/字、其余 4 字符 1——纯 ASCII 与旧算法逐位一致；工具结果与工具调用参数全额计入。旧「全文 ≈4 字符/token」对中文偏乐观 ~2.5 倍，0.6×contextWindow 阈值换算成真实 token 在窗口爆掉前永远够不着）超有效阈值（`contextWindow×0.6`，未配窗口回退 `agent.memory.compact-threshold-tokens` 默认 24000）时，在下一次模型调用前**同步**压缩：把旧轮次摘要成一条 AiMessage 塞回头部，尾部保留最近 8 条原文（边界避开孤儿 tool result）。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩。
+`AutoCompactingChatMemory` 按顺序保留全部消息，按 **CJK 感知估算 token**（汉字 ~1/字、其余 4 字符 1——纯 ASCII 与旧算法逐位一致；工具结果与工具调用参数全额计入。旧「全文 ≈4 字符/token」对中文偏乐观 ~2.5 倍，0.6×contextWindow 阈值换算成真实 token 在窗口爆掉前永远够不着）超有效阈值（`contextWindow×0.6`，未配窗口回退 `agent.memory.compact-threshold-tokens` 默认 24000）或未折叠增量达增长门（`agent.memory.fold.growth-gate-tokens`，≤0 自动 min(2 万， 阈值×0.5)）时，在下一次模型调用前**同步**折叠：范围 = [上一次折叠块之后， 保留区)，只摘要增量原文，新块（AiMessage，头部标记折叠序号与覆盖量）追加到块序列尾部，旧块不重压；尾部保留最近 8 条原文（边界避开孤儿 tool result；窗口恒含当前回合 UserMessage，Anthropic 协议必需）。对比 `MessageWindowChatMemory` 按条数硬丢（失忆），丢内容前先浓缩；对比旧整块重打机制，块终身只压一次、单次摘要输入恒小——旧机制「摘要输入含上轮摘要→输入单调膨胀→166 条×5 块 120s 全超时」的事故数学从结构上不再成立（算法吸收自 billion-context 增量折叠）。
 
 **占位降级（驱逐的第二道闸）**：估算越过 `contextWindow×0.85` 时，把当前回合之前的工具结果按体量降序整批替换为占位提示（消息槽保留、AiMessage↔结果配对不破，原文归档 DEGRADE 检查点）。纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住 token 水位，打破「窗口膨胀→摘要输入更大→更必超时」的死亡螺旋；占位文本本身即 tombstone（模型知道内容被归档、知道用 recallHistory 找回）。兜底硬裁（条数 200）保护全部 UserMessage——任务意图永不静默整删。
 
 **任务目标锚定**：`agent_turns.task_goal` 列存任务链目标——续跑类回合（autoResumeSegment>0 或「继续/继续当前任务」前缀）继承 30 分钟内最近终态回合的目标（链式回溯到原始任务），新任务回合以本次消息为目标。活跃回合的目标每轮随出站请求注入 system（记忆窗口里的一切驱逐都动不到它），压缩摘要输入同源注入；BUDGET_EXHAUSTED 载荷带 resumeGoal，前端自动续跑发「继续当前任务：<目标>」。
 
-**检查点归档**：每次压缩（含硬裁剪/占位降级）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`；kind=COMPACT 摘要压缩 / HARD_TRIM 条数裁剪 / DEGRADE 占位降级 / COMPACT_FAIL 失败诊断）；摘要消息注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限；从最新检查点往前扫，单次扫描上限 200 万字符，够了就停——模型可反复调用，不能每次都全量扫库）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次压缩（宁可不压缩也不丢原文）；摘要调用有 **120 秒总时限**（压缩在 `add()` 内同步执行、挡着下一次模型请求，模型迟迟不回时超时按失败处理，不能让整轮聊天无限等），流式摘要超时但已回流 ≥200 字时采用部分摘要，失败退避 60 秒起指数翻倍（封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点，窗口保持完整。超长历史分块摘要（每块 ≤3 万字符，最多首块+最近 5 块，中间块只归档），不再静默丢弃最旧部分。
+**检查点归档**：每次折叠（含硬裁剪/占位降级）把被移出窗口的原始消息整段写入 SQLite `memory_checkpoints` 表（原文 JSON，`MemoryCheckpointStore`；kind=COMPACT 折叠 / HARD_TRIM 条数裁剪 / DEGRADE 占位降级 / COMPACT_FAIL 失败诊断）；折叠块头部注明检查点编号。模型可经 `HistoryRecallTools.recallHistory` 工具按关键词回到检查点检索原文（含工具输出，命中排序 + 输出上限；从最新检查点往前扫，单次扫描上限 200 万字符，够了就停——模型可反复调用，不能每次都全量扫库）；接口层有 `GET /sessions/{id}/checkpoints[/{seq}]` 供界面后续展示。归档失败则放弃本次折叠（宁可不折叠也不丢原文）；摘要调用有 **120 秒总时限**（折叠在 `add()` 内同步执行、挡着下一次模型请求，模型迟迟不回时超时按失败处理，不能让整轮聊天无限等），流式摘要超时但已回流 ≥200 字时采用部分摘要，失败退避 60 秒起指数翻倍（封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点，窗口保持完整。超长增量分块摘要（每块 ≤3 万字符，最多首块+最近 5 块，中间块只归档），不再静默丢弃最旧部分。
 
 并发语义：压缩在 `add()` 内同步执行、每会话单飞（AtomicBoolean 去重）；压缩期间新增消息写回时重算边界不丢失；工具调用序列（AiMessage + toolRequests）不跨压缩边界切开。上下文整理进度经 SSE `notice`（compacting / compacted / compaction_failed / degraded 占位降级 / budget_half·budget_low 轮数水位）推给前端顶栏提示；usage 事件携带 `contextTokens`（记忆窗口当前估算体量），前端上下文环按它计算占用——`inputTokens` 是一轮内多次模型调用的累计值，不能当占用率用。长期事实另由 UserMemoryTools / OpenViking 链路承接，三层互补。
 

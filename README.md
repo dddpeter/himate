@@ -23,7 +23,7 @@
 | Skill 管理 | 启停、重扫、.zip/SKILL.md 上传安装（覆盖安装先拷贝再原子替换，失败不丢旧版）、附带文件按需读取（.env / *.pem / *.key 等密钥类文件拒绝读取） | — |
 | 本地命令 | 三层安全门（总闸/模式/黑名单）+ 危险命令人工确认 + 执行历史；普通命令零确认直接执行，黑名单命中的真正危险命令（删除/格式化/关机等）在聊天输入框上方弹确认浮卡由用户拍板（多条待确认时胶囊切换，回执即消失），未确认 60 秒自动拒绝；ssh 远端载荷不参与本机黑名单判定；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切） | 需 `agent.shell.allowed=true` |
 | 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
-| 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆自动压缩（原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
+| 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆增量折叠（旧轮次摘要成折叠块累积，每次只折上次折叠后新增的原文，单次摘要输入恒小；被折原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
 | 模型档案 | 多模型管理：提供商（凭证收归）+ 模型档案按提供商分组（设置增删改即时生效，连通性测试与端点发现，导入自动归组） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
 | 项目上下文 | 会话归属带工作目录的项目时，自动读取项目主目录下的约定文档（AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md）注入 system message；单文件 ≤8K 字符、整段 ≤20K、内容相同去重，文件改动即时生效 | 无 |
@@ -203,7 +203,8 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 | `agent.tool.chat-round-trips` | 200 | 聊天链路工具轮数预算（设置 → 运行环境可改 1-999，改后即重建 assistant；耗尽自动续跑分段接续） |
 | `agent.tool.research-round-trips` | 300 | 研究链路工具轮数预算（多步调研需求更大） |
 | `agent.tool.auto-resume` | false | 预算耗尽后自动补发「继续当前任务：<目标>」分段续跑（带任务链目标简报；默认手动继续） |
-| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆自动压缩 token 阈值（未配模型窗口时的兜底；CJK 感知估算，含工具输出与调用参数；配了 contextWindow 的模型按窗口×0.6 动态取。超限在下一次模型调用前同步压缩，估算越过窗口×0.85 先触发占位降级——旧工具输出整批归档为占位提示，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
+| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆折叠窗口压力门 token 阈值（未配模型窗口时的兜底；CJK 感知估算，含工具输出与调用参数；配了 contextWindow 的模型按窗口×0.6 动态取。另设增长门：未折叠增量 ≥ min(2万， 阈值×0.5) 提前折叠，可调 `agent.memory.fold.growth-gate-tokens`（≤0=自动）。每次折叠只摘要 [上次折叠块之后， 保留区) 的新增原文，旧块不重压；估算越过窗口×0.85 先触发占位降级——旧工具输出整批归档为占位提示，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
+| `agent.memory.fold.growth-gate-tokens` | 0（自动） | 折叠增长门（token）：未折叠增量达此值提前折叠，防止增量攒到窗口阈值才一次性大输入（旧机制超时根因）。≤0 = 自动取 min(2 万， 窗口压力阈值×0.5)；摘要输出上限自适应增量体量（clamp(增量/4, 400, 3000) 字） |
 | `himate.llm.call-log` | true | 大模型调用日志（logger 名 `LLM_CALL`）：每次模型请求一行流水（档案/协议/模型/消息数/耗时/token 用量），失败记 WARN；`false` 关闭，或 `logging.level.LLM_CALL=OFF` 仅静默本监听（demo 档案与连通性测试不挂） |
 | `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |
