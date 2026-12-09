@@ -82,7 +82,7 @@ export async function fetchPreview(path: string, filename: string): Promise<Prev
       const j = (await res.json()) as { error?: string }
       if (j?.error) detail = j.error
     } catch { /* 非 JSON 错误体 */ }
-    return { kind: 'binary', filename, error: detail }
+    return { kind: 'binary', path, filename, error: detail }
   }
   const kindHeader = res.headers.get('X-File-Kind') ?? 'binary'
   // 服务端文本截断标（后端只读头部 1MB），前端 1MB 兜底切片逻辑保留
@@ -270,7 +270,7 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
     return (
       <div className="file-preview__empty">
         <p>{data.error}</p>
-        <a href={downloadUrl} download={data.filename} className="file-preview__download-btn">下载文件</a>
+        <DownloadButton path={data.path} filename={data.filename} />
       </div>
     )
   }
@@ -344,7 +344,7 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
       body = (
         <div className="file-preview__empty">
           <p>该格式暂不支持在线预览。</p>
-          <a href={downloadUrl} download={data.filename} className="file-preview__download-btn">下载文件</a>
+          <DownloadButton path={data.path} filename={data.filename} />
         </div>
       )
   }
@@ -404,7 +404,111 @@ export function extOf(filename: string): string {
   return dot < 0 || dot === filename.length - 1 ? '' : filename.slice(dot + 1).toLowerCase()
 }
 
-/** 预览端点直连 URL（文本类下载与 docx/image 兜底取字节用） */
-export function previewEndpointUrl(path: string): string {
-  return `/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`
+/** Tauri 壳注入的全局 API（withGlobalTauri，仅桌面壳有；只声明用到的 invoke） */
+declare global {
+  interface Window {
+    /** 仅桌面壳注入（capabilities 对后端伺服来源放行 IPC）；普通浏览器无此字段 */
+    __TAURI__?: {
+      core: {
+        invoke: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>
+      }
+    }
+  }
+}
+
+/** 桌面壳检测：页面由后端伺服（http://127.0.0.1:18089 起），壳侧 capabilities 对这些来源
+ *  放行 IPC 后 __TAURI__ 才会被注入——普通浏览器（网页入口）没有，据此分流下载行为。 */
+export function isDesktopShell(): boolean {
+  return typeof window.__TAURI__?.core.invoke === 'function'
+}
+
+/** 预览文件的完整字节（带鉴权；HTTP 错误抛人话信息）。与预览展示分开取：
+ *  文本类展示只有头部 1MB，下载/另存为要完整字节（上限 32MB，服务端把关）。 */
+async function fetchPreviewBlob(path: string): Promise<Blob> {
+  const token = localStorage.getItem('himate.auth.token')
+  const res = await fetch(`/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  })
+  if (res.status === 401) {
+    localStorage.removeItem('himate.auth.token')
+    window.dispatchEvent(new CustomEvent('himate:unauthorized'))
+  }
+  if (!res.ok) {
+    let detail = `HTTP ${res.status}`
+    try {
+      const j = (await res.json()) as { error?: string }
+      if (j?.error) detail = j.error
+    } catch { /* 非 JSON 错误体 */ }
+    throw new Error(detail)
+  }
+  return res.blob()
+}
+
+/** 网页端下载：带鉴权取字节 → blob 对象 URL → a[download] 触发浏览器保存。
+ *  不再直挂端点 URL：锚点导航带不上 Authorization 头，AuthFilter 必 401，
+ *  落盘的是错误 JSON 而不是文件（2026-12-09 用户报障「保证真实可以下载」）。 */
+async function downloadViaBrowser(path: string, filename: string): Promise<void> {
+  const blob = await fetchPreviewBlob(path)
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  // 延迟释放：下载从点击起异步读 blob，立即 revoke 会截断大文件
+  window.setTimeout(() => URL.revokeObjectURL(url), 30_000)
+}
+
+/** 桌面端另存为：字节 base64 过 IPC → 壳弹系统「另存为」对话框 → 写入选定路径。
+ *  见 desktop/src-tauri/src/main.rs 的 save_file_as；resolve null = 用户取消。 */
+async function saveAsViaDesktop(path: string, filename: string): Promise<string | null> {
+  const buf = new Uint8Array(await (await fetchPreviewBlob(path)).arrayBuffer())
+  // btoa 分块编码：一次性 String.fromCharCode(...buf) 大文件会栈溢出
+  let binary = ''
+  for (let i = 0; i < buf.length; i += 0x8000) {
+    binary += String.fromCharCode(...buf.subarray(i, i + 0x8000))
+  }
+  const tauri = window.__TAURI__
+  if (!tauri) {
+    throw new Error('未检测到桌面壳环境')
+  }
+  const saved = await tauri.core.invoke<string | null>('save_file_as', {
+    fileBase64: btoa(binary),
+    fileName: filename,
+  })
+  return saved ?? null
+}
+
+/** 预览下载按钮（入口分流）：桌面壳=系统另存为对话框；网页=浏览器下载。
+ *  字节一律从预览端点带鉴权现取，保证拿到的是真实文件而非 401 错误体。 */
+function DownloadButton({ path, filename }: { path?: string; filename: string }) {
+  const [state, setState] = useState<'idle' | 'busy' | 'error'>('idle')
+  const [errMsg, setErrMsg] = useState('')
+  const desktop = isDesktopShell()
+  if (!path) return null
+  const onClick = () => {
+    setState('busy')
+    setErrMsg('')
+    const job = desktop ? saveAsViaDesktop(path, filename) : downloadViaBrowser(path, filename)
+    job
+      .then(() => setState('idle'))
+      .catch((e: unknown) => {
+        setState('error')
+        setErrMsg(e instanceof Error ? e.message : String(e))
+      })
+  }
+  return (
+    <div className="file-preview__download">
+      <button
+        type="button"
+        className="file-preview__download-btn"
+        disabled={state === 'busy'}
+        onClick={onClick}
+      >
+        {desktop
+          ? state === 'busy' ? '保存中…' : '另存为…'
+          : state === 'busy' ? '下载中…' : '下载'}
+      </button>
+      {state === 'error' && <p className="file-preview__download-error">{errMsg}</p>}
+    </div>
+  )
 }

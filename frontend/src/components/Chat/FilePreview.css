@@ -319,16 +319,42 @@
   line-height: 1.6;
 }
 
+.file-preview__download {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+/* 按钮（桌面=另存为…，网页=下载）：原为 a 标签，改按钮后补齐外观重置 */
 .file-preview__download-btn {
   padding: 6px 18px;
+  border: none;
   border-radius: var(--radius-sm, 8px);
   background: var(--color-primary);
   color: var(--color-text);
   font-size: var(--text-sm);
+  font-family: inherit;
+  cursor: pointer;
   text-decoration: none;
   transition: filter 0.15s ease;
 }
 
 .file-preview__download-btn:hover {
   filter: brightness(1.1);
+}
+
+.file-preview__download-btn:disabled {
+  cursor: default;
+  filter: brightness(0.85);
+}
+
+/* 取字节/写盘失败的人话错误（401/网络/权限等），贴在按钮下方 */
+.file-preview__download-error {
+  margin: 0;
+  max-width: 80%;
+  text-align: center;
+  line-height: 1.5;
+  font-size: var(--text-xs, 12px);
+  color: var(--color-danger, #e5484d);
 }

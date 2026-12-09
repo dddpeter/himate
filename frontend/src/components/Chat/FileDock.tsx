@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import { usePreviewStore } from '../../stores/previewStore'
 import { useChatStore } from '../../stores/chatStore'
-import { fetchPreview, PreviewBody, previewEndpointUrl } from './FilePreview'
+import { fetchPreview, PreviewBody } from './FilePreview'
 import type { PreviewFetch } from './FilePreview'
 import './FileDock.css'
 
@@ -35,8 +35,9 @@ const DockFileView = memo(function DockFileView({ path, filename }: { path: stri
           return
         }
         if (d.objectUrl) blobUrlRef.current = d.objectUrl
-        // 下载与 docx/image 取字节统一走对象 URL（有），否则直连预览端点（文本类下载用）
-        setDownloadUrl(d.objectUrl ?? previewEndpointUrl(path))
+        // 对象 URL 只喂给需要字节的渲染分支（image 的 src / docx 的渲染器）；
+        // 下载按钮不再用端点直连 URL（带不上鉴权头必 401），它自己带鉴权现取字节
+        setDownloadUrl(d.objectUrl ?? '')
         setData(d)
       })
       .catch((err) => {
@@ -47,8 +48,8 @@ const DockFileView = memo(function DockFileView({ path, filename }: { path: stri
           const msg = err instanceof TypeError
             ? '无法连接后端服务，请确认 HiMate 已启动'
             : String(err)
-          setDownloadUrl(previewEndpointUrl(path))
-          setData({ kind: 'binary', filename, error: msg })
+          // path 一并带上：错误面板里的下载/另存为按钮靠它重新取字节（网络恢复后仍可拿真文件）
+          setData({ kind: 'binary', path, filename, error: msg })
         }
       })
     return () => {
