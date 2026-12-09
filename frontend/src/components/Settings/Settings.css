@@ -13,8 +13,7 @@
   right: 0;
   height: 100vh;
   height: 100dvh; /* 移动端地址栏/软键盘收起时可视高度变化，优先 dvh */
-  width: min(680px, 94vw);
-  max-width: 100vw;
+  width: clamp(480px, 94vw, 680px); /* 最小 480px、最大 680px，窄窗口跟随 94vw */
   background: var(--color-surface);
   border-left: 1px solid var(--color-border);
   z-index: 61;

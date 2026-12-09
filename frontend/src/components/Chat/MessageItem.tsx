@@ -6,6 +6,8 @@ import { copyText } from '../../utils/clipboard'
 import MarkdownContent from './MarkdownContent'
 import TurnProcess, { hasProcessContent } from './TurnProcess'
 import Lightbox from './Lightbox'
+import NineSpinner from './NineSpinner'
+import BarsSpinner from './BarsSpinner'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -327,9 +329,6 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
         {/* 回复过程折叠组：思考/工具/技能按发生顺序交替，最下面是最终文本（时序化气泡） */}
         {!isUser && <TurnProcess message={message} />}
 
-        {/* 文档产物卡：本轮 write_file/edit_file 写出的可预览文档，点击打开预览侧边栏 */}
-        {!isUser && <DocArtifactCards message={message} />}
-
         {message.fileName && (
           message.filePath ? (
             <button
@@ -382,14 +381,21 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             ) : message.content ? (
               /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
               <MarkdownContent text={message.content} className="message-text" />
+            ) : message.isStreaming && message.type === 'text' ? (
+              /* 流式中尚无内容：九宫格占位放气泡内，由气泡 padding 对称包裹（此前占位挂在气泡外，上方空气泡壳的 padding 造成上间隙下无间隙） */
+              <span className="message-typing" aria-label="正在思考">
+                <NineSpinner />
+              </span>
             ) : (
               /* 已结束但内容为空时显示占位（覆盖历史空消息；停止场景已在外层排除） */
               <div className="message-text">
                 {!message.isStreaming && !message.error && EMPTY_REPLY}
               </div>
             )}
-            {/* 流式光标 */}
-            {message.isStreaming && <span className="streaming-cursor">▋</span>}
+            {/* 文档产物卡：本轮 write_file/edit_file 写出的文档，挂在气泡内正文最下方（用户插话 2026-12-09），点击打开预览侧边栏 */}
+            {!isUser && <DocArtifactCards message={message} />}
+            {/* 流式角标：三竖条脉冲挂气泡右上角，有正文或思考/工具过程内容即出现（否则模型先流思考的阶段两个指示器都不亮，看似 loading 消失），流结束即卸载消失 */}
+            {message.isStreaming && (!!message.content || hasProcessContent(message)) && <BarsSpinner size={16} className="streaming-cursor" />}
             {/* 气泡悬浮动作：复制（两种气泡都有）+ 从此处编辑（仅用户气泡） */}
             {!message.isStreaming && !!message.content && (
               <div className="message-bubble__actions">
@@ -421,13 +427,6 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
               </div>
             )}
           </div>
-        )}
-
-        {/* 流式进行中且尚无内容时的占位（过程组已显示活跃信号时不再叠三点） */}
-        {message.isStreaming && !message.content && message.type === 'text' && !hasProcessContent(message) && (
-          <span className="message-typing">
-            <span /> <span /> <span />
-          </span>
         )}
 
         {/* 错误信息（分级提示；可重试错误码且上一条为纯文本时提供重试按钮） */}

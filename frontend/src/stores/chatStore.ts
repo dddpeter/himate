@@ -148,8 +148,21 @@ function loadMessages(sessionId: string): Message[] {
     }
     return next
   })
-  if (changed) lsSet(MSGS_KEY_PREFIX + sessionId, restored)
-  return restored
+  // 同 id 去重自愈：addMessage 幂等守卫（观看端 join 重放复用发起端 id 曾无条件 append）
+  // 生效前的存量双份，不清理会持续触发 React key 重复警告。保留首份——双份都被
+  // updateMessage 按 id 同步改写，内容等价；changed 置位让干净数据写回 localStorage。
+  const seen = new Set<string>()
+  const deduped: Message[] = []
+  for (const m of restored) {
+    if (seen.has(m.id)) {
+      changed = true
+      continue
+    }
+    seen.add(m.id)
+    deduped.push(m)
+  }
+  if (changed) lsSet(MSGS_KEY_PREFIX + sessionId, deduped)
+  return deduped
 }
 
 interface ChatState {
@@ -840,11 +853,16 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       const sid = targetSessionId ?? get().sessionId
       if (sid === get().sessionId) {
+        // 幂等守卫：同 id 已存在则不重复插入。观看端 join 重放/多窗口合并复用发起端消息 id
+        // （「停止后重试」等活跃流场景高发），本地已有该气泡时再 append 会造成 React key
+        // 重复 + persistAndSync 落盘双份（刷新后仍在）。幂等即既有的「合并去重」语义。
+        if (get().messages.some((m) => m.id === id)) return id
         const next = [...get().messages, full]
         set({ messages: next })
         persistAndSync(sid, next)
       } else {
         const cache = get().messagesBySession[sid] ?? loadMessages(sid)
+        if (cache.some((m) => m.id === id)) return id
         const next = [...cache, full]
         set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
         persistAndSync(sid, next)

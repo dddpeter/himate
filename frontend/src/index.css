@@ -67,8 +67,11 @@
   /* ---- body aurora 背景（随主题整块替换）---- */
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  /* ---- 气泡 ---- */
-  --color-user-bubble: rgba(77, 124, 255, 0.1);
+  /* ---- 气泡（三角对立配色：主题色 H 留给界面强调，用户气泡 H+120°，AI 气泡 H+240°）---- */
+  --color-triad-a: oklch(0.63 0.16 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙 */
+  --color-triad-b: oklch(0.63 0.16 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿 */
+--color-complement: oklch(0.63 0.16 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（文件卡片补色） */
+  --color-user-bubble: oklch(0.63 0.16 22 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;   /* assistant 平铺无气泡（时间线） */
 
@@ -166,7 +169,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.67 0.19 45 / 0.1);
+  --color-triad-a: oklch(0.72 0.16 165);         /* 主题橙 45° + 120° ≈ 165° 青绿 */
+  --color-triad-b: oklch(0.72 0.16 285);         /* 主题橙 45° + 240° ≈ 285° 紫 */
+--color-complement: oklch(0.72 0.16 225);      /* 主题橙 45° + 180° ≈ 225° 青蓝（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.16 165 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -227,7 +233,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.7 0.17 162 / 0.1);
+  --color-triad-a: oklch(0.72 0.15 282);         /* 主题绿 162° + 120° ≈ 282° 紫 */
+  --color-triad-b: oklch(0.72 0.15 42);          /* 主题绿 162° + 240° ≈ 42° 橙 */
+--color-complement: oklch(0.72 0.15 342);      /* 主题绿 162° + 180° ≈ 342° 玫瑰粉（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.15 282 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -290,7 +299,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.55 0.14 162 / 0.08);
+  --color-triad-a: oklch(0.6 0.14 282);          /* 主题绿 162° + 120° ≈ 282° 紫（亮底压深档） */
+  --color-triad-b: oklch(0.6 0.14 42);           /* 主题绿 162° + 240° ≈ 42° 橙（亮底压深档） */
+--color-complement: oklch(0.6 0.14 342);       /* 主题绿 162° + 180° ≈ 342° 玫瑰粉（亮底压深档） */
+  --color-user-bubble: oklch(0.6 0.14 282 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -353,7 +365,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.55 0.2 262 / 0.08);
+  --color-triad-a: oklch(0.55 0.14 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙（亮底压深档） */
+  --color-triad-b: oklch(0.55 0.14 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿（亮底压深档） */
+--color-complement: oklch(0.55 0.14 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（亮底压深档） */
+  --color-user-bubble: oklch(0.55 0.14 22 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -416,7 +431,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.6 0.19 45 / 0.08);
+  --color-triad-a: oklch(0.6 0.14 165);          /* 主题橙 45° + 120° ≈ 165° 青绿（亮底压深档） */
+  --color-triad-b: oklch(0.6 0.14 285);          /* 主题橙 45° + 240° ≈ 285° 紫（亮底压深档） */
+--color-complement: oklch(0.6 0.14 225);       /* 主题橙 45° + 180° ≈ 225° 青蓝（亮底压深档） */
+  --color-user-bubble: oklch(0.6 0.14 165 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -477,7 +495,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.67 0.2 355 / 0.1);
+  --color-triad-a: oklch(0.72 0.15 115);         /* 主题粉 355° + 120° ≈ 115° 绿 */
+  --color-triad-b: oklch(0.72 0.15 235);         /* 主题粉 355° + 240° ≈ 235° 蓝 */
+--color-complement: oklch(0.72 0.15 175);      /* 主题粉 355° + 180° ≈ 175° 青绿（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.15 115 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -538,7 +559,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.66 0.19 300 / 0.1);
+  --color-triad-a: oklch(0.72 0.15 60);          /* 主题紫 300° + 120° ≈ 60° 黄绿 */
+  --color-triad-b: oklch(0.72 0.15 180);         /* 主题紫 300° + 240° ≈ 180° 青 */
+--color-complement: oklch(0.72 0.15 120);      /* 主题紫 300° + 180° ≈ 120° 草绿（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.15 60 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -601,7 +625,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.55 0.2 355 / 0.08);
+  --color-triad-a: oklch(0.55 0.13 115);         /* 主题粉 355° + 120° ≈ 115° 绿（亮底压深档） */
+  --color-triad-b: oklch(0.55 0.13 235);         /* 主题粉 355° + 240° ≈ 235° 蓝（亮底压深档） */
+--color-complement: oklch(0.55 0.13 175);      /* 主题粉 355° + 180° ≈ 175° 青绿（亮底压深档） */
+  --color-user-bubble: oklch(0.55 0.13 115 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -664,7 +691,10 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
-  --color-user-bubble: oklch(0.5 0.18 300 / 0.08);
+  --color-triad-a: oklch(0.5 0.14 60);           /* 主题紫 300° + 120° ≈ 60° 黄绿（亮底压深档） */
+  --color-triad-b: oklch(0.5 0.14 180);          /* 主题紫 300° + 240° ≈ 180° 青（亮底压深档） */
+--color-complement: oklch(0.5 0.14 120);       /* 主题紫 300° + 180° ≈ 120° 草绿（亮底压深档） */
+  --color-user-bubble: oklch(0.5 0.14 60 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }

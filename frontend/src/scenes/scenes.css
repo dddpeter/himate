@@ -413,9 +413,11 @@
    设计目标：几十到几百个场景下依然可用。
    ============================================================ */
 
-/* 抽屉加宽（网格需要比设置抽屉更宽） */
-.settings-drawer.scene-center {
-  width: min(560px, 94vw);
+/* 抽屉加宽（网格需要比设置抽屉更宽），min-width 起点对齐设置抽屉 */
+@media (min-width: 769px) {
+  .settings-drawer.scene-center {
+    width: clamp(560px, 94vw, 860px);
+  }
 }
 
 /* ---------- 首页工具区：搜索 + 分类 chips ---------- */

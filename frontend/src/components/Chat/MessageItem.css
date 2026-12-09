@@ -166,10 +166,10 @@
   50% { opacity: 0.35; }
 }
 
-/* ---- 用户消息：轻气泡（accent-soft 底 + 紫细边框）---- */
+/* ---- 用户消息：三角对立配色（底/边框/悬浮动作色全走 --color-triad-a = 主题色 H+120°）---- */
 .message-item--user .message-bubble {
   background: var(--color-user-bubble);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 32%, transparent);
+  border: 1px solid color-mix(in oklch, var(--color-triad-a) 36%, transparent);
   border-radius: 12px;
   padding: 9px 14px;
   max-width: 78%;
@@ -180,10 +180,10 @@
   color: var(--color-text);
 }
 
-/* ---- assistant：浅底气泡（与用户气泡呼应，markdown 全宽排版）---- */
+/* ---- assistant：三角对立配色另一角（--color-triad-b = 主题色 H+240°，与用户气泡、主题色三方等距）---- */
 .message-item--assistant .message-bubble {
-  background: var(--color-assistant-bubble);
-  border: 1px solid rgba(148, 163, 184, 0.14);
+  background: color-mix(in oklch, var(--color-triad-b) 7%, transparent);
+  border: 1px solid color-mix(in oklch, var(--color-triad-b) 16%, transparent);
   border-radius: 12px;
   padding: 9px 14px;
   white-space: normal;
@@ -215,6 +215,10 @@
 /* 悬停整条消息（含气泡下方动作区自身）保持可见 */
 .message-item:hover .message-bubble__actions,
 .message-bubble__actions:hover { opacity: 1; }
+/* 用户气泡的动作条跟随三角对位色（区别于 assistant 气泡的 H+240° 色） */
+.message-item--user .message-bubble__action {
+  color: var(--color-triad-a);
+}
 .message-bubble__action {
   display: inline-flex;
   align-items: center;
@@ -336,10 +340,10 @@
 }
 
 .message-text th {
-  /* 琥珀金实色表头（文字色随主题：暗底亮琥珀/亮底深琥珀） */
-  background: color-mix(in srgb, var(--color-warning) 14%, var(--color-surface));
-  border-bottom: 1px solid color-mix(in srgb, var(--color-warning) 38%, transparent);
-  color: var(--color-warning);
+  /* 主题色表头：底色加重压过气泡自带的淡底，文字走主题色（暗底提亮档/亮底加深档，均满足对比） */
+  background: color-mix(in srgb, var(--color-primary) 22%, var(--color-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
+  color: var(--color-primary);
   font-weight: 600;
 }
 
@@ -370,11 +374,13 @@
 /* ---- 附件/文件标签：chip 风 ---- */
 /* ==================== 文档产物卡：write_file/edit_file 写出的可预览文档 ==================== */
 .doc-artifacts {
-  display: flex;
-  /* 一行多张（2026-12-09 KNOWN-ISSUE）：卡片定宽自适应换行，多文件不再一张一行的长串 */
-  flex-wrap: wrap;
+  /* 一行多张（2026-12-09 KNOWN-ISSUE）：auto-fill 网格定宽单元格，超出即换行；
+     领券记录墙同款方案（267e642）——原 flex 1 1 200px 会把每行拉伸填满才换行，看起来像不换行 */
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
   gap: 6px;
-  align-self: flex-start;
+  /* 与上下正文拉开距离（卡片有独立底色/边框，贴着文字显挤） */
+  margin: 10px 0;
   min-width: 0;
   max-width: 100%;
 }
@@ -383,13 +389,13 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  flex: 1 1 200px;
-  max-width: 260px;
+  /* 尺寸交给网格列（minmax 220px,1fr），自身只负责内部分布与省略号链 */
   min-width: 0;
   padding: 8px 12px;
-  border: 1px solid var(--color-border);
+  /* 文件卡片补色底：主题色 H+180° 淡染（10%），边框同源加深——与气泡三角对立色系呼应又区分 */
+  border: 1px solid color-mix(in oklch, var(--color-complement) 28%, transparent);
   border-radius: 10px;
-  background: var(--color-surface);
+  background: color-mix(in oklch, var(--color-complement) 10%, var(--color-surface));
   cursor: pointer;
   text-align: left;
   transition: border-color 0.15s ease, background 0.15s ease;
@@ -563,52 +569,73 @@
   transform: translateY(-2px);
 }
 
-/* 流式光标：呼吸闪烁 */
+/* 流式光标：三竖条角标（BarsSpinner），挂气泡右上角（.message-bubble 已 relative）；有正文才渲染，
+   isStreaming 结束即卸载消失。色随 AI 三角色与气泡同源 */
 .streaming-cursor {
-  display: inline-block;
-  margin-left: 1px;
-  color: var(--color-role-ai);
-  animation: breathe 1.1s ease-in-out infinite;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  color: var(--color-triad-b);
+  opacity: 0.85;
 }
 
-@keyframes breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.25; }
+/* 三竖条脉冲（equalizer 风格，动画照搬用户 SVG：负 delay 交错相位，波形扫过三根条） */
+.bars-spinner .spinner_GmWz { animation: bars-pulse 0.8s linear infinite; animation-delay: -0.8s; }
+.bars-spinner .spinner_NuDr { animation-delay: -0.65s; }
+.bars-spinner .spinner_OlQ0 { animation-delay: -0.5s; }
+
+@keyframes bars-pulse {
+  93.75%, 100% { opacity: 0.2; }
 }
 
-/* 输入中占位（三点） */
+@media (prefers-reduced-motion: reduce) {
+  .bars-spinner rect { animation: none; }
+}
+
+/* 输入中占位：九宫格方块脉冲（SVG 几何动画：x/y/width/height 走 CSS，SVG2 geometry properties）
+   颜色走 currentColor = AI 三角色（--color-triad-b），暗/亮主题均可见；原 SVG 默认黑 fill 在暗底不可见 */
 .message-typing {
   display: inline-flex;
-  gap: 4px;
-  padding: 6px 0;
+  padding: 3px 0;
+  color: var(--color-triad-b);
 }
 
-.message-typing span {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--color-faint);
-  animation: typing 1.2s ease-in-out infinite;
+.message-typing svg {
+  display: block;
 }
 
-.message-typing span:nth-child(2) {
-  animation-delay: 0.15s;
+.message-typing rect {
+  fill: currentColor;
 }
 
-.message-typing span:nth-child(3) {
-  animation-delay: 0.3s;
+.spinner_zWVm { animation: spinner-shrink 1.2s linear infinite, spinner-pos-1 1.2s linear infinite; }
+.spinner_gfyD { animation: spinner-shrink 1.2s linear infinite, spinner-pos-2 1.2s linear infinite; animation-delay: 0.1s; }
+.spinner_T5JJ { animation: spinner-shrink 1.2s linear infinite, spinner-pos-3 1.2s linear infinite; animation-delay: 0.1s; }
+.spinner_E3Wz { animation: spinner-shrink 1.2s linear infinite, spinner-pos-4 1.2s linear infinite; animation-delay: 0.2s; }
+.spinner_g2vs { animation: spinner-shrink 1.2s linear infinite, spinner-pos-5 1.2s linear infinite; animation-delay: 0.2s; }
+.spinner_ctYB { animation: spinner-shrink 1.2s linear infinite, spinner-pos-6 1.2s linear infinite; animation-delay: 0.2s; }
+.spinner_BDNj { animation: spinner-shrink 1.2s linear infinite, spinner-pos-7 1.2s linear infinite; animation-delay: 0.3s; }
+.spinner_rCw3 { animation: spinner-shrink 1.2s linear infinite, spinner-pos-8 1.2s linear infinite; animation-delay: 0.3s; }
+.spinner_Rszm { animation: spinner-shrink 1.2s linear infinite, spinner-pos-9 1.2s linear infinite; animation-delay: 0.4s; }
+
+@keyframes spinner-shrink {
+  0%, 50% { width: 7.33px; height: 7.33px; }
+  25% { width: 1.33px; height: 1.33px; }
 }
 
-@keyframes typing {
-  0%,
-  60%,
-  100% {
-    transform: translateY(0);
-    opacity: 0.5;
-  }
-  30% {
-    transform: translateY(-4px);
-    opacity: 1;
+@keyframes spinner-pos-1 { 0%, 50% { x: 1px; y: 1px; } 25% { x: 4px; y: 4px; } }
+@keyframes spinner-pos-2 { 0%, 50% { x: 8.33px; y: 1px; } 25% { x: 11.33px; y: 4px; } }
+@keyframes spinner-pos-3 { 0%, 50% { x: 1px; y: 8.33px; } 25% { x: 4px; y: 11.33px; } }
+@keyframes spinner-pos-4 { 0%, 50% { x: 15.66px; y: 1px; } 25% { x: 18.66px; y: 4px; } }
+@keyframes spinner-pos-5 { 0%, 50% { x: 8.33px; y: 8.33px; } 25% { x: 11.33px; y: 11.33px; } }
+@keyframes spinner-pos-6 { 0%, 50% { x: 1px; y: 15.66px; } 25% { x: 4px; y: 18.66px; } }
+@keyframes spinner-pos-7 { 0%, 50% { x: 15.66px; y: 8.33px; } 25% { x: 18.66px; y: 11.33px; } }
+@keyframes spinner-pos-8 { 0%, 50% { x: 8.33px; y: 15.66px; } 25% { x: 11.33px; y: 18.66px; } }
+@keyframes spinner-pos-9 { 0%, 50% { x: 15.66px; y: 15.66px; } 25% { x: 18.66px; y: 18.66px; } }
+
+@media (prefers-reduced-motion: reduce) {
+  .message-typing rect {
+    animation: none;
   }
 }
 

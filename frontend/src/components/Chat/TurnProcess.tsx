@@ -3,6 +3,7 @@ import type { Message, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
+import BarsSpinner from './BarsSpinner'
 import './TurnProcess.css'
 
 /**
@@ -192,7 +193,7 @@ const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment;
       {open && (
         <pre className="turn-process__io turn-process__io--in turn-process__thinking">
           {text}
-          {live && <span className="streaming-cursor">▋</span>}
+          {live && <span className="turn-process__thinking-cursor"><BarsSpinner size={12} /></span>}
         </pre>
       )}
     </div>
