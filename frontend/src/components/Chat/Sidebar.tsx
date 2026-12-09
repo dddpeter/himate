@@ -99,6 +99,12 @@ const Icon = {
       <line x1="12" y1="7" x2="12" y2="11" /><line x1="10" y1="9" x2="14" y2="9" />
     </svg>
   ),
+  /** 项目归档（lucide archive：箱体+盖板）——与已有 Archive 图标同形，项目分组复用 */
+  ArchiveBox: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="3" width="20" height="5" rx="1" /><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8" /><path d="M10 12h4" />
+    </svg>
+  ),
   Plus: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
@@ -296,6 +302,8 @@ const goChat = () => useUiStore.getState().setView('chat')
 const UNGROUPED_ID = '__ungrouped__'
 /** 已归档分区在折叠集合中的哨兵 id（同上） */
 const ARCHIVED_ID = '__archived__'
+/** 已归档项目分组在折叠集合中的哨兵 id（同上） */
+const ARCHIVED_PROJECTS_ID = '__archived_projects__'
 
 function readCollapsedProjects(): Set<string> {
   try {
@@ -310,7 +318,7 @@ function readCollapsedProjects(): Set<string> {
 export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const {
     newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams, dismissedStreams,
-    projects, loadProjects, removeProject, assignSession, draft, renameSession,
+    projects, loadProjects, archiveProject, archivedProjects, restoreProject, assignSession, draft, renameSession,
   } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
   /** 后端应用版本（侧边栏底部展示 + 关于弹窗入口）；取不到时不显示假版本 */
@@ -320,7 +328,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   // 手动压缩记忆：进行中的会话 id + 瞬时结果提示（2.5s 自动消退）
   const [compactBusyId, setCompactBusyId] = useState<string | null>(null)
   const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
-  const [confirmDeleteProject, setConfirmDeleteProject] = useState<string | null>(null)
+  const [confirmArchiveProject, setConfirmArchiveProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
   const [moveMenu, setMoveMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
@@ -474,13 +482,14 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     window.setTimeout(() => setCompactHint((cur) => (cur?.id === id ? null : cur)), 2500)
   }
 
-  const handleDeleteProject = (id: string) => {
-    if (confirmDeleteProject !== id) {
-      setConfirmDeleteProject(id)
+  /** 归档项目（两段式确认；归档不删，其下会话入口随项目隐藏，可恢复） */
+  const handleArchiveProject = (id: string) => {
+    if (confirmArchiveProject !== id) {
+      setConfirmArchiveProject(id)
       return
     }
-    setConfirmDeleteProject(null)
-    void removeProject(id)
+    setConfirmArchiveProject(null)
+    void archiveProject(id)
   }
 
   const toggleProjectCollapse = (id: string) => {
@@ -512,12 +521,14 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   }
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
+  const archivedProjectsCollapsed = collapsedProjects.has(ARCHIVED_PROJECTS_ID)
 
   /** 可折叠分区 id 全集：项目分区 + 未分组 + 已归档（有归档会话时） */
   const collapsibleIds = [
     ...projects.map((p) => p.id),
     UNGROUPED_ID,
     ...(archivedSessions.length > 0 ? [ARCHIVED_ID] : []),
+    ...(archivedProjects.length > 0 ? [ARCHIVED_PROJECTS_ID] : []),
   ]
   /** 是否所有分区均已折叠：决定一键按钮当前语义是「全部展开」还是「全部折叠」 */
   const allCollapsed = collapsibleIds.every((id) => collapsedProjects.has(id))
@@ -877,20 +888,18 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                           <Icon.Pencil />
                         </button>
                         <button type="button" className="sidebar__session-del"
-                          onClick={() => handleDeleteProject(p.id)} data-tip="删除项目（会话回落未分组）">
-                          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
-                            <path d="M3 6h18M8 6V4a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-                          </svg>
+                          onClick={() => handleArchiveProject(p.id)} data-tip="归档项目（其下会话入口隐藏，可恢复）">
+                          <Icon.ArchiveBox />
                         </button>
                       </span>
                     </div>
-                    {confirmDeleteProject === p.id && (
+                    {confirmArchiveProject === p.id && (
                       <div className="sidebar__project-confirm">
-                        <span>删除后其下 {list.length} 个会话将移至未分组</span>
+                        <span>归档后「{p.name}」及其下 {list.length} 个会话入口将隐藏，可在底部「已归档项目」恢复</span>
                         <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
-                          onClick={() => handleDeleteProject(p.id)}>确认删除</button>
+                          onClick={() => handleArchiveProject(p.id)}>确认归档</button>
                         <button type="button" className="sidebar__session-del"
-                          onClick={() => setConfirmDeleteProject(null)}>✕</button>
+                          onClick={() => setConfirmArchiveProject(null)}>✕</button>
                       </div>
                     )}
                     {!isCollapsed && list.map(renderSession)}
@@ -929,6 +938,37 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                 </button>
               </div>
               {!archivedCollapsed && archivedSessions.map(renderArchivedSession)}
+            </div>
+          )}
+
+          {/* 已归档项目分组（「删除项目」的新语义）：只露条目数，不露会话；可整体恢复到项目列表 */}
+          {archivedProjects.length > 0 && (
+            <div className="sidebar__project sidebar__archived-projects">
+              <div className="sidebar__project-head">
+                <button
+                  type="button"
+                  className="sidebar__project-toggle"
+                  onClick={() => toggleProjectCollapse(ARCHIVED_PROJECTS_ID)}
+                  data-tip={archivedProjectsCollapsed ? '展开' : '折叠'}
+                >
+                  <span className={`sidebar__project-chevron ${archivedProjectsCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                    <Icon.Chevron />
+                  </span>
+                  <Icon.Folder />
+                  <span className="sidebar__project-name">已归档项目</span>
+                  <span className="sidebar__project-count">{archivedProjects.length}</span>
+                </button>
+              </div>
+              {!archivedProjectsCollapsed && archivedProjects.map((p) => (
+                <div key={p.id} className="sidebar__archived-project-row">
+                  <span className="sidebar__session-title" data-tip={`已归档 · ${p.sessionCount} 条会话`}>{p.name}</span>
+                  <span className="sidebar__project-count">{p.sessionCount}</span>
+                  <button type="button" className="sidebar__session-del" data-tip="恢复到项目列表"
+                    onClick={() => void restoreProject(p.id)}>
+                    <Icon.Restore />
+                  </button>
+                </div>
+              ))}
             </div>
           )}
         </div>

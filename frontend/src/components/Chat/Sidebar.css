@@ -870,6 +870,30 @@
   margin-left: 14px;
 }
 
+/* ---- 已归档项目分组：行 = 名称 + 会话数 + 恢复按钮；只露条目数不露会话 ---- */
+.sidebar__archived-project-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 4px 5px 22px;
+  border-left: 1px dashed var(--color-border);
+  min-width: 0;
+}
+
+.sidebar__archived-project-row .sidebar__session-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.sidebar__archived-project-row .sidebar__session-del {
+  opacity: 0;
+  transition: opacity 0.15s ease;
+}
+
+.sidebar__archived-project-row:hover .sidebar__session-del {
+  opacity: 1;
+}
+
 /* 「移动到项目」弹出菜单：fixed 定位（坐标由 tsx 计算），不被侧栏滚动容器裁剪 */
 .sidebar__move-menu {
   position: fixed;

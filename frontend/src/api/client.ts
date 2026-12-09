@@ -239,6 +239,7 @@ export interface ProjectDto {
   createdAt: number
   updatedAt: number
   sessionCount: number
+  archived?: boolean
 }
 
 /** 项目清单（含会话数）；失败返回空 */
@@ -274,9 +275,35 @@ export async function updateProject(
   return data.project
 }
 
-/** 删除项目（其下会话回落未分组）；失败抛错 */
+/** 删除项目（其下会话回落未分组）；失败抛错。UI 已不暴露——语义改为归档，此 API 仅留后路 */
 export async function deleteProject(id: string): Promise<void> {
   await http.delete(`/projects/${id}`)
+}
+
+/** 归档项目（隐藏不删，其下会话入口随之隐藏；可恢复）；失败抛错 */
+export async function archiveProject(id: string): Promise<void> {
+  await http.put(`/projects/${id}/archived`, { archived: true })
+}
+
+/** 已归档项目摘要（仅 id/name/会话数）；失败返回空 */
+export interface ArchivedProjectDto {
+  id: string
+  name: string
+  sessionCount: number
+}
+
+export async function fetchArchivedProjects(): Promise<ArchivedProjectDto[]> {
+  try {
+    const { data } = await http.get<{ projects: ArchivedProjectDto[] }>('/projects/archived')
+    return data.projects ?? []
+  } catch {
+    return []
+  }
+}
+
+/** 恢复项目到项目列表；失败抛错 */
+export async function restoreProject(id: string): Promise<void> {
+  await http.put(`/projects/${id}/archived`, { archived: false })
 }
 
 // ==================== 目录浏览（项目目录选择器） ====================

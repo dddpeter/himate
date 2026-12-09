@@ -2,6 +2,7 @@ import { create } from 'zustand'
 import type { CompactionNotice, ConfirmRequest, Message, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
+  archiveProject as archiveProjectApi,
   createProject,
   deleteProject,
   fetchActiveStreams,
@@ -14,8 +15,10 @@ import {
   pushSessionMessagesBeacon,
   putConfig,
   putSessionMeta,
+  restoreProject as restoreProjectApi,
   setSessionArchived,
   updateProject,
+  fetchArchivedProjects,
   type ActiveStream,
   type ProjectDto,
 } from '../api/client'
@@ -184,12 +187,18 @@ interface ChatState {
   consumeInterjection: (sessionId: string, round: number) => void
   /** 插话未送达（interjection_undelivered 事件）：把匹配的气泡标记「未送达」供补发与展示 */
   markInterjectionsUndelivered: (sessionId: string, texts: string[]) => void
-  /** 项目清单（会话分组），loadProjects 拉取 */
+  /** 项目清单（活跃项目，会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
+  /** 已归档项目摘要（仅 id/name/会话数）：侧栏归档分组只露条目，不露会话 */
+  archivedProjects: { id: string; name: string; sessionCount: number }[]
   loadProjects: () => Promise<void>
   createProject: (name: string, dirs?: string[], env?: Record<string, string>) => Promise<ProjectDto>
   editProject: (id: string, patch: { name?: string; dirs?: string[] | null; env?: Record<string, string> | null }) => Promise<void>
   removeProject: (id: string) => Promise<void>
+  /** 归档项目：活跃列表移除、归档摘要入列；其下会话保留归属、入口隐藏（可整体恢复） */
+  archiveProject: (id: string) => Promise<void>
+  /** 恢复归档项目回项目列表 */
+  restoreProject: (id: string) => Promise<void>
   /** 把会话移入/移出项目（null = 回落未分组）；本地即时生效并推送服务端 */
   assignSession: (id: string, projectId: string | null) => void
   /** 各会话选用的模型档案 id（会话隔离；空串=服务端默认模型） */
@@ -468,13 +477,15 @@ export const useChatStore = create<ChatState>((set, get) => {
     lastInterjection: {},
     dismissedStreams: dismissedInit,
     projects: [],
+    archivedProjects: [],
     sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
     sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
     sessionChatModes: lsGet<Record<string, string>>(ACTIVE_CHAT_MODES_KEY, {}),
     compactions: {},
 
     loadProjects: async () => {
-      set({ projects: await fetchProjects() })
+      const [projects, archivedProjects] = await Promise.all([fetchProjects(), fetchArchivedProjects()])
+      set({ projects, archivedProjects })
     },
 
     createProject: async (name, dirs, env) => {
@@ -496,6 +507,37 @@ export const useChatStore = create<ChatState>((set, get) => {
         sessions: get().sessions.map((s) => (s.projectId === id ? { ...s, projectId: null } : s)),
       })
       lsSet(SESSIONS_KEY, { list: get().sessions, activeId: get().sessionId })
+    },
+
+    archiveProject: async (id) => {
+      await archiveProjectApi(id)
+      // 归档不解除会话归属：会话 meta 保持 projectId，只是项目不在活跃列表，入口随之隐藏
+      set({
+        projects: get().projects.filter((p) => p.id !== id),
+        archivedProjects: [...get().archivedProjects, {
+          id,
+          name: get().projects.find((p) => p.id === id)?.name ?? '',
+          sessionCount: get().projects.find((p) => p.id === id)?.sessionCount ?? 0,
+        }],
+      })
+      lsSet(SESSIONS_KEY, { list: get().sessions, activeId: get().sessionId })
+    },
+
+    restoreProject: async (id) => {
+      await restoreProjectApi(id)
+      const meta = get().archivedProjects.find((p) => p.id === id)
+      set({
+        archivedProjects: get().archivedProjects.filter((p) => p.id !== id),
+        projects: [...get().projects, {
+          id,
+          name: meta?.name ?? '',
+          dirs: [],
+          env: {},
+          createdAt: 0,
+          updatedAt: Date.now(),
+          sessionCount: meta?.sessionCount ?? 0,
+        }],
+      })
     },
 
     assignSession: (id, projectId) => {

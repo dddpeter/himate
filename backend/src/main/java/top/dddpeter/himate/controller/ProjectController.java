@@ -48,7 +48,7 @@ public class ProjectController {
         this.json = json;
     }
 
-    /** 项目清单（含会话数）。 */
+    /** 项目清单（活跃项目，含会话数）。 */
     @GetMapping("/projects")
     public Map<String, Object> list() {
         List<Map<String, Object>> projects = new ArrayList<>();
@@ -66,9 +66,26 @@ public class ProjectController {
             item.put("createdAt", row.get("created_at"));
             item.put("updatedAt", row.get("updated_at"));
             item.put("sessionCount", row.get("session_count"));
+            Object archivedRaw = row.get("archived");
+            item.put("archived", archivedRaw instanceof Boolean b ? b
+                    : archivedRaw instanceof Number n && n.intValue() == 1);
             projects.add(item);
         }
         return Map.of("ok", true, "projects", projects);
+    }
+
+    /** 已归档项目摘要（仅 id/name/会话数）：侧栏归档分组只露条目数，不露会话与目录。 */
+    @GetMapping("/projects/archived")
+    public Map<String, Object> archivedList() {
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (Map<String, Object> row : store.listArchivedWithCount()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("id", row.get("id"));
+            item.put("name", row.get("name"));
+            item.put("sessionCount", row.get("session_count"));
+            items.add(item);
+        }
+        return Map.of("ok", true, "projects", items);
     }
 
     /** 创建项目。dirs/env 可省略；校验失败抛 IllegalArgumentException → 400。 */
@@ -113,6 +130,21 @@ public class ProjectController {
         }
         store.update(next);
         return Map.of("ok", true, "project", projectMap(store.get(id), 0));
+    }
+
+    /** 归档/恢复项目（归档不删，可恢复；其下会话入口随之隐藏）。 */
+    @PutMapping("/projects/{id}/archived")
+    public Map<String, Object> setArchived(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        ProjectStore.Project current = store.get(id);
+        if (current == null) {
+            throw new IllegalArgumentException("项目不存在：" + id);
+        }
+        boolean archived = body.get("archived") instanceof Boolean b && b
+                || body.getOrDefault("archived", 0) instanceof Number n && n.intValue() == 1;
+        store.setArchived(id, archived);
+        return Map.of("ok", true, "message", archived
+                ? "项目「" + current.name() + "」已归档（可随时恢复）"
+                : "项目「" + current.name() + "」已恢复到项目列表");
     }
 
     /** 删除项目；其下会话回落未分组。 */

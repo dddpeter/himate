@@ -219,6 +219,8 @@ public class DbConfig {
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id)");
         // 旧库补列：会话归档标志（1=已归档，列表隐藏可恢复；「删除」语义全面改为「归档」）
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+        // 旧库补列：项目归档标志（1=已归档；「删除项目」语义改为「归档」，可恢复）
+        addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
         // 旧库补列：项目多目录（JSON 数组；旧 dir 列保留为主目录兼容读）
         addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN dirs_json TEXT");
         // 定时任务（PLAN-CAPABILITY-UPGRADES 一）：schedule_spec 形如 cron:<5字段> / interval:<秒> / date:<ISO8601>

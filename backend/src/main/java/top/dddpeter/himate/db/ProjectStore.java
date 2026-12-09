@@ -70,12 +70,20 @@ public class ProjectStore {
     private static final String SELECT_COLUMNS =
             "id, name, dir, dirs_json, env_json, created_at, updated_at";
 
-    /** 全部项目（按创建时间正序），附带会话数。 */
+    /** 全部活跃项目（按创建时间正序），附带会话数。 */
     public List<Map<String, Object>> listWithCount() {
         return jdbc.queryForList("""
-                SELECT p.id, p.name, p.dir, p.dirs_json, p.env_json, p.created_at, p.updated_at,
+                SELECT p.id, p.name, p.dir, p.dirs_json, p.env_json, p.created_at, p.updated_at, p.archived,
                        (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.id) AS session_count
-                FROM projects p ORDER BY p.created_at ASC, p.id ASC""");
+                FROM projects p WHERE p.archived = 0 ORDER BY p.created_at ASC, p.id ASC""");
+    }
+
+    /** 已归档项目摘要（仅 id/name/会话数）：侧栏归档分组只露条目数，不露会话与目录。 */
+    public List<Map<String, Object>> listArchivedWithCount() {
+        return jdbc.queryForList("""
+                SELECT p.id, p.name,
+                       (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.id) AS session_count
+                FROM projects p WHERE p.archived = 1 ORDER BY p.updated_at DESC, p.id ASC""");
     }
 
     /** 全部项目定义（按创建时间正序）。 */
@@ -147,6 +155,14 @@ public class ProjectStore {
         jdbc.update("UPDATE sessions SET project_id = NULL WHERE project_id = ?", id);
         jdbc.update("DELETE FROM projects WHERE id = ?", id);
         log.info("项目已删除（会话回落未分组）: {}", id);
+    }
+
+    /** 归档/恢复项目（归档不解除会话归属；会话列表里项目下的会话随之隐藏入口，可整体恢复）。 */
+    public void setArchived(String id, boolean archived) {
+        checkId(id);
+        jdbc.update("UPDATE projects SET archived = ?, updated_at = ? WHERE id = ?",
+                archived ? 1 : 0, System.currentTimeMillis(), id);
+        log.info("项目已{}: {}", archived ? "归档" : "恢复", id);
     }
 
     // ==================== 校验 ====================
