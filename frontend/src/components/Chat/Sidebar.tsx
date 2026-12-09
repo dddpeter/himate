@@ -872,7 +872,6 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                         </span>
                         <Icon.Folder />
                         <span className="sidebar__project-name" data-tip={p.dirs.length ? p.dirs.join(" ; ") : p.name}>{p.name}</span>
-                        <span className="sidebar__project-count">{list.length}</span>
                       </button>
                       <span className="sidebar__project-actions">
                         <button type="button" className="sidebar__session-del"
@@ -891,6 +890,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                           onClick={() => handleArchiveProject(p.id)} data-tip="归档项目（其下会话入口隐藏，可恢复）">
                           <Icon.ArchiveBox />
                         </button>
+                        {/* 会话数放动作按钮之后（2026-12-09 提案：项目行的「会话数据」排在归档 icon 后面） */}
+                        <span className="sidebar__project-count">{list.length}</span>
                       </span>
                     </div>
                     {confirmArchiveProject === p.id && (

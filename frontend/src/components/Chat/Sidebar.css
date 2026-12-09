@@ -825,6 +825,13 @@
   opacity: 0;
   transition: opacity 0.15s ease;
 }
+
+/* 动作尾部的会话数徽标（2026-12-09 提案：会话数据排在归档 icon 后面）：
+   跟随 actions 容器 hover 显隐会整行一起淡入淡出——常驻更符合「数据不是动作」的语义 */
+.sidebar__project-actions > .sidebar__project-count {
+  margin-left: 4px;
+  opacity: 1;
+}
 .sidebar__project-head:hover .sidebar__project-actions,
 .sidebar__project-actions:focus-within {
   opacity: 1;
