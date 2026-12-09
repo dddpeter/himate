@@ -32,9 +32,8 @@
   --warm-line: color-mix(in oklab, var(--warm-amber) 26%, transparent);
   --warm-surface: color-mix(in oklab, var(--warm-orange) 7%, var(--color-surface-2));
   --warm-glow: 0 0 16px color-mix(in oklab, var(--warm-orange) 24%, transparent);
-  /* 券场景内强调色整体转暖：面额渐变、CTA 同源 */
-  --grad-accent: linear-gradient(135deg,
-    var(--warm-amber), var(--warm-orange) 55%, var(--warm-coral));
+  /* 券场景内强调色整体转暖：面额、CTA 同源（平面化：实色，取原渐变中点观感） */
+  --grad-accent: color-mix(in oklab, var(--warm-orange) 55%, var(--warm-coral));
 }
 
 /* 券卡占满消息列（父容器 flex 列已按 avatar 缩进，stretch 自然吃满剩余宽度） */
@@ -239,15 +238,14 @@
   transform: scale(0.97);
 }
 
-/* 券面板「去聊天领券」：圆角方块（非胶囊）+ 反色底——任意主题下文字都可读，
-   黄/橙渐变 accent 上叠白字在暖色主题里对比度不足 */
+/* 券面板「去聊天领券」：随券场景暖色 accent 渐变（--grad-accent 在券面板内已重定义为
+   琥珀→橙→珊瑚），暗亮主题均由同源令牌保证对比度；白字在暖橙渐变上可读 */
 .scene-panel__go-chat {
-  align-self: flex-start;
-  border-radius: 12px;
-  padding: 9px 18px;
+  align-self: center; /* 覆盖基类 flex-start：磁贴行内垂直居中 */
+  border-radius: 10px;
+  padding: 8px 14px;
   font-size: var(--text-sm);
-  color: var(--color-bg);
-  background: var(--color-text);
+  flex-shrink: 0;
 }
 .scene-panel__go-chat:hover {
   filter: none;
@@ -632,6 +630,19 @@
   border: 1px solid var(--color-border);
   border-radius: 10px;
   background: color-mix(in oklab, var(--color-surface-2) 70%, transparent);
+}
+/* 「今日领券」磁贴：一行内左右分布——左侧标签+状态，右侧「去聊天领券」主入口 */
+.scene-stat__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.scene-stat__col {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
 }
 .scene-stat__label {
   font-size: var(--text-xs);

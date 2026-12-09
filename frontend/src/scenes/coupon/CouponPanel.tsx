@@ -89,13 +89,20 @@ export default function CouponPanel() {
 
       {status?.enabled ? (
         <>
-          {/* 统计磁贴 */}
+          {/* 统计磁贴：今日领券磁贴内右侧放「去聊天领券」主入口 */}
           <div className="scene-stats">
-            <div className="scene-stat">
-              <span className="scene-stat__label">今日领券</span>
-              <span className={`scene-stat__value scene-card__badge scene-card__badge--${status.todayClaimed ? 'success' : 'muted'}`}>
-                {status.todayClaimed ? '已领取' : '未领取'}
-              </span>
+            <div className="scene-stat scene-stat--with-cta">
+              <div className="scene-stat__row">
+                <div className="scene-stat__col">
+                  <span className="scene-stat__label">今日领券</span>
+                  <span className={`scene-stat__value scene-card__badge scene-card__badge--${status.todayClaimed ? 'success' : 'muted'}`}>
+                    {status.todayClaimed ? '已领取' : '未领取'}
+                  </span>
+                </div>
+                <button type="button" className="scene-card__cta scene-panel__go-chat" onClick={goChat}>
+                  <MeituanLogo /> 去聊天领券
+                </button>
+              </div>
             </div>
             <div className="scene-stat">
               <span className="scene-stat__label">近 15 天记录</span>
@@ -137,12 +144,7 @@ export default function CouponPanel() {
         )}
       </div>
 
-      {/* 去聊天领券：放在记录之后，圆角方块（反色底保证任意主题下文字可读） */}
-      {status?.enabled && (
-        <button type="button" className="scene-card__cta scene-panel__go-chat" onClick={goChat}>
-          <MeituanLogo /> 去聊天领券
-        </button>
-      )}
+      {/* （「去聊天领券」已上移至「今日领券」磁贴行内，2026-12-09） */}
     </div>
   )
 }
