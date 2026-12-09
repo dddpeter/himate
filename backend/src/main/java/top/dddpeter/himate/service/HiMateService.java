@@ -1979,17 +1979,22 @@ public class HiMateService {
     private volatile top.dddpeter.himate.tools.GuardedSearchTool searchBudgetGuard;
 
     private IntentClassifier getClassifier() {
+        // 分类器的两个可配维度：档案（profileId）与推理强度（effort）——任一变更即失效重建
+        String curProfileId = tuningSettings.classifyProfileIdOrDefault();
+        String curEffort = tuningSettings.classifyReasoningEffortOrEmpty();
         boolean stale = cachedClassifier == null
-                || !Objects.equals(cachedClassifierProfileId, tuningSettings.classifyProfileIdOrDefault());
+                || !Objects.equals(cachedClassifierProfileId, curProfileId)
+                || !Objects.equals(cachedClassifierEffort, curEffort);
         if (stale) {
             synchronized (this) {
                 stale = cachedClassifier == null
-                        || !Objects.equals(cachedClassifierProfileId, tuningSettings.classifyProfileIdOrDefault());
+                        || !Objects.equals(cachedClassifierProfileId, curProfileId)
+                        || !Objects.equals(cachedClassifierEffort, curEffort);
                 if (stale) {
                     // 意图分类默认走 default 档案（省 token 降延迟）；db 配置轻量档案
                     // （agent.classify.profile-id，设置页「意图分类模型」）则走轻量——
                     // 分类是无工具单轮小请求，主档案 60k prefill 拖慢每回合首 token（2026-12-10）
-                    String profileId = tuningSettings.classifyProfileIdOrDefault();
+                    String profileId = curProfileId;
                     ModelProfile classifierProfile;
                     if (!profileId.isBlank()) {
                         var p = profileCatalog.findById(profileId);
@@ -1997,8 +2002,10 @@ public class HiMateService {
                     } else {
                         classifierProfile = aiConfig.defaultProfile();
                     }
+                    // 分类只需一个意图标签，不需要思考链：沿用同一档案但压低/关闭思考
+                    // （agent.classify.reasoning-effort，设置页「分类器思考强度」）
                     dev.langchain4j.model.chat.ChatModel classifierModel = classifierProfile != null
-                            ? modelFactory.chatModelOf(classifierProfile)
+                            ? modelFactory.chatModelOf(classifierProfile, curEffort.isBlank() ? null : curEffort)
                             : dev.langchain4j.model.openai.OpenAiChatModel.builder()
                                     .baseUrl("http://langchain4j.dev/demo/openai/v1")
                                     .apiKey("demo")
@@ -2009,6 +2016,7 @@ public class HiMateService {
                             .chatModel(classifierModel)
                             .build();
                     cachedClassifierProfileId = profileId;
+                    cachedClassifierEffort = curEffort;
                 }
             }
         }
@@ -2017,6 +2025,9 @@ public class HiMateService {
 
     /** 缓存的分类器对应的档案 id（空=default）；配置变更时失效重建。 */
     private volatile String cachedClassifierProfileId = "";
+
+    /** 缓存的分类器对应的推理强度（空=不设置）；配置变更时失效重建。 */
+    private volatile String cachedClassifierEffort = "";
 
     private Intent classifyIntent(ChatRequest request) {
         // 定时任务 AGENT 型投递直派简单聊天：cron 提示词（如「提醒喝水」「总结昨天」）不该被

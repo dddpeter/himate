@@ -943,4 +943,6 @@ export interface AgentTuningDto {
   classifyProfileId: string
   /** 默认推理强度（空=不设置，走上游默认；会话级下拉显式选值优先） */
   defaultReasoningEffort?: string
+  /** 意图分类器推理强度（空=不设置；分类只需意图标签，不需要思考链） */
+  classifyReasoningEffort?: string
 }

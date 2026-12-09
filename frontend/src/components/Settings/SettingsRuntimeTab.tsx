@@ -176,6 +176,8 @@ export default function SettingsRuntimeTab() {
   const [profileOptions, setProfileOptions] = useState<{ id: string; name: string; model?: string }[]>([])
   /** 默认推理强度草稿（''=不设置，走上游默认） */
   const [defaultEffortDraft, setDefaultEffortDraft] = useState('')
+  /** 分类器思考强度草稿（''=不设置，走模型默认） */
+  const [classifyEffortDraft, setClassifyEffortDraft] = useState('')
   const [tuningBusy, setTuningBusy] = useState(false)
   const [tuningMsg, setTuningMsg] = useState<string | null>(null)
   const [tuningError, setTuningError] = useState<string | null>(null)
@@ -202,6 +204,7 @@ export default function SettingsRuntimeTab() {
       setAutoResumeDraft(t.autoResume)
       setClassifyProfileDraft(t.classifyProfileId ?? '')
       setDefaultEffortDraft(t.defaultReasoningEffort ?? '')
+      setClassifyEffortDraft(t.classifyReasoningEffort ?? '')
       setTempDraft((prev) => {
         const next = { ...prev }
         for (const k of Object.keys(t.temperatures)) {
@@ -249,6 +252,7 @@ export default function SettingsRuntimeTab() {
       body.autoResume = autoResumeDraft
       body.classifyProfileId = classifyProfileDraft
       body.defaultReasoningEffort = defaultEffortDraft
+      body.classifyReasoningEffort = classifyEffortDraft
       const next = await putAgentTuning(body)
       setTuning(next)
       const d: Record<string, string> = {}
@@ -260,6 +264,7 @@ export default function SettingsRuntimeTab() {
       setAutoResumeDraft(next.autoResume)
       setClassifyProfileDraft(next.classifyProfileId ?? '')
       setDefaultEffortDraft(next.defaultReasoningEffort ?? '')
+      setClassifyEffortDraft(next.classifyReasoningEffort ?? '')
       setTuningMsg('Agent 参数已保存，下一轮对话/研究生效')
     } catch (e) {
       setTuningError(e instanceof Error ? e.message : '保存失败')
@@ -640,6 +645,23 @@ export default function SettingsRuntimeTab() {
                   {p.model ? ` · ${p.model}` : ''}
                 </option>
               ))}
+            </select>
+          </label>
+          <label className="settings-field">
+            <span>
+              分类器思考强度（分类只需意图标签，关闭思考可省 1-2 秒）
+            </span>
+            <select
+              value={classifyEffortDraft}
+              disabled={tuningBusy}
+              onChange={(e) => setClassifyEffortDraft(e.target.value)}
+            >
+              <option value="">不设置（走模型默认）</option>
+              <option value="none">关闭思考</option>
+              <option value="minimal">极低</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
             </select>
           </label>
           <label className="settings-field">

@@ -11,8 +11,13 @@ public final class ReasoningEffort {
     private ReasoningEffort() {
     }
 
-    /** OpenAI 官方支持档位；其余值一律按未设置处理，避免未知值被上游拒绝。 */
-    private static final Set<String> ALLOWED = Set.of("minimal", "low", "medium", "high");
+    /**
+     * OpenAI 官方支持档位；其余值一律按未设置处理，避免未知值被上游拒绝。
+     *
+     * <p>{@code none} = 关闭思考（上游支持该值，实测 HTTP 200 且 reasoning_tokens 减半）；
+     * {@code minimal} 是 OpenAI 之外的扩展档，网关侧同样接受。
+     */
+    private static final Set<String> ALLOWED = Set.of("none", "minimal", "low", "medium", "high");
 
     /** 合法档位归一化为小写返回，非法/空返回 null（=不设置，走模型默认）。 */
     public static String sanitize(String value) {

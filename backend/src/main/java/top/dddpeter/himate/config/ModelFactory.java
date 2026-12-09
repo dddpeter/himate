@@ -64,6 +64,21 @@ public class ModelFactory {
 
     /** 按档案构建同步模型。 */
     public ChatModel chatModelOf(ModelProfile p) {
+        return chatModelOf(p, null);
+    }
+
+    /**
+     * 按档案构建同步模型，可指定推理强度（仅 OpenAI 兼容协议生效）。
+     *
+     * <p>用于意图分类器这类「无工具单轮小请求」：沿用主模型档案，但关掉/压低思考——
+     * 实测 3425 网关 group/never-stuck，同一 prompt：unset 105 reasoning_tokens、
+     * none 57、low 6、minimal 22、medium 114（medium 比不设更费）。分类只需输出一个
+     * 意图标签，不需要思考链。
+     *
+     * <p>注意：模型层默认值会被请求级 {@code withReasoningEffort} 的 overrideWith 覆盖，
+     * 故只适用于不走请求级注入的独立模型（分类器/润色器/主题提炼器）。
+     */
+    public ChatModel chatModelOf(ModelProfile p, String reasoningEffort) {
         double temperature = aiConfig.temperatureOf("chat");
         return heal( switch (protocolOf(p)) {
             case ModelProfile.PROTOCOL_OPENAI -> {
@@ -79,6 +94,9 @@ public class ModelFactory {
                         .listeners(callLogListeners(p));
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
+                }
+                if (hasText(reasoningEffort)) {
+                    builder.reasoningEffort(reasoningEffort);
                 }
                 yield builder.build();
             }
@@ -99,7 +117,8 @@ public class ModelFactory {
                 }
                 yield builder.build();
             }
-            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT, callLogListeners(p));
+            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT,
+                    callLogListeners(p), reasoningEffort);
             case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
             default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
         }, p);
@@ -243,8 +262,14 @@ public class ModelFactory {
 
     private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout,
                                     List<ChatModelListener> listeners) {
+        return hqaiChatModel(p, temperature, timeout, listeners, null);
+    }
+
+    /** HQAI 档案同步模型，可指定推理强度（分类器等无工具单轮小请求用）。 */
+    private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout,
+                                    List<ChatModelListener> listeners, String reasoningEffort) {
         String[] creds = hqaiCredentialsOf(p);
-        return OpenAiChatModel.builder()
+        var builder = OpenAiChatModel.builder()
                 .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation,
                         new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1])))
                 .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
@@ -252,8 +277,11 @@ public class ModelFactory {
                 .temperature(temperature)
                 .returnThinking(true)    // 同 openai 协议：reasoning 映射进 AiMessage.thinking
                 .timeout(timeout)
-                .listeners(listeners)
-                .build();
+                .listeners(listeners);
+        if (hasText(reasoningEffort)) {
+            builder.reasoningEffort(reasoningEffort);
+        }
+        return builder.build();
     }
 
     private StreamingChatModel hqaiStreamingChatModel(ModelProfile p, double temperature, Duration timeout,

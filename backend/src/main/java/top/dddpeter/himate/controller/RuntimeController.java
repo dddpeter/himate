@@ -78,6 +78,7 @@ public class RuntimeController {
         m.put("autoResumeSource", tuningSettings.dbAutoResumeSet() ? "db" : "default");
         m.put("classifyProfileId", tuningSettings.classifyProfileIdOrDefault());
         m.put("defaultReasoningEffort", tuningSettings.defaultReasoningEffortOrEmpty());
+        m.put("classifyReasoningEffort", tuningSettings.classifyReasoningEffortOrEmpty());
         return m;
     }
 
@@ -132,6 +133,11 @@ public class RuntimeController {
                 String effort = String.valueOf(v == null ? "" : v).strip();
                 // 档位合法性由 saveDefaultReasoningEffort 校验（非法值抛 IllegalArgumentException → 下方 catch）
                 tuningSettings.saveDefaultReasoningEffort(effort);
+            }
+            if (body.containsKey("classifyReasoningEffort")) {
+                Object v = body.get("classifyReasoningEffort");
+                String effort = String.valueOf(v == null ? "" : v).strip();
+                tuningSettings.saveClassifyReasoningEffort(effort);
             }
             if (roundTripsChanged) {
                 // 轮数预算是 assistant 构建期参数：失效全部缓存，下轮对话按新预算重建

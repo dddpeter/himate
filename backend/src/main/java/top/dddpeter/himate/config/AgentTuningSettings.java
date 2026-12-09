@@ -31,6 +31,8 @@ public class AgentTuningSettings {
     public static final String KEY_TOOL_AUTO_RESUME = "agent.tool.auto-resume";
     /** 默认推理强度（db 键；空 = 不设置，走上游默认）。会话级选择优先于此值。 */
     public static final String KEY_DEFAULT_REASONING_EFFORT = "agent.default.reasoning-effort";
+    /** 意图分类器推理强度（db 键；空 = 不设置，走模型默认）。分类只需一个意图标签，不需思考链。 */
+    public static final String KEY_CLASSIFY_REASONING_EFFORT = "agent.classify.reasoning-effort";
 
     private final SessionMetaStore store;
     /** yml/env 首次默认值（profile → temperature）。 */
@@ -83,6 +85,9 @@ public class AgentTuningSettings {
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
         this.defaultReasoningEffort = rawEffort == null || rawEffort.isBlank() ? null
                 : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawEffort);
+        String rawClassifyEffort = store.getConfig(KEY_CLASSIFY_REASONING_EFFORT);
+        this.classifyReasoningEffort = rawClassifyEffort == null || rawClassifyEffort.isBlank() ? null
+                : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawClassifyEffort);
         log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={}"
                 + "自动续跑={}（db 优先，env 兜底）",
                 temperatureOf("chat"), temperatureOf("research"), temperatureOf("docqa"),
@@ -196,6 +201,9 @@ public class AgentTuningSettings {
     /** 默认推理强度（db 可配；null/空 = 不设置）。volatile：设置页写、请求线程读。 */
     private volatile String defaultReasoningEffort;
 
+    /** 意图分类器推理强度（db 可配；null/空 = 不设置）。volatile：设置页写、分类器构建时读。 */
+    private volatile String classifyReasoningEffort;
+
     /**
      * 默认推理强度（全局兜底）：会话级未显式选择时用它；空串 = 不设置，走上游默认。
      *
@@ -215,6 +223,27 @@ public class AgentTuningSettings {
         }
         persist(KEY_DEFAULT_REASONING_EFFORT, v);
         defaultReasoningEffort = v.isEmpty() ? null : v;
+    }
+
+    /**
+     * 意图分类器推理强度：分类只需输出一个意图标签，不需要思考链。
+     *
+     * <p>实测（3425 网关 group/never-stuck，同一 prompt）：unset 105 reasoning_tokens、
+     * none 57、low 6、minimal 22、medium 114——medium 比不设更费。空串 = 不设置。
+     */
+    public String classifyReasoningEffortOrEmpty() {
+        String v = classifyReasoningEffort;
+        return v != null && !v.isBlank() ? v : "";
+    }
+
+    /** 保存意图分类器推理强度（空串=清除回不设置；非法档位抛 IllegalArgumentException）。 */
+    public void saveClassifyReasoningEffort(String value) {
+        String v = value == null ? "" : value.strip();
+        if (!v.isEmpty() && !top.dddpeter.himate.llm.ReasoningEffort.isAllowed(v)) {
+            throw new IllegalArgumentException("推理强度档位非法：" + v);
+        }
+        persist(KEY_CLASSIFY_REASONING_EFFORT, v);
+        classifyReasoningEffort = v.isEmpty() ? null : v;
     }
 
     public String classifyProfileIdOrDefault() {
