@@ -322,7 +322,7 @@ class FeishuCardStreamerTest {
         assertTrue(seal.a().contains("glm-5.3-flash"), seal.a());
         assertTrue(seal.a().contains("强度 高"), seal.a());
         assertTrue(seal.a().contains("↑1.2万 ↓678"), seal.a());
-        assertTrue(seal.a().contains("缓存 9000"), seal.a());
+        assertTrue(seal.a().contains("缓存 73%"), seal.a());
         assertTrue(seal.a().contains("上下文 3.4万"), seal.a());
     }
 

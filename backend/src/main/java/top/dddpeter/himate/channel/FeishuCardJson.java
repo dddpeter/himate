@@ -815,25 +815,27 @@ final class FeishuCardJson {
                              Long cachedTokens, Long contextTokens) {
         List<String> parts = new ArrayList<>();
         if (model != null && !model.isBlank()) {
-            parts.add(model);
+            parts.add("<font color='blue-300'>" + model + "</font>");
         }
-        parts.add("强度 " + effortLabel(effort));
+        parts.add("<font color='grey'>强度 " + effortLabel(effort) + "</font>");
         if (inputTokens != null) {
             String t = "↑" + formatCount(inputTokens);
             if (outputTokens != null) {
                 t += " ↓" + formatCount(outputTokens);
             }
             if (cachedTokens != null && cachedTokens > 0) {
-                t += "（缓存 " + formatCount(cachedTokens) + "）";
+                // 缓存命中比例 = 省钱程度，绿色点亮（与「✓ 已完成」同正面语义族）
+                long pct = Math.round(cachedTokens * 100.0 / inputTokens);
+                t += "（<font color='green'>缓存 " + pct + "%</font>）";
             }
-            parts.add(t);
+            parts.add("<font color='grey'>" + t + "</font>");
         } else if (outputTokens != null) {
-            parts.add("↓" + formatCount(outputTokens));
+            parts.add("<font color='grey'>↓" + formatCount(outputTokens) + "</font>");
         }
         if (contextTokens != null && contextTokens > 0) {
-            parts.add("上下文 " + formatCount(contextTokens));
+            parts.add("<font color='grey'>上下文 " + formatCount(contextTokens) + "</font>");
         }
-        return String.join(" · ", parts);
+        return String.join(" <font color='grey'>·</font> ", parts);
     }
 
     /**
@@ -843,15 +845,18 @@ final class FeishuCardJson {
      */
     static String completedFooter(String model, String effort, Long inputTokens, Long outputTokens,
                                   Long cachedTokens, Long contextTokens, int rounds, int tools, long elapsedMs) {
+        // 分段各自上色（蓝=配置 / 绿=缓存与完成 / 橙=工作量徽记 / 灰=数字），不再整体灰包裹
         StringBuilder detail = new StringBuilder(usageStats(model, effort, inputTokens, outputTokens,
                 cachedTokens, contextTokens));
         if (rounds > 1) {
-            detail.append(" · ⟳ ").append(rounds).append(" 轮");
+            detail.append(" <font color='grey'>·</font> <font color='orange-300'>⟳ ")
+                    .append(rounds).append(" 轮</font>");
         }
         if (tools > 0) {
-            detail.append(" · 🔧 ").append(tools).append(" 次工具");
+            detail.append(" <font color='grey'>·</font> <font color='orange-300'>🔧 ")
+                    .append(tools).append(" 次工具</font>");
         }
-        detail.append(" · ⏱ ").append(durationLabel(elapsedMs));
-        return "<font color='green'>✓ 已完成</font> <font color='grey'>· " + detail + "</font>";
+        detail.append(" <font color='grey'>· ⏱ ").append(durationLabel(elapsedMs)).append("</font>");
+        return "<font color='green'>✓ 已完成</font> " + detail;
     }
 }

@@ -386,16 +386,20 @@ class FeishuCardJsonTest {
 
     @Test
     void usageStats缺项优雅省略() {
-        assertEquals("glm-5.3-flash · 强度 默认",
+        assertEquals("<font color='blue-300'>glm-5.3-flash</font> <font color='grey'>·</font> "
+                        + "<font color='grey'>强度 默认</font>",
                 FeishuCardJson.usageStats("glm-5.3-flash", null, null, null, null, null));
         String full = FeishuCardJson.usageStats("glm-5.3-flash", "high", 12_345L, 678L, 9_000L, 34_000L);
         assertTrue(full.contains("glm-5.3-flash"));
         assertTrue(full.contains("强度 高"));
         assertTrue(full.contains("↑1.2万 ↓678"), full);
-        assertTrue(full.contains("缓存 9000"), full);
+        // 缓存显示命中比例（9000/12345 ≈ 73%）
+        assertTrue(full.contains("缓存 73%"), full);
         assertTrue(full.contains("上下文 3.4万"), full);
         // 无输入 token 时不显示缓存段，仅输出
-        assertEquals("强度 默认 · ↓5", FeishuCardJson.usageStats(null, "", null, 5L, 9_000L, null));
+        assertEquals("<font color='grey'>强度 默认</font> <font color='grey'>·</font> "
+                        + "<font color='grey'>↓5</font>",
+                FeishuCardJson.usageStats(null, "", null, 5L, 9_000L, null));
     }
 
     @Test
