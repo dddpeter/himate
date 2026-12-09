@@ -470,7 +470,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 boolean injected = hiMateService.interject(sessionId, text).getOrDefault("ok", false) == Boolean.TRUE;
                 if (injected) {
                     // 旧卡面板推「已插话」标记行（不建新卡——对齐桌面「气泡带已插话标记」）
-                    notifyObserverInterjection(sessionId, text);
+                    hiMateService.notifyObserverInterjection(sessionId, text);
                     log.info("渠道插话已注入活跃流: chat={} sessionId={} len={}", msg.chatId(), sessionId, text.length());
                     advanceCursor(msg); // 消息已消费进活跃流，推进游标防重启补投递重放
                     return;
