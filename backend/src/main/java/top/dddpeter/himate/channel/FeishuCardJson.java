@@ -333,7 +333,7 @@ final class FeishuCardJson {
             elements.add(panel(header, panelChildren(state, panelBudget), false));
         }
         elements.add(markdownElement(ANSWER_ELEMENT_ID, answer));
-        elements.add(markdownElement(null, footer));
+        elements.add(notationMd(footer));
         return write(card(sealedConfig(summaryOf(answer)), elements));
     }
 
@@ -341,7 +341,7 @@ final class FeishuCardJson {
     static String minimalFinalCard(String answer, String footer) {
         List<Object> elements = new ArrayList<>();
         elements.add(markdownElement(ANSWER_ELEMENT_ID, answer));
-        elements.add(markdownElement(null, footer));
+        elements.add(notationMd(footer));
         return write(card(sealedConfig(summaryOf(answer)), elements));
     }
 
