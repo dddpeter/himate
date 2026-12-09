@@ -15,8 +15,14 @@
     mvn test -DargLine=-Djava.io.tmpdir=D:/code/himate/backend/target
 
 - 前端构建：cd frontend && npm run build（tsc -b && vite build）
+- **后端单测分级规则（2026-12-09 定，所有 agent 必须遵守——888 例全量 ≈5 分钟，日常开发不许全量）**：
+  1. **编码中（验证单类）**：只跑改动类的测试，`mvn test -Dtest='XxxTest' -DargLine=...`（单类实测 14s）——同包协作者用包通配 `top.dddpeter.himate.<pkg>.*Test`
+  2. **commit 前（本仓库 Linux 环境默认入口）**：`bash backend/devtest.sh`——按 git diff 自动推导受影响测试（实测 ≈15s）；`--dry` 只看推导，`--all` 手动全量
+  3. **发版前**：`desktop/build-deb.sh` 内置全量兜底（唯一必须全绿的时点）
+  - 升级全量触发条件：改动横跨 ≥8 个包、或动了跨包共享基座（DbConfig / SseEvent / types）——定向不划算时 devtest.sh 自动升级
+  - 并行开发注意：devtest.sh 只推导自己 diff 覆盖的测试；工作区里别人的改动会被连带跑（无害），但别把别人的失败归到自己头上，先 `git status` 分清归属
 - 桌面壳（本机 Rust 1.100 + MSVC 已装，Rust 工具链走 rsproxy 国内镜像）：开发起壳 `cd desktop/src-tauri && cargo run`（打 `HIMATE_DESKTOP_JAVA`/`HIMATE_DESKTOP_JAR` 指向本机 JDK 与 jar；resources/ 目录必须存在）；打包 `cd desktop && npx tauri build --bundles msi`（**勿用 tauri dev 验证**——编译失败会进 watch 模式静默等待，像卡死）；桌面版改动必须本机真实安装实测（CI 只验构建成功，产物内容/安装行为只有装出来才知道），坑清单见 docs/reviews/2026-12-05-desktop-adversarial-review.md
-- push 前必须编译 + 全量单测通过；单测跑不过不许推
+- push 前必须编译 + 受影响单测通过（分级规则见上）；发版前全量必须通过
 
 ## 提交约定
 
