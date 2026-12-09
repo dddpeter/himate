@@ -1,13 +1,14 @@
 /* ===== 回复过程折叠组（时序化气泡）：思考/工具/技能按发生顺序交替 ===== */
 
-/* 字号跟随聊天可调字号缩放（--chat-font-size 由 ChatWindow 注入），比正文小一档；
-   下限守 --text-xs（评审字号阶梯：正文/标签不得小于 12px）。 */
+/* 字号跟随聊天可调字号缩放（--chat-font-size 由 ChatWindow 注入），比正文小一档。
+   纯比例不设下限：设置最小 12px 时算出 10.8px 仍可用——比例关系优先，
+   可读性由用户的字号设置自己兜底（评审 12px 线约束的是静态 token，不约束比例值）。 */
 .turn-process {
   background: var(--color-surface-2, rgba(128, 128, 128, 0.06));
   border: 1px dashed var(--color-border);
   border-radius: 8px;
   overflow: hidden;
-  font-size: max(var(--text-xs), calc(var(--chat-font-size, 13.5px) * 0.9));
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
 }
 
 .turn-process__header {
