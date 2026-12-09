@@ -15,12 +15,22 @@ import './TurnProcess.css'
 export default function TurnProcess({ message }: { message: Message }) {
   const [open, setOpen] = useState(true)
   const streaming = !!message.isStreaming
-  // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）
+  // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）。
+  // 页面隐藏时停跳：计时展示无人看，Interval 照跑会让长 timeline 气泡每秒全量
+  // 重渲染（空闲 CPU 燃烧源）；隐藏期间 tick 归零无影响，回到前台计时器继续
   const [, setTick] = useState(0)
   useEffect(() => {
-    if (!streaming) return
-    const timer = setInterval(() => setTick((v) => v + 1), 1000)
-    return () => clearInterval(timer)
+    if (!streaming || document.visibilityState !== 'visible') return
+    const tick = () => setTick((v) => v + 1)
+    const timer = setInterval(tick, 1000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
   }, [streaming])
 
   const segments = resolveTimeline(message)

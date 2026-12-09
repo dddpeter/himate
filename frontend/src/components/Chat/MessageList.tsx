@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { COMPACTION_TTL_MS, useChatStore } from '../../stores/chatStore'
+import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import type { CompactionNotice } from '../../types'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
@@ -68,8 +68,11 @@ function fmtTokensShort(n?: number): string {
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
  *  用户上滑离底（>64px）即暂停跟随——流式思考很长时可以安心往回看；点「回到底部」
  *  浮标或手动滚回底部附近（≤64px）自动恢复跟随。 */
+/** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
+const COLLAPSE_PAGE = 20
+
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId, requestRetry, compactions } = useChatStore()
+  const { messages, streamingSessions, sessionId, requestRetry, compactions, activeStreams, dismissedStreams } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
   // 压缩横幅只认「进行中/终态未过期」的通知；终态由 ChatWindow 既有定时器清理
   const compactionNotice = compactions[sessionId]
@@ -81,16 +84,68 @@ export default function MessageList() {
   const stickToBottom = useRef(true)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
   const [showBackToBottom, setShowBackToBottom] = useState(false)
+  /** 已展开的较早消息条数（渐进加载）：非活动会话默认只渲染最近 COLLAPSE_PAGE 条，
+   *  上滑到顶再放一页。切走即重置（key=sessionId，见下方 effect） */
+  const [expandedCount, setExpandedCount] = useState(0)
+  /** 加载更早消息前记录的「内容高度 - 滚动位置」，用于加载后补偿，避免视口跳跃 */
+  const loadAnchorRef = useRef(0)
+  /** 单页加载中的节流锁：惯性滚动会在一帧内多次触顶 */
+  const loadingRef = useRef(false)
 
-  /** 滚动监听：判定用户是否离底。程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底。 */
+  // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
+  // 一直带着大 DOM（用户口径：切走即重置）
+  useEffect(() => {
+    setExpandedCount(0)
+    stickToBottom.current = true
+    setShowBackToBottom(false)
+  }, [sessionId])
+
+  // 折叠窗口（仅「非活动会话」启用）：当前会话正在生成/有活跃流时不折叠——加载更多
+  // 会被自动跟随打断，且流式本来就要跟随底部。其余会话默认只渲染最近 COLLAPSE_PAGE 条，
+  // 上滑到顶再放一页（用户口径 2026-12-09：默认 20 条 + 渐进加载）
+  const activeNow = currentStreaming || visibleActiveStreams({ activeStreams, dismissedStreams })
+    .some((s) => s.sessionId === sessionId)
+  const hiddenCount = activeNow
+    ? 0
+    : Math.max(0, messages.length - COLLAPSE_PAGE - expandedCount)
+  const visibleMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages
+
+  /** 滚动监听（最新版持有于 handleScrollRef，供原生监听调用）：判定用户是否离底
+   *  （程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底）；
+   *  触顶（≤48px）时再放一页较早消息 */
   const handleScroll = () => {
-    const el = bottomRef.current?.parentElement
+    // 滚动容器是 .chat-body（.message-list 的父元素，overflow-y:auto 在它身上）；
+    // bottomRef 的父元素是 .message-list 自身——它不滚动，读它的 scrollTop 恒为 0/不触发
+    const el = bottomRef.current?.parentElement?.parentElement
     if (!el) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     // 回到底部附近 → 恢复跟随；离底超阈值 → 暂停（含程序滚动后用户的后续上滑）
     stickToBottom.current = distance <= 64
     setShowBackToBottom(!stickToBottom.current)
+    if (el.scrollTop <= 48) loadEarlier(el)
   }
+
+  /** 加载一页更早消息（滚动触顶与顶部哨兵共用）：节流防惯性滚动一帧内重复累加 */
+  const loadEarlier = (el: HTMLElement) => {
+    if (hiddenCount <= 0 || loadingRef.current) return
+    loadingRef.current = true
+    // 记录加载前的「内容高度 - 滚动位置」：加载后按差值补偿 scrollTop，避免新内容把视口顶飞
+    loadAnchorRef.current = el.scrollHeight - el.scrollTop
+    setExpandedCount((n) => n + COLLAPSE_PAGE)
+  }
+
+  // 原生监听需要拿到「最新一版」handleScroll（它闭包了 hiddenCount 等渲染期值）
+  const handleScrollRef = useRef(handleScroll)
+  handleScrollRef.current = handleScroll
+
+  // 滚动监听接管：滚动容器是父级的 .chat-body（MessageList 拿不到它的 JSX onScroll），
+  // 用原生监听挂到父元素上——否则滚动事件永远不触发（2026-12-09 实测：滑到顶不加载）
+  useEffect(() => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el) return
+    el.addEventListener('scroll', handleScrollRef.current, { passive: true })
+    return () => el.removeEventListener('scroll', handleScrollRef.current)
+  }, [sessionId])
 
   /** 一键回到底部并恢复跟随 */
   const scrollToBottom = () => {
@@ -109,6 +164,16 @@ export default function MessageList() {
       bottomRef.current?.scrollIntoView({ behavior: countChanged ? 'smooth' : 'auto', block: 'end' })
     }
   }, [messages, currentStreaming])
+
+  // 加载更早消息后补偿滚动位置：新内容插在上方会让视口「往下掉」，按加载前记录的
+  // (scrollHeight - scrollTop) 差值补偿，用户的阅读位置保持不动
+  useEffect(() => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el || !loadAnchorRef.current) return
+    const delta = el.scrollHeight - el.scrollTop - loadAnchorRef.current
+    if (delta > 0) el.scrollTop += delta
+    loadingRef.current = false
+  }, [expandedCount])
 
   if (messages.length === 0) {
     return (
@@ -130,7 +195,13 @@ export default function MessageList() {
     <div className="message-list" onScroll={handleScroll}>
       {/* 上下文压缩进度横幅：压缩/失败/完成三态（顶栏小字看不见，消息流顶部必须可见） */}
       {bannerNotice && <CompactionBanner notice={bannerNotice} />}
-      {messages.map((m, i) => (
+      {/* 折叠提示：还有多少条更早消息未渲染（上滑到顶自动加载下一页） */}
+      {hiddenCount > 0 && (
+        <div className="message-list__earlier" role="status">
+          上滑到顶部加载更早的 {Math.min(COLLAPSE_PAGE, hiddenCount)} 条（还有 {hiddenCount} 条未显示）
+        </div>
+      )}
+      {visibleMessages.map((m, i) => (
         <MessageItem
           key={m.id}
           message={m}
@@ -138,7 +209,8 @@ export default function MessageList() {
             m.role === 'assistant' && m.error
               // 只回溯到紧邻的纯文本用户消息：附件类（文件/图片）上传后 filePath 不在本地留存，无法原样重发
               ? (() => {
-                  for (let j = i - 1; j >= 0; j--) {
+                  // 折叠后 i 是可见窗口内下标，回溯必须用全局下标
+                  for (let j = messages.length - visibleMessages.length + i - 1; j >= 0; j--) {
                     const prev = messages[j]
                     if (prev.role === 'user') {
                       return !prev.fileName && !!prev.content?.trim()

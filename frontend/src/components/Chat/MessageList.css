@@ -89,10 +89,7 @@
   border-color: var(--color-primary);
 }
 
-/* sticky 浮标里的 chevron 转成向上（icon 本体是向下箭头） */
-.message-list__back-bottom svg {
-  transform: rotate(180deg);
-}
+/* sticky 浮标里的 chevron：图标本体已朝下，语义就是「回到底部」，不做翻转 */
 
 /* 空状态 */
 .empty-hint {
@@ -182,4 +179,17 @@
 
 .empty-hint__tags span svg {
   color: var(--color-primary);
+}
+
+/* 折叠提示：非活动会话默认只渲染最近 20 条，上滑到顶逐页加载更早消息 */
+.message-list__earlier {
+  margin: 8px auto 12px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border-light);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+  user-select: none;
 }

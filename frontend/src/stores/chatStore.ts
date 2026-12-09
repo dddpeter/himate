@@ -293,6 +293,12 @@ function flushPersists() {
   pendingPersists.clear()
 }
 
+/** 服务端副本推送视图：剥掉流式态视图字段——落库即终态，残留 isStreaming 会在
+ *  下次合并时把秒级计时器/呼吸动画挂在历史消息上（空闲 CPU 燃烧源，2026-12-09） */
+function pushView(msgs: Message[]): Message[] {
+  return msgs.map((m) => (m.isStreaming && !m.error ? { ...m, isStreaming: false } : m))
+}
+
 /** 本地落盘（800ms 合并）+ 调度服务端副本推送（600ms 合并，跨浏览器同步）。 */
 function persistAndSync(sessionId: string, messages: Message[]) {
   pendingPersists.set(sessionId, messages)
@@ -303,7 +309,7 @@ function persistAndSync(sessionId: string, messages: Message[]) {
   if (pushTimer) return
   pushTimer = setTimeout(() => {
     pushTimer = undefined
-    for (const [sid, msgs] of pendingPushes) void pushSessionMessages(sid, msgs)
+    for (const [sid, msgs] of pendingPushes) void pushSessionMessages(sid, pushView(msgs))
     pendingPushes.clear()
   }, 600)
 }
@@ -319,8 +325,8 @@ export function flushMessagePushes(useBeacon = false) {
   const entries = [...pendingPushes]
   pendingPushes.clear()
   for (const [sid, msgs] of entries) {
-    if (useBeacon) pushSessionMessagesBeacon(sid, msgs)
-    else void pushSessionMessages(sid, msgs)
+    if (useBeacon) pushSessionMessagesBeacon(sid, pushView(msgs))
+    else void pushSessionMessages(sid, pushView(msgs))
   }
 }
 
@@ -341,10 +347,44 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       map.set(m.id, m)
       continue
     }
+    // isStreaming 分歧时优先「非流式」一侧（择优逻辑原有）：这里补一条纠偏——
+    // 若两侧 content 相同长度（同源无新内容）仅一侧残留流式态，选非流式副本，
+    // 防止"上次没收到 done"的残留把秒级计时器/呼吸动画永久挂在历史消息上（空闲 CPU 燃烧源）
     const better = prev.isStreaming !== m.isStreaming
-      ? (m.isStreaming ? prev : m)
+      ? (m.isStreaming && m.content.length >= prev.content.length ? m : prev)
       : (m.content.length >= prev.content.length ? m : prev)
+    // 残留流式态纠偏：择优结果仍带 isStreaming、但另一侧明确已结束时，把流式态降下来。
+    // "上次没收到 done 就关窗口"的残留会让秒级计时器/呼吸动画永久挂在历史消息上
+    //（空闲 CPU 燃烧源）；真流式时另一侧副本不会标记结束，不影响正常流式渲染
+    // 引用保持（2026-12-09 切会话卡顿）：两副本同源（本机主存+服务端副本常态一致）时
+    // 保留 prev 原引用——spread 新对象会击穿 MessageItem 的 memo，长会话每次合并都
+    // 全量重渲染 Markdown/时间线，这是切会话卡的主因。只重建真正要补元数据的消息
     const other = better === m ? prev : m
+    const patch = {} as Partial<Message>
+    if (better.usage == null && other.usage != null) patch.usage = other.usage
+    if (better.agentRounds == null && other.agentRounds != null) patch.agentRounds = other.agentRounds
+    if (better.thinking == null && other.thinking != null) patch.thinking = other.thinking
+    if (better.skillsLoaded == null && other.skillsLoaded != null) patch.skillsLoaded = other.skillsLoaded
+    if (!better.toolCalls?.length && other.toolCalls?.length) patch.toolCalls = other.toolCalls
+    if (!better.timeline?.length && other.timeline?.length) patch.timeline = other.timeline
+    if (!better.roundStats?.length && other.roundStats?.length) patch.roundStats = other.roundStats
+    if (better.scene == null && other.scene != null) patch.scene = other.scene
+    if (better.fileUrl == null && other.fileUrl != null) patch.fileUrl = other.fileUrl
+    if (better.type === 'text' && other.type !== 'text') patch.type = other.type
+    if (better.error == null && other.error != null) patch.error = other.error
+    if (better.errorCode == null && other.errorCode != null) patch.errorCode = other.errorCode
+    if (better.errorDetail == null && other.errorDetail != null) patch.errorDetail = other.errorDetail
+    if (better.progress == null && other.progress != null) patch.progress = other.progress
+    if (better.interjected == null && other.interjected != null) patch.interjected = other.interjected
+    if (better.interjectedRound == null && other.interjectedRound != null) patch.interjectedRound = other.interjectedRound
+    if (better.interjectedConsumed == null && other.interjectedConsumed != null) patch.interjectedConsumed = other.interjectedConsumed
+    if (better.interjectionUndelivered == null && other.interjectionUndelivered != null) patch.interjectionUndelivered = other.interjectionUndelivered
+    if (better.autoResumeSegment == null && other.autoResumeSegment != null) patch.autoResumeSegment = other.autoResumeSegment
+    if (better.isStreaming && !other.isStreaming && !better.error) patch.isStreaming = false
+    if (!Object.keys(patch).length) {
+      map.set(m.id, better)
+      continue
+    }
     map.set(m.id, {
       ...better,
       usage: better.usage ?? other.usage,
@@ -406,7 +446,11 @@ export const useChatStore = create<ChatState>((set, get) => {
         msgSyncTimer = setTimeout(() => {
           msgSyncTimer = undefined
           const sid = get().sessionId
-          set({ messages: mergeMessages(get().messages, loadMessages(sid)) })
+          const current = get().messages
+          const merged = mergeMessages(current, loadMessages(sid))
+          // 引用级短路：另一窗口写入与本窗口一致时不再 set（storage 事件 250ms 一次）
+          if (merged.length === current.length && merged.every((m, i) => m === current[i])) return
+          set({ messages: merged })
         }, 250)
       }
     })
@@ -423,7 +467,10 @@ export const useChatStore = create<ChatState>((set, get) => {
     if (!remote || !Array.isArray(remote)) return
     // 期间会话可能已切换：仅在仍停留在该会话时合并
     if (get().sessionId !== sessionId) return
-    const merged = mergeMessages(get().messages, remote as Message[])
+    const current = get().messages
+    const merged = mergeMessages(current, remote as Message[])
+    // 引用级短路：无任何变化时不再 set（zustand 通知会让 MessageList 整表重渲染）
+    if (merged.length === current.length && merged.every((m, i) => m === current[i])) return
     set({ messages: merged })
   }
   void hydrateFromServer(init.activeId)
@@ -687,6 +734,14 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     refreshActiveStreams: async () => {
       const streams = await fetchActiveStreams()
+      const prev = get().activeStreams
+      // 引用级短路：列表内容没变时不再 set——3 秒一次的无变化通知会让订阅组件
+      // （ChatWindow busy 判定、侧栏动效）整轮重渲染，是空闲 CPU 的周期源之一
+      if (prev.length === streams.length
+        && prev.every((s, i) => s.sessionId === streams[i]?.sessionId
+          && s.startedAt === streams[i]?.startedAt
+          && s.stopped === streams[i]?.stopped
+          && s.userMessage === streams[i]?.userMessage)) return
       set({ activeStreams: streams })
     },
 
