@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
@@ -30,26 +30,50 @@ function DraftOwnerPicker() {
   )
 }
 
-/** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。 */
+/** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
+ *  用户上滑离底（>64px）即暂停跟随——流式思考很长时可以安心往回看；点「回到底部」
+ *  浮标或手动滚回底部附近（≤64px）自动恢复跟随。 */
 export default function MessageList() {
   const { messages, streamingSessions, sessionId, requestRetry } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
+  /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
+  const stickToBottom = useRef(true)
+  /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
+  const [showBackToBottom, setShowBackToBottom] = useState(false)
+
+  /** 滚动监听：判定用户是否离底。程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底。 */
+  const handleScroll = () => {
+    const el = bottomRef.current?.parentElement
+    if (!el) return
+    const distance = el.scrollHeight - el.scrollTop - el.clientHeight
+    // 回到底部附近 → 恢复跟随；离底超阈值 → 暂停（含程序滚动后用户的后续上滑）
+    stickToBottom.current = distance <= 64
+    setShowBackToBottom(!stickToBottom.current)
+  }
+
+  /** 一键回到底部并恢复跟随 */
+  const scrollToBottom = () => {
+    stickToBottom.current = true
+    setShowBackToBottom(false)
+    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+  }
 
   useEffect(() => {
     const countChanged = messages.length !== lastCount.current
     lastCount.current = messages.length
     // 新消息平滑滚动；流式期间任何更新都跟随底部——content 长度只是高度的近似，
-    // 工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路
-    if (countChanged || currentStreaming) {
+    // 工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路。
+    // 用户已上滑（stickToBottom=false）时不强拽：思考过程想看多久看多久。
+    if ((countChanged || currentStreaming) && stickToBottom.current) {
       bottomRef.current?.scrollIntoView({ behavior: countChanged ? 'smooth' : 'auto', block: 'end' })
     }
   }, [messages, currentStreaming])
 
   if (messages.length === 0) {
     return (
-      <div className="message-list message-list--empty">
+      <div className="message-list message-list--empty" onScroll={handleScroll}>
         <div className="empty-hint">
           <div className="empty-hint__logo"><Icon.Logo /></div>
           <h2>你好，我是 HiMate</h2>
@@ -64,7 +88,7 @@ export default function MessageList() {
   }
 
   return (
-    <div className="message-list">
+    <div className="message-list" onScroll={handleScroll}>
       {messages.map((m, i) => (
         <MessageItem
           key={m.id}
@@ -90,6 +114,12 @@ export default function MessageList() {
       {/* 待确认操作常驻面板：不藏在思考块里（2026-12-08 事故修复） */}
       <ConfirmPanel />
       <div ref={bottomRef} />
+      {/* 回到底部浮标：用户上滑离底后出现（流式期间不被自动滚动强拽回去的出口） */}
+      {showBackToBottom && (
+        <button type="button" className="message-list__back-bottom" onClick={scrollToBottom} data-tip="回到底部（恢复自动跟随）">
+          <Icon.Chevron />
+        </button>
+      )}
     </div>
   )
 }

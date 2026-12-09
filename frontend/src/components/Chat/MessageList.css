@@ -19,6 +19,37 @@
   justify-content: center;
 }
 
+/* 回到底部浮标：固定在消息区右下（sticky 兜底父容器滚动不裁剪——浮标是 .message-list
+   的尾子节点，sticky 吸在滚动视口下缘内侧），点击恢复粘底跟随 */
+.message-list__back-bottom {
+  position: sticky;
+  bottom: 12px;
+  align-self: flex-end;
+  margin-right: 8px;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.message-list__back-bottom:hover {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+}
+
+/* sticky 浮标里的 chevron 转成向上（icon 本体是向下箭头） */
+.message-list__back-bottom svg {
+  transform: rotate(180deg);
+}
+
 /* 空状态 */
 .empty-hint {
   text-align: center;
