@@ -38,17 +38,21 @@ public class RuntimeController {
     private final AgentTuningSettings tuningSettings;
     /** 轮数预算是 assistant 构建期参数：改值后失效全部缓存 assistant，下轮对话按新预算重建。 */
     private final AssistantRegistry registry;
+    /** 模型档案目录：意图分类档案 id 保存前校验存在性。 */
+    private final top.dddpeter.himate.service.ModelProfileCatalog profileCatalog;
 
     public RuntimeController(RuntimeInfoService runtimeInfo,
                              LogDirSettings logDirSettings,
                              LogbackRelocator logbackRelocator,
                              AgentTuningSettings tuningSettings,
-                             AssistantRegistry registry) {
+                             AssistantRegistry registry,
+                             top.dddpeter.himate.service.ModelProfileCatalog profileCatalog) {
         this.runtimeInfo = runtimeInfo;
         this.logDirSettings = logDirSettings;
         this.logbackRelocator = logbackRelocator;
         this.tuningSettings = tuningSettings;
         this.registry = registry;
+        this.profileCatalog = profileCatalog;
     }
 
     // ==================== Agent 参数（PLAN-MEDIA-UI R3） ====================
@@ -72,6 +76,8 @@ public class RuntimeController {
         m.put("researchRoundTripsSource", tuningSettings.dbRoundTripsSet("research") ? "db" : "default");
         m.put("autoResume", tuningSettings.autoResumeEnabled());
         m.put("autoResumeSource", tuningSettings.dbAutoResumeSet() ? "db" : "default");
+        m.put("classifyProfileId", tuningSettings.classifyProfileIdOrDefault());
+        m.put("defaultReasoningEffort", tuningSettings.defaultReasoningEffortOrEmpty());
         return m;
     }
 
@@ -110,6 +116,22 @@ public class RuntimeController {
                 Object v = body.get("autoResume");
                 boolean b = v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
                 tuningSettings.saveAutoResume(b);
+            }
+            if (body.containsKey("classifyProfileId")) {
+                // 空串=清除回 default 档案；非空须是存在的档案 id（防手滑存错值，分类请求一直报错）
+                Object v = body.get("classifyProfileId");
+                String pid = String.valueOf(v == null ? "" : v).strip();
+                if (!pid.isEmpty() && profileCatalog.findById(pid) == null) {
+                    return Map.of("ok", false, "error", "模型档案不存在：" + pid);
+                }
+                tuningSettings.saveClassifyProfileId(pid);
+                // 分类器缓存按 profileId 失效（getClassifier 双检锁自带），无需手动清
+            }
+            if (body.containsKey("defaultReasoningEffort")) {
+                Object v = body.get("defaultReasoningEffort");
+                String effort = String.valueOf(v == null ? "" : v).strip();
+                // 档位合法性由 saveDefaultReasoningEffort 校验（非法值抛 IllegalArgumentException → 下方 catch）
+                tuningSettings.saveDefaultReasoningEffort(effort);
             }
             if (roundTripsChanged) {
                 // 轮数预算是 assistant 构建期参数：失效全部缓存，下轮对话按新预算重建

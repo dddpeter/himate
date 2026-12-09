@@ -41,6 +41,14 @@ public interface StreamCardObserver {
     }
 
     /**
+     * 生成中插话上卡（渠道观察者专属；桌面走 SSE interjected 气泡标记）。
+     * 文本已经 {@code registry.injectInterjection} 注入活跃流，模型从下一轮看到——
+     * 旧卡面板推一行「📩 已插话」即可（不建新卡、不推进游标），失败静默。
+     */
+    default void onInterjection(String text) {
+    }
+
+    /**
      * 回合用量（onCompleteResponse 同点，终态封卡 footer 展示用）。载荷键：
      * {@code model / reasoningEffort(可缺省) / inputTokens / outputTokens / cachedTokens(可缺省) /
      * contextTokens(可缺省) / contextWindow(可缺省) / rounds / durationMs}，值可能缺项，实现方判空。

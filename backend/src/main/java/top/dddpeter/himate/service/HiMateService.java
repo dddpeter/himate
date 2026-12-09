@@ -18,6 +18,7 @@ import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -194,6 +195,20 @@ public class HiMateService {
         }
     }
 
+    /**
+     * 推理强度取值优先级：请求显式值（会话级下拉）→ 全局默认（设置页）→ 不设置。
+     *
+     * <p>会话级显式选「默认强度」时前端传空串，等同于没选，落到全局默认；
+     * 全局默认也为空时返回 null——出口不带 reasoning_effort 参数，走上游自己的默认。
+     */
+    private String resolveEffort(String requested) {
+        String explicit = top.dddpeter.himate.llm.ReasoningEffort.sanitize(requested);
+        if (explicit != null) {
+            return explicit;
+        }
+        return top.dddpeter.himate.llm.ReasoningEffort.sanitize(tuningSettings.defaultReasoningEffortOrEmpty());
+    }
+
     /** 只读档（ask/plan）下生图请求的统一降级回复。 */
     private ChatResponse mediaDeniedInReadOnly(String sessionId) {
         return ChatResponse.text("当前会话处于「" + chatModeService.modeOf(sessionId)
@@ -208,7 +223,7 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
-        registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
         registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
         applyChatMode(request, sessionId);
         // 停止探针：同步链路同样可能卡在记忆压缩（add 内联执行），叫停时压缩要让路
@@ -635,6 +650,11 @@ public class HiMateService {
         }
     }
 
+    /** 渠道插话上卡：旧卡面板推「已插话」标记行（对齐桌面气泡插话标记；未注册观察者时静默）。 */
+    public void notifyObserverInterjection(String sessionId, String text) {
+        notifyObserver(sessionId, o -> o.onInterjection(text));
+    }
+
     /** 观察者终态统一出口：onFinal → 摘除（幂等；并发终态竞态由实现方 done 双守卫兜住，先到者封卡）。 */
     private void notifyObserverFinal(String sessionId, String fullText, String errorCode, String errorMessage) {
         StreamCardObserver obs = streamObservers.remove(sessionId);
@@ -689,7 +709,7 @@ public class HiMateService {
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
         // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
-        registry.bindEffort(sessionId, top.dddpeter.himate.llm.ReasoningEffort.sanitize(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
         var forcedSkills = sanitizeSkills(request.getSkills());
         registry.bindForcedSkills(sessionId, forcedSkills);
         applyChatMode(request, sessionId);
@@ -1959,13 +1979,26 @@ public class HiMateService {
     private volatile top.dddpeter.himate.tools.GuardedSearchTool searchBudgetGuard;
 
     private IntentClassifier getClassifier() {
-        if (cachedClassifier == null) {
+        boolean stale = cachedClassifier == null
+                || !Objects.equals(cachedClassifierProfileId, tuningSettings.classifyProfileIdOrDefault());
+        if (stale) {
             synchronized (this) {
-                if (cachedClassifier == null) {
-                    // 意图分类固定走默认档案（省 token 降延迟）；默认档案缺失时 demo 兜底
-                    ModelProfile defaultModel = aiConfig.defaultProfile();
-                    dev.langchain4j.model.chat.ChatModel classifierModel = defaultModel != null
-                            ? modelFactory.chatModelOf(defaultModel)
+                stale = cachedClassifier == null
+                        || !Objects.equals(cachedClassifierProfileId, tuningSettings.classifyProfileIdOrDefault());
+                if (stale) {
+                    // 意图分类默认走 default 档案（省 token 降延迟）；db 配置轻量档案
+                    // （agent.classify.profile-id，设置页「意图分类模型」）则走轻量——
+                    // 分类是无工具单轮小请求，主档案 60k prefill 拖慢每回合首 token（2026-12-10）
+                    String profileId = tuningSettings.classifyProfileIdOrDefault();
+                    ModelProfile classifierProfile;
+                    if (!profileId.isBlank()) {
+                        var p = profileCatalog.findById(profileId);
+                        classifierProfile = p != null ? p : aiConfig.defaultProfile();
+                    } else {
+                        classifierProfile = aiConfig.defaultProfile();
+                    }
+                    dev.langchain4j.model.chat.ChatModel classifierModel = classifierProfile != null
+                            ? modelFactory.chatModelOf(classifierProfile)
                             : dev.langchain4j.model.openai.OpenAiChatModel.builder()
                                     .baseUrl("http://langchain4j.dev/demo/openai/v1")
                                     .apiKey("demo")
@@ -1975,11 +2008,15 @@ public class HiMateService {
                     cachedClassifier = AiServices.builder(IntentClassifier.class)
                             .chatModel(classifierModel)
                             .build();
+                    cachedClassifierProfileId = profileId;
                 }
             }
         }
         return cachedClassifier;
     }
+
+    /** 缓存的分类器对应的档案 id（空=default）；配置变更时失效重建。 */
+    private volatile String cachedClassifierProfileId = "";
 
     private Intent classifyIntent(ChatRequest request) {
         // 定时任务 AGENT 型投递直派简单聊天：cron 提示词（如「提醒喝水」「总结昨天」）不该被

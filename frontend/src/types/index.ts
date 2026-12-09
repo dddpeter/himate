@@ -939,4 +939,8 @@ export interface AgentTuningDto {
   /** 预算耗尽后前端自动补发「继续」分段续跑（默认关） */
   autoResume: boolean
   autoResumeSource?: string
+  /** 意图分类轻量模型档案 id（空=走 default 档案；分类是无工具单轮小请求，主档案 prefill 慢） */
+  classifyProfileId: string
+  /** 默认推理强度（空=不设置，走上游默认；会话级下拉显式选值优先） */
+  defaultReasoningEffort?: string
 }

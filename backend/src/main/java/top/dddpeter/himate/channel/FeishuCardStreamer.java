@@ -80,6 +80,8 @@ class FeishuCardStreamer implements StreamCardObserver {
     private String confirmNote;
     /** 记忆折叠进行中的面板提示（compacting 期显示，结束清空）。 */
     private String compactionNote;
+    /** 插话标记行（📩 已插话：…，最多 3 条；面板提示区展示）。 */
+    private final java.util.Deque<String> interjectionNotes = new java.util.concurrent.ConcurrentLinkedDeque<>();
     private int roundCount;
     private int timelineSeq;
     private int answerBytes;
@@ -342,6 +344,32 @@ class FeishuCardStreamer implements StreamCardObserver {
             panelSentAt = Long.MIN_VALUE / 4;
             panelDirty = true;
             waitingModel = "compacting".equals(phase) ? false : waitingModel;
+        }
+        flushPanel(true);
+    }
+
+    /** 生成中插话上卡：面板推一行「📩 已插话」标记（对齐桌面气泡插话标记；流收尾自然清）。
+     *  追加到 confirmationNote 通道展示，多条插话累积（最多 3 条防面板爆行）。 */
+    @Override
+    public void onInterjection(String text) {
+        synchronized (lock) {
+            if (done) {
+                return;
+            }
+            String head = text == null ? "" : text.strip().replaceAll("\\s+", " ");
+            if (head.length() > 40) {
+                head = head.substring(0, 40) + "…";
+            }
+            String line = "📩 已插话：" + head;
+            if (interjectionNotes.contains(line)) {
+                return;
+            }
+            interjectionNotes.addLast(line);
+            while (interjectionNotes.size() > 3) {
+                interjectionNotes.removeFirst();
+            }
+            panelSentAt = Long.MIN_VALUE / 4;
+            panelDirty = true;
         }
         flushPanel(true);
     }
@@ -611,7 +639,7 @@ class FeishuCardStreamer implements StreamCardObserver {
     private FeishuCardJson.PanelState panelStateLocked() {
         return new FeishuCardJson.PanelState(List.copyOf(doneRounds), List.copyOf(doneTools),
                 runningToolName, runningToolArgs, curThinking.toString(), waitingModel, confirmNote,
-                compactionNote);
+                compactionNote, List.copyOf(interjectionNotes));
     }
 
     private String footerFor(String errorCode, String errorMessage) {

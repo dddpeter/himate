@@ -23,10 +23,14 @@ public class AgentTuningSettings {
     public static final String KEY_TEMP_RESEARCH = "agent.profile.temperature.research";
     public static final String KEY_TEMP_DOCQA = "agent.profile.temperature.docqa";
     public static final String KEY_TEMP_CLASSIFY = "agent.profile.temperature.classify";
+    /** 意图分类轻量模型档案 id（db 键；空 = 走 default 档案——治 60k prefill 拖慢首 token）。 */
+    public static final String KEY_CLASSIFY_PROFILE_ID = "agent.classify.profile-id";
     public static final String KEY_RESEARCH_MAX_SEARCHES = "agent.research.max-searches";
     public static final String KEY_TOOL_CHAT_ROUND_TRIPS = "agent.tool.chat-round-trips";
     public static final String KEY_TOOL_RESEARCH_ROUND_TRIPS = "agent.tool.research-round-trips";
     public static final String KEY_TOOL_AUTO_RESUME = "agent.tool.auto-resume";
+    /** 默认推理强度（db 键；空 = 不设置，走上游默认）。会话级选择优先于此值。 */
+    public static final String KEY_DEFAULT_REASONING_EFFORT = "agent.default.reasoning-effort";
 
     private final SessionMetaStore store;
     /** yml/env 首次默认值（profile → temperature）。 */
@@ -55,6 +59,8 @@ public class AgentTuningSettings {
                                @Value("${agent.tool.chat-round-trips:200}") int envChatRoundTrips,
                                @Value("${agent.tool.research-round-trips:300}") int envResearchRoundTrips,
                                @Value("${agent.tool.auto-resume:true}") boolean envAutoResume) {
+        // 构造器初始化 db 现值（启动时读一次；设置页保存经 saveClassifyProfileId 同步内存）
+        this.classifyProfileId = normalizeProfileId(store.getConfig(KEY_CLASSIFY_PROFILE_ID));
         this.store = store;
         this.envTemperatures.put("chat", envChat);
         this.envTemperatures.put("research", envResearch);
@@ -74,6 +80,9 @@ public class AgentTuningSettings {
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
+        String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
+        this.defaultReasoningEffort = rawEffort == null || rawEffort.isBlank() ? null
+                : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawEffort);
         log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={}"
                 + "自动续跑={}（db 优先，env 兜底）",
                 temperatureOf("chat"), temperatureOf("research"), temperatureOf("docqa"),
@@ -181,6 +190,50 @@ public class AgentTuningSettings {
         return autoResume != null;
     }
 
+    /** 意图分类模型档案 id（db 可配；null/空 = default 档案）。volatile：设置页写、分类线程读。 */
+    private volatile String classifyProfileId;
+
+    /** 默认推理强度（db 可配；null/空 = 不设置）。volatile：设置页写、请求线程读。 */
+    private volatile String defaultReasoningEffort;
+
+    /**
+     * 默认推理强度（全局兜底）：会话级未显式选择时用它；空串 = 不设置，走上游默认。
+     *
+     * <p>实测依据（3425 网关 group/never-stuck，同一 prompt）：unset 105 reasoning_tokens、
+     * minimal 21、low 18、high 63、medium 114——medium 比不设更费，low/minimal 才真省。
+     */
+    public String defaultReasoningEffortOrEmpty() {
+        String v = defaultReasoningEffort;
+        return v != null && !v.isBlank() ? v : "";
+    }
+
+    /** 保存默认推理强度（空串=清除回不设置；非法档位抛 IllegalArgumentException）。先落库后改内存。 */
+    public void saveDefaultReasoningEffort(String value) {
+        String v = value == null ? "" : value.strip();
+        if (!v.isEmpty() && !top.dddpeter.himate.llm.ReasoningEffort.isAllowed(v)) {
+            throw new IllegalArgumentException("推理强度档位非法：" + v);
+        }
+        persist(KEY_DEFAULT_REASONING_EFFORT, v);
+        defaultReasoningEffort = v.isEmpty() ? null : v;
+    }
+
+    public String classifyProfileIdOrDefault() {
+        String v = classifyProfileId;
+        return v != null && !v.isBlank() ? v : "";
+    }
+
+    /** 保存意图分类模型档案 id（空串=清除，回退 default 档案）。 */
+    public void saveClassifyProfileId(String value) {
+        String v = value == null ? "" : value.strip();
+        if (v.isEmpty()) {
+            persist(KEY_CLASSIFY_PROFILE_ID, "");
+            classifyProfileId = null;
+            return;
+        }
+        persist(KEY_CLASSIFY_PROFILE_ID, v);
+        classifyProfileId = v;
+    }
+
     /** 保存某链路的工具轮数预算（1-999，配合自动续跑分段=实质不设限，仍留兜底防无限循环）。先落库后改内存。改后调用方需 invalidateAllProfiles。 */
     public void saveRoundTrips(String family, int value) {
         if (value < 1 || value > 999) {
@@ -208,6 +261,11 @@ public class AgentTuningSettings {
     private void persist(String key, String value) {
         store.putConfig(key, value);
         log.info("Agent 参数已保存: {}={}（下一轮对话/研究生效）", key, value);
+    }
+
+    /** db 值归一：null/空白 → null（未设置）。 */
+    private static String normalizeProfileId(String raw) {
+        return raw == null || raw.isBlank() ? null : raw.strip();
     }
 
     /** 解析 db 值并按保存同款范围钳制：越界（手改库/旧版本写入）视为未设置，回退 env 默认。 */

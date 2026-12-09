@@ -80,16 +80,17 @@ final class FeishuCardJson {
      */
     record PanelState(List<ReasoningRound> rounds, List<ToolStep> tools, String runningToolName,
                       String runningToolArgs, String curThinking, boolean waitingModel, String confirmNote,
-                      String compactionNote) {
+                      String compactionNote, List<String> interjectionNotes) {
 
         static PanelState empty() {
-            return new PanelState(List.of(), List.of(), null, null, "", false, null, null);
+            return new PanelState(List.of(), List.of(), null, null, "", false, null, null, List.of());
         }
 
         boolean hasContent() {
             return !rounds.isEmpty() || !tools.isEmpty() || (curThinking != null && !curThinking.isBlank())
                     || runningToolName != null || (confirmNote != null && !confirmNote.isBlank())
-                    || (compactionNote != null && !compactionNote.isBlank());
+                    || (compactionNote != null && !compactionNote.isBlank())
+                    || (interjectionNotes != null && !interjectionNotes.isEmpty());
         }
     }
 
@@ -384,6 +385,11 @@ final class FeishuCardJson {
         List<Object> children = new ArrayList<>();
         if (state.compactionNote() != null && !state.compactionNote().isBlank()) {
             children.add(notationMd("<font color='orange-300'>" + state.compactionNote() + "</font>"));
+        }
+        if (state.interjectionNotes() != null) {
+            for (String note : state.interjectionNotes()) {
+                children.add(notationMd("<font color='blue-300'>" + note + "</font>"));
+            }
         }
         if (state.confirmNote() != null && !state.confirmNote().isBlank()) {
             children.add(notationMd(state.confirmNote()));

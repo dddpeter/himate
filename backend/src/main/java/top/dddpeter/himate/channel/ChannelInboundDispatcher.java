@@ -464,6 +464,19 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             boolean newBinding = bindings.resolve(msg.channelType(), msg.chatId()).isEmpty();
             String sessionId = resolveOrCreate(msg);
             text = withScenePreamble(newBinding, text);
+            // 生成中插话（对齐桌面端 send 语义：不打断，注入活跃流，模型下一轮看到）：
+            // 仅纯文本入站走插话；带附件/文件仍走完整回合（视觉/文档链路需要工具，插话通道不带）
+            if (isStreaming(sessionId) && msg.fileKey() == null) {
+                boolean injected = hiMateService.interject(sessionId, text).getOrDefault("ok", false) == Boolean.TRUE;
+                if (injected) {
+                    // 旧卡面板推「已插话」标记行（不建新卡——对齐桌面「气泡带已插话标记」）
+                    notifyObserverInterjection(sessionId, text);
+                    log.info("渠道插话已注入活跃流: chat={} sessionId={} len={}", msg.chatId(), sessionId, text.length());
+                    advanceCursor(msg); // 消息已消费进活跃流，推进游标防重启补投递重放
+                    return;
+                }
+                // 注入失败（NO_ACTIVE_STREAM=流刚好收尾 / 幽灵余热流）：落回下方完整回合路径
+            }
             ChatRequest request = new ChatRequest();
             request.setMessage(text);
             request.setSessionId(sessionId);

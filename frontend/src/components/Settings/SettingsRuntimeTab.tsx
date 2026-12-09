@@ -3,6 +3,7 @@ import {
   fetchAgentTuning,
   fetchAutoStartStatus,
   fetchDependencyHealth,
+  fetchModelProfiles,
   fetchNetworkStatus,
   fetchRuntimeInfo,
   putAgentTuning,
@@ -170,6 +171,11 @@ export default function SettingsRuntimeTab() {
   const [chatRoundTripsDraft, setChatRoundTripsDraft] = useState('')
   const [researchRoundTripsDraft, setResearchRoundTripsDraft] = useState('')
   const [autoResumeDraft, setAutoResumeDraft] = useState(false)
+  /** 意图分类模型档案草稿（''=跟随 default 档案）+ 档案清单供下拉 */
+  const [classifyProfileDraft, setClassifyProfileDraft] = useState('')
+  const [profileOptions, setProfileOptions] = useState<{ id: string; name: string; model?: string }[]>([])
+  /** 默认推理强度草稿（''=不设置，走上游默认） */
+  const [defaultEffortDraft, setDefaultEffortDraft] = useState('')
   const [tuningBusy, setTuningBusy] = useState(false)
   const [tuningMsg, setTuningMsg] = useState<string | null>(null)
   const [tuningError, setTuningError] = useState<string | null>(null)
@@ -194,6 +200,8 @@ export default function SettingsRuntimeTab() {
       setChatRoundTripsDraft(String(t.chatRoundTrips))
       setResearchRoundTripsDraft(String(t.researchRoundTrips))
       setAutoResumeDraft(t.autoResume)
+      setClassifyProfileDraft(t.classifyProfileId ?? '')
+      setDefaultEffortDraft(t.defaultReasoningEffort ?? '')
       setTempDraft((prev) => {
         const next = { ...prev }
         for (const k of Object.keys(t.temperatures)) {
@@ -202,6 +210,13 @@ export default function SettingsRuntimeTab() {
         return next
       })
     }
+    // 意图分类模型下拉的档案清单（加载失败静默，下拉仅显示默认项）
+    try {
+      const r = await fetchModelProfiles()
+      if (r?.profiles?.length) {
+        setProfileOptions(r.profiles.map((p) => ({ id: p.id, name: p.name, model: p.model })))
+      }
+    } catch { /* 静默 */ }
   }, [])
 
   useEffect(() => {
@@ -232,6 +247,8 @@ export default function SettingsRuntimeTab() {
         body.researchRoundTrips = Number(researchRoundTripsDraft)
       }
       body.autoResume = autoResumeDraft
+      body.classifyProfileId = classifyProfileDraft
+      body.defaultReasoningEffort = defaultEffortDraft
       const next = await putAgentTuning(body)
       setTuning(next)
       const d: Record<string, string> = {}
@@ -241,6 +258,8 @@ export default function SettingsRuntimeTab() {
       setChatRoundTripsDraft(String(next.chatRoundTrips))
       setResearchRoundTripsDraft(String(next.researchRoundTrips))
       setAutoResumeDraft(next.autoResume)
+      setClassifyProfileDraft(next.classifyProfileId ?? '')
+      setDefaultEffortDraft(next.defaultReasoningEffort ?? '')
       setTuningMsg('Agent 参数已保存，下一轮对话/研究生效')
     } catch (e) {
       setTuningError(e instanceof Error ? e.message : '保存失败')
@@ -603,6 +622,25 @@ export default function SettingsRuntimeTab() {
               onChange={(e) => setResearchRoundTripsDraft(e.target.value)}
               disabled={tuningBusy}
             />
+          </label>
+          <label className="settings-field">
+            <span>
+              意图分类模型（无工具单轮小请求，轻量非推理档可省主模型 prefill）
+              {tuning && (tuning.classifyProfileId ?? '') === '' ? '（当前跟随默认档案）' : ''}
+            </span>
+            <select
+              value={classifyProfileDraft}
+              disabled={tuningBusy}
+              onChange={(e) => setClassifyProfileDraft(e.target.value)}
+            >
+              <option value="">跟随默认档案</option>
+              {profileOptions.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
+                  {p.model ? ` · ${p.model}` : ''}
+                </option>
+              ))}
+            </select>
           </label>
           <div className="settings-shell__switch-row">
             <div>
