@@ -4,6 +4,7 @@ import { fontFamilyStack, useUiStore } from '../../stores/uiStore'
 import Sidebar from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
+import ConfirmPanel from './ConfirmPanel'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 
@@ -268,6 +269,10 @@ export default function ChatWindow() {
 
                 {/* 中断横幅：上次回复因重启被打断时提示一键重发（生成中不显示） */}
                 {!busy && <InterruptedTurnBanner sessionId={sessionId} />}
+
+                {/* 确认浮卡：常驻输入框正上方（滚动流里会被滚走看不见，2026-12-09 重设计；
+                    多确认项时上方胶囊行切换，对标 coworker ask-user） */}
+                <ConfirmPanel />
 
                 {/* 输入区(含快捷工具栏) */}
                 <InputArea />

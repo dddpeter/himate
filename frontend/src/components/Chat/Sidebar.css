@@ -358,7 +358,18 @@
   }
 }
 
-/* 新会话按钮 */
+/* 新会话按钮：文字+图标统一主题色（用户指定，2026-12-09） */
+.sidebar__new {
+  color: var(--color-primary);
+}
+
+/* coworker 设计稿 SVG（icon-new-session）：注入后覆盖设计稿固定尺寸，随字号缩放 */
+.icon-new-session svg {
+  width: 1em;
+  height: 1em;
+  display: block;
+}
+
 .sidebar__new {
   display: flex;
   align-items: center;

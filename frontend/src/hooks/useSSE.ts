@@ -43,6 +43,7 @@ export function useSSE() {
     setSessionStreaming,
     setCompaction,
     attachConfirm,
+    addSessionConfirm,
     dropMessage,
     consumeInterjection,
   } = useChatStore()
@@ -312,9 +313,15 @@ export function useSSE() {
           }
           break
         case 'confirm_required':
-          // 危险操作确认：挂到该会话正在运行的工具调用上，卡片里出现允许/拒绝按钮。
-          // 同一会话同一时刻只有一个工具在执行，所以按"最新的 running 调用"定位
+          // 危险操作确认：入会话队列（输入框上方浮卡的唯一数据源），并挂到该会话
+          // 正在运行的最新工具调用上（工具行「等待确认」徽标）。SSE 是即时通道，
+          // 断线/晚接入由 ConfirmPanel 的服务端对账轮询兑底
           if (payload.confirmId) {
+            addSessionConfirm(sid, {
+              confirmId: payload.confirmId,
+              description: payload.description ?? '',
+              kind: payload.kind ?? 'shell',
+            })
             attachConfirm(sid, {
               confirmId: payload.confirmId,
               description: payload.description ?? '',

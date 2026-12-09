@@ -2,7 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import type { Message, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
-import { CollapsibleIO, ConfirmBox, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
+import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
 import './TurnProcess.css'
 
 /**
@@ -62,7 +62,6 @@ export default function TurnProcess({ message }: { message: Message }) {
                 key={seg.id}
                 seg={seg}
                 toolCall={(message.toolCalls ?? []).find((t) => t.id === seg.id)}
-                messageId={message.id}
               />
             )
           })}
@@ -193,12 +192,8 @@ const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment;
 /** 工具段：行 = 工具名 + 人话摘要预览 + 状态（执行中/执行失败/耗时）；展开看输入输出/diff/确认卡。
  *  memo：流式 delta 只动 timeline 文本/toolCalls 尾部，已完成工具行 tc 引用不变，跳过重渲染——
  *  思考/工具块多时每秒 reconcile 几十行是人眼可感的卡顿源 */
-const ToolRow = memo(function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?: ToolCall; messageId: string }) {
+const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment; toolCall?: ToolCall }) {
   const [open, setOpen] = useState(false)
-  // 待确认的敏感操作自动弹出（确认卡在展开区里，收起时收不到用户回执）
-  useEffect(() => {
-    if (tc?.confirm && tc.status === 'running') setOpen(true)
-  }, [tc?.confirm, tc?.status])
   if (!tc) return null
   const running = tc.status === 'running'
   const failed = tc.status === 'error'
@@ -244,7 +239,7 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc, messageId }: { seg: T
         )}
         {running && (
           <span className="turn-process__row-status turn-process__row-status--running">
-            {tc.confirm ? '等待确认' : '执行中'}
+            {tc.confirm && !tc.confirm.settled ? '等待确认' : '执行中'}
           </span>
         )}
         {failed && <span className="turn-process__row-status turn-process__row-status--error">⚠ 执行失败</span>}
@@ -258,17 +253,11 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc, messageId }: { seg: T
             /* editFile/editFileBatch：替换对以红绿 diff 展示（diff 只进 UI，回喂模型的是精简回执） */
             <>
               <EditDiff name={tc.name} input={tc.input} />
-              {tc.confirm && tc.status === 'running' && (
-                <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
-              )}
               {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
             </>
           ) : (
             <>
               {tc.input && <CollapsibleIO kind="in" text={tc.input} />}
-              {tc.confirm && tc.status === 'running' && (
-                <ConfirmBox messageId={messageId} toolId={tc.id} confirm={tc.confirm} />
-              )}
               {tc.output && <CollapsibleIO kind="out" text={tc.output} />}
             </>
           )}

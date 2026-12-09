@@ -160,8 +160,8 @@ interface ChatState {
   draft: SessionMeta | null
   /** 每会话的消息缓存（后台会话的流式输出继续写入这里，切回即见） */
   messagesBySession: Record<string, Message[]>
-  /** 会话级兜底确认卡：SSE confirm_required 丢失且无 running 工具调用时，面板数据源 */
-  sessionConfirms: Record<string, ConfirmRequest | undefined>
+  /** 每会话待确认队列（服务端权威 + SSE 即时入队；确认卡唯一数据源） */
+  sessionConfirms: Record<string, ConfirmRequest[] | undefined>
   /** 各会话生成中的计数（含当前会话；任一>0 时全局 isProcessing=true） */
   busySessions: Record<string, number>
   /** 兼容保留：任一会话生成中即 true（全局动效用） */
@@ -219,13 +219,17 @@ interface ChatState {
   requestRetry: (sessionId: string, messageId: string) => void
   clearPendingRetry: () => void
   /**
-   * 把待确认的危险操作挂到某会话「正在运行的最新工具调用」上。
-   * 同一会话同一时刻只有一个工具在执行；找不到运行中的调用时落到会话级兜底槽
-   * （断线重连丢 tool_call 帧的场景，确认面板仍可渲染并回执）。
+   * 把待确认的危险操作挂到某会话「正在运行的最新工具调用」上（工具行「等待确认」徽标）。
+   * 卡片本体已改为输入框上方浮卡（ConfirmPanel），队列在 addSessionConfirm；
+   * 找不到运行中的调用（断线重连丢帧）时不再落兜底槽——队列即数据源。
    */
   attachConfirm: (sessionId: string, request: ConfirmRequest) => void
-  /** 清除会话级兜底确认卡（回执/超时收尾时调用） */
-  clearSessionConfirm: (sessionId: string) => void
+  /** SSE confirm_required 即时入队（按 confirmId 去重） */
+  addSessionConfirm: (sessionId: string, request: ConfirmRequest) => void
+  /** 服务端待确认列表对账同步：服务端是唯一权威事实源，不在列表的项立即移除 */
+  syncSessionConfirms: (sessionId: string, items: ConfirmRequest[]) => void
+  /** 回执后立即出队（不等待下一轮对账） */
+  removeSessionConfirm: (sessionId: string, confirmId: string) => void
 
   addMessage: (msg: Partial<Message> & { role: Message['role'] }, targetSessionId?: string) => string
   updateMessage: (id: string, patch: Partial<Message>, targetSessionId?: string) => void
@@ -340,9 +344,6 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
     const better = prev.isStreaming !== m.isStreaming
       ? (m.isStreaming ? prev : m)
       : (m.content.length >= prev.content.length ? m : prev)
-    // 元数据补全：择优只比流式态与内容长度；usage/轮数/思考片段/技能卡在另一副本
-    // 可能更完整（观看端晚加入、跨窗口一侧丢事件、done 前订阅中断），缺失时从对方补齐，
-    // 防止同 id 合并整条覆盖把元数据丢掉
     const other = better === m ? prev : m
     map.set(m.id, {
       ...better,
@@ -350,7 +351,6 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       agentRounds: better.agentRounds ?? other.agentRounds,
       thinking: better.thinking ?? other.thinking,
       skillsLoaded: better.skillsLoaded ?? other.skillsLoaded,
-      // C5 空侧补非空侧：toolCalls/场景/错误/进度/每轮小计在另一副本可能更完整
       toolCalls: better.toolCalls?.length ? better.toolCalls : other.toolCalls,
       timeline: better.timeline?.length ? better.timeline : other.timeline,
       roundStats: better.roundStats?.length ? better.roundStats : other.roundStats,
@@ -361,7 +361,6 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       errorCode: better.errorCode ?? other.errorCode,
       errorDetail: better.errorDetail ?? other.errorDetail,
       progress: better.progress ?? other.progress,
-      // 插话/自动续跑标记（PLAN-LONG-TASK）
       interjected: better.interjected ?? other.interjected,
       interjectedRound: better.interjectedRound ?? other.interjectedRound,
       interjectedConsumed: better.interjectedConsumed ?? other.interjectedConsumed,
@@ -487,7 +486,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     sessions: init.list,
     draft: init.draft,
     messagesBySession: {},
-    /** 会话级兜底确认卡（SSE 事件丢失/无 running 工具调用时）：sessionId → 确认请求 */
+    /** 每会话待确认队列（SSE 即时入队 + 服务端对账同步）：确认浮卡的唯一数据源 */
     sessionConfirms: {},
     busySessions: {},
     isProcessing: false,
@@ -621,9 +620,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         }
       }
       if (!targetMessageId || !targetToolId) {
-        // 找不到可挂载的 running 工具调用（断线重连丢了 tool_call 帧 / 工具行已被收尾）：
-        // 会话级兜底槽存一份（2026-12-08 事故：此前静默 return，确认卡整场不展示，工具挂到超时）
-        set({ sessionConfirms: { ...get().sessionConfirms, [sessionId]: request } })
+        // 找不到可挂载的 running 工具调用（断线重连丢帧）：不再落兜底槽，
+        // 确认卡数据源已是 addSessionConfirm 的会话队列，挂不上只影响工具行徽标
         return
       }
       const next = source.map((m) =>
@@ -637,20 +635,42 @@ export const useChatStore = create<ChatState>((set, get) => {
           : m,
       )
       if (inCurrent) {
-        set({ messages: next, sessionConfirms: { ...get().sessionConfirms, [sessionId]: undefined } })
+        set({ messages: next })
       } else {
-        set({
-          messagesBySession: { ...get().messagesBySession, [sessionId]: next },
-          sessionConfirms: { ...get().sessionConfirms, [sessionId]: undefined },
-        })
+        set({ messagesBySession: { ...get().messagesBySession, [sessionId]: next } })
       }
       persistAndSync(sessionId, next)
     },
 
-    clearSessionConfirm: (sessionId) => {
-      if (get().sessionConfirms[sessionId] === undefined) return
+    addSessionConfirm: (sessionId, request) => {
+      const queue = get().sessionConfirms[sessionId] ?? []
+      if (queue.some((c) => c.confirmId === request.confirmId)) return
+      set({ sessionConfirms: { ...get().sessionConfirms, [sessionId]: [...queue, request] } })
+    },
+
+    syncSessionConfirms: (sessionId, items) => {
+      const queue = get().sessionConfirms[sessionId] ?? []
+      // 服务端是唯一权威：列表里没有的立即移除；已有的合并服务端字段（deadlineAt 等）
+      const byId = new Map(queue.map((c) => [c.confirmId, c]))
+      const merged = items.map((item) => {
+        const local = byId.get(item.confirmId)
+        return { ...item, ...(local ? { settled: local.settled } : {}) }
+      })
+      const next = merged.length ? { ...get().sessionConfirms, [sessionId]: merged } : (() => {
+        const rest = { ...get().sessionConfirms }
+        delete rest[sessionId]
+        return rest
+      })()
+      set({ sessionConfirms: next })
+    },
+
+    removeSessionConfirm: (sessionId, confirmId) => {
+      const queue = get().sessionConfirms[sessionId]
+      if (!queue?.length) return
       const next = { ...get().sessionConfirms }
-      delete next[sessionId]
+      const rest = queue.filter((c) => c.confirmId !== confirmId)
+      if (rest.length) next[sessionId] = rest
+      else delete next[sessionId]
       set({ sessionConfirms: next })
     },
 

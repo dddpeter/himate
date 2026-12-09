@@ -22,8 +22,12 @@ export interface ConfirmRequest {
   confirmId: string
   /** 给人看的操作说明，如「覆盖敏感文件：xxx/package.json」 */
   description: string
+  /** 原始命令/目标（shell 类卡片展示用；SSE 事件可能缺省） */
+  command?: string
   /** 操作类别：write_file / edit_file / shell */
   kind: string
+  /** 确认截止时刻（epoch ms；服务端对账时刷新，倒计时以它为准） */
+  deadlineAt?: number
   /** 用户是否已回执（回执后按钮变为处理中，防止重复点击） */
   settled?: boolean
 }

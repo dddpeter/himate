@@ -48,10 +48,13 @@ export default function InputArea() {
     clearPendingRetry,
     dropMessage,
     messages,
+    sessionConfirms,
   } = useChatStore()
   const { streamChat, watchSession, abort } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
+  // 有待确认操作时锁输入（coworker ask-user 同款：先拍板再继续，拒绝/允许即解锁）
+  const confirmPending = (sessionConfirms[sessionId]?.length ?? 0) > 0
   // 会话级模型/强度选择：切换只影响当前会话
   const currentModelId = sessionModels[sessionId] || ''
   const currentEffort = sessionEfforts[sessionId] || ''
@@ -578,13 +581,14 @@ export default function InputArea() {
           <textarea
             ref={textareaRef}
             className="input-area__textarea"
-            placeholder={currentBusy ? '生成中，发送即插话（不打断当前任务）…' : '给 HiMate 发送消息…'}
+            placeholder={confirmPending ? '有操作等待确认，先在上方卡片拍板…' : currentBusy ? '生成中，发送即插话（不打断当前任务）…' : '给 HiMate 发送消息…'}
             value={text}
             onSelect={syncCaretAtEnd}
             onScroll={(e) => { if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop }}
             rows={1}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
+            disabled={confirmPending}
           />
         </div>
 
@@ -717,7 +721,7 @@ export default function InputArea() {
               }`}
               data-tip={currentBusy && (text.trim() || attached) ? '发送即插话（不打断当前任务）' : undefined}
               onClick={handleSendClick}
-              disabled={!currentBusy && !text.trim() && !attached}
+              disabled={confirmPending || (!currentBusy && !text.trim() && !attached)}
               aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}
             >
               {currentBusy && !(text.trim() || attached) ? (

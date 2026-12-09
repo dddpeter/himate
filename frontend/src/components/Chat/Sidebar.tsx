@@ -5,6 +5,8 @@ import { health, fetchAppVersion, compactSession, type ProjectDto } from '../../
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.css'
+// 新会话按钮图标：coworker 设计稿 SVG（fill=currentColor，可吃主题色）
+import newSessionIcon from '../../assets/icon-new-session.svg?raw'
 
 /** 相对时间：刚刚 / n 分钟前 / n 小时前 / 昨天 / n 天前 / M/D */
 function relTime(ts: number): string {
@@ -98,12 +100,14 @@ const Icon = {
       <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
     </svg>
   ),
-  /** 新会话：聊天气泡（lucide message-square-plus 风格）——比加号更贴合「开聊」语义 */
+  /** 新会话：coworker 设计稿聊天气泡 SVG（fill=currentColor），rail 态也用它 */
   NewChat: () => (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-      <line x1="12" y1="7" x2="12" y2="11" /><line x1="10" y1="9" x2="14" y2="9" />
-    </svg>
+    <span
+      className="icon-new-session"
+      style={{ display: 'inline-flex', width: '1em', height: '1em' }}
+      // 设计稿 SVG 无内边距，直接注入；颜色随按钮主题色（currentColor）
+      dangerouslySetInnerHTML={{ __html: newSessionIcon }}
+    />
   ),
   /** 项目归档（lucide archive：箱体+盖板）——与已有 Archive 图标同形，项目分组复用 */
   ArchiveBox: () => (

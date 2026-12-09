@@ -1,7 +1,4 @@
 import { useState } from 'react'
-import { useChatStore } from '../../stores/chatStore'
-import { settleShellConfirm } from '../../api/client'
-import type { ToolCall } from '../../types'
 
 /** 可预览的文件类工具（与后端 FileTools 的 @Tool 方法名对齐） */
 const PREVIEWABLE_TOOLS = new Set(['readFile', 'writeFile', 'editFile'])
@@ -71,66 +68,6 @@ export function EditDiff({ name, input }: { name?: string; input?: string }) {
           ))}
         </div>
       ))}
-    </div>
-  )
-}
-
-/** 单条待确认操作：说明 + 允许/拒绝。回执即收卡（不留「已允许/已拒绝」挂底，结果由后续工具轨迹呈现）。 */
-export function ConfirmBox({ messageId, toolId, confirm }: {
-  messageId: string
-  toolId: string
-  confirm: NonNullable<ToolCall['confirm']>
-}) {
-  const sessionId = useChatStore((s) => s.sessionId)
-  const updateToolCall = useChatStore((s) => s.updateToolCall)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const disabled = busy || confirm.settled
-
-  const settle = async (approve: boolean) => {
-    setBusy(true)
-    setError(null)
-    const res = await settleShellConfirm(confirm.confirmId, approve)
-    setBusy(false)
-    if (!res.ok) {
-      // 多半是超时/已被别处回执：提示一下，工具那边会自己收尾
-      setError(res.error ?? '回执失败')
-      return
-    }
-    updateToolCall(messageId, toolId, { confirm: { ...confirm, settled: true } }, sessionId)
-  }
-
-  // 回执完成立即收卡（个人代理口径 2026-12）：不展示已回执状态，执行结果紧接着出现在工具轨迹里
-  if (confirm.settled) {
-    return null
-  }
-
-  return (
-    <div className="turn-process__confirm" role="alertdialog" aria-label="确认敏感操作">
-      <div className="turn-process__confirm-text">
-        <span className="turn-process__confirm-badge">需要确认</span>
-        {/* 服务端的 description 已带动词（如「修改敏感文件：xxx」），这里不再重复造句 */}
-        <code className="turn-process__confirm-target">{confirm.description}</code>
-      </div>
-      <div className="turn-process__confirm-actions">
-        <button
-          type="button"
-          className="turn-process__btn turn-process__btn--allow"
-          disabled={disabled}
-          onClick={() => settle(true)}
-        >
-          {busy ? '提交中…' : '允许'}
-        </button>
-        <button
-          type="button"
-          className="turn-process__btn turn-process__btn--deny"
-          disabled={disabled}
-          onClick={() => settle(false)}
-        >
-          拒绝
-        </button>
-      </div>
-      {error && <div className="turn-process__confirm-error">{error}</div>}
     </div>
   )
 }
