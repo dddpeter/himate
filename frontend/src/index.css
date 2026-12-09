@@ -11,7 +11,7 @@
   --color-surface: oklch(0.205 0.03 262);      /* 卡片/输入区 */
   --color-surface-2: oklch(0.18 0.026 262);    /* 次级面/悬浮 */
   --color-hover: oklch(0.25 0.032 262);        /* hover 态 */
-  --color-sidebar: oklch(0.175 0.026 262);     /* 侧边栏独立面色 */
+  --color-sidebar: oklch(0.105 0.028 262);     /* 侧边栏独立面色 */
 
   /* ---- 文本（暗底亮字，对比度优先）---- */
   --color-text: oklch(0.95 0.008 260);
@@ -38,10 +38,9 @@
   --color-icon-hover: oklch(0.78 0.15 262);
 
   /* ---- 渐变与辉光（霓虹特效专用）---- */
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.63 0.205 262), oklch(0.72 0.15 215) 52%, oklch(0.66 0.19 300));
-  --glow-primary: 0 0 22px rgba(77, 124, 255, 0.35);
-  --glow-primary-strong: 0 0 30px rgba(77, 124, 255, 0.5);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   /* ---- 角色语义色（暗底提亮档）---- */
   --color-role-user: oklch(0.7 0.185 262);     /* 电光蓝 */
@@ -59,19 +58,14 @@
   --color-error-soft: oklch(0.68 0.2 25 / 0.12);
   --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
-  --color-highlight: rgba(255, 255, 255, 0.04);/* 容器顶部 1px 内高光（bevel） */
+  --color-highlight: transparent; /* 平面化：bevel 高光清零（原容器顶部 1px 内高光） */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);/* 代码块底色 */
   --color-scrollbar: rgba(150, 166, 220, 0.22);
   --color-scrollbar-hover: rgba(150, 166, 220, 0.38);
   --shadow-scrim: rgba(0, 0, 0, 0.45);         /* 弹层遮罩 */
 
   /* ---- body aurora 背景（随主题整块替换）---- */
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(77, 124, 255, 0.14), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(56, 189, 248, 0.1), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(139, 92, 246, 0.11), transparent 60%),
-    linear-gradient(rgba(150, 166, 220, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(150, 166, 220, 0.035) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   /* ---- 气泡 ---- */
   --color-user-bubble: rgba(77, 124, 255, 0.1);
@@ -124,7 +118,7 @@
   --color-surface: oklch(0.205 0.025 50);
   --color-surface-2: oklch(0.18 0.02 50);
   --color-hover: oklch(0.25 0.028 50);
-  --color-sidebar: oklch(0.175 0.02 50);
+  --color-sidebar: oklch(0.105 0.028 50);
 
   --color-text: oklch(0.95 0.01 45);
   --color-text-secondary: oklch(0.82 0.015 45);
@@ -147,10 +141,9 @@
   --color-icon: oklch(0.74 0.16 45);
   --color-icon-hover: oklch(0.8 0.14 45);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.67 0.19 45), oklch(0.75 0.15 70) 52%, oklch(0.63 0.19 12));
-  --glow-primary: 0 0 22px oklch(0.67 0.19 45 / 0.35);
-  --glow-primary-strong: 0 0 30px oklch(0.67 0.19 45 / 0.5);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.7 0.18 45);
   --color-role-ai: oklch(0.76 0.165 155);
@@ -165,18 +158,13 @@
   --color-error-soft: oklch(0.68 0.2 25 / 0.12);
   --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
-  --color-highlight: rgba(255, 255, 255, 0.04);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
   --color-scrollbar: rgba(230, 180, 150, 0.22);
   --color-scrollbar-hover: rgba(230, 180, 150, 0.38);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(250, 97, 37, 0.13), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(245, 158, 11, 0.1), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(244, 63, 94, 0.1), transparent 60%),
-    linear-gradient(rgba(230, 180, 150, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(230, 180, 150, 0.035) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.67 0.19 45 / 0.1);
   --color-user-text: var(--color-text);
@@ -191,7 +179,7 @@
   --color-surface: oklch(0.205 0.025 162);
   --color-surface-2: oklch(0.18 0.022 162);
   --color-hover: oklch(0.25 0.026 162);
-  --color-sidebar: oklch(0.175 0.022 162);
+  --color-sidebar: oklch(0.105 0.028 162);
 
   --color-text: oklch(0.95 0.01 162);
   --color-text-secondary: oklch(0.82 0.015 162);
@@ -214,10 +202,9 @@
   --color-icon: oklch(0.77 0.14 162);
   --color-icon-hover: oklch(0.82 0.12 162);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.7 0.17 162), oklch(0.78 0.12 195) 52%, oklch(0.68 0.15 130));
-  --glow-primary: 0 0 22px oklch(0.7 0.17 162 / 0.35);
-  --glow-primary-strong: 0 0 30px oklch(0.7 0.17 162 / 0.5);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.72 0.16 162);
   --color-role-ai: oklch(0.76 0.165 155);
@@ -232,18 +219,13 @@
   --color-error-soft: oklch(0.68 0.2 25 / 0.12);
   --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
-  --color-highlight: rgba(255, 255, 255, 0.04);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
   --color-scrollbar: rgba(150, 220, 185, 0.22);
   --color-scrollbar-hover: rgba(150, 220, 185, 0.38);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(52, 211, 153, 0.13), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(45, 212, 191, 0.1), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(132, 204, 22, 0.1), transparent 60%),
-    linear-gradient(rgba(150, 220, 185, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(150, 220, 185, 0.035) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.7 0.17 162 / 0.1);
   --color-user-text: var(--color-text);
@@ -258,8 +240,8 @@
   --color-bg: oklch(0.93 0.012 162);
   --color-surface: oklch(0.965 0.008 162);
   --color-surface-2: oklch(0.915 0.014 162);
-  --color-hover: oklch(0.895 0.016 162);
-  --color-sidebar: oklch(0.935 0.012 162);
+  --color-hover: oklch(0.83 0.016 162);
+  --color-sidebar: oklch(0.86 0.02 162);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 162);
@@ -283,10 +265,9 @@
   --color-icon: var(--color-primary);
   --color-icon-hover: var(--color-primary-dark);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.55 0.14 162), oklch(0.6 0.1 195) 52%, oklch(0.58 0.13 130));
-  --glow-primary: 0 0 18px oklch(0.55 0.14 162 / 0.22);
-  --glow-primary-strong: 0 0 26px oklch(0.55 0.14 162 / 0.32);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.46 0.15 162);
   --color-role-ai: oklch(0.48 0.15 155);
@@ -301,18 +282,13 @@
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
   --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
-  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(15, 45, 32, 0.05);
   --color-scrollbar: rgba(40, 110, 80, 0.22);
   --color-scrollbar-hover: rgba(40, 110, 80, 0.38);
   --shadow-scrim: rgba(15, 23, 42, 0.4);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(52, 211, 153, 0.08), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(45, 212, 191, 0.06), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(132, 204, 22, 0.05), transparent 60%),
-    linear-gradient(rgba(40, 110, 80, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(40, 110, 80, 0.04) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.55 0.14 162 / 0.08);
   --color-user-text: var(--color-text);
@@ -327,8 +303,8 @@
   --color-bg: oklch(0.93 0.012 262);
   --color-surface: oklch(0.965 0.008 262);
   --color-surface-2: oklch(0.915 0.014 262);
-  --color-hover: oklch(0.895 0.016 262);
-  --color-sidebar: oklch(0.935 0.012 262);
+  --color-hover: oklch(0.83 0.016 262);
+  --color-sidebar: oklch(0.86 0.02 262);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 262);
@@ -352,10 +328,9 @@
   --color-icon: var(--color-primary);
   --color-icon-hover: var(--color-primary-dark);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.55 0.2 262), oklch(0.6 0.15 215) 52%, oklch(0.55 0.18 300));
-  --glow-primary: 0 0 18px oklch(0.55 0.2 262 / 0.22);
-  --glow-primary-strong: 0 0 26px oklch(0.55 0.2 262 / 0.32);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.46 0.18 262);
   --color-role-ai: oklch(0.48 0.15 155);
@@ -370,18 +345,13 @@
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
   --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
-  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(15, 23, 42, 0.05);
   --color-scrollbar: rgba(59, 76, 133, 0.22);
   --color-scrollbar-hover: rgba(59, 76, 133, 0.38);
   --shadow-scrim: rgba(15, 23, 42, 0.4);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(77, 124, 255, 0.07), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(56, 189, 248, 0.05), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(139, 92, 246, 0.05), transparent 60%),
-    linear-gradient(rgba(59, 76, 133, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(59, 76, 133, 0.04) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.55 0.2 262 / 0.08);
   --color-user-text: var(--color-text);
@@ -396,8 +366,8 @@
   --color-bg: oklch(0.93 0.014 60);
   --color-surface: oklch(0.965 0.009 60);
   --color-surface-2: oklch(0.915 0.015 60);
-  --color-hover: oklch(0.895 0.018 60);
-  --color-sidebar: oklch(0.935 0.012 60);
+  --color-hover: oklch(0.83 0.018 60);
+  --color-sidebar: oklch(0.86 0.02 60);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 45);
@@ -421,10 +391,9 @@
   --color-icon: var(--color-primary);
   --color-icon-hover: var(--color-primary-dark);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.6 0.19 45), oklch(0.68 0.15 70) 52%, oklch(0.58 0.18 12));
-  --glow-primary: 0 0 18px oklch(0.6 0.19 45 / 0.22);
-  --glow-primary-strong: 0 0 26px oklch(0.6 0.19 45 / 0.32);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.48 0.18 45);
   --color-role-ai: oklch(0.48 0.15 155);
@@ -439,18 +408,13 @@
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
   --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
-  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(60, 45, 35, 0.05);
   --color-scrollbar: rgba(133, 90, 60, 0.22);
   --color-scrollbar-hover: rgba(133, 90, 60, 0.38);
   --shadow-scrim: rgba(60, 45, 35, 0.4);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(250, 97, 37, 0.06), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(245, 158, 11, 0.05), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(244, 63, 94, 0.05), transparent 60%),
-    linear-gradient(rgba(133, 90, 60, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(133, 90, 60, 0.04) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.6 0.19 45 / 0.08);
   --color-user-text: var(--color-text);
@@ -465,7 +429,7 @@
   --color-surface: oklch(0.205 0.024 350);
   --color-surface-2: oklch(0.18 0.022 350);
   --color-hover: oklch(0.25 0.026 350);
-  --color-sidebar: oklch(0.175 0.022 350);
+  --color-sidebar: oklch(0.105 0.028 350);
 
   --color-text: oklch(0.95 0.012 350);
   --color-text-secondary: oklch(0.82 0.016 350);
@@ -488,10 +452,9 @@
   --color-icon: oklch(0.74 0.16 355);
   --color-icon-hover: oklch(0.8 0.14 355);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.67 0.2 355), oklch(0.76 0.13 330) 52%, oklch(0.64 0.18 300));
-  --glow-primary: 0 0 22px oklch(0.67 0.2 355 / 0.35);
-  --glow-primary-strong: 0 0 30px oklch(0.67 0.2 355 / 0.5);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.71 0.17 355);
   --color-role-ai: oklch(0.76 0.165 155);
@@ -506,18 +469,13 @@
   --color-error-soft: oklch(0.68 0.2 25 / 0.12);
   --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
-  --color-highlight: rgba(255, 255, 255, 0.04);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
   --color-scrollbar: rgba(240, 170, 205, 0.22);
   --color-scrollbar-hover: rgba(240, 170, 205, 0.38);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(244, 114, 182, 0.13), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(232, 121, 249, 0.1), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(219, 39, 119, 0.1), transparent 60%),
-    linear-gradient(rgba(240, 170, 205, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(240, 170, 205, 0.035) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.67 0.2 355 / 0.1);
   --color-user-text: var(--color-text);
@@ -532,7 +490,7 @@
   --color-surface: oklch(0.205 0.026 300);
   --color-surface-2: oklch(0.18 0.024 300);
   --color-hover: oklch(0.25 0.028 300);
-  --color-sidebar: oklch(0.175 0.024 300);
+  --color-sidebar: oklch(0.105 0.028 300);
 
   --color-text: oklch(0.95 0.012 300);
   --color-text-secondary: oklch(0.82 0.016 300);
@@ -555,10 +513,9 @@
   --color-icon: oklch(0.73 0.15 300);
   --color-icon-hover: oklch(0.78 0.13 300);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.66 0.19 300), oklch(0.72 0.13 250) 52%, oklch(0.65 0.18 340));
-  --glow-primary: 0 0 22px oklch(0.66 0.19 300 / 0.35);
-  --glow-primary-strong: 0 0 30px oklch(0.66 0.19 300 / 0.5);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.7 0.16 300);
   --color-role-ai: oklch(0.76 0.165 155);
@@ -573,18 +530,13 @@
   --color-error-soft: oklch(0.68 0.2 25 / 0.12);
   --color-warning-soft: oklch(0.8 0.135 80 / 0.14);
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
-  --color-highlight: rgba(255, 255, 255, 0.04);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
   --color-scrollbar: rgba(200, 175, 240, 0.22);
   --color-scrollbar-hover: rgba(200, 175, 240, 0.38);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(167, 139, 250, 0.13), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(217, 70, 239, 0.1), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(129, 140, 248, 0.1), transparent 60%),
-    linear-gradient(rgba(200, 175, 240, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(200, 175, 240, 0.035) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.66 0.19 300 / 0.1);
   --color-user-text: var(--color-text);
@@ -599,8 +551,8 @@
   --color-bg: oklch(0.93 0.014 350);
   --color-surface: oklch(0.965 0.009 350);
   --color-surface-2: oklch(0.915 0.015 350);
-  --color-hover: oklch(0.895 0.017 350);
-  --color-sidebar: oklch(0.935 0.013 350);
+  --color-hover: oklch(0.83 0.017 350);
+  --color-sidebar: oklch(0.86 0.02 350);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 350);
@@ -624,10 +576,9 @@
   --color-icon: var(--color-primary);
   --color-icon-hover: var(--color-primary-dark);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.55 0.2 355), oklch(0.6 0.13 330) 52%, oklch(0.53 0.18 300));
-  --glow-primary: 0 0 18px oklch(0.55 0.2 355 / 0.22);
-  --glow-primary-strong: 0 0 26px oklch(0.55 0.2 355 / 0.32);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.46 0.18 355);
   --color-role-ai: oklch(0.48 0.15 155);
@@ -642,18 +593,13 @@
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
   --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
-  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(70, 20, 40, 0.05);
   --color-scrollbar: rgba(150, 60, 105, 0.22);
   --color-scrollbar-hover: rgba(150, 60, 105, 0.38);
   --shadow-scrim: rgba(80, 30, 50, 0.4);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(244, 114, 182, 0.07), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(232, 121, 249, 0.05), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(219, 39, 119, 0.05), transparent 60%),
-    linear-gradient(rgba(150, 60, 105, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(150, 60, 105, 0.04) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.55 0.2 355 / 0.08);
   --color-user-text: var(--color-text);
@@ -668,8 +614,8 @@
   --color-bg: oklch(0.93 0.013 300);
   --color-surface: oklch(0.965 0.008 300);
   --color-surface-2: oklch(0.915 0.014 300);
-  --color-hover: oklch(0.895 0.016 300);
-  --color-sidebar: oklch(0.935 0.012 300);
+  --color-hover: oklch(0.83 0.016 300);
+  --color-sidebar: oklch(0.86 0.02 300);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 300);
@@ -693,10 +639,9 @@
   --color-icon: var(--color-primary);
   --color-icon-hover: var(--color-primary-dark);
 
-  --grad-accent: linear-gradient(135deg,
-    oklch(0.5 0.18 300), oklch(0.55 0.13 250) 52%, oklch(0.52 0.17 340));
-  --glow-primary: 0 0 18px oklch(0.5 0.18 300 / 0.22);
-  --glow-primary-strong: 0 0 26px oklch(0.5 0.18 300 / 0.32);
+  --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  --glow-primary: none; /* 平面化：辉光清零 */
+  --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   --color-role-user: oklch(0.44 0.17 300);
   --color-role-ai: oklch(0.48 0.15 155);
@@ -711,18 +656,13 @@
   --color-error-soft: oklch(0.55 0.2 25 / 0.08);
   --color-warning-soft: oklch(0.6 0.13 80 / 0.1);
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
-  --color-highlight: rgba(255, 255, 255, 0.6);
+  --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(50, 25, 80, 0.05);
   --color-scrollbar: rgba(105, 70, 160, 0.22);
   --color-scrollbar-hover: rgba(105, 70, 160, 0.38);
   --shadow-scrim: rgba(50, 35, 80, 0.4);
 
-  --bg-aurora:
-    radial-gradient(ellipse 55% 38% at 12% -4%, rgba(167, 139, 250, 0.07), transparent 60%),
-    radial-gradient(ellipse 45% 32% at 88% 6%, rgba(217, 70, 239, 0.05), transparent 55%),
-    radial-gradient(ellipse 60% 45% at 50% 112%, rgba(129, 140, 248, 0.05), transparent 60%),
-    linear-gradient(rgba(105, 70, 160, 0.04) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(105, 70, 160, 0.04) 1px, transparent 1px);
+  --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
   --color-user-bubble: oklch(0.5 0.18 300 / 0.08);
   --color-user-text: var(--color-text);

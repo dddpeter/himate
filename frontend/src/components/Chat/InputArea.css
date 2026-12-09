@@ -98,30 +98,22 @@
   opacity: 1;
 }
 
-/* 输入框容器（扁平卡片 + 浮起质感）：文本框在上，工具栏一行在下。
-   质感 = 顶部 1px 内高光（暗色 UI 经典 bevel）+ 环境投影；聚焦时克制的主题色描边光环 */
+/* 输入框容器（平面化卡片）：文本框在上，工具栏一行在下。
+   平色+细描边；聚焦时克制的主题色描边光环 */
 .input-area__box {
   position: relative; /* 斜杠菜单的定位锚 */
   display: flex;
   flex-direction: column;
   padding: 6px var(--space-2) 10px;
-  background: linear-gradient(180deg,
-    color-mix(in srgb, var(--color-surface) 94%, #fff),
-    var(--color-surface) 42%);
+  background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 16px;
-  box-shadow:
-    inset 0 1px 0 var(--color-highlight),
-    0 4px 20px rgba(0, 0, 0, 0.28);
   transition: border-color 0.15s, box-shadow 0.2s;
 }
 
 .input-area__box:focus-within {
   border-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
-  box-shadow:
-    inset 0 1px 0 var(--color-highlight),
-    0 0 0 3px color-mix(in srgb, var(--color-primary) 10%, transparent),
-    0 8px 28px rgba(0, 0, 0, 0.32);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-primary) 10%, transparent);
 }
 
 /* 文本框：空态约两行高（占位文本置顶、与工具栏留出呼吸空隙），随内容自动长高 */

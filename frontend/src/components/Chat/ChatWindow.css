@@ -17,11 +17,10 @@
   background: var(--color-bg);
 }
 
-/* ===== 顶栏：玻璃拟态 ===== */
+/* ===== 顶栏：平面化（平色+细线） ===== */
 .chat-header {
   position: relative;
-  /* backdrop-filter 会创建层叠上下文，主题/模型下拉的 z-index 被困在其中；
-     这里显式抬高层级，压过消息区（DOM 在后、气泡 position:relative 会盖住 auto 层），
+  /* 显式抬高层级，压过消息区（DOM 在后、气泡 position:relative 会盖住 auto 层），
      同时仍低于侧栏覆盖层(40/50)与各类模态(60+) */
   z-index: 30;
   display: flex;
@@ -29,9 +28,7 @@
   gap: var(--space-3);
   height: 60px;
   padding: 0 var(--space-5) 0 var(--space-2); /* 左间隙 8px：汉堡键近贴边 */
-  background: color-mix(in srgb, var(--color-surface) 72%, transparent);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: var(--color-surface);
   border-bottom: 1px solid var(--color-border);
   flex-shrink: 0;
 }
