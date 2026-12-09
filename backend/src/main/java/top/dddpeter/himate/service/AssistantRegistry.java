@@ -155,6 +155,8 @@ public class AssistantRegistry {
     });
     /** 触发压缩的估算 token 阈值（application.yml 可覆盖）。 */
     private final double compactThresholdTokens;
+    /** 折叠增长门（agent.memory.fold.growth-gate-tokens，≤0=自动）；算法吸收自 billion-context。 */
+    private final double foldGateTokens;
     /** 摘要专用轻量档案 id（agent.memory.summary-profile-id；null=压缩摘要跟随会话主模型）。 */
     private final String summaryProfileId;
 
@@ -211,12 +213,14 @@ public class AssistantRegistry {
         this.turnStore = turnStore;
         this.chatModeService = chatModeService;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
+        this.foldGateTokens = env.getProperty("agent.memory.fold.growth-gate-tokens", Double.class, 0d);
         this.summaryProfileId = env.getProperty("agent.memory.summary-profile-id");
-        log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
+        log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok foldGate={}tok",
                 webSearchTool != null ? "on" : "off",
                 memoryTools != null ? "on" : "off",
                 skillRegistry.active().size(),
-                (int) compactThresholdTokens);
+                (int) compactThresholdTokens,
+                foldGateTokens > 0 ? (int) foldGateTokens + "（配置）" : "auto");
         cleanupScheduler.scheduleAtFixedRate(this::cleanupExpiredMemory, 10, 10, TimeUnit.MINUTES);
     }
 
@@ -877,6 +881,7 @@ public class AssistantRegistry {
                             resolveSessionProfile(profileIdBySession.get(k), profileCatalog, defaultProfile()),
                             modelFactory::chatModelOf, modelFactory::streamingChatModelOf),
                     compactThresholdTokens,
+                    foldGateTokens,
                     memoryCheckpointStore,
                     // 事件发出时才按会话查监听：记忆对象可能早于流式链路创建
                     event -> {

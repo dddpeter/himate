@@ -65,9 +65,11 @@ agent:
     max-output-bytes: ${AGENT_SHELL_MAX_OUTPUT:8192}
     history-limit: ${AGENT_SHELL_HISTORY:200}
     blocked-patterns: []                       # 追加自定义黑名单正则
-  # 会话记忆自动压缩：估算 token 超阈值时把旧轮次摘要成一条消息（保留最近 8 条原文）
+  # 会话记忆增量折叠：增长门让增量提前折叠（≤0 自动 min(2万, 阈值×0.5)）；窗口压力门见 compact-threshold-tokens
   memory:
     compact-threshold-tokens: ${AGENT_MEMORY_COMPACT_TOKENS:24000}
+    fold:
+      growth-gate-tokens: ${AGENT_MEMORY_FOLD_GATE:0}
   # 链路温度分档（Hello-Agents 3.2.1：事实性 0-0.3 / 对话 0.3-0.7 / 创意 0.7+；分类=0 贪心）
   profiles:
     chat:
