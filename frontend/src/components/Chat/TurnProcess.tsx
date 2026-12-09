@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import type { Message, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
@@ -150,7 +150,8 @@ function ProgressChips({ message }: { message: Message }) {
 }
 
 /** 思考段：折叠行「已思考 · N 字」；live 段（流式末段）自动展开直播、结束后自动收起。 */
-function ThinkingRow({ seg, live }: { seg: TurnSegment; live: boolean }) {
+/** 思考段行（memo：流式 delta 只替换末段 seg 引用，历史思考行跳过重渲染） */
+const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment; live: boolean }) {
   const [open, setOpen] = useState(live)
   const wasLive = useRef(live)
   useEffect(() => {
@@ -187,10 +188,12 @@ function ThinkingRow({ seg, live }: { seg: TurnSegment; live: boolean }) {
       )}
     </div>
   )
-}
+})
 
-/** 工具段：行 = 工具名 + 人话摘要预览 + 状态（执行中/执行失败/耗时）；展开看输入输出/diff/确认卡。 */
-function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?: ToolCall; messageId: string }) {
+/** 工具段：行 = 工具名 + 人话摘要预览 + 状态（执行中/执行失败/耗时）；展开看输入输出/diff/确认卡。
+ *  memo：流式 delta 只动 timeline 文本/toolCalls 尾部，已完成工具行 tc 引用不变，跳过重渲染——
+ *  思考/工具块多时每秒 reconcile 几十行是人眼可感的卡顿源 */
+const ToolRow = memo(function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?: ToolCall; messageId: string }) {
   const [open, setOpen] = useState(false)
   // 待确认的敏感操作自动弹出（确认卡在展开区里，收起时收不到用户回执）
   useEffect(() => {
@@ -273,7 +276,7 @@ function ToolRow({ seg, toolCall: tc, messageId }: { seg: TurnSegment; toolCall?
       )}
     </div>
   )
-}
+})
 
 /** 技能段：静态一行「已加载技能：xxx」（skill 事件在流首注入，用户指定路径）。 */
 function SkillRow({ seg }: { seg: TurnSegment }) {

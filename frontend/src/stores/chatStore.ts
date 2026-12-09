@@ -274,9 +274,27 @@ function persistMessages(sessionId: string, messages: Message[]) {
 const pendingPushes = new Map<string, Message[]>()
 let pushTimer: ReturnType<typeof setTimeout> | undefined
 
-/** 本地落盘 + 调度服务端副本推送（600ms 合并，跨浏览器同步）。 */
+/** 本地落盘防抖队列（sessionId → 最新消息快照）：流式 delta 每秒 10-30 帧，
+ *  同步 stringify+localStorage 写全量消息会卡主线程（思考块多=timeline 巨大、
+ *  气泡多=数组巨大，两因子相乘）；节流合并，flushMessagePushes 时一并落盘兜底 */
+const pendingPersists = new Map<string, Message[]>()
+let persistTimer: ReturnType<typeof setTimeout> | undefined
+
+function flushPersists() {
+  if (persistTimer !== undefined) {
+    clearTimeout(persistTimer)
+    persistTimer = undefined
+  }
+  for (const [sid, msgs] of pendingPersists) persistMessages(sid, msgs)
+  pendingPersists.clear()
+}
+
+/** 本地落盘（800ms 合并）+ 调度服务端副本推送（600ms 合并，跨浏览器同步）。 */
 function persistAndSync(sessionId: string, messages: Message[]) {
-  persistMessages(sessionId, messages)
+  pendingPersists.set(sessionId, messages)
+  if (persistTimer === undefined) {
+    persistTimer = setTimeout(flushPersists, 800)
+  }
   pendingPushes.set(sessionId, messages)
   if (pushTimer) return
   pushTimer = setTimeout(() => {
@@ -286,8 +304,10 @@ function persistAndSync(sessionId: string, messages: Message[]) {
   }, 600)
 }
 
-/** 立即推送所有待推消息（流结束/页面隐藏时调用，避免终态被防抖吞掉）。 */
+/** 立即推送所有待推消息（流结束/页面隐藏时调用，避免终态被防抖吞掉）。
+ *  本地落盘队列一并 flush：终态必须立刻写 localStorage，不等 800ms 定时器。 */
 export function flushMessagePushes(useBeacon = false) {
+  flushPersists()
   if (pushTimer) {
     clearTimeout(pushTimer)
     pushTimer = undefined

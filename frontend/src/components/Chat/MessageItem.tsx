@@ -248,8 +248,11 @@ function MessageMedia({ message, onPreview }: { message: Message; onPreview: (ur
   )
 }
 
-/** 单条消息渲染，支持文本/图片/音频/PPT/文件，含 Markdown 渲染、代码高亮、时间戳、流式光标。 */
-export default function MessageItem({ message, onRetry }: { message: Message; onRetry?: () => void }) {
+/** 单条消息渲染，支持文本/图片/音频/PPT/文件，含 Markdown 渲染、代码高亮、时间戳、流式光标。
+ *  memo：流式 delta 只重建目标消息对象（chatStore.updateMessage map+spread，其余消息引用不变），
+ *  历史气泡 props 不变即整树跳过——会话气泡多时这是流式卡顿的主隔离层。
+ *  子组件自带 store 订阅（ConfirmBox）不受影响：订阅变化仍会穿透 memo 触发其自身重渲染。 */
+const MessageItem = memo(function MessageItem({ message, onRetry }: { message: Message; onRetry?: () => void }) {
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
@@ -429,4 +432,7 @@ export default function MessageItem({ message, onRetry }: { message: Message; on
       </div>
     </div>
   )
-}
+})
+
+/** MessageList 引用（保持默认导出语义） */
+export default MessageItem
