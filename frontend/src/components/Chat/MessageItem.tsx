@@ -33,6 +33,9 @@ function docNameOf(path: string): string {
 /**
  * 从本轮工具调用里收集「写出的文档产物」：write_file/edit_file/edit_file_batch
  * 成功执行且目标为可预览文档。去重保序，最新写的排在最前。
+ * 路径优先取工具输出里的真实落盘路径（后端 resolveForWrite 解析后的绝对路径）——
+ * input.path 是模型传的原始参数，可能是 ~/ 或相对路径，拿去预览会打不开
+ * （2026-12-09 卡片路径事故）。老消息输出无匹配时回退 input.path。
  * （toolCalls 含 input/output 随消息持久化 → 历史消息、多窗口同步均可派生，零后端改动）
  */
 function docArtifactsOf(message: Message): string[] {
@@ -42,18 +45,23 @@ function docArtifactsOf(message: Message): string[] {
     if (tc.status !== 'completed') continue
     if (!['writeFile', 'editFile', 'editFileBatch'].includes(tc.name)) continue
     if (!tc.output || !/已(创建|覆盖|修改)/.test(tc.output)) continue
-    try {
-      const parsed = JSON.parse(tc.input ?? '{}') as { path?: unknown }
-      const p = parsed.path
-      if (typeof p !== 'string' || !p) continue
-      const dot = p.lastIndexOf('.')
-      const ext = dot < 0 ? '' : p.slice(dot + 1).toLowerCase()
-      if (!DOC_EXTS.has(ext) || seen.has(p)) continue
-      seen.add(p)
-      out.unshift(p)
-    } catch {
-      // input 非 JSON 时忽略
+    // 真实路径来自输出首行：已创建文件 X（N 字节）/ 已修改 X（N 行变化 / N 处替换）
+    const m = /已(?:创建|覆盖|修改)(?:文件)? (.+?)（(?:\d+ 字节|\d+ 行变化|\d+ 处替换)/.exec(tc.output)
+    let p = m?.[1]
+    if (!p) {
+      try {
+        const parsed = JSON.parse(tc.input ?? '{}') as { path?: unknown }
+        if (typeof parsed.path === 'string') p = parsed.path
+      } catch {
+        // input 非 JSON 时忽略
+      }
     }
+    if (!p) continue
+    const dot = p.lastIndexOf('.')
+    const ext = dot < 0 ? '' : p.slice(dot + 1).toLowerCase()
+    if (!DOC_EXTS.has(ext) || seen.has(p)) continue
+    seen.add(p)
+    out.unshift(p)
   }
   return out
 }
