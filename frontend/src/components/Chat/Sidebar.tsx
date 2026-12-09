@@ -92,6 +92,12 @@ function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
 
 /** 极简线性图标 (遵循 UI/UX 规范: 不用 emoji 作结构图标)。 */
 const Icon = {
+  /** 会话操作溢出菜单（lucide ellipsis）——四动作收纳后行尾唯一入口 */
+  Dots: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" stroke="none">
+      <circle cx="5" cy="12" r="1.8" /><circle cx="12" cy="12" r="1.8" /><circle cx="19" cy="12" r="1.8" />
+    </svg>
+  ),
   /** 新会话：聊天气泡（lucide message-square-plus 风格）——比加号更贴合「开聊」语义 */
   NewChat: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -330,6 +336,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const [confirmArchiveProject, setConfirmArchiveProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
+  /** 打开中的会话行溢出操作菜单：会话 id + 视口锚点（fixed 定位，同移动菜单通道） */
+  const [actionsMenu, setActionsMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
   const [moveMenu, setMoveMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   /** 行内重命名中的会话：id + 当前输入值（Enter/失焦提交，Esc 取消） */
@@ -621,70 +629,57 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         </div>
       )}
       {!editing && (
-        <button
-          type="button"
-          className="sidebar__session-del"
-          onClick={() => setRenaming({ id: s.id, value: s.title })}
-          data-tip="重命名会话"
-        >
-          <Icon.Pencil />
-        </button>
-      )}
-      {visibleSessions.length > 1 && (
-        confirmArchive === s.id ? (
-          <span className="sidebar__session-confirm">
-            <button type="button" className="sidebar__session-del sidebar__session-del--confirm"
-              onClick={() => handleArchive(s.id)} data-tip="确认归档">归档</button>
-            <button type="button" className="sidebar__session-del"
-              onClick={() => { setConfirmArchive(null); setMoveMenu(null) }} data-tip="取消">✕</button>
-          </span>
-        ) : (
-          <>
-            {!!projects.length && (
-              <button
-                type="button"
-                className="sidebar__session-del"
-                onClick={(e) => {
-                  // fixed 定位锚定视口：贴按钮右下角弹出，列表底部也不被滚动容器裁剪
-                  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-                  setMoveMenu(moveMenu?.sessionId === s.id ? null : {
-                    sessionId: s.id,
-                    top: Math.min(rect.bottom + 4, window.innerHeight - 120),
-                    right: Math.max(4, window.innerWidth - rect.right + 4),
-                  })
-                }}
-                data-tip="移动到项目"
-              >
-                <Icon.Move />
+        <>
+          {/* 四动作收进溢出菜单（2026-12-09）：重命名/移动/压缩/归档一字排开，
+              行尾只留 1 个 ⋯ 图标——4 icon 常驻/悬停全显会把标题压掉近半 */}
+          {actionsMenu?.sessionId === s.id && (
+            <div
+              className="sidebar__move-menu sidebar__actions-menu"
+              role="menu"
+              style={{ top: actionsMenu.top, right: actionsMenu.right }}
+            >
+              <button type="button" role="menuitem" className="sidebar__move-item"
+                onClick={() => { setActionsMenu(null); setRenaming({ id: s.id, value: s.title }) }}>
+                <Icon.Pencil /><span>重命名</span>
               </button>
-            )}
-            <button
-              type="button"
-              className="sidebar__session-del"
-              onClick={() => { setMoveMenu(null); handleCompact(s.id) }}
-              disabled={!!busySessions[s.id] || !!streamingSessions[s.id] || compactBusyId === s.id}
-              data-tip={compactHint?.id === s.id ? compactHint.text
-                : (busySessions[s.id] || streamingSessions[s.id])
-                  ? '会话正在生成中，不能压缩'
-                  : compactBusyId === s.id
-                    ? '正在压缩记忆…'
-                    : '立即压缩记忆（较早对话浓缩为摘要，原文归档进检查点）'}
-            >
-              {compactHint?.id === s.id
-                ? <span className={`sidebar__compact-hint${compactHint.ok ? '' : ' sidebar__compact-hint--warn'}`}>{compactHint.ok ? '✓' : '!'}</span>
-                : <Icon.Compress />}
-            </button>
-            <button
-              type="button"
-              className="sidebar__session-del"
-              onClick={() => { setMoveMenu(null); handleArchive(s.id) }}
-              disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-              data-tip={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
-            >
-              <Icon.Archive />
-            </button>
-          </>
-        )
+              {!!projects.length && (
+                <button type="button" role="menuitem" className="sidebar__move-item"
+                  onClick={() => {
+                    // 复用移动菜单的定位通道：菜单叠层切换（actions → move）
+                    setActionsMenu(null)
+                    setMoveMenu({ sessionId: s.id, top: actionsMenu.top, right: actionsMenu.right })
+                  }}>
+                  <Icon.Move /><span>移动到项目</span>
+                </button>
+              )}
+              <button type="button" role="menuitem" className="sidebar__move-item"
+                disabled={!!busySessions[s.id] || !!streamingSessions[s.id] || compactBusyId === s.id}
+                onClick={() => { setActionsMenu(null); handleCompact(s.id) }}>
+                <Icon.Compress /><span>{compactHint?.id === s.id ? compactHint.text : '压缩记忆'}</span>
+              </button>
+              <button type="button" role="menuitem" className="sidebar__move-item"
+                disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
+                onClick={() => { setActionsMenu(null); handleArchive(s.id) }}>
+                <Icon.Archive /><span>{busySessions[s.id] || streamingSessions[s.id] ? '生成中，不能归档' : '归档会话'}</span>
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar__session-del sidebar__session-more"
+            onClick={(e) => {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              setActionsMenu(actionsMenu?.sessionId === s.id ? null : {
+                sessionId: s.id,
+                top: Math.min(rect.bottom + 4, window.innerHeight - 160),
+                right: Math.max(4, window.innerWidth - rect.right + 4),
+              })
+            }}
+            data-tip="会话操作"
+          >
+            <Icon.Dots />
+          </button>
+        </>
       )}
       </div>
     )
@@ -977,8 +972,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       )}
 
       {/* 移动菜单打开时的透明遮罩：点任何其他位置都收起菜单 */}
-      {moveMenu && (
-        <div className="sidebar__move-backdrop" onClick={() => setMoveMenu(null)} aria-hidden="true" />
+      {(moveMenu || actionsMenu) && (
+        <div className="sidebar__move-backdrop" onClick={() => { setMoveMenu(null); setActionsMenu(null) }} aria-hidden="true" />
       )}
 
       {/* rail 弹出菜单的遮罩 */}
