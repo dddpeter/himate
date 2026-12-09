@@ -564,9 +564,28 @@ public class HiMateService {
                     () -> mediaTools.generateSpeechFile(desc, "female")), "已为你生成语音", "语音生成失败");
         }
         if (containsAny(msg, PPT_KEYS)) {
+            // 主题提炼：原话当主题会把指令尾巴写进标题（「帮我做份 AI 趋势的 PPT」→
+            // 标题含"帮我做份"）；提取失败/空输出降级原话（保底能生成）
+            long topicStart = System.currentTimeMillis();
+            trace.start("extractTopic", toolInput(Map.of("request", desc)));
+            String topic;
+            try {
+                topic = getClassifier().extractPptTopic(desc);
+                topic = topic == null ? "" : topic.trim();
+                if (topic.startsWith("```")) {
+                    topic = "";
+                }
+            } catch (Exception e) {
+                log.warn("PPT 主题提取失败，使用原始描述: {}", e.getMessage());
+                topic = "";
+            }
+            String adoptedTopic = topic.isBlank() ? desc : topic;
+            trace.end("extractTopic", adoptedTopic, System.currentTimeMillis() - topicStart);
+            log.info("[trace] media=ppt topicExtracted={} topicLen={}", adoptedTopic != desc, adoptedTopic.length());
+            final String topicForGen = adoptedTopic;
             return mediaResponse(sessionId, tracedGenerate(trace, "generatePpt",
-                    Map.of("topic", desc),
-                    () -> mediaTools.generatePptFile(desc)), "已为你生成 PPT", "PPT 生成失败");
+                    Map.of("topic", adoptedTopic),
+                    () -> mediaTools.generatePptFile(topicForGen)), "已为你生成 PPT", "PPT 生成失败");
         }
         return ChatResponse.text("请明确你要生成的媒体类型：图片、语音或 PPT。", sessionId);
     }
@@ -2245,7 +2264,8 @@ public class HiMateService {
             char before = at == 0 ? ' ' : lowerText.charAt(at - 1);
             int end = at + lowerKeyword.length();
             char after = end >= lowerText.length() ? ' ' : lowerText.charAt(end);
-            if (!isAsciiLetter(before) && !isAsciiLetter(after)) {
+            if (!isAsciiLetter(before) && !isAsciiLetter(after)
+                    && !isTechConnector(before) && !isTechConnector(after)) {
                 return true;
             }
             at = lowerText.indexOf(lowerKeyword, at + 1);
@@ -2264,6 +2284,16 @@ public class HiMateService {
 
     private static boolean isAsciiLetter(char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+    }
+
+    /**
+     * 英文词的非字母技术标记（连字符/数字/下划线/点号）：贴边不算词边界——
+     * "ppt-master" 里的 "ppt" 与 "master" 是同一个技术词的两半，不应拆开误命中
+     * （2026-12-09 事故：裸词 "ppt" 子串命中目录名 "ppt-master"，目录替换请求被
+     * 误路由进 PPT 生成）。中文贴边不受影响：汉字不是本表字符，边界判定放行。
+     */
+    private static boolean isTechConnector(char c) {
+        return c == '-' || c == '_' || c == '.' || Character.isDigit(c);
     }
 
     /** 判断异常是否为客户端主动断开（Broken pipe / Connection reset 及其中文变体），此类情况降级为 debug 日志。 */

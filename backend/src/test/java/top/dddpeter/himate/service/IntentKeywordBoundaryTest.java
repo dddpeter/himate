@@ -25,6 +25,25 @@ class IntentKeywordBoundaryTest {
     }
 
     @Test
+    void 技术标记贴边不算词边界() {
+        // 2026-12-09 事故："ppt-master" 里 "ppt" 贴连字符，与 master 是同一技术词两半，
+        // 子串口径下误命中 PPT_KEYS 导致目录替换请求被路由进 PPT 生成
+        assertFalse(hit("~/.workbuddy/skills/ppt-master 应该替换到 ~/.agents/skills 下面", "ppt"),
+                "ppt-master 不应命中 ppt");
+        assertFalse(hit("把 local-ppt provider 的日志拉出来", "ppt"), "local-ppt 不应命中 ppt");
+        assertFalse(hit("整理一下 deck.md 的目录结构", "deck"), "deck.md 不应命中 deck");
+        assertFalse(hit("检查 api_v2 的兼容性", "api"), "api_v2 不应命中 api");
+    }
+
+    @Test
+    void 技术词边界不影响正常命中() {
+        assertTrue(hit("帮我生成一份 PPT", "ppt"), "独立英文词命中");
+        assertTrue(hit("做个关于AI趋势的ppt吧", "ppt"), "汉字贴边的英文词命中");
+        assertTrue(hit("ppt 怎么做得精美", "ppt"), "句中带空格的英文词命中");
+        assertTrue(hit("讲讲 deck 的设计技巧", "deck"), "独立英文词命中");
+    }
+
+    @Test
     void 英文词正常命中路径不受影响() {
         assertTrue(hit("帮我 review 一下这段代码", "review"), "独立英文词命中");
         assertTrue(hit("review一下这段代码", "review"), "汉字贴边的英文词命中");
