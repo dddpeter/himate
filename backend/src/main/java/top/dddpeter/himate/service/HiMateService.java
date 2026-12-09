@@ -1832,6 +1832,29 @@ public class HiMateService {
         return msg != null && containsAny(msg, IMAGE_KEYS) && containsAny(msg, DIAGRAM_KEYS);
     }
 
+    /**
+     * 文件操作排除的路径特征：真实文件系统标记（home 前缀/常见根目录/技能目录字样）。
+     * 刻意不放「桌面」等泛化词——「在桌面放一张海报」是生成请求，不该被排除。
+     */
+    private static final List<String> PATH_SIGNAL_KEYS = List.of(
+            "~/", "/home/", "/usr/", "/etc/", "/opt/", "/var/", "/data/", "/works/",
+            "skills/", "目录下", "目录里", "文件夹", "这个下面的");
+
+    /** 文件操作动词：真实的目录/文件管理动作；不放「放到」这类交付语义词，避免误伤「生成后放到桌面」。 */
+    private static final List<String> FILE_OP_VERB_KEYS = List.of(
+            "替换", "复制", "拷贝", "移动", "迁移", "安装", "覆盖", "重命名", "删除",
+            "cp ", "mv ", "rsync");
+
+    /**
+     * 路径特征 + 文件操作动词双命中 → 目录/文件管理任务，交回 chat（agent 有 shell/文件工具）。
+     * 事故案例（2026-12-09）：「~/.workbuddy/skills/ppt-master 应该替换到 ~/.agents/skills 下面」——
+     * 裸词 "ppt" 子串命中 "ppt-master"，规则直判 MEDIA_GENERATION，整句被当 PPT 主题
+     * 生成无关演示文稿，真实文件操作完全没执行。
+     */
+    static boolean isFileOperationRequest(String msg) {
+        return msg != null && containsAny(msg, PATH_SIGNAL_KEYS) && containsAny(msg, FILE_OP_VERB_KEYS);
+    }
+
     /** 语音合成意图关键词。 */
     private static final List<String> SPEECH_KEYS = List.of(
             "语音", "朗读", "tts", "转语音", "读出来", "念出来", "读一遍", "念一遍",
@@ -1957,6 +1980,13 @@ public class HiMateService {
         if (isStructureDiagramRequest(msg)) {
             intentTelemetry.recordIntent("chat(结构图排除)");
             log.info("[trace] intent=chat reason=结构图排除 sessionId={}", request.getSessionId());
+            return Intent.SIMPLE_CHAT;
+        }
+        // 文件操作排除（先于媒体关键词）：「把 ppt-master 替换到 xx/skills 下」含"ppt"字样但语义是
+        // 目录替换——改走 chat，由有本地命令/文件工具的主 agent 承接真实文件操作
+        if (isFileOperationRequest(msg)) {
+            intentTelemetry.recordIntent("chat(文件操作排除)");
+            log.info("[trace] intent=chat reason=文件操作排除 sessionId={}", request.getSessionId());
             return Intent.SIMPLE_CHAT;
         }
         if (containsAny(msg, IMAGE_KEYS) || containsAny(msg, SPEECH_KEYS) || containsAny(msg, PPT_KEYS)) {

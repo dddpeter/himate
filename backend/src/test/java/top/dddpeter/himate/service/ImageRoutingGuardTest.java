@@ -55,6 +55,37 @@ class ImageRoutingGuardTest {
         assertFalse(HiMateService.isStructureDiagramRequest("解释一下架构图和部署图的区别"));
     }
 
+    // ==================== isFileOperationRequest ====================
+
+    @Test
+    void 文件操作请求命中排除() {
+        // 2026-12-09 事故原话（会话 16:44）：裸词 "ppt" 子串命中 "ppt-master"，
+        // 整句被当 PPT 主题生成无关演示文稿，真实文件操作未执行
+        assertTrue(HiMateService.isFileOperationRequest(
+                        "~/.workbuddy/skills/ppt-master 应该替换到 /home/dddpeter/.agents/skills 这个下面的，迅速替换吧"),
+                "本次事故原话必须命中");
+        assertTrue(HiMateService.isFileOperationRequest("把 ~/.limulus 目录复制到备份盘"));
+        assertTrue(HiMateService.isFileOperationRequest("把 /works/workspace 下的日志文件夹迁移到 /data 盘"));
+        assertTrue(HiMateService.isFileOperationRequest("帮我安装 ~/Downloads 下的这个 deb 文件夹里的包"));
+        assertTrue(HiMateService.isFileOperationRequest("cp ~/ai_files/ppt/index.html 到 /var/www"), "英文命令词");
+    }
+
+    @Test
+    void 文件操作排除不误伤生成请求() {
+        // 含路径但无操作动词 → 不排除
+        assertFalse(HiMateService.isFileOperationRequest("用 /works/workspace/ai/himate 的提交历史做一份 PPT"),
+                "无文件操作动词，双条件不满足");
+        // 含动词但无路径特征 → 不排除
+        assertFalse(HiMateService.isFileOperationRequest("替换背景色画一张海报"),
+                "无路径特征，双条件不满足");
+        assertFalse(HiMateService.isFileOperationRequest("生成一张头像"));
+        assertFalse(HiMateService.isFileOperationRequest("把生成的图片放到桌面"),
+                "「放到」是交付语义不是文件操作");
+        assertFalse(HiMateService.isFileOperationRequest("帮我做一份关于 Docker 迁移的 PPT"),
+                "「迁移」是主题词无路径特征");
+        assertFalse(HiMateService.isFileOperationRequest(null));
+    }
+
     // ==================== looksLikeClarification ====================
 
     @Test
