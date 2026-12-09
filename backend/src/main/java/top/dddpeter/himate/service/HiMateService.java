@@ -1046,7 +1046,12 @@ public class HiMateService {
                 request.getClientUserMessageId(), request.getClientAssistantId());
         streamHubs.put(sessionId, hub);
         registry.setCompactionListener(sessionId,
-                event -> hub.send(SseEvent.of("notice", compactionPayload(event))));
+                event -> {
+                    hub.send(SseEvent.of("notice", compactionPayload(event)));
+                    // 飞书卡片同步可见：折叠同步挡回合，compacting 期卡片必须有状态（2026-12-10）
+                    notifyObserver(sessionId, o -> o.onCompaction(event.phase(),
+                            event.messageCount(), event.estTokens()));
+                });
         // 危险文件写入/危险命令的确认卡：工具登记确认后经此把 id 推给聊天窗口（多窗口经 hub 同步看到）
         registry.setFileConfirmNotifier(sessionId,
                 (confirmId, description, kind) -> {

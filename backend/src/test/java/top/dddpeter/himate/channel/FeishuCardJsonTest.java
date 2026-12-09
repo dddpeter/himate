@@ -33,7 +33,7 @@ class FeishuCardJsonTest {
 
     private static FeishuCardJson.PanelState state(List<FeishuCardJson.ReasoningRound> rounds,
                                                    List<FeishuCardJson.ToolStep> tools) {
-        return new FeishuCardJson.PanelState(rounds, tools, null, null, "", false, null);
+        return new FeishuCardJson.PanelState(rounds, tools, null, null, "", false, null, null);
     }
 
     // ==================== 三张卡的结构 ====================
@@ -59,7 +59,7 @@ class FeishuCardJsonTest {
         assertTrue(initial.path("body").path("elements").get(0).path("expanded").asBoolean(),
                 "初始卡面板默认展开");
         FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(List.of(), List.of(),
-                "webSearch", "{\"q\":\"飞书\"}", "", false, null);
+                "webSearch", "{\"q\":\"飞书\"}", "", false, null, null);
         JsonNode card = parse(FeishuCardJson.refreshCard("answer", "🧠 Agent 过程 · 1 轮",
                 st, "正文快照", false));
         assertTrue(card.path("config").path("streaming_mode").asBoolean(), "流式期全卡必带 streaming_config（漏带打字机死亡）");
@@ -84,7 +84,7 @@ class FeishuCardJsonTest {
     void 封卡关流式且带summary与footer() throws Exception {
         FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(
                 List.of(new FeishuCardJson.ReasoningRound("先想一想", 1200, 1)), List.of(),
-                null, null, "", false, null);
+                null, null, "", false, null, null);
         JsonNode card = parse(FeishuCardJson.finalCard("🧠 Agent 过程", st,
                 "第一行答案\n第二行", "✓ 已完成 · 1 轮 · 2 次工具"));
         assertFalse(card.path("config").path("streaming_mode").asBoolean());
@@ -143,7 +143,7 @@ class FeishuCardJsonTest {
     @Test
     void 当前思考轮以进行中样式渲染且不占归档序() throws Exception {
         List<Object> children = FeishuCardJson.panelChildren(
-                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "现场思考", false, null),
+                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "现场思考", false, null, null),
                 FeishuCardJson.PANEL_TEXT_BUDGET);
         String flat = flat(children);
         assertTrue(flat.contains("▸ 第 1 轮推理"), "进行中样式 ▸ 橙:\n" + flat);
@@ -155,14 +155,14 @@ class FeishuCardJsonTest {
     void 等待模型与确认提示行() throws Exception {
         List<Object> children = FeishuCardJson.panelChildren(
                 new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "", true,
-                        "⚠ 等待确认：删除文件 build/（请在 HiMate 本地窗口批准）"),
+                        "⚠ 等待确认：删除文件 build/（请在 HiMate 本地窗口批准）", null),
                 FeishuCardJson.PANEL_TEXT_BUDGET);
         String flat = flat(children);
         assertTrue(flat.contains("⏳ 等待模型继续…"), flat);
         assertTrue(flat.contains("⚠ 等待确认：删除文件 build/"), flat);
         // 思考或运行中工具存在时不渲染等待行（模型明显在动）
         List<Object> thinking = FeishuCardJson.panelChildren(
-                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "正在想", true, null),
+                new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "正在想", true, null, null),
                 FeishuCardJson.PANEL_TEXT_BUDGET);
         assertFalse(flat(thinking).contains("等待模型继续"), "思考期不显示等待行");
     }
@@ -461,7 +461,7 @@ class FeishuCardJsonTest {
                 new FeishuCardJson.PanelState(
                         List.of(new FeishuCardJson.ReasoningRound("第一轮全文", 800, 1)),
                         List.of(new FeishuCardJson.ToolStep("readFile", "path=Main.java", "找到 3 处", 200L, false, 2)),
-                        null, null, "第二轮现场思考", false, null),
+                        null, null, "第二轮现场思考", false, null, null),
                 FeishuCardJson.PANEL_TEXT_BUDGET);
         String flat = flat(children);
         assertTrue(flat.contains("✓ 第 1 轮推理 · 800ms"), flat);
@@ -476,11 +476,11 @@ class FeishuCardJsonTest {
     @Test
     void panelState空快照与内容判定() {
         assertFalse(FeishuCardJson.PanelState.empty().hasContent());
-        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), "t", null, "", false, null).hasContent(),
+        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), "t", null, "", false, null, null).hasContent(),
                 "运行中工具算内容");
-        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "想", false, null).hasContent(),
+        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "想", false, null, null).hasContent(),
                 "现场思考算内容");
-        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "", false, "⚠ 等待确认：x").hasContent(),
+        assertTrue(new FeishuCardJson.PanelState(List.of(), List.of(), null, null, "", false, "⚠ 等待确认：x", null).hasContent(),
                 "确认提示算内容");
     }
 

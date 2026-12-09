@@ -78,6 +78,8 @@ class FeishuCardStreamer implements StreamCardObserver {
     private long curThinkingStart;
     private boolean waitingModel;
     private String confirmNote;
+    /** 记忆折叠进行中的面板提示（compacting 期显示，结束清空）。 */
+    private String compactionNote;
     private int roundCount;
     private int timelineSeq;
     private int answerBytes;
@@ -318,6 +320,28 @@ class FeishuCardStreamer implements StreamCardObserver {
             roundCount = Math.max(roundCount, round);
             panelSentAt = Long.MIN_VALUE / 4;
             panelDirty = true;
+        }
+        flushPanel(true);
+    }
+
+    /** 折叠进度：compacting 时把状态写进面板提示行（折叠同步挡回合，无此提示卡片像卡死）；
+     *  结束态（compacted/failed/degraded）清提示。低频事件穿透节流，走面板常规刷新。 */
+    @Override
+    public void onCompaction(String phase, int messageCount, int estTokens) {
+        synchronized (lock) {
+            if (done) {
+                return;
+            }
+            if ("compacting".equals(phase)) {
+                compactionNote = "🧹 正在折叠会话记忆（" + messageCount + " 条 ≈" + estTokens + " tok）…";
+            } else if (phase != null) {
+                compactionNote = null;
+            } else {
+                return;
+            }
+            panelSentAt = Long.MIN_VALUE / 4;
+            panelDirty = true;
+            waitingModel = "compacting".equals(phase) ? false : waitingModel;
         }
         flushPanel(true);
     }
@@ -586,7 +610,8 @@ class FeishuCardStreamer implements StreamCardObserver {
     /** 面板状态快照（锁内拷出，不可变；刷新卡/封卡共用，构建侧按文本预算梯降重建）。 */
     private FeishuCardJson.PanelState panelStateLocked() {
         return new FeishuCardJson.PanelState(List.copyOf(doneRounds), List.copyOf(doneTools),
-                runningToolName, runningToolArgs, curThinking.toString(), waitingModel, confirmNote);
+                runningToolName, runningToolArgs, curThinking.toString(), waitingModel, confirmNote,
+                compactionNote);
     }
 
     private String footerFor(String errorCode, String errorMessage) {

@@ -160,8 +160,14 @@ public class AssistantRegistry {
     /** 摘要专用轻量档案 id（agent.memory.summary-profile-id；null=压缩摘要跟随会话主模型）。 */
     private final String summaryProfileId;
 
+    /** 折叠摘要模型 db 键（app_config；设置页写入，db 优先于 Spring env）。 */
+    static final String SUMMARY_PROFILE_DB_KEY = "agent.memory.summary-profile-id";
+
     /** 搜索预算守卫单例（同步/流式研究链路共用）。 */
     private volatile GuardedSearchTool searchBudgetGuard;
+
+    /** 键值配置存取（折叠摘要模型 db 优先读取）。 */
+    private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
 
     public AssistantRegistry(ModelFactory modelFactory,
                              top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
@@ -187,6 +193,7 @@ public class AssistantRegistry {
                              AgentTuningSettings tuningSettings,
                              top.dddpeter.himate.db.AgentTurnStore turnStore,
                              top.dddpeter.himate.chat.ChatModeService chatModeService,
+                             top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                              org.springframework.core.env.Environment env) {
         this.modelFactory = modelFactory;
         this.llmCancellation = llmCancellation;
@@ -212,6 +219,7 @@ public class AssistantRegistry {
         this.tuningSettings = tuningSettings;
         this.turnStore = turnStore;
         this.chatModeService = chatModeService;
+        this.sessionMetaStore = sessionMetaStore;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         this.foldGateTokens = env.getProperty("agent.memory.fold.growth-gate-tokens", Double.class, 0d);
         this.summaryProfileId = env.getProperty("agent.memory.summary-profile-id");
@@ -895,19 +903,24 @@ public class AssistantRegistry {
             memory.setCurrentTaskSupplier(currentTaskSuppliers.get(k));
             // 已读保护探针：窗口内读过文件时，压缩降级不碰 readFile 结果（治「读了又忘再读」）
             memory.setRecentReadProbe(() -> fileTools.wasReadRecently(k));
-            // 摘要专用轻量档案：配置 agent.memory.summary-profile-id 时压缩摘要用它（覆盖会话主模型）
-            if (summaryProfileId != null && !summaryProfileId.isBlank()) {
-                memory.setSummaryProfile(
-                        () -> summaryProfileId,
-                        pid -> {
-                            top.dddpeter.himate.model.ModelProfile p = profileCatalog.findById(pid);
-                            if (p == null) {
-                                return null;
-                            }
-                            return new AutoCompactingChatMemory.ModelProfileRef(
-                                    p, modelFactory::chatModelOf, modelFactory::streamingChatModelOf);
-                        });
-            }
+            // 摘要专用轻量档案：db 优先（设置页「折叠摘要模型」写 app_config，改后下回合生效），
+            // 回退 Spring env（application.yml / 环境变量），都空 = 跟随会话主模型
+            memory.setSummaryProfile(
+                    () -> {
+                        String db = sessionMetaStore.getConfig(SUMMARY_PROFILE_DB_KEY);
+                        if (db != null && !db.isBlank()) {
+                            return db;
+                        }
+                        return summaryProfileId;
+                    },
+                    pid -> {
+                        top.dddpeter.himate.model.ModelProfile p = profileCatalog.findById(pid);
+                        if (p == null) {
+                            return null;
+                        }
+                        return new AutoCompactingChatMemory.ModelProfileRef(
+                                p, modelFactory::chatModelOf, modelFactory::streamingChatModelOf);
+                    });
             // 停止信号探针：键表回填（叫停时压缩让路，防回合线程被分钟级摘要占死）
             memory.setStopCheck(memoryStopChecks.get(k));
             return memory;

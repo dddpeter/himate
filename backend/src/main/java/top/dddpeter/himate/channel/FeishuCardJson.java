@@ -79,15 +79,17 @@ final class FeishuCardJson {
      * runningTool 独立于 tools（时间线尾的运行中条目）。
      */
     record PanelState(List<ReasoningRound> rounds, List<ToolStep> tools, String runningToolName,
-                      String runningToolArgs, String curThinking, boolean waitingModel, String confirmNote) {
+                      String runningToolArgs, String curThinking, boolean waitingModel, String confirmNote,
+                      String compactionNote) {
 
         static PanelState empty() {
-            return new PanelState(List.of(), List.of(), null, null, "", false, null);
+            return new PanelState(List.of(), List.of(), null, null, "", false, null, null);
         }
 
         boolean hasContent() {
             return !rounds.isEmpty() || !tools.isEmpty() || (curThinking != null && !curThinking.isBlank())
-                    || runningToolName != null || (confirmNote != null && !confirmNote.isBlank());
+                    || runningToolName != null || (confirmNote != null && !confirmNote.isBlank())
+                    || (compactionNote != null && !compactionNote.isBlank());
         }
     }
 
@@ -380,6 +382,9 @@ final class FeishuCardJson {
         applyPanelTextBudget(rounds, tools, textBudget);
 
         List<Object> children = new ArrayList<>();
+        if (state.compactionNote() != null && !state.compactionNote().isBlank()) {
+            children.add(notationMd("<font color='orange-300'>" + state.compactionNote() + "</font>"));
+        }
         if (state.confirmNote() != null && !state.confirmNote().isBlank()) {
             children.add(notationMd(state.confirmNote()));
         }

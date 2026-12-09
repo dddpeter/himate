@@ -32,6 +32,15 @@ public interface StreamCardObserver {
     void onRound(int round);
 
     /**
+     * 会话记忆折叠进度（AutoCompactingChatMemory.CompactionListener 同点）。
+     * phase ∈ compacting/compacted/compaction_failed/degraded——compacting 期间模型请求被
+     * 挡在折叠后（同步 add()），卡片必须有可见状态否则用户以为卡死（2026-12-10 飞书反馈）。
+     * 实现方自行节流，失败静默。
+     */
+    default void onCompaction(String phase, int messageCount, int estTokens) {
+    }
+
+    /**
      * 回合用量（onCompleteResponse 同点，终态封卡 footer 展示用）。载荷键：
      * {@code model / reasoningEffort(可缺省) / inputTokens / outputTokens / cachedTokens(可缺省) /
      * contextTokens(可缺省) / contextWindow(可缺省) / rounds / durationMs}，值可能缺项，实现方判空。
