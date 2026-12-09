@@ -210,6 +210,18 @@
   min-height: 100%;
 }
 
+/* 大文本降级视图（>64KB 跳过语法高亮）：等宽纯文本，配色随主题文本 token */
+.file-preview__plain-code {
+  margin: 0;
+  padding: 10px 14px;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--color-text);
+  background: transparent;
+  tab-size: 4;
+}
+
 .file-preview__truncated {
   position: sticky;
   top: 0;

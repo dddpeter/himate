@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { memo, useState } from 'react'
 import type { Message } from '../../types'
 import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
@@ -58,8 +58,11 @@ function docArtifactsOf(message: Message): string[] {
   return out
 }
 
-/** 文档产物卡：点击打开预览侧边栏（FileDock） */
-function DocArtifactCards({ message }: { message: Message }) {
+/** 文档产物卡：点击打开预览侧边栏（FileDock）。
+ *  memo 隔离（2026-12-09 KNOWN-ISSUE）：流式期间别的消息逐 token 重渲染时，
+ *  本组件 props（message 引用未变）不变即跳过——docArtifactsOf 的逐卡 JSON.parse
+ *  不再随每次渲染重跑，多文件会话不再被连带拖慢。 */
+const DocArtifactCards = memo(function DocArtifactCards({ message }: { message: Message }) {
   const docs = docArtifactsOf(message)
   if (!docs.length) return null
   return (
@@ -84,7 +87,7 @@ function DocArtifactCards({ message }: { message: Message }) {
       ))}
     </div>
   )
-}
+})
 
 /** 时间戳显示 */
 function Timestamp({ ts }: { ts: number }) {

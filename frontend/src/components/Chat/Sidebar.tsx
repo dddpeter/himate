@@ -92,6 +92,13 @@ function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
 
 /** 极简线性图标 (遵循 UI/UX 规范: 不用 emoji 作结构图标)。 */
 const Icon = {
+  /** 新会话：聊天气泡（lucide message-square-plus 风格）——比加号更贴合「开聊」语义 */
+  NewChat: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+      <line x1="12" y1="7" x2="12" y2="11" /><line x1="10" y1="9" x2="14" y2="9" />
+    </svg>
+  ),
   Plus: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <line x1="12" y1="5" x2="12" y2="19" /><line x1="5" y1="12" x2="19" y2="12" />
@@ -762,7 +769,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         }}
         data-tip="新会话"
       >
-        <Icon.Plus />
+        <Icon.NewChat />
         {!collapsed && <span>新会话</span>}
       </button>
 

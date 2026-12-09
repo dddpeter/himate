@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { usePreviewStore } from '../../stores/previewStore'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchPreview, PreviewBody, previewEndpointUrl } from './FilePreview'
@@ -16,8 +16,10 @@ import './FileDock.css'
  * 还原后的 tab 走正常拉取链路重新加载内容。
  */
 
-/** 单个文件 tab 的内容视图：拉取 + 下载 URL，挂载期与 store 解耦（keep-alive 不重拉） */
-function DockFileView({ path, filename }: { path: string; filename: string }) {
+/** 单个文件 tab 的内容视图：拉取 + 下载 URL，挂载期与 store 解耦（keep-alive 不重拉）。
+ *  memo 隔离（2026-12-09 KNOWN-ISSUE）：props（path/filename 字符串）不变即整体跳过——
+ *  dock 重渲染时已挂载 tab 的大文件 SyntaxHighlighter 子树不再被连带重跑。 */
+const DockFileView = memo(function DockFileView({ path, filename }: { path: string; filename: string }) {
   const [data, setData] = useState<PreviewFetch | null>(null)
   const [downloadUrl, setDownloadUrl] = useState('')
   const blobUrlRef = useRef<string | null>(null)
@@ -60,7 +62,7 @@ function DockFileView({ path, filename }: { path: string; filename: string }) {
 
   if (!data) return <div className="file-preview__loading">加载中…</div>
   return <PreviewBody data={data} downloadUrl={downloadUrl} />
-}
+})
 
 /** dock 工具栏：tab 条 + 模式切换 / 收起 */
 function DockChrome() {

@@ -85,6 +85,8 @@ export async function fetchPreview(path: string, filename: string): Promise<Prev
     return { kind: 'binary', filename, error: detail }
   }
   const kindHeader = res.headers.get('X-File-Kind') ?? 'binary'
+  // 服务端文本截断标（后端只读头部 1MB），前端 1MB 兜底切片逻辑保留
+  const serverTruncated = res.headers.get('X-File-Truncated') === 'true'
   const kind: Kind = (['markdown', 'html', 'svg', 'image', 'docx', 'text', 'binary', 'directory'] as const).includes(
     kindHeader as Kind,
   )
@@ -107,15 +109,27 @@ export async function fetchPreview(path: string, filename: string): Promise<Prev
     } catch { /* 非 JSON 体退空清单 */ }
     return { kind, path, filename, entries, truncated }
   }
-  const truncated = body.length > TEXT_DISPLAY_LIMIT
+  const truncated = serverTruncated || body.length > TEXT_DISPLAY_LIMIT
   return { kind, path, filename, text: truncated ? body.slice(0, TEXT_DISPLAY_LIMIT) : body, truncated }
 }
+
+/** 源码高亮的跳过阈值：react-syntax-highlighter 全量 AST 同步解析，64KB 以上明显卡顿——
+ *  超限退纯文本 pre（滚动/复制照常，只丢配色），大文件预览不再阻塞主线程 */
+const HIGHLIGHT_SKIP_LIMIT = 64 * 1024
 
 /** 源码视图（渲染/源码切换的源码侧、text 类文件主体）：hljs 高亮随主题，行号常开、换行随全局偏好 */
 function CodeSource({ code, ext, wrap }: { code: string; ext: string; wrap: boolean }) {
   const themePref = useThemeStore((s) => s.themePref)
   const systemDark = useThemeStore((s) => s.systemDark)
   const lightMode = resolveTheme(themePref, systemDark).startsWith('light')
+  if (code.length > HIGHLIGHT_SKIP_LIMIT) {
+    // 大文本降级：无高亮纯文本（Ponytail: 上限 64KB，虚拟滚动等真虚拟化方案等有卡顿投诉再加）
+    return (
+      <pre className="file-preview__plain-code" style={{ whiteSpace: wrap ? 'pre-wrap' : 'pre' }}>
+        {code}
+      </pre>
+    )
+  }
   return (
     <SyntaxHighlighter
       style={lightMode ? atelierForestLight : atelierForestDark}
@@ -277,7 +291,12 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
     case 'markdown':
       body = showSource
         ? <CodeSource code={data.text ?? ''} ext="markdown" wrap={sourceWrap} />
-        : <div className="file-preview__md"><MarkdownContent text={data.text ?? ''} className="message-text" /></div>
+        : (
+          <div className="file-preview__md">
+            {data.truncated && <div className="file-preview__truncated">文件过大，仅渲染开头 1MB</div>}
+            <MarkdownContent text={data.text ?? ''} className="message-text" />
+          </div>
+        )
       break
     case 'svg':
       body = showSource

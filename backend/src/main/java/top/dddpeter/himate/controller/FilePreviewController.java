@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import top.dddpeter.himate.tools.FileStorageService;
 import top.dddpeter.himate.tools.FileTools;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -37,8 +38,14 @@ public class FilePreviewController {
 
     private static final Logger log = LoggerFactory.getLogger(FilePreviewController.class);
 
-    /** 预览字节硬上限：文本截断交给前端（按 1MB 切片展示），docx/pdf 类大文件直接拒绝读入 */
+    /** 预览字节硬上限：文本类服务端截断（见 TEXT_PREVIEW_BYTES），docx/pdf 类大文件直接拒绝读入 */
     private static final long MAX_PREVIEW_BYTES = 32L * 1024 * 1024;
+
+    /** 文本类预览只读头部 1MB：全文发给前端时 res.text() 要解析全部字节，大文件卡顿（2026-12-09 KNOWN-ISSUE） */
+    private static final int TEXT_PREVIEW_BYTES = 1024 * 1024;
+
+    /** 文本类 kind（这些走前端切片展示，服务端截断安全；image/docx/binary 需要完整字节） */
+    private static final java.util.Set<String> TEXT_KINDS = java.util.Set.of("text", "markdown", "html", "svg");
 
     private final FileTools fileTools;
     private final FileStorageService fileStorage;
@@ -74,23 +81,61 @@ public class FilePreviewController {
             return jsonError(HttpStatus.PAYLOAD_TOO_LARGE,
                     "文件超过预览大小上限（" + (MAX_PREVIEW_BYTES / 1024 / 1024) + "MB）：" + file.getFileName());
         }
+        String filename = file.getFileName() == null ? "file" : file.getFileName().toString();
+        String kind = kindOf(filename);
+        boolean truncatedText = false;
         byte[] body;
         try {
-            body = Files.readAllBytes(file);
+            if (TEXT_KINDS.contains(kind) && size > TEXT_PREVIEW_BYTES) {
+                body = readHead(file, TEXT_PREVIEW_BYTES);
+                truncatedText = true;
+            } else {
+                body = Files.readAllBytes(file);
+            }
         } catch (NoSuchFileException e) {
             return jsonError(HttpStatus.NOT_FOUND, "文件不存在：" + file);
         } catch (Exception e) {
             return jsonError(HttpStatus.INTERNAL_SERVER_ERROR, "读取文件失败：" + e.getMessage());
         }
-        String filename = file.getFileName() == null ? "file" : file.getFileName().toString();
         String encodedName = java.net.URLEncoder.encode(filename, java.nio.charset.StandardCharsets.UTF_8)
                 .replace("+", "%20");
-        return ResponseEntity.ok()
-                .header("X-File-Kind", kindOf(filename))
+        ResponseEntity.BodyBuilder resp = ResponseEntity.ok()
+                .header("X-File-Kind", kind)
                 .header("X-File-Name", encodedName)
-                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
-                .contentType(contentTypeOf(filename))
-                .body(body);
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline");
+        if (truncatedText) {
+            resp.header("X-File-Truncated", "true");
+        }
+        return resp.contentType(contentTypeOf(filename)).body(body);
+    }
+
+    /**
+     * 只读文件头部 limit 字节（文本类大文件预览截断）：整读 32MB 再由前端切片，
+     * res.text() 的解析代价照样发生——卡顿治标不治本。回退到 UTF-8 字符边界，
+     * 避免多字节字符被切半后在文本尾部出 �。
+     */
+    /** 包可见便于单测：只读文件头部 limit 字节 + UTF-8 字符边界回退 */
+    static byte[] readHead(Path file, int limit) throws IOException {
+        byte[] buf = new byte[limit];
+        int off = 0;
+        try (java.io.InputStream in = Files.newInputStream(file)) {
+            while (off < limit) {
+                int n = in.read(buf, off, limit - off);
+                if (n == -1) {
+                    return java.util.Arrays.copyOf(buf, off);
+                }
+                off += n;
+            }
+        }
+        // 字符边界回退：先剥被切断的续字节（10xxxxxx），再剥失去续字节的引导字节
+        int end = off;
+        while (end > 0 && (buf[end - 1] & 0xC0) == 0x80) {
+            end--;
+        }
+        if (end > 0 && (buf[end - 1] & 0x80) != 0) {
+            end--;
+        }
+        return end > 0 ? java.util.Arrays.copyOf(buf, end) : buf;
     }
 
     private static ResponseEntity<byte[]> jsonError(HttpStatus status, String message) {

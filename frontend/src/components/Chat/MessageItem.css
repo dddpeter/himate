@@ -373,17 +373,21 @@
 /* ==================== 文档产物卡：write_file/edit_file 写出的可预览文档 ==================== */
 .doc-artifacts {
   display: flex;
-  flex-direction: column;
+  /* 一行多张（2026-12-09 KNOWN-ISSUE）：卡片定宽自适应换行，多文件不再一张一行的长串 */
+  flex-wrap: wrap;
   gap: 6px;
   align-self: flex-start;
   min-width: 0;
-  max-width: min(420px, 100%);
+  max-width: 100%;
 }
 
 .doc-artifacts__card {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  flex: 1 1 200px;
+  max-width: 260px;
+  min-width: 0;
   padding: 8px 12px;
   border: 1px solid var(--color-border);
   border-radius: 10px;
