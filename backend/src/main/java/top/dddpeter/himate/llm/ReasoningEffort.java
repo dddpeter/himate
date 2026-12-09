@@ -22,4 +22,9 @@ public final class ReasoningEffort {
         String v = value.trim().toLowerCase();
         return ALLOWED.contains(v) ? v : null;
     }
+
+    /** 是否为合法档位（设置页保存前校验用；大小写不敏感）。 */
+    public static boolean isAllowed(String value) {
+        return value != null && ALLOWED.contains(value.trim().toLowerCase());
+    }
 }

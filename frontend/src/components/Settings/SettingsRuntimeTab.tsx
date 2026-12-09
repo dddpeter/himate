@@ -642,6 +642,22 @@ export default function SettingsRuntimeTab() {
               ))}
             </select>
           </label>
+          <label className="settings-field">
+            <span>
+              默认推理强度（会话未显式选择时生效；实测 low 比不设省 5-6 倍思考量）
+            </span>
+            <select
+              value={defaultEffortDraft}
+              disabled={tuningBusy}
+              onChange={(e) => setDefaultEffortDraft(e.target.value)}
+            >
+              <option value="">不设置（走上游默认）</option>
+              <option value="minimal">极低</option>
+              <option value="low">低</option>
+              <option value="medium">中</option>
+              <option value="high">高</option>
+            </select>
+          </label>
           <div className="settings-shell__switch-row">
             <div>
               <div>长任务自动续跑</div>
