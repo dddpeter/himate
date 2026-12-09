@@ -388,18 +388,22 @@ class FeishuCardJsonTest {
     void usageStats缺项优雅省略() {
         assertEquals("<font color='blue-300'>glm-5.3-flash</font> <font color='grey'>·</font> "
                         + "<font color='grey'>强度 默认</font>",
-                FeishuCardJson.usageStats("glm-5.3-flash", null, null, null, null, null));
-        String full = FeishuCardJson.usageStats("glm-5.3-flash", "high", 12_345L, 678L, 9_000L, 34_000L);
+                FeishuCardJson.usageStats("glm-5.3-flash", null, null, null, null, null, null));
+        String full = FeishuCardJson.usageStats("glm-5.3-flash", "high", 12_345L, 678L, 9_000L, 34_000L, 131_072L);
         assertTrue(full.contains("glm-5.3-flash"));
         assertTrue(full.contains("强度 高"));
         assertTrue(full.contains("↑1.2万 ↓678"), full);
         // 缓存显示命中比例（9000/12345 ≈ 73%）
         assertTrue(full.contains("缓存 73%"), full);
-        assertTrue(full.contains("上下文 3.4万"), full);
-        // 无输入 token 时不显示缓存段，仅输出
+        // 上下文显示「用量/总窗口」（131072 → 13.1万）
+        assertTrue(full.contains("上下文 3.4万/13.1万"), full);
+        // 总窗口缺省时退回只显示用量
         assertEquals("<font color='grey'>强度 默认</font> <font color='grey'>·</font> "
                         + "<font color='grey'>↓5</font>",
-                FeishuCardJson.usageStats(null, "", null, 5L, 9_000L, null));
+                FeishuCardJson.usageStats(null, "", null, 5L, 9_000L, null, null));
+        assertEquals("<font color='grey'>强度 默认</font> <font color='grey'>·</font> "
+                        + "<font color='grey'>上下文 100</font>",
+                FeishuCardJson.usageStats(null, "", null, null, null, 100L, null));
     }
 
     @Test
@@ -413,12 +417,12 @@ class FeishuCardJsonTest {
     @Test
     void completedFooter单轮无工具不显示轮次工具噪音() {
         String footer = FeishuCardJson.completedFooter("glm-5.3-flash", null, 12_345L, 678L,
-                null, 34_000L, 1, 0, 17_000);
+                null, 34_000L, 131_072L, 1, 0, 17_000);
         assertTrue(footer.startsWith("<font color='green'>✓ 已完成</font>"), footer);
         assertTrue(footer.contains("glm-5.3-flash"), footer);
         assertTrue(footer.contains("强度 默认"), footer);
         assertTrue(footer.contains("↑1.2万 ↓678"), footer);
-        assertTrue(footer.contains("上下文 3.4万"), footer);
+        assertTrue(footer.contains("上下文 3.4万/13.1万"), footer);
         assertTrue(footer.contains("⏱ 17s"), footer);
         assertFalse(footer.contains("轮"), "单轮不显示轮次噪音");
         assertFalse(footer.contains("次工具"), "零工具不显示工具段");
@@ -426,7 +430,7 @@ class FeishuCardJsonTest {
 
     @Test
     void completedFooter多步任务补轮次与工具徽记() {
-        String footer = FeishuCardJson.completedFooter("m", "high", 1L, 2L, null, null, 3, 5, 65_000);
+        String footer = FeishuCardJson.completedFooter("m", "high", 1L, 2L, null, null, null, 3, 5, 65_000);
         assertTrue(footer.contains("⟳ 3 轮"), footer);
         assertTrue(footer.contains("🔧 5 次工具"), footer);
         assertTrue(footer.contains("⏱ 1m05s"), footer);

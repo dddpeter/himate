@@ -812,7 +812,7 @@ final class FeishuCardJson {
      * {@code 模型 m · 强度 中 · ↑入 ↓出 · 缓存 c · 上下文 x · }（轮次/工具/耗时由调用方追加）。
      */
     static String usageStats(String model, String effort, Long inputTokens, Long outputTokens,
-                             Long cachedTokens, Long contextTokens) {
+                             Long cachedTokens, Long contextTokens, Long contextWindow) {
         List<String> parts = new ArrayList<>();
         if (model != null && !model.isBlank()) {
             parts.add("<font color='blue-300'>" + model + "</font>");
@@ -833,7 +833,10 @@ final class FeishuCardJson {
             parts.add("<font color='grey'>↓" + formatCount(outputTokens) + "</font>");
         }
         if (contextTokens != null && contextTokens > 0) {
-            parts.add("<font color='grey'>上下文 " + formatCount(contextTokens) + "</font>");
+            // 「用量/总窗口」：总窗口缺省时退回只显示用量
+            String ctx = "上下文 " + formatCount(contextTokens)
+                    + (contextWindow != null && contextWindow > 0 ? "/" + formatCount(contextWindow) : "");
+            parts.add("<font color='grey'>" + ctx + "</font>");
         }
         return String.join(" <font color='grey'>·</font> ", parts);
     }
@@ -844,10 +847,11 @@ final class FeishuCardJson {
      * 单轮无工具的普通回复不再出现「1 轮 · 0 次工具」这类噪音，多步任务自动亮出 ⟳/🔧 徽记。
      */
     static String completedFooter(String model, String effort, Long inputTokens, Long outputTokens,
-                                  Long cachedTokens, Long contextTokens, int rounds, int tools, long elapsedMs) {
+                                  Long cachedTokens, Long contextTokens, Long contextWindow,
+                                  int rounds, int tools, long elapsedMs) {
         // 分段各自上色（蓝=配置 / 绿=缓存与完成 / 橙=工作量徽记 / 灰=数字），不再整体灰包裹
         StringBuilder detail = new StringBuilder(usageStats(model, effort, inputTokens, outputTokens,
-                cachedTokens, contextTokens));
+                cachedTokens, contextTokens, contextWindow));
         if (rounds > 1) {
             detail.append(" <font color='grey'>·</font> <font color='orange-300'>⟳ ")
                     .append(rounds).append(" 轮</font>");

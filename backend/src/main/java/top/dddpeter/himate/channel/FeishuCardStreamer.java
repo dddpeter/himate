@@ -92,6 +92,8 @@ class FeishuCardStreamer implements StreamCardObserver {
     private Long usageOutputTokens;
     private Long usageCachedTokens;
     private Long usageContextTokens;
+    /** 模型总上下文窗口（contextWindow，可空——上游未返回时不显示「/总」段）。 */
+    private Long usageContextWindow;
     private long answerSentAt;
     private long panelSentAt;
     private final long startAt = System.currentTimeMillis();
@@ -393,6 +395,7 @@ class FeishuCardStreamer implements StreamCardObserver {
             usageOutputTokens = asLong(usage.get("outputTokens"));
             usageCachedTokens = asLong(usage.get("cachedTokens"));
             usageContextTokens = asLong(usage.get("contextTokens"));
+            usageContextWindow = asLong(usage.get("contextWindow"));
         }
         // 用量仅进封卡 footer，不触发面板刷新（事件紧跟 done，无中间展示价值）
     }
@@ -645,7 +648,8 @@ class FeishuCardStreamer implements StreamCardObserver {
     private String footerFor(String errorCode, String errorMessage) {
         if (errorCode == null) {
             return FeishuCardJson.completedFooter(usageModel, usageEffort, usageInputTokens,
-                    usageOutputTokens, usageCachedTokens, usageContextTokens, roundCount, doneTools.size(),
+                    usageOutputTokens, usageCachedTokens, usageContextTokens, usageContextWindow,
+                    roundCount, doneTools.size(),
                     System.currentTimeMillis() - startAt);
         }
         switch (errorCode) {
