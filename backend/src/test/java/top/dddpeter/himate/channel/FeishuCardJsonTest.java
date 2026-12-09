@@ -367,10 +367,12 @@ class FeishuCardJsonTest {
 
     @Test
     void formatCount万位换算() {
-        assertEquals("9999", FeishuCardJson.formatCount(9999));
-        assertEquals("1万", FeishuCardJson.formatCount(10_000));
-        assertEquals("1.2万", FeishuCardJson.formatCount(12_345));
-        assertEquals("12万", FeishuCardJson.formatCount(120_000));
+        assertEquals("9999", FeishuCardJson.formatCount(9_999));
+        assertEquals("10K", FeishuCardJson.formatCount(10_000));
+        assertEquals("12.3K", FeishuCardJson.formatCount(12_345));
+        assertEquals("120K", FeishuCardJson.formatCount(120_000));
+        assertEquals("1M", FeishuCardJson.formatCount(1_000_000));
+        assertEquals("1.3M", FeishuCardJson.formatCount(1_310_720));
     }
 
     @Test
@@ -392,11 +394,11 @@ class FeishuCardJsonTest {
         String full = FeishuCardJson.usageStats("glm-5.3-flash", "high", 12_345L, 678L, 9_000L, 34_000L, 131_072L);
         assertTrue(full.contains("glm-5.3-flash"));
         assertTrue(full.contains("强度 高"));
-        assertTrue(full.contains("↑1.2万 ↓678"), full);
+        assertTrue(full.contains("↑12.3K ↓678"), full);
         // 缓存显示命中比例（9000/12345 ≈ 73%）
         assertTrue(full.contains("缓存 73%"), full);
-        // 上下文显示「用量/总窗口」（131072 → 13.1万）
-        assertTrue(full.contains("上下文 3.4万/13.1万"), full);
+        // 上下文显示「用量/总窗口」（131072 → 131.1K）
+        assertTrue(full.contains("上下文 34K/131.1K"), full);
         // 总窗口缺省时退回只显示用量
         assertEquals("<font color='grey'>强度 默认</font> <font color='grey'>·</font> "
                         + "<font color='grey'>↓5</font>",
@@ -421,8 +423,8 @@ class FeishuCardJsonTest {
         assertTrue(footer.startsWith("<font color='green'>✓ 已完成</font>"), footer);
         assertTrue(footer.contains("glm-5.3-flash"), footer);
         assertTrue(footer.contains("强度 默认"), footer);
-        assertTrue(footer.contains("↑1.2万 ↓678"), footer);
-        assertTrue(footer.contains("上下文 3.4万/13.1万"), footer);
+        assertTrue(footer.contains("↑12.3K ↓678"), footer);
+        assertTrue(footer.contains("上下文 34K/131.1K"), footer);
         assertTrue(footer.contains("⏱ 17s"), footer);
         assertFalse(footer.contains("轮"), "单轮不显示轮次噪音");
         assertFalse(footer.contains("次工具"), "零工具不显示工具段");

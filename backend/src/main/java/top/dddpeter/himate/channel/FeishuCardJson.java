@@ -783,14 +783,25 @@ final class FeishuCardJson {
 
     // ==================== 用量统计（封卡 footer，PLAN 修订：模型/强度/token/上下文/缓存上卡） ====================
 
-    /** 计数格式化：≥1万 以「x.x万」呈现（去尾随 .0），否则原样。 */
+    /** token 计数格式化：K/M/G 分级（<10K 原样；1M 显示 1M），对齐工程惯例（0.2 万=2K 风格弃用）。 */
     static String formatCount(long n) {
-        if (n < 10000) {
+        if (n < 10_000) {
             return String.valueOf(n);
         }
-        double v = n / 10000.0;
-        String s = v == Math.floor(v) ? String.valueOf((long) v) : String.format("%.1f", v);
-        return s + "万";
+        double g = n / 1_000_000_000.0;
+        if (g >= 1) {
+            return trimZero(g) + "G";
+        }
+        double m = n / 1_000_000.0;
+        if (m >= 1) {
+            return trimZero(m) + "M";
+        }
+        return trimZero(n / 1000.0) + "K";
+    }
+
+    /** 整值去小数点（1.0M → 1M），非整保留一位小数（34K/12.6K）。 */
+    private static String trimZero(double v) {
+        return v == Math.floor(v) ? String.valueOf((long) v) : String.format("%.1f", v);
     }
 
     /** 推理强度档位中文名（对齐前端选择器；未知值原样、空=默认强度）。 */
