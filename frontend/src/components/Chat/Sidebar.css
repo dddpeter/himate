@@ -1,7 +1,7 @@
 .sidebar {
   width: var(--sidebar-w);
   flex-shrink: 0;
-  background: var(--color-sidebar); /* 侧栏独立面色（暗色≈surface-2；亮色比主区略深、低彩更透气） */
+  background: var(--color-sidebar); /* 侧栏独立面色：明度深一档+饱和度更高（暗 bg0.155→侧0.105 / 亮 bg0.93→侧0.86），着色面板感 */
   border-right: 1px solid var(--color-border);
   display: flex;
   flex-direction: column;
@@ -358,9 +358,27 @@
   }
 }
 
-/* 新会话按钮：文字+图标统一主题色（用户指定，2026-12-09） */
+/* 新会话按钮：quiet 描边形态——透底+主题色细描边+主题色文字（用户指定文字图标统一主题色），
+   着色面板上不与会话卡片抢视觉，主操作身份靠描边与色相表达 */
 .sidebar__new {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0 var(--space-3) var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  height: 40px;
+  border-radius: var(--radius);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 32%, transparent);
+  background: var(--color-primary-lighter); /* 淡淡的主题色底（6~9% 透明度） */
   color: var(--color-primary);
+  font-size: var(--text-lg);
+  font-weight: 700;
+  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+}
+
+.sidebar__new:hover:not(:disabled) {
+  background: var(--color-primary-light); /* hover 加深一档（12~16%） */
+  border-color: color-mix(in srgb, var(--color-primary) 52%, transparent);
 }
 
 /* coworker 设计稿 SVG（icon-new-session）：注入后覆盖设计稿固定尺寸，随字号缩放 */
@@ -370,32 +388,11 @@
   display: block;
 }
 
-.sidebar__new {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  margin: 0 var(--space-3) var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  height: 40px;
-  border-radius: var(--radius);
-  border: 1px solid var(--color-border);
-  background: var(--color-surface);
-  color: var(--color-text);
-  font-size: var(--text-sm);
-  font-weight: 500;
-  transition: border-color 0.15s, box-shadow 0.15s;
-}
-
-.sidebar__new:hover:not(:disabled) {
-  border-color: var(--color-primary);
-  box-shadow: var(--shadow-sm);
-}
-
-/* 草稿会话聊天中（点了新会话还没发出首条消息）：按钮保持点亮 */
+/* 草稿会话聊天中（点了新会话还没发出首条消息）：底色加深一档+描边转实 */
 .sidebar__new--active,
 .sidebar__new--active:hover:not(:disabled) {
+  background: var(--color-primary-light);
   border-color: var(--color-primary);
-  background: var(--color-primary-lighter);
 }
 
 .sidebar__new:disabled {
@@ -547,20 +544,14 @@
     transition: none;
   }
 }
-/* 浮块本体：表面提亮 + 细描边 + 顶部高光 + 柔和投影，做出"浮起"的层次 */
+/* 浮块本体：主题色平涂 + 细描边（平面化：无渐变无投影，层次靠色块与描边） */
 .sidebar__session-indicator::after {
   content: '';
   position: absolute;
   inset: 0;
   border-radius: inherit;
-  background:
-    linear-gradient(180deg, var(--color-highlight), transparent 55%),
-    linear-gradient(90deg, var(--color-primary-light), var(--color-primary-lighter) 70%);
+  background: var(--color-primary-light);
   border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
-  /* 上沿一道细高光 + 底部深影：暗色界面里"浮起来"主要靠这一明一暗 */
-  box-shadow:
-    inset 0 1px 0 var(--color-highlight),
-    var(--shadow);
 }
 /* 选中项本身不再各自上色：底色统一由指示器承载，切换时才有连续的位移 */
 .sidebar__session--active,
