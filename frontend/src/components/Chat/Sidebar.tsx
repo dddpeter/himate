@@ -890,9 +890,10 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                           onClick={() => handleArchiveProject(p.id)} data-tip="归档项目（其下会话入口隐藏，可恢复）">
                           <Icon.ArchiveBox />
                         </button>
-                        {/* 会话数放动作按钮之后（2026-12-09 提案：项目行的「会话数据」排在归档 icon 后面） */}
-                        <span className="sidebar__project-count">{list.length}</span>
                       </span>
+                      {/* 会话数放动作按钮之后（2026-12-09 提案）：独立于 actions 容器——
+                          容器 hover 才显身，徽标是数据要常驻；放里面会被容器 opacity:0 连带隐藏 */}
+                      <span className="sidebar__project-count">{list.length}</span>
                     </div>
                     {confirmArchiveProject === p.id && (
                       <div className="sidebar__project-confirm">
