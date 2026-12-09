@@ -239,7 +239,9 @@ public class FilePreviewController {
             return home + trimmed.substring(1);
         }
         Path p = Path.of(trimmed);
-        if (p.isAbsolute()) {
+        // Windows 的 isAbsolute 要求盘符：POSIX 风格 "/works/..." 会被判相对而拼进存储根
+        // （2026-12-09 devtest 红灯：绝对路径用例返回 /data/files//works/...），斜杠开头一律视为绝对
+        if (p.isAbsolute() || trimmed.startsWith("/") || trimmed.startsWith("\\")) {
             return trimmed;
         }
         // 存储相对路径拼到根目录下（分隔符跟随 root 风格，见 joinStorageRelative）
