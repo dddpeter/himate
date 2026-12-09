@@ -16,10 +16,11 @@ public interface StreamingAssistant {
     /** 通用聊天助手（流式）。 */
     @SystemMessage(HiMateAssistant.ROLE + "\n"
             + HiMateAssistant.CAPABILITIES + "\n"
-            + HiMateAssistant.MEMORY_GUIDE + "\n"
-            + "必要时使用工具完成任务。\n"
+            + HiMateAssistant.TOOL_GUIDE + "\n"
+            + HiMateAssistant.CODING_GUIDE + "\n"
             + HiMateAssistant.LIMITS
-            + "\n【输出格式】简洁、友好；长内容用列表分段。")
+            + "\n" + HiMateAssistant.INJECTION_GUARD
+            + HiMateAssistant.OUTPUT_FORMAT)
     TokenStream chat(@UserMessage String message, @MemoryId Object sessionId);
 
     /**
@@ -32,7 +33,7 @@ public interface StreamingAssistant {
             + HiMateAssistant.CAPABILITIES + "\n"
             + "用户会附上一张图片。请先看清图中内容再回答；看不清或信息不足时直接说明，不要凭想象补全。\n"
             + HiMateAssistant.LIMITS
-            + "\n【输出格式】简洁、友好；长内容用列表分段。")
+            + HiMateAssistant.OUTPUT_FORMAT)
     TokenStream chatWithImage(@UserMessage dev.langchain4j.data.message.UserMessage message,
                               @MemoryId Object sessionId);
 
