@@ -301,17 +301,27 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
     case 'svg':
       body = showSource
         ? <CodeSource code={data.text ?? ''} ext="svg" wrap={sourceWrap} />
-        : <div className="file-preview__svg" dangerouslySetInnerHTML={{ __html: sanitizeSvg(data.text ?? '') }} />
+        : (
+          <div className="file-preview__svg">
+            {data.truncated && <div className="file-preview__truncated">文件过大，仅渲染开头 1MB（SVG 可能显示不完整）</div>}
+            <div dangerouslySetInnerHTML={{ __html: sanitizeSvg(data.text ?? '') }} />
+          </div>
+        )
       break
     case 'html':
       body = showSource
         ? <CodeSource code={data.text ?? ''} ext="html" wrap={sourceWrap} />
-        : <iframe
-            title={data.filename}
-            className="file-preview__html"
-            srcDoc={isolateHtmlPreview(data.text ?? '')}
-            sandbox={HTML_PREVIEW_SANDBOX}
-          />
+        : (
+          <>
+            {data.truncated && <div className="file-preview__truncated">文件过大，仅渲染开头 1MB（HTML 可能显示不完整）</div>}
+            <iframe
+              title={data.filename}
+              className="file-preview__html"
+              srcDoc={isolateHtmlPreview(data.text ?? '')}
+              sandbox={HTML_PREVIEW_SANDBOX}
+            />
+          </>
+        )
       break
     case 'docx':
       body = <DocxView url={downloadUrl} />

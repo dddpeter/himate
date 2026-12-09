@@ -342,6 +342,11 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
+  /* 字号基准显式声明（评审 Y1）：ConfirmPanel 有两个挂载语境——ToolCallParts 行内
+     （.turn-process 链内，父级已是 0.9×chat 比例）与 MessageList 直下的独立面板
+     （链外，inherit 会解析到根 --ui-font-size 14px）。在根容器统一定基准，
+     子元素的 font-size: inherit 才两处语境都正确。 */
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
   background: color-mix(in srgb, var(--color-warning) 6%, transparent);
 }
 
