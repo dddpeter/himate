@@ -204,6 +204,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
     private final java.util.concurrent.atomic.AtomicInteger idSeq = new java.util.concurrent.atomic.AtomicInteger();
     /** 当前生效的压缩总时限（默认 {@link #SUMMARY_TIMEOUT_MS}，单测可调）。 */
     volatile long summaryTimeoutMs = SUMMARY_TIMEOUT_MS;
+    /** 摘要专用档案 id 供给（agent.memory.summary-profile-id，AssistantRegistry 注入；null=跟随会话模型）。 */
+    private volatile java.util.function.Supplier<String> summaryProfileIdSupplier;
+    /** 按档案 id 解析出摘要模型引用（含模型构建函数）；解析失败返回 null（回退会话模型）。 */
+    private volatile java.util.function.Function<String, ModelProfileRef> summaryProfileResolver;
+
+    /** 注入摘要专用档案配置（轻量快模型）；supplier 返回空/档案不存在时回退会话模型。 */
+    public void setSummaryProfile(java.util.function.Supplier<String> profileIdSupplier,
+                                  java.util.function.Function<String, ModelProfileRef> resolver) {
+        this.summaryProfileIdSupplier = profileIdSupplier;
+        this.summaryProfileResolver = resolver;
+    }
     /** 有效阈值/降级线解析缓存（档案解析走 DB 指针）：5 秒 TTL，见 {@link #refreshWindowCache()}。 */
     private static final long THRESHOLD_TTL_MS = 5_000;
     private volatile double cachedThreshold = -1;
@@ -917,7 +928,21 @@ public class AutoCompactingChatMemory implements ChatMemory {
             return null;
         }
 
-        ModelProfileRef ref = profileSupplier.apply(null);
+        ModelProfileRef ref = null;
+        // 摘要专用轻量档案（agent.memory.summary-profile-id）：压缩是纯归纳任务，用会话主模型
+        // （重/推理档）既慢又贵——日志实证 166 条×5 块 120s 必超时。配置存在且解析成功时覆盖。
+        String summaryProfileId = summaryProfileIdSupplier == null ? null : summaryProfileIdSupplier.get();
+        if (summaryProfileId != null && !summaryProfileId.isBlank() && summaryProfileResolver != null) {
+            ModelProfileRef override = summaryProfileResolver.apply(summaryProfileId);
+            if (override != null) {
+                ref = override;
+            } else {
+                log.warn("摘要档案 {} 不存在/不可用，回退会话模型压缩: id={}", summaryProfileId, memoryId);
+            }
+        }
+        if (ref == null) {
+            ref = profileSupplier.apply(null);
+        }
         if (ref == null || ref.profile() == null) {
             log.debug("无可用摘要档案，跳过压缩: id={}", memoryId);
             return null;
@@ -949,23 +974,52 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // 块太多时：首块（含上一轮摘要，是最早内容的浓缩）+ 最近的若干块；中间的块只归档不进摘要
         int total = chunks.size();
         int tailFrom = Math.max(1, total - (MAX_SUMMARY_CHUNKS - 1));
-        long deadline = System.currentTimeMillis() + summaryTimeoutMs;
-        StringBuilder merged = new StringBuilder();
-        int summarized = 0;
+        // 并行摘要 + 每块独立限时：原实现串行且全部分块共享一个总 deadline——首块吃满
+        // summaryTimeoutMs 就「摘要块 1/N 失败」全盘报废（实测 166 条×5 块，第 1 块 120s
+        // 超时 → 退避 60s 重试 → 循环失败）。并行后墙钟 ≈ 最慢单块；池大小覆盖
+        // MAX_SUMMARY_CHUNKS，多会话并发压缩超队列时退化为调用线程内联执行。
+        record ChunkJob(int index, List<ChatMessage> chunk, String task) {}
+        List<ChunkJob> jobs = new ArrayList<>();
         for (int i = 0; i < total; i++) {
             if (i != 0 && i < tailFrom) {
                 continue;
             }
-            // 块间让路：叫停后不再发起后续摘要调用（等待中的块由 getWithStop 切片检查兜住）
+            // 叫停让路：提交前检查（等待中的块由 getWithStop 切片检查兜住）
             if (stopRequested()) {
                 throw new CompactionStoppedException();
             }
             // 进行中任务注入首块输入：压缩发生时用户正在做的任务，模型必须保留其目标与进展
-            // （DB 实锤：压缩摘要只写了上一任务的背景，当前评审任务只字未提 → 模型失忆从头再来）
-            String part = summarizeChunk(call, chunks.get(i), deadline, i == 0 ? currentTask : null);
+            jobs.add(new ChunkJob(i, chunks.get(i), i == 0 ? currentTask : null));
+        }
+        List<java.util.concurrent.CompletableFuture<String>> futures = new ArrayList<>(jobs.size());
+        final SummaryCall summaryCall = call; // call 非有效 final（流式/同步二选一赋值），lambda 捕获终值
+        for (ChunkJob job : jobs) {
+            try {
+                futures.add(java.util.concurrent.CompletableFuture.supplyAsync(
+                        () -> summarizeChunk(summaryCall, job.chunk, summaryTimeoutMs, job.task), SUMMARY_EXECUTOR));
+            } catch (java.util.concurrent.RejectedExecutionException rejected) {
+                // 线程池饱和（多会话同时压缩）：本块退化为调用线程内联执行（仍受独立限时保护）
+                futures.add(java.util.concurrent.CompletableFuture.completedFuture(
+                        summarizeChunk(summaryCall, job.chunk, summaryTimeoutMs, job.task)));
+            }
+        }
+        // 按块序号归并（并行执行不改拼接顺序）；任一块失败整次压缩失败（语义与串行版一致，
+        // 失败诊断带块序号随异常上行落 COMPACT_FAIL 检查点）
+        StringBuilder merged = new StringBuilder();
+        int summarized = 0;
+        for (int k = 0; k < jobs.size(); k++) {
+            String part;
+            try {
+                part = futures.get(k).join();
+            } catch (java.util.concurrent.CompletionException ce) {
+                Throwable cause = ce.getCause() == null ? ce : ce.getCause();
+                if (cause instanceof CompactionStoppedException stopped) {
+                    throw stopped;
+                }
+                part = null;
+            }
             if (part == null) {
-                // 抛出而非返回 null：失败诊断（块序号）随异常上行落 COMPACT_FAIL 检查点
-                throw new IllegalStateException("摘要块 " + (i + 1) + "/" + total
+                throw new IllegalStateException("摘要块 " + (jobs.get(k).index + 1) + "/" + total
                         + " 失败（超时或模型错误，原因见前序日志）");
             }
             summarized++;
@@ -988,12 +1042,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
     }
 
     /**
-     * 一块摘要；超出 {@code deadline} 没回就放弃这一块（整次压缩随之失败）。currentTask 非空时置顶注入该块输入。
+     * 一块摘要；超出 {@code budgetMs}（从现在起的时间预算，并行分块下每块独立计时）
+     * 没回就放弃这一块（整次压缩随之失败）。currentTask 非空时置顶注入该块输入。
      */
-    private String summarizeChunk(SummaryCall call, List<ChatMessage> chunk, long deadline, String currentTask) {
-        long remaining = deadline - System.currentTimeMillis();
-        if (remaining <= 0) {
-            log.warn("压缩摘要超时（总时限 {} ms 用完）: id={}", summaryTimeoutMs, memoryId);
+    private String summarizeChunk(SummaryCall call, List<ChatMessage> chunk, long budgetMs, String currentTask) {
+        if (budgetMs <= 0) {
+            log.warn("压缩摘要超时（时间预算 {} ms 无效）: id={}", budgetMs, memoryId);
             return null;
         }
         String transcript = transcript(chunk);
@@ -1002,7 +1056,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
                     + currentTask.strip() + "\n\n" + transcript;
         }
         String prompt = SUMMARY_PROMPT.formatted(transcript);
-        return call.call(prompt, remaining);
+        return call.call(prompt, budgetMs);
     }
 
     /** 流式摘要：发起即返回（HTTP 客户端异步回调），token 持续回流不吃同步空闲超时；分片顺手累积，超时可用部分文本。 */

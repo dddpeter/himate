@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
-import { useChatStore } from '../../stores/chatStore'
+import { COMPACTION_TTL_MS, useChatStore } from '../../stores/chatStore'
+import type { CompactionNotice } from '../../types'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
-import ConfirmPanel from './ConfirmPanel'
 import './MessageList.css'
 
 /** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。 */
@@ -30,12 +30,51 @@ function DraftOwnerPicker() {
   )
 }
 
+/** 上下文压缩进度横幅：后端 notice(compacting/compacted/compaction_failed) 事件驱动。
+ *  顶栏状态字太小看不见（用户实证），横幅放消息流顶部；compacting 挂到收到终态或 TTL，
+ *  终态（已压缩/失败）8s 自动淡出，失败态高亮可关闭。 */
+export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
+  if (notice.type === 'compacting') {
+    return (
+      <div className="compaction-banner compaction-banner--running" data-tip="对话记录超过模型窗口阈值，正在把较早内容浓缩成摘要；原文已归档可回查">
+        <span className="compaction-banner__dot" aria-hidden />
+        正在压缩上下文（{notice.messageCount ?? '?'} 条 ≈ {fmtTokensShort(notice.estTokens)} tokens）…摘要完成后消息列表不变，原文可随时回查
+      </div>
+    )
+  }
+  if (notice.type === 'compaction_failed') {
+    return (
+      <div className="compaction-banner compaction-banner--failed" data-tip="摘要模型调用失败；完整对话已保留，后端会自动退避重试">
+        ⚠ 上下文压缩失败——不影响对话继续，稍后自动重试
+      </div>
+    )
+  }
+  if (notice.type === 'compacted') {
+    return (
+      <div className="compaction-banner compaction-banner--done" data-tip="较早对话已浓缩为摘要，原文归档为检查点，可用回查功能检索">
+        ✅ 上下文已压缩（{fmtTokensShort(notice.estTokens)} → {fmtTokensShort(notice.estTokensAfter)} tokens，原文归档为检查点 #{notice.checkpointSeq ?? '?'})
+      </div>
+    )
+  }
+  return null
+}
+
+/** 短 token 展示（横幅用）：79824 → 79.8k */
+function fmtTokensShort(n?: number): string {
+  if (n == null) return '?'
+  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
+}
+
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
  *  用户上滑离底（>64px）即暂停跟随——流式思考很长时可以安心往回看；点「回到底部」
  *  浮标或手动滚回底部附近（≤64px）自动恢复跟随。 */
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId, requestRetry } = useChatStore()
+  const { messages, streamingSessions, sessionId, requestRetry, compactions } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
+  // 压缩横幅只认「进行中/终态未过期」的通知；终态由 ChatWindow 既有定时器清理
+  const compactionNotice = compactions[sessionId]
+  const stale = !!compactionNotice && Date.now() - compactionNotice.receivedAt > COMPACTION_TTL_MS
+  const bannerNotice = compactionNotice && !stale ? compactionNotice : null
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
   /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
@@ -89,6 +128,8 @@ export default function MessageList() {
 
   return (
     <div className="message-list" onScroll={handleScroll}>
+      {/* 上下文压缩进度横幅：压缩/失败/完成三态（顶栏小字看不见，消息流顶部必须可见） */}
+      {bannerNotice && <CompactionBanner notice={bannerNotice} />}
       {messages.map((m, i) => (
         <MessageItem
           key={m.id}
@@ -111,8 +152,6 @@ export default function MessageList() {
           }
         />
       ))}
-      {/* 待确认操作常驻面板：不藏在思考块里（2026-12-08 事故修复） */}
-      <ConfirmPanel />
       <div ref={bottomRef} />
       {/* 回到底部浮标：用户上滑离底后出现（流式期间不被自动滚动强拽回去的出口） */}
       {showBackToBottom && (

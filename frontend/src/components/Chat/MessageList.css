@@ -19,6 +19,50 @@
   justify-content: center;
 }
 
+/* 上下文压缩进度横幅：消息流顶部，三态（进行中/失败/完成）。进行中带呼吸点，失败琥珀高亮 */
+.compaction-banner {
+  margin: 8px 24px 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compaction-banner--running {
+  border-color: var(--color-primary, #5865f2);
+}
+
+.compaction-banner__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary, #5865f2);
+  animation: compactionPulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes compactionPulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
+.compaction-banner--failed {
+  border-color: #d29922;
+  background: rgba(210, 153, 34, 0.08);
+  color: #d29922;
+}
+
+.compaction-banner--done {
+  border-color: #3fb950;
+  background: rgba(63, 185, 80, 0.06);
+  color: var(--color-text-secondary);
+}
+
 /* 回到底部浮标：固定在消息区右下（sticky 兜底父容器滚动不裁剪——浮标是 .message-list
    的尾子节点，sticky 吸在滚动视口下缘内侧），点击恢复粘底跟随 */
 .message-list__back-bottom {

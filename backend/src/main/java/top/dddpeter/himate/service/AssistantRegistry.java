@@ -155,6 +155,8 @@ public class AssistantRegistry {
     });
     /** 触发压缩的估算 token 阈值（application.yml 可覆盖）。 */
     private final double compactThresholdTokens;
+    /** 摘要专用轻量档案 id（agent.memory.summary-profile-id；null=压缩摘要跟随会话主模型）。 */
+    private final String summaryProfileId;
 
     /** 搜索预算守卫单例（同步/流式研究链路共用）。 */
     private volatile GuardedSearchTool searchBudgetGuard;
@@ -209,6 +211,7 @@ public class AssistantRegistry {
         this.turnStore = turnStore;
         this.chatModeService = chatModeService;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
+        this.summaryProfileId = env.getProperty("agent.memory.summary-profile-id");
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
                 memoryTools != null ? "on" : "off",
@@ -887,6 +890,19 @@ public class AssistantRegistry {
             memory.setCurrentTaskSupplier(currentTaskSuppliers.get(k));
             // 已读保护探针：窗口内读过文件时，压缩降级不碰 readFile 结果（治「读了又忘再读」）
             memory.setRecentReadProbe(() -> fileTools.wasReadRecently(k));
+            // 摘要专用轻量档案：配置 agent.memory.summary-profile-id 时压缩摘要用它（覆盖会话主模型）
+            if (summaryProfileId != null && !summaryProfileId.isBlank()) {
+                memory.setSummaryProfile(
+                        () -> summaryProfileId,
+                        pid -> {
+                            top.dddpeter.himate.model.ModelProfile p = profileCatalog.findById(pid);
+                            if (p == null) {
+                                return null;
+                            }
+                            return new AutoCompactingChatMemory.ModelProfileRef(
+                                    p, modelFactory::chatModelOf, modelFactory::streamingChatModelOf);
+                        });
+            }
             // 停止信号探针：键表回填（叫停时压缩让路，防回合线程被分钟级摘要占死）
             memory.setStopCheck(memoryStopChecks.get(k));
             return memory;
