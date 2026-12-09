@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import type { CompactionNotice } from '../../types'
 import MessageItem from './MessageItem'
@@ -66,10 +66,13 @@ function fmtTokensShort(n?: number): string {
 }
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
- *  回合开始（本会话流式由无到有）无条件瞬时跳回最底部并恢复跟随——长会话发送瞬间
- *  折叠窗口全量展开，内容在视口上方暴增会把视口留在半空；用户上滑离底（>64px）
- *  即暂停跟随——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回
- *  底部附近（≤64px）自动恢复跟随。 */
+ *  进入会话（切 sessionId）无条件瞬时跳到底部——不依赖「消息数变化」顺带触发（两个
+ *  会话条数相同时不会触发，从会话列表进来就停在顶部）；回合开始（本会话由非活跃→
+ *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
+ *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
+ *  ——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回底部附近（≤64px）
+ *  自动恢复跟随。程序化滚动一律瞬时（无动画）：smooth 动画途中的 scroll 事件距底
+ *  超过阈值，会把 stick 误判成 false 导致跟随停摆。 */
 /** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
 const COLLAPSE_PAGE = 20
 
@@ -82,8 +85,6 @@ export default function MessageList() {
   const bannerNotice = compactionNotice && !stale ? compactionNotice : null
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
-  /** 上一轮渲染时本会话是否在流式：用于判定「回合开始」（false→true 翻转） */
-  const prevStreamingRef = useRef(false)
   /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
   const stickToBottom = useRef(true)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
@@ -97,13 +98,14 @@ export default function MessageList() {
   const loadingRef = useRef(false)
 
   // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
-  // 一直带着大 DOM（用户口径：切走即重置）
-  useEffect(() => {
+  // 一直带着大 DOM（用户口径：切走即重置）。在渲染期重置（React 官方
+  // adjust-state-when-props-change 模式）：提交的 DOM 直接就是新会话的折叠窗口，
+  // 切会话跳底不会先量到旧展开高度，也不需要「重置 effect + 补跳」两段式
+  const [renderedSessionId, setRenderedSessionId] = useState(sessionId)
+  if (renderedSessionId !== sessionId) {
+    setRenderedSessionId(sessionId)
     setExpandedCount(0)
-    stickToBottom.current = true
-    setShowBackToBottom(false)
-    prevStreamingRef.current = false
-  }, [sessionId])
+  }
 
   // 折叠窗口（仅「非活动会话」启用）：当前会话正在生成/有活跃流时不折叠——加载更多
   // 会被自动跟随打断，且流式本来就要跟随底部。其余会话默认只渲染最近 COLLAPSE_PAGE 条，
@@ -114,6 +116,37 @@ export default function MessageList() {
     ? 0
     : Math.max(0, messages.length - COLLAPSE_PAGE - expandedCount)
   const visibleMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages
+
+  /** 程序化滚动一律瞬时跳底（scrollTop 直设，无动画）：瞬时滚动只触发一次 scroll
+   *  事件且距底≈0，stick 不会被误判；smooth 长距离动画途中的 scroll 事件距底>64px
+   *  会把 stick 打成 false，跟随随之停摆（动画没滚完就「停在中途」的根源） */
+  const jumpToBottom = () => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (el) el.scrollTop = el.scrollHeight
+  }
+
+  /** 进入会话与回合开始的跳底（useLayoutEffect：绘制前执行，用户看不到中间态）。
+   *  进会话：无条件瞬时跳底并恢复跟随——旧逻辑靠「消息条数变化」顺带滚动，两个会话
+   *  条数相同时不触发，从会话列表进来就停在顶部；已停止与正在运行的会话都走这里。
+   *  回合开始（本会话由非活跃→活跃）：折叠窗口全量展开，视口上方内容暴增而 scrollTop
+   *  不变 = 视口相对上移，对话看起来「往顶部滚了一段」——必须在展开的同一帧绘制前
+   *  跳回底部。判定用复合活跃态（streamingSessions ∪ activeStreams）：后端轮询的
+   *  activeStreams 可能先于本窗口的 streamingSessions 翻真，只看后者会展开不跳。 */
+  const prevActiveRef = useRef(activeNow)
+  const enteredSessionRef = useRef<string | null>(null)
+  useLayoutEffect(() => {
+    const sessionChanged = enteredSessionRef.current !== sessionId
+    enteredSessionRef.current = sessionId
+    const roundStarted = activeNow && !prevActiveRef.current
+    prevActiveRef.current = activeNow
+    if (!sessionChanged && !roundStarted) return
+    stickToBottom.current = true
+    setShowBackToBottom(false)
+    lastCount.current = messages.length
+    jumpToBottom()
+    // messages.length 不入 deps：跳底读的是本次提交的 DOM，消息数变化由下方跟随 effect 处理
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, activeNow])
 
   /** 滚动监听（最新版持有于 handleScrollRef，供原生监听调用）：判定用户是否离底
    *  （程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底）；
@@ -144,40 +177,33 @@ export default function MessageList() {
   handleScrollRef.current = handleScroll
 
   // 滚动监听接管：滚动容器是父级的 .chat-body（MessageList 拿不到它的 JSX onScroll），
-  // 用原生监听挂到父元素上——否则滚动事件永远不触发（2026-12-09 实测：滑到顶不加载）
+  // 用原生监听挂到父元素上——否则滚动事件永远不触发（2026-12-09 实测：滑到顶不加载）。
+  // add/remove 必须经同一个稳定包装函数：直接挂 handleScrollRef.current 的话，卸载时
+  // ref 已换成新版 handler，removeEventListener 移除不掉旧版 → 每次切会话泄漏僵尸监听
   useEffect(() => {
     const el = bottomRef.current?.parentElement?.parentElement
     if (!el) return
-    el.addEventListener('scroll', handleScrollRef.current, { passive: true })
-    return () => el.removeEventListener('scroll', handleScrollRef.current)
-  }, [sessionId])
+    const onScroll = () => handleScrollRef.current()
+    el.addEventListener('scroll', onScroll, { passive: true })
+    return () => el.removeEventListener('scroll', onScroll)
+    // 消息数变化也要重挂：空会话先渲染空态分支（bottomRef 未挂载），首条消息到位后才有滚动容器
+  }, [sessionId, messages.length > 0])
 
-  /** 一键回到底部并恢复跟随 */
+  /** 一键回到底部并恢复跟随（瞬时跳，不用 smooth：理由同 jumpToBottom） */
   const scrollToBottom = () => {
     stickToBottom.current = true
     setShowBackToBottom(false)
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' })
+    jumpToBottom()
   }
 
   useEffect(() => {
     const countChanged = messages.length !== lastCount.current
     lastCount.current = messages.length
-    // 回合开始（本会话流式由无到有）：无条件瞬时跳回最底部并恢复跟随。
-    // 长会话默认只渲染最近 20 条，发送瞬间 activeNow 翻真、更早消息全量展开，内容在
-    // 视口上方暴增，视口会被「留在」半空；且此时若发起长距离 smooth 滚动，动画途中的
-    // scroll 事件会把 stick 判成 false，流式跟随随之停摆——必须开局一次跳到位。
-    const roundStarted = currentStreaming && !prevStreamingRef.current
-    prevStreamingRef.current = currentStreaming
-    if (roundStarted) {
-      stickToBottom.current = true
-      setShowBackToBottom(false)
-      bottomRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' })
-    }
-    // 新消息平滑滚动；流式期间任何更新都跟随底部——content 长度只是高度的近似，
-    // 工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路。
+    // 新消息/流式更新都瞬时跳底——content 长度只是高度的近似，工具轨迹、usage 徽章、
+    // 代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路。
     // 用户已上滑（stickToBottom=false）时不强拽：思考过程想看多久看多久。
     if ((countChanged || currentStreaming) && stickToBottom.current) {
-      bottomRef.current?.scrollIntoView({ behavior: countChanged ? 'smooth' : 'auto', block: 'end' })
+      jumpToBottom()
     }
   }, [messages, currentStreaming])
 
