@@ -467,7 +467,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             // 生成中插话（对齐桌面端 send 语义：不打断，注入活跃流，模型下一轮看到）：
             // 仅纯文本入站走插话；带附件/文件仍走完整回合（视觉/文档链路需要工具，插话通道不带）
             if (isStreaming(sessionId) && msg.fileKey() == null) {
-                boolean injected = hiMateService.interject(sessionId, text).getOrDefault("ok", false) == Boolean.TRUE;
+                boolean injected = hiMateService.interject(sessionId, text, null)
+                        .getOrDefault("ok", false) == Boolean.TRUE;
                 if (injected) {
                     // 旧卡面板推「已插话」标记行（不建新卡——对齐桌面「气泡带已插话标记」）
                     hiMateService.notifyObserverInterjection(sessionId, text);
