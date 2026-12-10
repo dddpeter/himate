@@ -22,6 +22,7 @@ export default function SettingsChannelTab() {
   const [appSecret, setAppSecret] = useState('')
   const [senders, setSenders] = useState('')
   const [chats, setChats] = useState('')
+  const [groupMention, setGroupMention] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -39,6 +40,7 @@ export default function SettingsChannelTab() {
     setAppId(s.appId)
     setSenders(s.allowedSenderIds.join('\n'))
     setChats(s.allowedChatIds.join('\n'))
+    setGroupMention(s.groupMention)
     if (!loadedRef.current) {
       loadedRef.current = true
       setExpanded(!s.appId) // 已配置收起成卡片，未配置直接展开编辑
@@ -63,6 +65,7 @@ export default function SettingsChannelTab() {
       appSecret: secretDirtyRef.current ? appSecret : undefined,
       allowedSenderIds: senders.split('\n').map((s) => s.trim()).filter(Boolean),
       allowedChatIds: chats.split('\n').map((s) => s.trim()).filter(Boolean),
+      groupMention,
     })
     setBusy(false)
     if (!r.ok) {
@@ -219,15 +222,32 @@ export default function SettingsChannelTab() {
               <label className="settings-field">
                 <span>会话白名单（chat_id，每行一个）</span>
                 <textarea
-                  placeholder={'oc_xxx\n留空 = 全允许（仅 p2p，群聊不响应）'}
+                  placeholder={'oc_xxx\n留空 = 全允许（仅 p2p）；群聊@触发须配置所在群'}
                   value={chats}
                   onChange={(e) => setChats(e.target.value)}
                   rows={3}
                 />
               </label>
+              <div className="settings-field">
+                <span>群聊 @ 触发</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={groupMention}
+                  aria-label="群聊 @ 触发开关"
+                  className={`settings-switch settings-switch--sm ${groupMention ? 'settings-switch--on' : ''}`}
+                  disabled={busy}
+                  data-tip="群聊里 @机器人 才会回复；需先在会话白名单配置该群（保存后生效）"
+                  onClick={() => setGroupMention(!groupMention)}
+                >
+                  <span className="settings-switch__track">
+                    <span className="settings-switch__thumb" />
+                  </span>
+                </button>
+              </div>
             </div>
             <p className="settings-hint">
-              启用后用飞书自建应用的 WebSocket 长连接收发消息（无需公网回调），开关在卡片头部、点击立即生效。白名单填了则双命中才响应（发送者 × 会话），留空全允许；仅 p2p。渠道会话与本地同一套工具面与确认面——危险命令照常弹确认卡，在本地界面拍板。
+              启用后用飞书自建应用的 WebSocket 长连接收发消息（无需公网回调），开关在卡片头部、点击立即生效。白名单填了则双命中才响应（发送者 × 会话），p2p 留空全允许；开启「群聊 @ 触发」后群里 @机器人 才会回复，且群聊必须在会话白名单内（留空则群聊一律不响应）。渠道会话与本地同一套工具面与确认面——危险命令照常弹确认卡，在本地界面拍板。
             </p>
             <div className="settings-channel__save-row">
               <button

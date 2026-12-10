@@ -745,6 +745,7 @@ export interface FeishuChannelStatus {
   appId: string
   allowedSenderIds: string[]
   allowedChatIds: string[]
+  groupMention: boolean
   bindings: { channel_type: string; chat_id: string; session_id: string; created_at: number }[]
 }
 
@@ -765,6 +766,7 @@ export async function saveChannelConfig(patch: {
   appSecret?: string
   allowedSenderIds: string[]
   allowedChatIds: string[]
+  groupMention?: boolean
 }): Promise<{ ok: boolean; error?: string; running?: boolean }> {
   const { data } = await http.post('/channels/feishu', patch)
   return data
