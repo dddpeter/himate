@@ -89,6 +89,10 @@ function remarkLocalFileLinks() {
         }
         return [child]
       }
+      // GFM autolink 已把 http(s)/mailto URL 变成 link 节点；若递归进去，URL 里的路径段
+      // （如 -/merge_requests/107）会被 POSIX 正则误判为本地路径，切成 href=# 的预览链接，
+      // 导致右键地址变 localhost:5173/#、点击弹预览面板。link 节点整体跳过，外链一律不进预览。
+      if (child.type === 'link' || child.type === 'linkReference') return [child]
       walk(child as { children?: Array<Record<string, unknown>> })
       return [child]
     })
@@ -169,7 +173,76 @@ function LocalFileLink({ path, children }: { path: string; children: React.React
   )
 }
 
-/** react-markdown components 覆盖表（pre 拦截 → CodeBlock；code 仅行内；a 拦截本地路径）。 */
+// ==================== 外链打开与复制 ====================
+// 桌面壳 webview 拦 window.open/target=_blank 新窗口：<a target="_blank"> 点击无响应、
+// 链接打不开。点击改经壳 IPC open_external 由系统默认浏览器/邮件客户端打开；普通
+// 浏览器（网页入口）无 __TAURI__，直接 window.open。mailto:// 双斜杠是模型常见笔误，
+// 打开与复制前统一规范化为 mailto:，否则邮件客户端把 // 当域名。
+// （window.__TAURI__ 类型声明在 FilePreview.tsx 的全局 interface Window，勿重复声明。）
+
+function normalizeExternalUrl(href: string): string {
+  // GFM autolink 会把紧跟 URL 的全角标点/加号吞进 href（…/107）+ → %EF%BC%89+），
+  // decode 后裁掉尾部噪声，避免复制和打开时带上不可见编码尾巴。
+  let decoded = href
+  try {
+    decoded = decodeURIComponent(href)
+  } catch {
+    // 含非法百分号序列时保留原样，不阻断复制/打开
+  }
+  const cleaned = decoded.replace(/[，。；：！？（）【】《》「」『’+”+、]+$/, '')
+  return cleaned.replace(/^mailto:\/\//i, 'mailto:')
+}
+
+async function openExternalUrl(href: string): Promise<void> {
+  const url = normalizeExternalUrl(href)
+  const invoke = window.__TAURI__?.core.invoke
+  if (invoke) {
+    try {
+      await invoke('open_external', { url })
+      return
+    } catch {
+      // 壳侧拒绝/失败（如协议被白名单拦）回落 window.open，浏览器环境由此兜底
+    }
+  }
+  window.open(url, '_blank', 'noopener,noreferrer')
+}
+
+/** 外链视图：点击经系统默认应用打开；hover 浮出「复制」，一键复制规范化后的真实 URL
+ *  （选中链接文字复制只能拿到显示文本，[标题](url) 形式的 markdown 链接尤其如此）。 */
+function ExternalLinkView({ href, children }: { href: string; children: React.ReactNode }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async () => {
+    await copyText(normalizeExternalUrl(href))
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+  return (
+    <span className="md-ext-link">
+      <a
+        href={normalizeExternalUrl(href)}
+        onClick={(e) => {
+          e.preventDefault()
+          void openExternalUrl(href)
+        }}
+      >
+        {children}
+      </a>
+      <button
+        type="button"
+        className="md-ext-link__copy"
+        onClick={(e) => {
+          e.preventDefault()
+          e.stopPropagation()
+          void copy()
+        }}
+      >
+        {copied ? '已复制' : '复制'}
+      </button>
+    </span>
+  )
+}
+
+/** react-markdown components 覆盖表（pre 拦截 → CodeBlock；code 仅行内；a 拦截本地路径与外链）。 */
 export function useMarkdownComponents() {
   return useMemo(() => ({
     // 块级代码：拦截 pre，提取内层 code 的 props 交给高亮器
@@ -209,9 +282,12 @@ export function useMarkdownComponents() {
         ?? localHrefOf(href)
         ?? (href && !/^(https?:\/\/|mailto:)/i.test(href) && text ? localPathOf(text) : null)
       if (local) return <LocalFileLink path={local}>{children}</LocalFileLink>
-      if (href && /^(https?:\/\/|mailto:|#|\/)/i.test(href)) {
-        return <a href={href} target={href.startsWith('#') ? undefined : '_blank'} rel="noreferrer">{children}</a>
+      // http(s)/mailto：走 ExternalLinkView（桌面壳系统打开 + hover 复制链接）
+      if (href && /^(https?:\/\/|mailto:)/i.test(href)) {
+        return <ExternalLinkView href={href}>{children}</ExternalLinkView>
       }
+      // 锚点/站内相对路径：同页导航，桌面壳与浏览器行为一致，不给 target
+      if (href && /^(#|\/)/i.test(href)) return <a href={href}>{children}</a>
       return <span>{children}</span>
     },
   }), [])

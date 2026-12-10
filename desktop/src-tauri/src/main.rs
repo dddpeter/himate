@@ -45,7 +45,7 @@ fn main() {
         .plugin(tauri_plugin_notification::init())
         .manage(Backend(Mutex::new(None)))
         // 页面经 window.__TAURI__.core.invoke 调用的命令（壳对页面的唯一暴露面）
-        .invoke_handler(tauri::generate_handler![save_file_as])
+        .invoke_handler(tauri::generate_handler![save_file_as, open_external])
         .setup(move |app| {
             setup_tray(app.handle())?;
             let handle = app.handle().clone();
@@ -72,10 +72,31 @@ fn main() {
             }
         });
 }
-
 // ==================== 页面 IPC 命令（唯一暴露面，capabilities/remote 放行） ====================
 
-/// 预览面板「另存为」：弹系统保存对话框，把页面带来的文件字节写入选定路径。
+/// 外链打开：聊天气泡/预览里的 http(s)/mailto 链接经系统默认应用打开——webview 拦
+/// window.open/target=_blank 新窗口，原生 <a> 点击无响应。协议白名单把守，其余拒绝
+/// （不让页面借 IPC 开 file:// 或任意自定义 scheme）。mailto:// 双斜杠是模型常见笔误，
+/// 规范化为 mailto:，否则邮件客户端把 // 当域名的一部分。
+#[tauri::command]
+async fn open_external(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let lower = trimmed.to_ascii_lowercase();
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("mailto:"))
+    {
+        return Err(format!("不支持的链接协议: {trimmed}"));
+    }
+    let normalized = if lower.starts_with("mailto://") {
+        format!("mailto:{}", &trimmed["mailto://".len()..])
+    } else {
+        trimmed.to_string()
+    };
+    open::that(&normalized).map_err(|e| format!("打开链接失败: {e}"))
+}
+
+/// 预览面板「另存为」：弹系统保存对话框，把页面带来的文件字节写入选定路径。面带来的文件字节写入选定路径。
 /// 页面在桌面壳里与后端同源，自己 fetch 预览端点时带鉴权头，所以壳只管挑路径 + 写盘，
 /// 不为下载另开免鉴权端点。返回 Ok(None) = 用户取消；Some = 实际写入路径（页面可提示）。
 #[tauri::command]

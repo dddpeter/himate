@@ -14,6 +14,7 @@ tauri-plugin-notification = "2"
 # 预览面板「另存为」：系统保存对话框（AsyncFileDialog 线程安全）+ IPC 传来的 base64 字节解码
 rfd = "0.15"
 base64 = "0.23"
+open = "5"
 
 # 二进制名与 tauri.conf.json 的 mainBinaryName 对齐
 [[bin]]

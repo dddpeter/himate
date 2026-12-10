@@ -777,6 +777,39 @@ a:hover {
   text-decoration: underline;
 }
 
+/* 聊天正文外链（http/https/mailto）：hover 浮出「复制」按钮，一键复制真实 URL */
+.md-ext-link {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+}
+.md-ext-link a {
+  color: var(--color-primary, #4a7dff);
+  text-decoration: underline;
+  word-break: break-all;
+}
+.md-ext-link__copy {
+  position: absolute;
+  top: -1.5em;
+  right: 0;
+  z-index: 30;
+  display: none;
+  padding: 1px 7px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--color-text);
+  background: var(--color-hover);
+  border: 1px solid color-mix(in oklch, var(--color-text) 16%, transparent);
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: rgba(0, 0, 0, 0.18) 0 2px 8px;
+}
+.md-ext-link:hover .md-ext-link__copy,
+.md-ext-link__copy:focus-visible {
+  display: inline-block;
+}
+
 /* 全局快速 tooltip（data-tip 属性驱动，utils/tooltip.ts 挂载）：替代原生 title 的约 1s 延迟。
    颜色全走主题变量（hover 悬浮档 + 顶部 bevel 高光 + 分层投影），10 套主题自动适配 */
 .global-tip {
