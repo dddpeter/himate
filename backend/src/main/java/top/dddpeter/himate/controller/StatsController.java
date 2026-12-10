@@ -15,7 +15,7 @@ import java.util.Map;
  * 用量统计 API（PLAN-USAGE-STATS）：聊天侧「统计」页面的数据出口。
  *
  * <ul>
- *   <li>{@code GET /stats/dashboard?days=7}——仪表盘一次拉齐：顶部指标（LLM/工具两组）、
+ *   <li>{@code GET /stats/dashboard?days=7}——仪表盘一次拉齐：顶部指标（LLM/工具两组，含 P95 耗时）、
  *       token 按天趋势、模型/提供商聚合、思考开关与强度分布、工具排行与 server 分布、
  *       双维度最近明细；</li>
  *   <li>{@code GET /stats/llm-calls?days=7&limit=200&offset=0}——LLM 调用明细（时间倒序）；</li>
@@ -47,6 +47,8 @@ public class StatsController {
         out.put("earliestTs", store.earliestTs());
         out.put("llm", store.llmMetrics(from));
         out.put("tool", store.toolMetrics(from));
+        out.put("llmP95Ms", store.llmP95Ms(from));
+        out.put("toolP95Ms", store.toolP95Ms(from));
         out.put("llmTrend", store.llmTrendByDay(from));
         out.put("toolTrend", store.toolTrendByDay(from));
         out.put("byModel", store.llmByModel(from, 8));

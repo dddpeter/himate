@@ -154,4 +154,30 @@ class LlmUsageStatsStoreTest {
         assertNotNull(earliest);
         assertTrue(earliest <= System.currentTimeMillis());
     }
+
+    @Test
+    void P95耗时最近邻秩与空表() {
+        LlmUsageStatsStore store = newStore();
+        assertNull(store.llmP95Ms(0L), "空表无 P95");
+        assertNull(store.toolP95Ms(0L), "空表无 P95");
+
+        // 20 个递增耗时 100..2000（步长 100）：rank=ceil(20*0.95)=19 → 第 19 小 = 1900
+        for (int i = 1; i <= 20; i++) {
+            store.recordToolCall("s1", "shell", null, i * 100L, true, null);
+        }
+        assertEquals(1900L, store.toolP95Ms(0L));
+
+        // 2 行时 rank=ceil(1.9)=2 → 第 2 小 = 800
+        store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
+                "p1", "智谱", "openai", "glm-5", false, "none", 500L,
+                null, null, null, null, null, true, null));
+        store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
+                "p1", "智谱", "openai", "glm-5", false, "none", 800L,
+                null, null, null, null, null, true, null));
+        assertEquals(800L, store.llmP95Ms(0L));
+
+        // 未来窗口无数据
+        long future = System.currentTimeMillis() + 24L * 3600 * 1000;
+        assertNull(store.toolP95Ms(future));
+    }
 }

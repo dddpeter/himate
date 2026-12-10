@@ -136,6 +136,40 @@ public class LlmUsageStatsStore {
         }
     }
 
+    /**
+     * P95 耗时（最近邻秩法，{@code table} 仅限本类内部两张表名常量，非外部输入）。
+     * 平均值容易被单次大请求拉偏，P95 更能反映「慢在常态」；无数据返回 null。
+     */
+    public Long llmP95Ms(long fromTs) {
+        return p95MsOf("llm_call_stats", fromTs);
+    }
+
+    public Long toolP95Ms(long fromTs) {
+        return p95MsOf("tool_call_stats", fromTs);
+    }
+
+    private Long p95MsOf(String table, long fromTs) {
+        try {
+            String where = " FROM " + table + " WHERE ts >= ? AND duration_ms IS NOT NULL";
+            Integer count = jdbc.queryForObject("SELECT COUNT(*)" + where, Integer.class, fromTs);
+            if (count == null || count == 0) {
+                return null;
+            }
+            int rank = (int) Math.ceil(count * 0.95);
+            int offset = Math.max(0, rank - 1);
+            var rows = jdbc.queryForList("SELECT duration_ms" + where
+                    + " ORDER BY duration_ms LIMIT 1 OFFSET ?", fromTs, offset);
+            if (rows.isEmpty()) {
+                return null;
+            }
+            Object v = rows.get(0).get("duration_ms");
+            return v instanceof Number n ? n.longValue() : null;
+        } catch (Exception e) {
+            log.warn("P95 耗时查询失败: {}", e.getMessage());
+            return null;
+        }
+    }
+
     /** LLM token 按天趋势（堆叠柱：输入/输出/缓存）。 */
     public List<Map<String, Object>> llmTrendByDay(long fromTs) {
         return groupRows("""

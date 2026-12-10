@@ -100,9 +100,11 @@ class PlanMediaUiR3SettingsTest {
         // 启用：路由到 SearXNG，命中 stub
         assertEquals(1, routing.search(WebSearchRequest.from("q")).results().size());
 
-        // 禁用：动态跳过 SearXNG 且 Tavily 未配置 → 空结果（不抛异常）
+        // 禁用：动态跳过 SearXNG 且 Tavily 未配置 → 单条结构化配置指引（不空洞 0 条，防 LLM 反复重试）
         searxng.saveEnabled(false);
-        assertEquals(0, routing.search(WebSearchRequest.from("q")).results().size());
+        var guidance = routing.search(WebSearchRequest.from("q"));
+        assertEquals(1, guidance.results().size(), "禁用后返回配置指引而非空结果");
+        assertEquals("搜索服务未配置", guidance.results().get(0).title());
 
         // 重新启用恢复
         searxng.saveEnabled(true);

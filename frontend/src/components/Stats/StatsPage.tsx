@@ -10,7 +10,9 @@ import {
   type StatsLlmCallRow,
   type StatsModelRow,
   type StatsProviderRow,
+  type StatsServerRow,
   type StatsToolCallRow,
+  type StatsToolDayRow,
   type StatsToolRankRow,
 } from '../../api/client'
 import './StatsPage.css'
@@ -164,6 +166,94 @@ function TokenTrendChart({ days }: { days: StatsDayRow[] }) {
   )
 }
 
+// ==================== 工具天趋势（SVG 堆叠柱：成功/失败） ====================
+
+/**
+ * 每日工具调用堆叠柱：成功（主题蓝）在下、失败（红）在上，总高度 = 总调用数。
+ * 与 token 趋势同构但更简：单指标、无缓存子段。
+ */
+function ToolTrendChart({ days }: { days: StatsToolDayRow[] }) {
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const [width, setWidth] = useState(400)
+
+  useEffect(() => {
+    const el = wrapRef.current
+    if (!el) return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width
+      if (w && w > 0) setWidth(w)
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+
+  const height = 190
+  const padL = 46
+  const padR = 8
+  const padT = 10
+  const padB = 26
+  const innerW = Math.max(40, width - padL - padR)
+  const innerH = height - padT - padB
+
+  const totals = days.map((d) => Number(d.calls) || 0)
+  const max = Math.max(1, ...totals)
+  const slot = innerW / Math.max(1, days.length)
+  const barW = Math.max(3, Math.min(slot * 0.62, 26))
+  const steps = [0, max / 2, max]
+
+  const gridLines = steps.map((v, i) => {
+    const y = padT + innerH - (v / max) * innerH
+    return (
+      <g key={i}>
+        <line x1={padL} y1={y} x2={padL + innerW} y2={y} stroke="var(--color-border-light)" strokeWidth={1} />
+        <text x={padL - 6} y={y + 3} textAnchor="end" fontSize={10} fill="var(--color-faint)">
+          {fmtInt(v)}
+        </text>
+      </g>
+    )
+  })
+
+  const bars = days.map((d, i) => {
+    const x = padL + i * slot + (slot - barW) / 2
+    const calls = Number(d.calls) || 0
+    const fails = Math.min(Number(d.fails) || 0, calls)
+    const hCalls = (calls / max) * innerH
+    const hFails = (fails / max) * innerH
+    const yCalls = padT + innerH - hCalls
+    const label = i === 0 || i === days.length - 1 || (days.length > 14 && i % Math.ceil(days.length / 10) === 0)
+      ? dayjs(d.day).format('MM-DD')
+      : ''
+    return (
+      <g key={d.day}>
+        <title>{`${d.day}\n调用 ${d.calls} 次${fails > 0 ? `（失败 ${fails}）` : ''}`}</title>
+        {hCalls - hFails > 0 && <rect x={x} y={yCalls} width={barW} height={hCalls - hFails} fill={C_OUT} rx={1.5} />}
+        {hFails > 0 && <rect x={x} y={padT + innerH - hFails} width={barW} height={hFails} fill="var(--color-error)" rx={1.5} />}
+        {calls === 0 && (
+          <rect x={x} y={padT + innerH - 2} width={barW} height={2} fill="var(--color-border)" rx={1} />
+        )}
+        {label && (
+          <text x={x + barW / 2} y={height - 8} textAnchor="middle" fontSize={10} fill="var(--color-faint)">
+            {label}
+          </text>
+        )}
+      </g>
+    )
+  })
+
+  return (
+    <div className="stats-trend-wrap" ref={wrapRef}>
+      <svg className="stats-trend__svg" width={width} height={height} role="img" aria-label="每日工具调用堆叠柱状图">
+        {gridLines}
+        {bars}
+      </svg>
+      <div className="stats-legend">
+        <span><span className="stats-legend__swatch" style={{ background: C_OUT }} />成功</span>
+        <span><span className="stats-legend__swatch" style={{ background: 'var(--color-error)' }} />失败</span>
+      </div>
+    </div>
+  )
+}
+
 // ==================== 横向条形排行（模型 / 工具） ====================
 
 function BarRanking({ rows }: { rows: StatsModelRow[] }) {
@@ -233,7 +323,43 @@ function ProviderSplit({ rows }: { rows: StatsProviderRow[] }) {
   )
 }
 
-// ==================== 思考分布 ====================
+// ==================== MCP server 分布 ====================
+
+/** MCP server 调用分布（与提供商分布同构的堆叠条 + 图例；内置工具不入组，后端已聚合为「(内置)」）。 */
+function ServerSplit({ rows }: { rows: StatsServerRow[] }) {
+  const totalCalls = rows.reduce((acc, r) => acc + (Number(r.calls) || 0), 0)
+  if (!rows.length || totalCalls <= 0) {
+    return <div className="stats-empty"><p>暂无工具调用记录</p></div>
+  }
+  return (
+    <div>
+      <div className="stats-stack">
+        {rows.map((r, i) => (
+          <div
+            key={r.server}
+            className="stats-stack__seg"
+            title={`${r.server}：${r.calls} 次（${fmtPct(r.calls, totalCalls)}）`}
+            style={{ width: `${Math.max(1, ((Number(r.calls) || 0) / totalCalls) * 100)}%`, background: STACK_COLORS[i % STACK_COLORS.length] }}
+          />
+        ))}
+      </div>
+      <div className="stats-stack-legend">
+        {rows.map((r, i) => (
+          <div key={r.server} className="stats-stack-legend__row">
+            <span className="stats-legend__swatch" style={{ background: STACK_COLORS[i % STACK_COLORS.length] }} />
+            <span className="stats-stack-legend__name">{r.server}</span>
+            <span className="stats-stack-legend__num">
+              {r.calls} 次 · 平均 {fmtMs(r.avg_ms)}
+              {Number(r.fails) > 0 ? ` · 失败 ${r.fails}` : ''}
+            </span>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+// ==================== 思考分布 =====================
 
 function EffortSplit({ rows, llmCalls }: { rows: StatsEffortRow[]; llmCalls: number }) {
   if (!rows.length) {
@@ -489,7 +615,7 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
                 <div className="stats-metric">
                   <span className="stats-metric__value">{fmtInt(llm?.calls)}<small>次</small></span>
                   <span className="stats-metric__label">模型调用</span>
-                  <span className="stats-metric__note">平均 {fmtMs(llm?.avg_ms)}</span>
+                  <span className="stats-metric__note">平均 {fmtMs(llm?.avg_ms)} · P95 {fmtMs(dash?.llmP95Ms)}</span>
                 </div>
                 <div className="stats-metric">
                   <span className={`stats-metric__value ${Number(llm?.fails) > 0 ? 'stats-metric__value--fail' : ''}`}>
@@ -520,7 +646,7 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
                 <div className="stats-metric">
                   <span className="stats-metric__value">{fmtInt(tool?.calls)}<small>次</small></span>
                   <span className="stats-metric__label">工具调用</span>
-                  <span className="stats-metric__note">平均 {fmtMs(tool?.avg_ms)}</span>
+                  <span className="stats-metric__note">平均 {fmtMs(tool?.avg_ms)} · P95 {fmtMs(dash?.toolP95Ms)}</span>
                 </div>
                 <div className="stats-metric">
                   <span className={`stats-metric__value ${Number(tool?.fails) > 0 ? 'stats-metric__value--fail' : ''}`}>
@@ -553,13 +679,25 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
                 <EffortSplit rows={dash.effortSplit ?? []} llmCalls={Number(llm?.calls) || 0} />
               </div>
 
-              {/* 提供商分布 */}
+              {/* 提供商分布 + MCP server 分布 */}
               <div className="stats-section">
                 <h2 className="stats-section__title">提供商分布</h2>
                 <ProviderSplit rows={dash.byProvider ?? []} />
               </div>
 
-              {/* 工具排行 */}
+              <div className="stats-section">
+                <h2 className="stats-section__title">MCP 来源分布</h2>
+                <ServerSplit rows={dash.toolByServer ?? []} />
+              </div>
+
+              {/* 工具趋势 + 工具排行 */}
+              <div className="stats-section">
+                <h2 className="stats-section__title">每日工具调用</h2>
+                {(dash.toolTrend?.length ?? 0) === 0
+                  ? <div className="stats-empty"><p>所选范围内没有工具调用</p></div>
+                  : <ToolTrendChart days={dash.toolTrend} />}
+              </div>
+
               <div className="stats-section">
                 <h2 className="stats-section__title">工具调用排行</h2>
                 <ToolRankingTable rows={dash.toolRanking ?? []} />

@@ -1325,6 +1325,9 @@ export interface StatsDashboard {
   earliestTs: number | null
   llm: StatsLlmMetrics
   tool: StatsToolMetrics
+  /** P95 耗时（最近邻秩法；范围内无数据为 null）。 */
+  llmP95Ms: number | null
+  toolP95Ms: number | null
   llmTrend: StatsDayRow[]
   toolTrend: StatsToolDayRow[]
   byModel: StatsModelRow[]
