@@ -1,6 +1,6 @@
 # PLAN-UNIFIED-RUNTIME-STATE — 单一事实源运行态与全员刹车
 
-> 2026-12-10 立项。状态：规划定稿，待实施。
+> 2026-12-10 立项。状态：**R6.1 已完工待提交（编译+9+16 测试全绿）；R6.2/R6.3/R6.4 待实施**，见 §3.1 实施记录与 §8 剩余工作。
 > 背景：观看端错显「已处理」而发起端/后端真在生成。根因：媒体回合（图/PPT/TTS，`noHubTurnKinds`）不建 StreamHub，永远不进 `activeStreams`；观看端 busy 判定依赖该列表 → 媒体回合全程显示已处理。前置：2026-12-09-PLAN-MULTI-CLIENT-SESSION（owner/viewer 模型、R1–R3 已定稿），本计划是其 R6 续作，收敛「运行态事实源」。
 
 ## 1. 目标口径（四条，Peter 定案）
@@ -39,6 +39,24 @@
    | start()/登记后中途抛异常 | 显式收尾出表 |
    | 迟到回调 | 所有权校验拒绝误删新回合 |
 
+## 3.1 R6.1 实施记录（2026-12-10 已完工，验证全绿）
+
+已落代码（HiMateService.java，21 处编辑，工作区未提交）：
+
+- `RuntimeEntry` 内部类：ownerId/kind/startedAt/userMessage + volatile `lastRenewedAt`（续租戳）+ `synchronized stoppedAtStamp()`（幂等叫停戳，防收割/取消并发重置）。
+- `runtimeStreams` ConcurrentHashMap<sessionId, RuntimeEntry>；方法：`beginRuntimeStream`（chat 流 createHub / 媒体回合开工两处登记；sync-fallback 分支刻意不登记——同步执行 finally 还锁，旧语义不变）/ `renewRuntimeStream`（5 处续租：token 边界、工具/回合边界、媒体步骤）/ `endRuntimeStream`（两参 remove，迟到回调不误删新回合）/ `reapExpiredRuntime`（activeStreams 读取顺路惰性收割，无常驻线程）。
+- `LEASE_TTL_MS = 5*60*1000` 常量 + `leaseTtlMs` 实例字段（单测可调短）。
+- `activeStreamPayloads` 改名 `runtimeStreamPayloads`，数据源 hub → RuntimeEntry，载荷带 `kind`/`ownerId`/`stopped`；无参 `activeStreams()` 重载保留——飞书 `isStreaming` 自动获得媒体回合覆盖。
+- 出表点全覆盖：release、cancelStream 媒体分支即放锁、前置叫停看门狗、deleteSession。
+- sseMediaTrace 每步独立 tool id、同名配对，步骤即续租。
+
+验证：`mvn compile` Checkstyle 0 违规；StreamHubStopTest 6 例 + StreamHubJoinTest 3 例 + ChannelInboundDispatcherTest 16 例全绿（跑法见 §6，JDK 21 硬性）。
+
+踩坑记录（后续开发必读）：
+- 21 处批量 editFile 曾串位拼接致文件深度损坏（checkstyle 解析崩溃 + javac AssertionError 假象），修复走「从 git HEAD 干净重放 + 每处断言唯一命中」脚本（`~/.himate/scripts/r61_replay.py`）。教训：大文件多处编辑宁可分批少刀，或脚本化重放。
+- `mvn compile -Dcheckstyle.skip=true` 增量编译会假报 BUILD SUCCESS，须 `mvn clean compile` 揭穿（target 被运行中 sidecar 占用时跳 clean 但保持警惕）。
+- 工作区存在并行改动（他人）：ChannelBindingRegistry/ChannelInboundDispatcher/UserMemory*/前端 client.ts 等——**不代提、不回滚**；曾出现的 FeishuChannel.java:242 编译错误属并行方半成品，复跑即消。
+
 ## 4. R6.2 后端：插话门禁对齐登记表
 
 - `interject` owner 校验从 `hub.ownerId` 改读登记表 ownerId（媒体回合 running 期间观看端插话同样 NOT_OWNER——插话影响的是 agent 出站上下文，媒体回合同样生效）。
@@ -64,9 +82,19 @@
 - 媒体回合 owner 无 SSE 重连需求（发起端连接即事实），登记表仅补状态可见性，不改媒体流链路。
 - 回滚：R6.1–R6.3 各自独立 commit，逐 revert 无数据迁移；登记表纯内存，重启自清。
 
-## 8. 实施顺序
+## 8. 实施顺序与剩余工作
 
-1. R6.1 登记表 + 登记点 + 收尾统一（后端核心，先做）
-2. R6.2 interject 门禁对齐（小）
-3. R6.3 前端切换（媒体回合 bug 验证点在此闭环）
-4. R6.4 测试 + 手工验证清单
+1. ~~R6.1 登记表 + 登记点 + 收尾统一（后端核心）~~ ✅ 已完工（见 §3.1），**待提交**（代码在工作区）
+2. R6.2 interject 门禁对齐（小，后端一处：owner 校验改读登记表）
+3. R6.3 前端切换（媒体回合 bug 验证点在此闭环）：
+   - `api/client.ts` `ActiveStream` 接口补 `kind` 字段（载荷后端已带）
+   - `ChatWindow.tsx:158` busy 判定换数据源：会话在 running 列表即 busy（跨浏览器观看端媒体回合生效——原 bug 闭环点）
+   - `InputArea.tsx` ownerId 身份渲染：owner 显示插话/停止；非 owner 显示「正在观看 · 另一端生成中」+ 停止按钮（全员刹车，调既有 cancel 端点）
+   - 媒体回合 busy 期间观看端输入走 R3 发件箱排队
+4. R6.4 测试 + 手工验证：
+   - 后端新增 `HiMateServiceRuntimeStateTest`（媒体进/出表、叫停余热 includeStopped、interject 媒体期 NOT_OWNER、迟到回调不误删）
+   - 前端 `npm run build`
+   - 提交前 `bash backend/devtest.sh`（JAVA_HOME 前缀）
+   - 双浏览器手工：A 发起媒体生成 → B 显示「正在观看」→ B 可停止 → B 输入排队 → 收尾后自动发出
+
+**建议下一步**：R6.2（一处校验 + 一条测试，半小时级）→ R6.3（前端三文件，约 2 小时）→ R6.4 双浏览器手工收口。R6.1 提交与 R6.2 可合并一个 commit：`feat(runtime): 统一运行态登记表与插话门禁`。
