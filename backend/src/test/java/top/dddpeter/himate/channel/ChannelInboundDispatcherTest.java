@@ -124,14 +124,14 @@ class ChannelInboundDispatcherTest {
 
     @Test
     void 白名单空名单全允许() {
-        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, List.of(), List.of());
+        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of(), List.of());
         var m = new InboundMessage("feishu", "oc_1", "p2p", "OU_A", "hi", true, 1L, "om_1", null, null, null);
         assertTrue(ChannelInboundDispatcher.allowed(cfg, m), "空=全允许（2026-12-08 口径）");
     }
 
     @Test
     void 白名单双命中与拦截() {
-        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, List.of("OU_A"), List.of("oc_1"));
+        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of("OU_A"), List.of("oc_1"));
         assertTrue(ChannelInboundDispatcher.allowed(cfg,
                 new InboundMessage("feishu", "oc_1", "p2p", "ou_A", "hi", true, 1L, "om_1", null, null, null)),
                 "大小写不敏感双命中");
@@ -153,9 +153,9 @@ class ChannelInboundDispatcherTest {
 
     @Test
     void 流式开关配置与通道类型双判定() {
-        var on = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, List.of(), List.of());
-        var off = new FeishuSettings.Config(true, "app", "secret", Boolean.FALSE, List.of(), List.of());
-        var legacy = new FeishuSettings.Config(true, "app", "secret", null, List.of(), List.of());
+        var on = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of(), List.of());
+        var off = new FeishuSettings.Config(true, "app", "secret", Boolean.FALSE, Boolean.FALSE, List.of(), List.of());
+        var legacy = new FeishuSettings.Config(true, "app", "secret", null, Boolean.FALSE, List.of(), List.of());
         assertTrue(ChannelInboundDispatcher.streamingCardEnabled(on, "feishu"), "开启 + 飞书 → 流式");
         assertFalse(ChannelInboundDispatcher.streamingCardEnabled(off, "feishu"), "配置关闭 → 同步路径");
         assertTrue(ChannelInboundDispatcher.streamingCardEnabled(legacy, "feishu"), "旧配置缺字段默认开启");

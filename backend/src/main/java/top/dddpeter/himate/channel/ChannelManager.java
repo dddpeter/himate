@@ -107,6 +107,7 @@ public class ChannelManager {
         out.put("enabled", cfg.enabled());
         out.put("running", feishu.running());
         out.put("streaming", cfg.streamingEnabled());
+        out.put("groupMention", cfg.groupMentionEnabled());
         out.putAll(feishu.status());
         out.put("credsReady", credsReady);
         out.put("appId", cfg.appId());

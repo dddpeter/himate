@@ -33,12 +33,17 @@ public class FeishuSettings {
 
     /** feishu.json 结构。streaming 用包装类型承接旧配置缺字段（null）→ 默认开启（PLAN-FEISHU-STREAMING-CARD §四）。 */
     public record Config(boolean enabled, String appId, String appSecret,
-                         Boolean streaming,
+                         Boolean streaming, Boolean groupMention,
                          List<String> allowedSenderIds, List<String> allowedChatIds) {
 
         /** 流式卡片开关：null（旧配置缺字段）= 开启；卡片链路任何失败自动降级同步全文路径。 */
         public boolean streamingEnabled() {
             return streaming == null || streaming;
+        }
+
+        /** 群聊 @ 触发开关：null（旧配置缺字段）= 关闭（新能力默认不开；群聊响应还须过 chat 白名单门）。 */
+        public boolean groupMentionEnabled() {
+            return groupMention != null && groupMention;
         }
     }
 
@@ -66,8 +71,11 @@ public class FeishuSettings {
                 // 防止表单回写把用户已显式关闭的开关翻回开启
                 Boolean streaming = next.streaming() != null ? next.streaming()
                         : (config != null ? config.streamingEnabled() : Boolean.TRUE);
+                // groupMention 同口径：缺省沿用当前值（首装默认关——新能力保守开启）
+                Boolean groupMention = next.groupMention() != null ? next.groupMention()
+                        : (config != null && config.groupMentionEnabled());
                 FeishuSettings.Config normalized = normalize(new Config(
-                        next.enabled(), next.appId(), next.appSecret(), streaming,
+                        next.enabled(), next.appId(), next.appSecret(), streaming, groupMention,
                         next.allowedSenderIds(), next.allowedChatIds()));
                 Files.createDirectories(configPath.getParent());
                 String body = json.writerWithDefaultPrettyPrinter().writeValueAsString(normalized);
@@ -79,8 +87,8 @@ public class FeishuSettings {
                     // Windows 无 POSIX 权限：文件在用户目录下，风险可接受
                 }
                 this.config = normalized;
-                log.info("飞书通道配置已保存: enabled={} streaming={} senders={} chats={}",
-                        normalized.enabled(), normalized.streamingEnabled(),
+                log.info("飞书通道配置已保存: enabled={} streaming={} groupMention={} senders={} chats={}",
+                        normalized.enabled(), normalized.streamingEnabled(), normalized.groupMentionEnabled(),
                         normalized.allowedSenderIds().size(), normalized.allowedChatIds().size());
                 return normalized;
             } catch (Exception e) {
@@ -98,10 +106,10 @@ public class FeishuSettings {
             }
         } catch (Exception e) {
             log.warn("飞书通道配置解析失败，按禁用处理: {} {}", configPath, e.getMessage());
-            return new Config(false, "", "", null, List.of(), List.of());
+            return new Config(false, "", "", null, Boolean.FALSE, List.of(), List.of());
         }
         Config seed = new Config(envEnabled, envAppId == null ? "" : envAppId,
-                envAppSecret == null ? "" : envAppSecret, null, List.of(), List.of());
+                envAppSecret == null ? "" : envAppSecret, null, null, List.of(), List.of());
         try {
             save(seed);
         } catch (Exception e) {
@@ -117,6 +125,7 @@ public class FeishuSettings {
                 c.appId() == null ? "" : c.appId().trim(),
                 c.appSecret() == null ? "" : c.appSecret().trim(),
                 c.streaming() == null || c.streaming(),
+                c.groupMention() != null && c.groupMention(),
                 c.allowedSenderIds() == null ? List.of() : c.allowedSenderIds(),
                 c.allowedChatIds() == null ? List.of() : c.allowedChatIds());
     }

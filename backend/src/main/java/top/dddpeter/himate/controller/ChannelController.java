@@ -62,6 +62,10 @@ public class ChannelController {
                     body.containsKey("streaming")
                             ? Boolean.parseBoolean(String.valueOf(body.get("streaming")))
                             : null,
+                    // groupMention 同口径：未回传 = 沿用当前值
+                    body.containsKey("groupMention")
+                            ? Boolean.parseBoolean(String.valueOf(body.get("groupMention")))
+                            : null,
                     strList(body.get("allowedSenderIds")),
                     strList(body.get("allowedChatIds")));
             FeishuSettings.Config saved = channels.saveConfig(next);

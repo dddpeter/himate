@@ -208,7 +208,7 @@ class FeishuChannelTest {
     void 保存配置写文件且重读一致() throws Exception {
         Path path = tempDir.resolve("channels/feishu.json");
         FeishuSettings s = new FeishuSettings(path.toString(), false, "", "");
-        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.TRUE,
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.TRUE, Boolean.TRUE,
                 List.of("ou_1", "ou_2"), List.of("oc_x")));
         // 新实例重读同一文件
         FeishuSettings s2 = new FeishuSettings(path.toString(), false, "ignored", "ignored");
@@ -216,6 +216,7 @@ class FeishuChannelTest {
         assertTrue(c.enabled());
         assertEquals("cli_a", c.appId());
         assertTrue(c.streamingEnabled());
+        assertTrue(c.groupMentionEnabled(), "groupMention 往返一致");
         assertEquals(List.of("ou_1", "ou_2"), c.allowedSenderIds());
         assertEquals(List.of("oc_x"), c.allowedChatIds());
     }
@@ -230,11 +231,30 @@ class FeishuChannelTest {
         FeishuSettings s = new FeishuSettings(path.toString(), false, "", "");
         assertTrue(s.current().streamingEnabled(), "旧配置缺字段默认开启");
         // 显式关闭
-        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.FALSE, List.of(), List.of()));
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.FALSE, Boolean.FALSE, List.of(), List.of()));
         assertFalse(s.current().streamingEnabled());
         // 表单回写缺 streaming 字段 → 沿用当前值（保持关闭，不翻转）
-        s.save(new FeishuSettings.Config(true, "cli_a", "s1", null, List.of(), List.of()));
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", null, null, List.of(), List.of()));
         assertFalse(s.current().streamingEnabled(), "save 缺字段沿用当前值");
+    }
+
+    @Test    // 群聊 @ 开关：旧配置缺字段默认关；显式开启后不被表单回写翻转（镜像 streaming 测试口径）
+    void groupMention缺字段默认关且显式开启保持() throws Exception {
+        Path path = tempDir.resolve("channels/group-mention.json");
+        Files.createDirectories(path.getParent());
+        // 模拟旧版本 feishu.json（无 groupMention 字段）
+        Files.writeString(path, "{\"enabled\":true,\"appId\":\"cli_a\",\"appSecret\":\"s1\","
+                + "\"allowedSenderIds\":[],\"allowedChatIds\":[]}");
+        FeishuSettings s = new FeishuSettings(path.toString(), false, "", "");
+        assertFalse(s.current().groupMentionEnabled(), "旧配置缺字段默认关（新能力保守）");
+        // 显式开启
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.TRUE, Boolean.TRUE,
+                List.of(), List.of()));
+        assertTrue(s.current().groupMentionEnabled());
+        // 表单回写缺 groupMention 字段 → 沿用当前值（保持开启，不翻转）
+        s.save(new FeishuSettings.Config(true, "cli_a", "s1", Boolean.TRUE, null,
+                List.of(), List.of()));
+        assertTrue(s.current().groupMentionEnabled(), "save 缺字段沿用当前值");
     }
 
     @Test
