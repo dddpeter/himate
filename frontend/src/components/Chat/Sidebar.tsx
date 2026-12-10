@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto } from '../../api/client'
@@ -337,6 +337,209 @@ const PROJECT_COLLAPSE_KEY = 'sidebar-project-collapsed'
  *  （场景中心页面化后，主区可能停在场景页，不导航用户会以为点了没反应） */
 const goChat = () => useUiStore.getState().setView('chat')
 
+/**
+ * 会话行（项目内 / 未分组共用）：memo 隔离——sidebar 对 store 全订阅，流式 delta
+ * 每 token 都触发整树重渲染；行 props 收成原始值 + 稳定回调后，非目标行浅比较
+ * 相等即跳过重渲染，长列表下流式期间不再整栏重画（2026-12-10 卡顿治理）。
+ */
+interface SessionRowProps {
+  session: SessionMeta
+  active: boolean
+  live: boolean
+  done: boolean
+  /** 归属项目名（tooltip 用）；未分组为 undefined */
+  projectName?: string
+  /** 是否存在项目分组（决定溢出菜单里「移动到项目」是否显示） */
+  hasProjects: boolean
+  busy: boolean
+  streaming: boolean
+  compactBusy: boolean
+  /** 压缩结果瞬时提示文案（仅目标行有值；null 显示默认「压缩记忆」） */
+  compactHintText: string | null
+  /** 行内重命名中的输入值；null = 未在重命名 */
+  renamingValue: string | null
+  actionsOpen: boolean
+  actionsTop: number
+  actionsRight: number
+  moveOpen: boolean
+  moveTop: number
+  moveRight: number
+  projects: ProjectDto[]
+  onSwitch: (id: string) => void
+  onRenameStart: (id: string, title: string) => void
+  onRenameInput: (id: string, value: string) => void
+  onRenameSubmit: (id: string, title: string) => void
+  onRenameCancel: () => void
+  onActionsOpen: (id: string, top: number, right: number) => void
+  onActionsClose: () => void
+  onMoveOpen: (id: string, top: number, right: number) => void
+  onMovePick: (id: string, projectId: string | null) => void
+  onCompact: (id: string) => void
+  onArchive: (id: string) => void
+}
+
+const SessionRow = memo(function SessionRow({
+  session: s, active, live, done, projectName, hasProjects, busy, streaming, compactBusy,
+  compactHintText, renamingValue,
+  actionsOpen, actionsTop, actionsRight, moveOpen, moveTop, moveRight,
+  projects, onSwitch, onRenameStart, onRenameInput, onRenameSubmit, onRenameCancel,
+  onActionsOpen, onActionsClose, onMoveOpen, onMovePick, onCompact, onArchive,
+}: SessionRowProps) {
+  return (
+    <div
+      data-session-id={s.id}
+      className={`sidebar__session ${active ? 'sidebar__session--active' : ''}`}
+    >
+      {renamingValue !== null ? (
+        <input
+          className="sidebar__session-rename"
+          autoFocus
+          aria-label="重命名会话"
+          value={renamingValue}
+          onChange={(e) => onRenameInput(s.id, e.target.value)}
+          onBlur={() => onRenameSubmit(s.id, renamingValue)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              onRenameSubmit(s.id, renamingValue)
+            } else if (e.key === 'Escape') {
+              onRenameCancel()
+            }
+          }}
+        />
+      ) : (
+        <button
+          type="button"
+          className="sidebar__session-btn"
+          onClick={() => onSwitch(s.id)}
+          data-tip={sessionTooltip(s, projectName)}
+        >
+          <span className="sidebar__session-title-wrap">
+            <LiveIndicator on={live} done={done} />
+            <span className="sidebar__session-title">{s.title}</span>
+          </span>
+        </button>
+      )}
+      {moveOpen && (
+        <div
+          className="sidebar__move-menu"
+          role="menu"
+          style={{ top: moveTop, right: moveRight }}
+        >
+          {projects.map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              role="menuitem"
+              className={`sidebar__move-item ${s.projectId === p.id ? 'sidebar__move-item--current' : ''}`}
+              onClick={() => onMovePick(s.id, p.id)}
+            >
+              <Icon.Folder />
+              <span>{p.name}</span>
+              {s.projectId === p.id && <span className="sidebar__move-current-tag">当前</span>}
+            </button>
+          ))}
+          {s.projectId && (
+            <button
+              type="button"
+              role="menuitem"
+              className="sidebar__move-item"
+              onClick={() => onMovePick(s.id, null)}
+            >
+              <span className="sidebar__move-sep" />
+              <span>移出项目（未分组）</span>
+            </button>
+          )}
+        </div>
+      )}
+      {!renamingValue && (
+        <>
+          {/* 四动作收进溢出菜单（2026-12-09）：重命名/移动/压缩/归档一字排开，
+              行尾只留 1 个 ⋯ 图标——4 icon 常驻/悬停全显会把标题压掉近半 */}
+          {actionsOpen && (
+            <div
+              className="sidebar__move-menu sidebar__actions-menu"
+              role="menu"
+              style={{ top: actionsTop, right: actionsRight }}
+            >
+              <button type="button" role="menuitem" className="sidebar__move-item"
+                onClick={() => { onActionsClose(); onRenameStart(s.id, s.title) }}>
+                <Icon.Pencil /><span>重命名</span>
+              </button>
+              {hasProjects && (
+                <button type="button" role="menuitem" className="sidebar__move-item"
+                  onClick={() => {
+                    // 复用移动菜单的定位通道：菜单叠层切换（actions → move）
+                    onActionsClose()
+                    onMoveOpen(s.id, actionsTop, actionsRight)
+                  }}>
+                  <Icon.Move /><span>移动到项目</span>
+                </button>
+              )}
+              <button type="button" role="menuitem" className="sidebar__move-item"
+                disabled={busy || streaming || compactBusy}
+                onClick={() => { onActionsClose(); onCompact(s.id) }}>
+                <Icon.Compress /><span>{compactHintText ?? '压缩记忆'}</span>
+              </button>
+              <button type="button" role="menuitem" className="sidebar__move-item"
+                disabled={busy || streaming}
+                onClick={() => { onActionsClose(); onArchive(s.id) }}>
+                <Icon.Archive /><span>{busy || streaming ? '生成中，不能归档' : '归档会话'}</span>
+              </button>
+            </div>
+          )}
+          <button
+            type="button"
+            className="sidebar__session-del sidebar__session-more"
+            onClick={(e) => {
+              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+              const top = Math.min(rect.bottom + 4, window.innerHeight - 160)
+              const right = Math.max(4, window.innerWidth - rect.right + 4)
+              if (actionsOpen) onActionsClose()
+              else onActionsOpen(s.id, top, right)
+            }}
+            data-tip="会话操作"
+          >
+            <Icon.Dots />
+          </button>
+        </>
+      )}
+    </div>
+  )
+})
+
+/** 已归档会话行（宽栏已归档分区/浮层归档组共用）：恢复入口，点击也可直接打开聊；同 memo 理由 */
+interface ArchivedRowProps {
+  session: SessionMeta
+  projectName?: string
+  onSwitch: (id: string) => void
+  onRestore: (id: string) => void
+}
+
+const ArchivedRow = memo(function ArchivedRow({ session: s, projectName, onSwitch, onRestore }: ArchivedRowProps) {
+  return (
+    <div className="sidebar__session sidebar__session--archived">
+      <button
+        type="button"
+        className="sidebar__session-btn"
+        onClick={() => onSwitch(s.id)}
+        data-tip={`${sessionTooltip(s, projectName)}\n（已归档，点击打开）`}
+      >
+        <span className="sidebar__session-title-wrap">
+          <span className="sidebar__session-title">{s.title}</span>
+        </span>
+      </button>
+      <button
+        type="button"
+        className="sidebar__session-del"
+        onClick={() => onRestore(s.id)}
+        data-tip="恢复会话"
+      >
+        <Icon.Restore />
+      </button>
+    </div>
+  )
+})
+
 /** 未分组分区在折叠集合中的哨兵 id：与项目共用同一套持久化与折叠交互 */
 const UNGROUPED_ID = '__ungrouped__'
 /** 已归档分区在折叠集合中的哨兵 id（同上） */
@@ -493,7 +696,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     }
   }, [])
 
-  const handleArchive = (id: string) => {
+  const handleArchive = useCallback((id: string) => {
     // 生成中的会话不允许归档（后台流还挂着）；归档可恢复，但仍二次确认防手滑
     if (busySessions[id] || streamingSessions[id]) return
     if (confirmArchive !== id) {
@@ -503,10 +706,10 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     setConfirmArchive(null)
     setMoveMenu(null)
     archiveSession(id)
-  }
+  }, [busySessions, streamingSessions, confirmArchive, archiveSession])
 
   /** 手动触发会话记忆压缩：生成中的会话拒绝（前后端双重把关），结果以瞬时提示展示 */
-  const handleCompact = async (id: string) => {
+  const handleCompact = useCallback(async (id: string) => {
     if (busySessions[id] || streamingSessions[id] || compactBusyId) return
     setCompactBusyId(id)
     setCompactHint(null)
@@ -523,7 +726,20 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       setCompactBusyId(null)
     }
     window.setTimeout(() => setCompactHint((cur) => (cur?.id === id ? null : cur)), 2500)
-  }
+  }, [busySessions, streamingSessions, compactBusyId])
+
+  // —— 行级 memo 支撑（2026-12-10）：会话行抽成 memo 组件，行内 UI 态全部走稳定句柄，
+  // 流式 delta 期间父级重渲染时非目标行浅比较相等即跳过；store 动作（switchSession/
+  // renameSession/archiveSession/assignSession/restoreSession）是稳定引用，直接透传
+  const handleSwitch = useCallback((id: string) => { switchSession(id); goChat() }, [switchSession])
+  const handleRenameStart = useCallback((id: string, title: string) => setRenaming({ id, value: title }), [])
+  const handleRenameInput = useCallback((id: string, value: string) => setRenaming({ id, value }), [])
+  const handleRenameSubmit = useCallback((id: string, title: string) => { renameSession(id, title); setRenaming(null) }, [renameSession])
+  const handleRenameCancel = useCallback(() => setRenaming(null), [])
+  const handleActionsOpen = useCallback((id: string, top: number, right: number) => setActionsMenu({ sessionId: id, top, right }), [])
+  const handleActionsClose = useCallback(() => setActionsMenu(null), [])
+  const handleMoveOpen = useCallback((id: string, top: number, right: number) => setMoveMenu({ sessionId: id, top, right }), [])
+  const handleMovePick = useCallback((id: string, projectId: string | null) => { assignSession(id, projectId); setMoveMenu(null) }, [assignSession])
 
   /** 归档项目（两段式确认；归档不删，其下会话入口随项目隐藏，可恢复） */
   const handleArchiveProject = (id: string) => {
@@ -577,162 +793,58 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
    *  不动各项目内部的会话展开状态——它们由 collapsedProjects 里各自的 id 独立记忆 */
   const projectsSectionCollapsed = collapsedProjects.has(PROJECTS_SECTION_ID)
 
-  /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
+  /** 会话行 → memo 组件装配：props 全为原始值/稳定回调，流式 delta 期间非目标行
+   *  浅比较相等直接跳过重渲染（2026-12-10 会话多时 sidebar 卡顿治理）。
+   *  归属项目名在此处查好（Map 替代逐行 find，消掉行数×项目数的重复扫描） */
+  const projectNameById = new Map(projects.map((p) => [p.id, p.name]))
   const renderSession = (s: SessionMeta) => {
-    const editing = renaming?.id === s.id ? renaming : null
+    const actionsOpen = actionsMenu?.sessionId === s.id
+    const moveOpen = moveMenu?.sessionId === s.id
     return (
-      <div
+      <SessionRow
         key={s.id}
-        data-session-id={s.id}
-        className={`sidebar__session ${s.id === sessionId ? 'sidebar__session--active' : ''}`}
-      >
-        {editing ? (
-          <input
-            className="sidebar__session-rename"
-            autoFocus
-            aria-label="重命名会话"
-            value={editing.value}
-            onChange={(e) => setRenaming({ id: s.id, value: e.target.value })}
-            onBlur={() => { renameSession(s.id, editing.value); setRenaming(null) }}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                renameSession(s.id, editing.value)
-                setRenaming(null)
-              } else if (e.key === 'Escape') {
-                setRenaming(null)
-              }
-            }}
-          />
-        ) : (
-          <button
-            type="button"
-            className="sidebar__session-btn"
-            onClick={() => { switchSession(s.id); goChat() }}
-            data-tip={tooltipOf(s)}
-          >
-            <span className="sidebar__session-title-wrap">
-              <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
-              <span className="sidebar__session-title">{s.title}</span>
-            </span>
-          </button>
-        )}
-      {moveMenu?.sessionId === s.id && (
-        <div
-          className="sidebar__move-menu"
-          role="menu"
-          style={{ top: moveMenu.top, right: moveMenu.right }}
-        >
-          {projects.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              role="menuitem"
-              className={`sidebar__move-item ${s.projectId === p.id ? 'sidebar__move-item--current' : ''}`}
-              onClick={() => {
-                assignSession(s.id, p.id)
-                setMoveMenu(null)
-              }}
-            >
-              <Icon.Folder />
-              <span>{p.name}</span>
-              {s.projectId === p.id && <span className="sidebar__move-current-tag">当前</span>}
-            </button>
-          ))}
-          {s.projectId && (
-            <button
-              type="button"
-              role="menuitem"
-              className="sidebar__move-item"
-              onClick={() => {
-                assignSession(s.id, null)
-                setMoveMenu(null)
-              }}
-            >
-              <span className="sidebar__move-sep" />
-              <span>移出项目（未分组）</span>
-            </button>
-          )}
-        </div>
-      )}
-      {!editing && (
-        <>
-          {/* 四动作收进溢出菜单（2026-12-09）：重命名/移动/压缩/归档一字排开，
-              行尾只留 1 个 ⋯ 图标——4 icon 常驻/悬停全显会把标题压掉近半 */}
-          {actionsMenu?.sessionId === s.id && (
-            <div
-              className="sidebar__move-menu sidebar__actions-menu"
-              role="menu"
-              style={{ top: actionsMenu.top, right: actionsMenu.right }}
-            >
-              <button type="button" role="menuitem" className="sidebar__move-item"
-                onClick={() => { setActionsMenu(null); setRenaming({ id: s.id, value: s.title }) }}>
-                <Icon.Pencil /><span>重命名</span>
-              </button>
-              {!!projects.length && (
-                <button type="button" role="menuitem" className="sidebar__move-item"
-                  onClick={() => {
-                    // 复用移动菜单的定位通道：菜单叠层切换（actions → move）
-                    setActionsMenu(null)
-                    setMoveMenu({ sessionId: s.id, top: actionsMenu.top, right: actionsMenu.right })
-                  }}>
-                  <Icon.Move /><span>移动到项目</span>
-                </button>
-              )}
-              <button type="button" role="menuitem" className="sidebar__move-item"
-                disabled={!!busySessions[s.id] || !!streamingSessions[s.id] || compactBusyId === s.id}
-                onClick={() => { setActionsMenu(null); handleCompact(s.id) }}>
-                <Icon.Compress /><span>{compactHint?.id === s.id ? compactHint.text : '压缩记忆'}</span>
-              </button>
-              <button type="button" role="menuitem" className="sidebar__move-item"
-                disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-                onClick={() => { setActionsMenu(null); handleArchive(s.id) }}>
-                <Icon.Archive /><span>{busySessions[s.id] || streamingSessions[s.id] ? '生成中，不能归档' : '归档会话'}</span>
-              </button>
-            </div>
-          )}
-          <button
-            type="button"
-            className="sidebar__session-del sidebar__session-more"
-            onClick={(e) => {
-              const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
-              setActionsMenu(actionsMenu?.sessionId === s.id ? null : {
-                sessionId: s.id,
-                top: Math.min(rect.bottom + 4, window.innerHeight - 160),
-                right: Math.max(4, window.innerWidth - rect.right + 4),
-              })
-            }}
-            data-tip="会话操作"
-          >
-            <Icon.Dots />
-          </button>
-        </>
-      )}
-      </div>
+        session={s}
+        active={s.id === sessionId}
+        live={liveSessionIds.has(s.id)}
+        done={doneSessionIds.has(s.id)}
+        projectName={s.projectId ? projectNameById.get(s.projectId) : undefined}
+        hasProjects={projects.length > 0}
+        busy={!!busySessions[s.id]}
+        streaming={!!streamingSessions[s.id]}
+        compactBusy={compactBusyId === s.id}
+        compactHintText={compactHint?.id === s.id ? compactHint.text : null}
+        renamingValue={renaming?.id === s.id ? renaming.value : null}
+        actionsOpen={actionsOpen}
+        actionsTop={actionsOpen ? actionsMenu!.top : 0}
+        actionsRight={actionsOpen ? actionsMenu!.right : 0}
+        moveOpen={moveOpen}
+        moveTop={moveOpen ? moveMenu!.top : 0}
+        moveRight={moveOpen ? moveMenu!.right : 0}
+        projects={projects}
+        onSwitch={handleSwitch}
+        onRenameStart={handleRenameStart}
+        onRenameInput={handleRenameInput}
+        onRenameSubmit={handleRenameSubmit}
+        onRenameCancel={handleRenameCancel}
+        onActionsOpen={handleActionsOpen}
+        onActionsClose={handleActionsClose}
+        onMoveOpen={handleMoveOpen}
+        onMovePick={handleMovePick}
+        onCompact={handleCompact}
+        onArchive={handleArchive}
+      />
     )
   }
 
   /** 已归档会话行（宽栏已归档分区/浮层归档组共用）：恢复入口，点击也可直接打开聊 */
   const renderArchivedSession = (s: SessionMeta) => (
-    <div key={s.id} className="sidebar__session sidebar__session--archived">
-      <button
-        type="button"
-        className="sidebar__session-btn"
-        onClick={() => { switchSession(s.id); goChat() }}
-        data-tip={tooltipOf(s, true)}
-      >
-        <span className="sidebar__session-title-wrap">
-          <span className="sidebar__session-title">{s.title}</span>
-        </span>
-      </button>
-      <button
-        type="button"
-        className="sidebar__session-del"
-        onClick={() => restoreSession(s.id)}
-        data-tip="恢复会话"
-      >
-        <Icon.Restore />
-      </button>
-    </div>
+    <ArchivedRow
+      key={s.id}
+      session={s}
+      projectName={s.projectId ? projectNameById.get(s.projectId) : undefined}
+      onSwitch={handleSwitch}
+      onRestore={restoreSession}
+    />
   )
 
   /** 未分组分区头（无项目时叫「历史会话」）：与「项目」同级的顶层标题行，可折叠，计数随列表变化 */
