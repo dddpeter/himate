@@ -55,7 +55,11 @@ rm -f desktop/src-tauri/resources/himate.jsa
 }
 test -f desktop/src-tauri/resources/himate.jsa && echo "CDS 归档: $(du -h desktop/src-tauri/resources/himate.jsa | cut -f1)"
 
-# jlink legal 文件是 0400 只读，上次构建残留的资源副本会让本次覆盖拷贝 EACCES
+# 根治：jlink/CDS 产物默认 0400/0444 只读，原样拷进 tauri staging 后覆盖写即 EACCES
+# （cargo check 在 target/debug/resources 已踩过）。X 只补目录与既有可执行位，bin/java 不受影响
+chmod -R u+rwX desktop/src-tauri/resources
+
+# 兜底：本次修复之前构建残留的 staging 副本（继承旧只读位）仍需清掉
 rm -rf desktop/src-tauri/target/release/resources
 echo "==> [5/6] Tauri 构建 (deb)"
 cd desktop
