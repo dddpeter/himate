@@ -21,6 +21,7 @@ import top.dddpeter.himate.model.ModelProfile;
 
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 按档案动态构建模型实例（启动期与运行时唯一构建入口）。
@@ -145,7 +146,9 @@ public class ModelFactory {
                         // 真停止：SSE parsingHandle 按会话登记，cancelStream 物理掐断在途生成
                         .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
                         .timeout(DEFAULT_TIMEOUT)
-                        .listeners(callLogListeners(p));
+                        .listeners(callLogListeners(p))
+                        // OpenAI 流式默认不回 usage，显式请求回传 token 用量（否则统计 token 全 NULL）
+                        .customParameters(Map.of("stream_options", Map.of("include_usage", true)));
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
                 }

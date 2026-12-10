@@ -265,7 +265,7 @@ public class DbConfig {
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS tool_call_stats (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ts          INTEGER NOT NULL,           -- 开始时刻 epoch ms
+                    ts          INTEGER NOT NULL,           -- 完成时刻 epoch ms（执行结束落库时取，与 duration_ms 语义对齐）
                     session_id  TEXT,
                     tool_name   TEXT NOT NULL,
                     mcp_server  TEXT,                       -- NULL=内置工具
