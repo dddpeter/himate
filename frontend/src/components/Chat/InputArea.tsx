@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useChatStore, uid } from '../../stores/chatStore'
+import { useChatStore, visibleActiveStreams, uid } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { useSSE } from '../../hooks/useSSE'
-import { interjectSession, uploadFile, fetchSkills, fetchSlashCommands, putConfig } from '../../api/client'
+import { getClientId, interjectSession, uploadFile, fetchSkills, fetchSlashCommands, putConfig } from '../../api/client'
 import type { SlashCommand } from '../../api/client'
 import ModelPicker from '../ModelPicker/ModelPicker'
 import ContextRing from './ContextRing'
@@ -69,6 +69,13 @@ export default function InputArea() {
   const { streamChat, watchSession, abort } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
+  // 身份判定（PLAN-UNIFIED-RUNTIME-STATE R6.3）：登记表活跃流带 ownerId——非 owner 即观看端
+  // （另一窗口/浏览器生成中）。busy 且非观看端 = 本端就是发起端（owner），发送走插话。
+  // 本端刚发起时 activeStreams 3s 轮询尚未返回，busySessions 已置位 → 该窗口按 owner 处理
+  const activeStream = visibleActiveStreams({ activeStreams, dismissedStreams })
+    .find((s) => s.sessionId === sessionId)
+  const isViewer = !!activeStream?.ownerId && activeStream.ownerId !== getClientId()
+  const ownerBusy = currentBusy || (!isViewer && !!activeStream)
   // 有待确认操作时锁输入（coworker ask-user 同款：先拍板再继续，拒绝/允许即解锁）
   const confirmPending = (sessionConfirms[sessionId]?.length ?? 0) > 0
   // 会话级模型/强度选择：切换只影响当前会话
@@ -334,7 +341,9 @@ export default function InputArea() {
     // 其余失败（网络抖动/请求错误）→ 原地提示并终止，绝不静默落进打断重发路径
     // （旧口径会把"以为插上了话"的用户变成打断正在跑的任务）。
     // 插话仅支持纯文本（附件会丢上下文），带附件时仍走打断重发（steer）。
-    if (currentBusy && !attachments.length) {
+    // ownerBusy 含「本窗口发起/本端是 owner 的登记表活跃流」（R6.3）：刷新后 busySessions
+    // 丢失时仍按 owner 处理；观看端（isViewer）不走插话——后端会拒 NOT_OWNER，落到发件箱排队
+    if (ownerBusy && !attachments.length) {
       const res = await interjectSession(sessionId, message)
       if (res.ok) {
         const msgId = uid()
@@ -417,9 +426,10 @@ export default function InputArea() {
     })
   }
 
-  /** 发送语义：空闲=新回复；生成中且有输入=插话（不打断，send 内部分流）；生成中无输入=停止。 */
+  /** 发送语义：空闲=新回复；生成中且有输入=插话（不打断，send 内部分流）；
+   *  观看端生成中=入发件箱排队（streamChat 内分流），空输入=停止（全员刹车）。 */
   const handleSendClick = () => {
-    if (currentBusy && !text.trim() && !attachments.length) {
+    if ((ownerBusy || isViewer) && !text.trim() && !attachments.length) {
       abort()
       return
     }
@@ -663,6 +673,14 @@ export default function InputArea() {
         </div>
       )}
 
+      {/* 观看端身份提示（R6.3）：另一端在生成，本端只读观看——输入排队、停止全员可用 */}
+      {isViewer && (
+        <div className="input-area__watching" role="status">
+          <span className="input-area__watching-dot" aria-hidden />
+          <span>正在观看 · 另一端生成中{activeStream?.kind === 'media' ? '（媒体生成）' : ''}</span>
+        </div>
+      )}
+
       {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下——左上传，右模型选择 + 发送/停止 */}
       <div className="input-area__box">
         {/* 斜杠命令菜单：整段输入 /xxx 时联想；Enter 选第一项，Esc 关闭 */}
@@ -700,7 +718,13 @@ export default function InputArea() {
           <textarea
             ref={textareaRef}
             className="input-area__textarea"
-            placeholder={confirmPending ? '有操作等待确认，先在上方卡片拍板…' : currentBusy ? '生成中，发送即插话（不打断当前任务）…' : '给 HiMate 发送消息…'}
+            placeholder={confirmPending
+              ? '有操作等待确认，先在上方卡片拍板…'
+              : isViewer
+                ? '另一端正在生成，发送将排队等它结束…'
+                : ownerBusy
+                  ? '生成中，发送即插话（不打断当前任务）…'
+                  : '给 HiMate 发送消息…'}
             value={text}
             onSelect={syncCaretAtEnd}
             onScroll={(e) => { if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop }}
@@ -861,21 +885,36 @@ export default function InputArea() {
               <option value="high">高</option>
             </select>
             <ModelPicker />
+            {/* 发送按钮四态（R6.3）：
+                · owner 忙 + 无输入 = 停止（叫停本端流）
+                · owner 忙 + 有输入 = 插话（steer 样式，不打断当前任务）
+                · 观看端 + 无输入 = 停止（全员刹车：任何窗口可叫停发起端的流）
+                · 观看端 + 有输入 = 排队发送（发件箱，流收尾后自动发出） */}
             <button
               type="button"
               className={`input-area__send ${
-                currentBusy && !text.trim() && !attachments.length
+                (ownerBusy || isViewer) && !text.trim() && !attachments.length
                   ? 'input-area__send--stop'
-                  : currentBusy && (text.trim() || attachments.length)
+                  : ownerBusy && (text.trim() || attachments.length)
                     ? 'input-area__send--steer'
                     : ''
               }`}
-              data-tip={currentBusy && (text.trim() || attachments.length) ? '发送即插话（不打断当前任务）' : undefined}
+              data-tip={
+                isViewer && (text.trim() || attachments.length)
+                  ? '排队发送：等对方这轮结束后自动发出'
+                  : ownerBusy && (text.trim() || attachments.length)
+                    ? '发送即插话（不打断当前任务）'
+                    : isViewer
+                      ? '停止：叫停另一端正在生成的回复'
+                      : undefined
+              }
               onClick={handleSendClick}
-              disabled={confirmPending || (!currentBusy && !text.trim() && !attachments.length)}
-              aria-label={currentBusy ? (text.trim() || attachments.length ? '打断并发送' : '停止') : '发送'}
+              disabled={confirmPending || (!ownerBusy && !isViewer && !text.trim() && !attachments.length)}
+              aria-label={ownerBusy || isViewer
+                ? (text.trim() || attachments.length ? (isViewer ? '排队发送' : '插话并发送') : '停止')
+                : '发送'}
             >
-              {currentBusy && !(text.trim() || attachments.length) ? (
+              {(ownerBusy || isViewer) && !(text.trim() || attachments.length) ? (
                 <span className="input-area__stop-square" />
               ) : (
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>

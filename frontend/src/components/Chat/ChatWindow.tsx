@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
+import { getClientId } from '../../api/client'
 import { fontFamilyStack, useUiStore } from '../../stores/uiStore'
 import Sidebar from './Sidebar'
 import MessageList from './MessageList'
@@ -34,7 +35,8 @@ export default function ChatWindow() {
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
 
   /** 观看端发件箱出箱（R3）：箱非空 && 该会话流已收尾 && 本端没在生成 → 发出最早一条。
-   *  每轮 interval 最多发一条（串行）；queued 气泡随入箱消息保留为历史。 */
+   *  每轮 interval 最多发一条（串行）；queued 气泡随入箱消息保留为历史。
+   *  出箱时摘掉气泡的「排队中」徽章（R6.3）——消息此刻真正发出，不再是待发状态。 */
   function drainOutbox() {
     const st = useChatStore.getState()
     for (const sid of Object.keys(st.pendingOutbox ?? {})) {
@@ -44,7 +46,12 @@ export default function ChatWindow() {
       const localBusy = (st.busySessions[sid] ?? 0) > 0
       if (stillStreaming || localBusy) return
       const head = st.dequeueOutbox(sid)
-      if (head) void streamChat(head, sid)
+      if (head) {
+        if (head.clientUserMessageId) {
+          st.updateMessage(head.clientUserMessageId, { queued: false }, sid)
+        }
+        void streamChat(head, sid)
+      }
       return
     }
   }
@@ -154,18 +161,26 @@ export default function ChatWindow() {
   }, [refreshActiveStreams])
 
   // 当前会话是否在生成中（本窗口 / 本浏览器其他窗口 / 其他浏览器）；
-  // 用户已叫停的旧流不计入（停止按钮语义）
+  // 用户已叫停的旧流不计入（停止按钮语义）。
+  // activeStreams 数据源=后端统一运行态登记表（R6.1）：chat 流与媒体回合同表——
+  // 媒体回合此前不进任何列表，观看端全程错显「已处理」（R6.3 闭环点）。
   const busy = (isProcessing && !!busySessions[sessionId])
     || !!streamingSessions[sessionId]
     || visibleActiveStreams({ activeStreams, dismissedStreams }).some((s) => s.sessionId === sessionId)
+
+  // 身份判定（R6.3）：活跃流的 ownerId 与本端 clientId 一致=发起端，否则=观看端。
+  // ownerId 缺失（旧端/渠道无头）按发起端口径处理——不误判观看端。
+  const sessionStream = visibleActiveStreams({ activeStreams, dismissedStreams })
+    .find((s) => s.sessionId === sessionId)
+  const isViewer = !!sessionStream?.ownerId && sessionStream.ownerId !== getClientId()
 
   // 上下文自动压缩提示：优先级高于「正在思考」——压缩本来就发生在下一轮请求之前，
   // 这段时间界面看着没动，必须告诉用户在干什么
   const compaction = compactions[sessionId]
   // 「压缩中」带兜底过期：进度事件丢失时不让提示一直挂着
   const compactionStale = !!compaction && Date.now() - compaction.receivedAt > COMPACTION_TTL_MS
-  let statusText = busy ? '正在思考...' : '在线'
-  let statusTitle = ''
+  let statusText = busy ? (isViewer ? '正在观看 · 另一端生成中' : '正在思考...') : '在线'
+  let statusTitle = isViewer && busy ? '该会话正在另一端（其他窗口/浏览器）生成，本端只读观看；可随时停止' : ''
   if (compaction && !compactionStale) {
     if (compaction.type === 'compacting') {
       statusText = '正在压缩上下文…'

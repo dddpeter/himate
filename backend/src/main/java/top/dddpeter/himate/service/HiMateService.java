@@ -241,6 +241,11 @@ public class HiMateService {
         }
     }
 
+    /** 测试入口：登记一条运行态（媒体/chat 回合占锁语义模拟；包可见）。 */
+    RuntimeEntry beginRuntimeStreamForTest(String sessionId, String clientId, String kind) {
+        return beginRuntimeStream(sessionId, clientId, kind, "测试消息");
+    }
+
     /**
      * TTL 惰性收割：条目超租约无续租（收尾器与看门狗全死的挂死流）→ 强制掐断+出表+放锁。
      * 有收尾器的经其 CAS 释放（detach 先于 release：摘 hub 时锁仍在手，新回合无法插队；
@@ -986,15 +991,19 @@ public class HiMateService {
          if (text.length() > 2000) {
              text = text.substring(0, 2000);
          }
-         StreamHub hub = streamHubs.get(sid);
-         if (hub == null || hub.isUserStopped()) {
-             // 已叫停的余热流不接受插话（幽灵流不该再被牵引）——前端回退普通发送，
+         // 准入与 owner 门禁改读统一运行态登记表（R6.2）：媒体回合无 hub，此前返回
+         // NO_ACTIVE_STREAM——观看端插话被静默放行到普通发送（撞锁排队），owner 语义
+         // 与 chat 流不一致。登记表覆盖两类回合，插话影响的是 agent 出站上下文，
+         // 媒体回合同样生效（收尾统一下发 undelivered 转补发）。
+         RuntimeEntry running = runtimeStreams.get(sid);
+         if (running == null || running.userStopped()) {
+             // 无活跃回合或已叫停的余热流（幽灵流不该再被牵引）——前端回退普通发送，
              // 撞余热锁走 blockedByStopped 自动排队
              return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
          }
          // owner 收口（PLAN-MULTI-CLIENT-SESSION R1）：只有发起端（或未声明身份的无头端）可插话；
          // 观看端插话被拒 NOT_OWNER，前端提示等待。双方都有头且不一致才拒——兼容旧无头端。
-         String ownerError = interjectOwnerError(hub.ownerId(), clientId);
+         String ownerError = interjectOwnerError(running.ownerId, clientId);
          if (ownerError != null) {
              return java.util.Map.of("ok", false, "error", ownerError);
          }
@@ -1008,11 +1017,20 @@ public class HiMateService {
              return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
          }
          int round = roundTracker.current(sid);
-         try {
-             // 插话上屏广播：经 hub 发到所有订阅端（含观看窗口），插话气泡不再只写在插话端本地
-             hub.send(SseEvent.interjected(round, text));
-         } catch (Exception ignored) {}
-         return java.util.Map.of("ok", true, "round", round);
+         StreamHub hub = streamHubs.get(sid);
+         if (hub != null) {
+             try {
+                 // 插话上屏广播：经 hub 发到所有订阅端（含观看窗口），插话气泡不再只写在插话端本地
+                 hub.send(SseEvent.interjected(round, text));
+             } catch (Exception ignored) {}
+             return java.util.Map.of("ok", true, "round", round);
+         }
+         // 媒体回合（R6.2）：无 hub、无轮次消费（媒体 LLM 调用走分类器，不带插话
+         // transformer）——受理即挂队列，收尾统一经 undelivered 转正式消息补发
+         //（插话语义对齐 chat 流：不打断生成、不打进生成 prompt、收尾自动转正）。
+         // 渠道观察者同步上「已插话」标记行（旧卡面板可见，与 chat 流口径一致）
+         notifyObserverInterjection(sid, text);
+         return java.util.Map.of("ok", true, "round", 0);
      }
 
      /** 插话注入模型的统一前缀（injectInterjection 携带）。 */
@@ -1050,12 +1068,16 @@ public class HiMateService {
                 noHubTurnKinds.put(sessionId, "media");
                 // 统一运行态登记（R6.1）：媒体回合与 chat 流同表，观看端 busy/全员刹车单一事实源
                 final RuntimeEntry rtMedia = beginRuntimeStream(sessionId, clientId, "media", request.getMessage());
+                // 插话闸门随媒体回合生命周期（R6.2）：interject 准入读登记表（媒体期同样
+                // 受理），生成链路无轮次消费——收尾 drain 统一走 undelivered 补发
+                resetInterjectionStateForTurn(sessionId, request.getMessage());
                 try {
                     try {
                         emitter.send(SseEvent.text("正在生成，请稍候…"));
                     } catch (Exception ignored) {}
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 叫停发生在生成开跑前：直接静默收尾（锁已被 cancelStream 提前释放），不再烧生图配额
+                        drainMediaInterjections(emitter, sessionId);
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
                         notifyObserverFinal(sessionId, "", "USER_STOPPED", null);
@@ -1065,12 +1087,14 @@ public class HiMateService {
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 用户已叫停本媒体回合（cancelStream 已提前放锁）：结果弃用静默收尾。
                         // 媒体不写会话记忆，早放锁无污染风险——「停止后继续」可即刻开新流
+                        drainMediaInterjections(emitter, sessionId);
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
                         notifyObserverFinal(sessionId, "", "USER_STOPPED", null);
                         return false;
                     }
                     String mediaText = r.getContent();
+                    drainMediaInterjections(emitter, sessionId);
                     emitter.send(SseEvent.text(r.getContent()));
                     if (r.getFileUrl() != null) {
                         emitter.send(SseEvent.media(r.getMediaType(), r.getFileUrl()));
@@ -1085,6 +1109,7 @@ public class HiMateService {
                 } finally {
                     noHubTurnKinds.remove(sessionId);
                     endRuntimeStream(sessionId, rtMedia);
+                    registry.removeInterjectionGate(sessionId);
                 }
             }
 
@@ -1487,6 +1512,15 @@ public class HiMateService {
             // 遗留同步 /chat 回合（写会话记忆）不动，维持原语义（前端不使用同步链路）
             if ("media".equals(noHubTurnKinds.get(sessionId))) {
                 stoppedTurns.put(sessionId, Boolean.TRUE);
+                // 媒体回合叫停先关闸摘插话（R6.2，与 chat 流口径一致）：锁即刻释放后
+                // 闸门若残留开着，余热窗口内迟到插话会被受理进无人消费的队列（静默吞）
+                try {
+                    registry.closeInterjectionGate(sessionId);
+                    registry.drainUnconsumedInterjections(sessionId);
+                    registry.removeInterjectionGate(sessionId);
+                } catch (Exception e) {
+                    log.warn("媒体回合叫停摘插话失败: sessionId={} error={}", sessionId, e.getMessage());
+                }
                 unlockSession(sessionId);
                 runtimeStreams.remove(sessionId); // 媒体回合即刻出表（锁已同步释放）
                 log.info("媒体回合叫停：立即放锁+结果弃用标记: sessionId={}", sessionId);
@@ -1641,6 +1675,27 @@ public class HiMateService {
         registry.openInterjectionGate(sessionId);
     }
 
+    /**
+     * 媒体回合插话收尾（R6.2）：媒体链路无轮次消费（LLM 调用走分类器不带插话
+     * transformer），生成期间受理的插话全部经 {@code interjection_undelivered}
+     * 事件下发——前端标「未送达」并转正式消息自动补发，与 chat 流最终作答轮
+     * 插话同语义（不静默吞、不进媒体 prompt）。关闸先于摘队列：收尾窗口内的
+     * 迟到插话被 interject 拒绝（NO_ACTIVE_STREAM，前端走补发链路），不残留。
+     */
+    private void drainMediaInterjections(SseEmitter emitter, String sessionId) {
+        try {
+            registry.closeInterjectionGate(sessionId);
+            var undelivered = registry.drainUnconsumedInterjections(sessionId);
+            if (!undelivered.isEmpty()) {
+                try {
+                    emitter.send(SseEvent.interjectionUndelivered(undelivered));
+                } catch (Exception ignored) {}
+            }
+        } catch (Exception e) {
+            log.warn("媒体回合插话收尾失败: sessionId={} error={}", sessionId, e.getMessage());
+        }
+    }
+
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
                              ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
         resetInterjectionStateForTurn(sessionId, userMessage);
@@ -1729,7 +1784,7 @@ public class HiMateService {
         roundTracker.register(sessionId, round -> {
             roundStart[0] = System.nanoTime();
             try {
-                hub.send(SseEvent.round(round));
+                hub.sendProcess("round", SseEvent.round(round));
             } catch (Exception ignored) {}
             notifyObserver(sessionId, o -> o.onRound(round));
             if (turnId != null) {
@@ -1767,7 +1822,7 @@ public class HiMateService {
                     // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
                     // 前端与 <think> 内联拆分并列展示
                     try {
-                        hub.send(SseEvent.thinking(thinking.text()));
+                        hub.sendProcess("thinking", SseEvent.thinking(thinking.text()));
                     } catch (Exception ignored) {}
                     notifyObserver(sessionId, o -> o.onThinking(thinking.text()));
                 })
@@ -1782,7 +1837,7 @@ public class HiMateService {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
                         String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();
                         toolStarts.put(id, System.nanoTime());
-                        hub.send(SseEvent.toolCall(id, req.name(), req.arguments(),
+                        hub.sendProcess(id, SseEvent.toolCall(id, req.name(), req.arguments(),
                                 roundTracker.current(sessionId)));
                         notifyObserver(sessionId, o -> o.onToolCall(id, req.name(), req.arguments(),
                                 roundTracker.current(sessionId)));
@@ -1800,7 +1855,7 @@ public class HiMateService {
                         int round = roundTracker.current(sessionId);
                         long durationMs = (System.nanoTime() - roundStart[0]) / 1_000_000L;
                         var tu = resp.tokenUsage();
-                        hub.send(SseEvent.roundStat(round,
+                        hub.sendProcess("round_stat", SseEvent.roundStat(round,
                                 tu == null || tu.inputTokenCount() == null ? null : tu.inputTokenCount().longValue(),
                                 tu == null || tu.outputTokenCount() == null ? null : tu.outputTokenCount().longValue(),
                                 durationMs));
@@ -1815,14 +1870,14 @@ public class HiMateService {
                         Long start = toolStarts.remove(id);
                         Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
                         String result = toolExecution.result();
-                        hub.send(SseEvent.toolResult(id, req.name(), result, durationMs));
+                        hub.sendProcess(id, SseEvent.toolResult(id, req.name(), result, durationMs));
                         notifyObserver(sessionId, o -> o.onToolResult(id, req.name(), result, durationMs));
                         int[] progress = registry.progressSnapshot(sessionId);
                         int roundsUsed = roundTracker.current(sessionId);
                         int roundsMax = tuningSettings.roundTripsFor(family);
                         if (progress[0] >= 0 || progress[2] >= 0 || roundsMax > 0) {
-                            hub.send(SseEvent.progress(progress[0], progress[1], progress[2], progress[3],
-                                    roundsUsed, roundsMax));
+                            hub.sendProcess("progress", SseEvent.progress(progress[0], progress[1],
+                                    progress[2], progress[3], roundsUsed, roundsMax));
                         }
                         if (turnId != null) {
                             turnStore.removePendingTool(turnId, req.name());

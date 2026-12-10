@@ -785,10 +785,14 @@ export const useChatStore = create<ChatState>((set, get) => {
       const prev = get().activeStreams
       // 引用级短路：列表内容没变时不再 set——3 秒一次的无变化通知会让订阅组件
       // （ChatWindow busy 判定、侧栏动效）整轮重渲染，是空闲 CPU 的周期源之一
+      // 比较项含 ownerId/kind（R6.3）：身份与回合类型决定 owner/观看端渲染，
+      // 漏比会让「本端视角切换」不刷新
       if (prev.length === streams.length
         && prev.every((s, i) => s.sessionId === streams[i]?.sessionId
           && s.startedAt === streams[i]?.startedAt
           && s.stopped === streams[i]?.stopped
+          && s.ownerId === streams[i]?.ownerId
+          && s.kind === streams[i]?.kind
           && s.userMessage === streams[i]?.userMessage)) return
       set({ activeStreams: streams })
     },
@@ -972,6 +976,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         interjectionUndelivered: msg.interjectionUndelivered,
         autoResumeSegment: msg.autoResumeSegment,
         stopped: msg.stopped,
+        // 排队标记（观看端发件箱）：不进字面量就会在 store 层静默丢失——
+        // 「排队中」徽章曾因此从不出现在气泡上（R6.3 补记）
+        queued: msg.queued,
       }
       const sid = targetSessionId ?? get().sessionId
       if (sid === get().sessionId) {

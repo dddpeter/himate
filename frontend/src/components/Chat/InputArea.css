@@ -287,6 +287,34 @@
   border-radius: var(--radius-md);
 }
 
+/* 观看端身份提示（另一端生成中，R6.3）：输入排队 + 全员刹车可用 */
+.input-area__watching {
+  margin: 0 var(--space-4) var(--space-2);
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 25%, transparent);
+  border-radius: var(--radius-md);
+}
+
+.input-area__watching-dot {
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--color-primary);
+  animation: input-area-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes input-area-pulse {
+  0%, 100% { opacity: 0.35; }
+  50% { opacity: 1; }
+}
+
 .input-area__stop-square {
   width: 10px;
   height: 10px;
@@ -374,7 +402,6 @@
 .input-area__toolbar .model-picker__trigger {
   font-size: 0.72em;
   letter-spacing: -0.01em;
-  padding: 3px 5px;
   gap: 4px;
   min-width: 180px;
   max-width: 100%;

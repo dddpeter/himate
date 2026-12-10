@@ -34,7 +34,15 @@ class StreamHub {
     private final List<SseEmitter> subscribers = new CopyOnWriteArrayList<>();
     /** 已广播的正文积累（供后接入窗口重放）。读写都要进 bufferLock：join 在 HTTP 线程、广播在流线程。 */
     private final StringBuilder replayBuffer = new StringBuilder();
-    /** 保护 replayBuffer 的锁（StringBuilder 非线程安全）。 */
+    /**
+     * 过程事件快照缓冲（轮次/预算水位/工具轨迹，2026-12-10 观看端画面一致修复）：
+     * join 前已发生的 round/progress/round_stat/tool_call/tool_result/thinking 不重放时，
+     * 观看端的 turn-process 头部错显「已处理」而发起端在跑（owner 与观看端画面分叉）。
+     * 只留「每个 id 最新一条」的压缩语义（round/progress 覆盖式，tool_call→tool_result 配对），
+     * 防长回合把内存撑爆；buffered 队列在锁外逐条直发。
+     */
+    private final Map<String, SseEmitter.SseEventBuilder> processSnapshots = new java.util.LinkedHashMap<>();
+    /** 保护 replayBuffer / processSnapshots 的锁（StringBuilder 非线程安全）。 */
     private final Object bufferLock = new Object();
     /** 正在重放中的订阅者：期间的事件不直发，排进 {@link #pending} 按序补发。 */
     private final Set<SseEmitter> buffered = ConcurrentHashMap.newKeySet();
@@ -96,6 +104,7 @@ class StreamHub {
      */
     boolean join(SseEmitter emitter) {
         String replay;
+        List<SseEmitter.SseEventBuilder> processReplay;
         synchronized (bufferLock) {
             if (closed) {
                 return false;
@@ -105,9 +114,15 @@ class StreamHub {
             buffered.add(emitter);
             pending.put(emitter, new ArrayList<>());
             replay = replayBuffer.toString();
+            processReplay = new ArrayList<>(processSnapshots.values());
         }
         try {
             emitter.send(SseEvent.watching(userMessageId, assistantId, userMessage));
+            // 过程快照先于正文重放：前端按事件到达顺序消费，快照补齐 round/progress/工具
+            // 轨迹后再拼正文，观看端的 turn-process 头部与发起端同源同构
+            for (SseEmitter.SseEventBuilder event : processReplay) {
+                emitter.send(event);
+            }
             if (!replay.isEmpty()) {
                 emitter.send(SseEvent.text(replay));
             }
@@ -242,12 +257,26 @@ class StreamHub {
         }
     }
 
+    /**
+     * 过程事件广播（快照登记 + 广播）：round/progress/round_stat/tool_call/tool_result/thinking
+     * 走此通道。快照键=事件 id（见 {@link #processSnapshots}）：round/progress 无 id 的用
+     * 事件名当 key（覆盖式，只留最新一条）；tool_call→tool_result 按 id 配对（result 抹掉 call）；
+     * thinking 单调递增但前端按文本累积，只保留最新一条即可续播（重放后 owner/观看端一致）。
+     */
+    void sendProcess(String snapshotKey, SseEmitter.SseEventBuilder event) {
+        synchronized (bufferLock) {
+            processSnapshots.put(snapshotKey, event);
+        }
+        send(event);
+    }
+
     /** 流结束：完成所有订阅者。此后 join 一律拒绝。 */
     void completeAll() {
         synchronized (bufferLock) {
             closed = true;
             buffered.clear();
             pending.clear();
+            processSnapshots.clear();
         }
         for (SseEmitter subscriber : subscribers) {
             try {

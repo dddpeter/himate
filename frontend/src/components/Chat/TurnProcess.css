@@ -21,6 +21,9 @@
   font-size: inherit;
   font-style: italic;
   font-weight: 500;
+  /* button 默认 text-align:center 会经 flex 继承把 flex:1 的当前事项预览
+     （思考中…/执行命令）顶到行中间——左对齐紧跟状态文本（2026-12-10 用户口径） */
+  text-align: left;
   border-bottom: 1px solid transparent;
 }
 

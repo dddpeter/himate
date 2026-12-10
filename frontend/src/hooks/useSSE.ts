@@ -500,6 +500,11 @@ export function useSSE() {
             isStreaming: true,
             toolCalls: [],
           }, targetSessionId)
+          // 幂等补位：addMessage 对已存在的同 id 消息（本地历史/另一窗口推送过的已完结
+          // 气泡）直接跳过，isStreaming:true 传不进去——观看端复活不了流式态，turn-process
+          // 头部停在「已处理」而发起端在跑（2026-12-10 实测画面分叉第二根因）。显式拉回
+          // 流式态；正文/轨迹由后续快照重放与实时事件填充
+          updateMessage(ids.assistantId, { isStreaming: true }, targetSessionId)
         }, () => controller.signal.aborted)
       } catch (err) {
         if (!(err instanceof DOMException && err.name === 'AbortError') && ids.assistantId) {
@@ -577,28 +582,37 @@ export function useSSE() {
       const sid = targetSid ?? useChatStore.getState().sessionId
       // 观看端输入锁（PLAN-MULTI-CLIENT-SESSION R2/R3）：非 owner 的跨浏览器观看端
       // 不打断别人的流，消息入可靠发件箱（≤5 条），流收尾后由轮询自动串行发出。
-      // abortRefs 命中说明本端就是发起端（owner 分身），照旧直发。
+      // 判定只看 ownerId（R6.3）：自己（或复制标签页继承了 clientId 的 owner 分身）直发；
+      // 其余一律排队——早期版本用 !abortRefs.has(sid) 排除本端流，但观看端 auto-join 的
+      // watch 控制器同样占着 abortRefs，会把观看看成 owner 直发（steer 分支还会
+      // cancelSessionStream 误杀发起端的流）
       const active = useChatStore
         .getState()
         .activeStreams.find((s) => s.sessionId === sid)
-      if (
-        active &&
-        active.ownerId &&
-        active.ownerId !== getClientId() &&
-        !abortRefs.current.has(sid)
-      ) {
+      if (active && active.ownerId && active.ownerId !== getClientId()) {
         useChatStore.getState().enqueueOutbox(sid, req)
-        addMessage(
-          {
-            id: uid(),
-            role: 'user',
-            type: 'text',
-            content: req.message ?? '',
-            isStreaming: false,
-            queued: true,
-          },
-          sid,
-        )
+        // 排队气泡：发送流程的乐观气泡（send 已上屏）就地转「排队中」，不再追加第二条；
+        // 无乐观气泡的调用方（auto-resume 等）补一条。id 复用 clientUserMessageId 保证去重
+        const queuedId = req.clientUserMessageId ?? uid()
+        const st = useChatStore.getState()
+        const inCurrent = sid === st.sessionId
+        const exists = (inCurrent ? st.messages : (st.messagesBySession[sid] ?? []))
+          .some((m) => m.id === queuedId)
+        if (exists) {
+          updateMessage(queuedId, { queued: true }, sid)
+        } else {
+          addMessage(
+            {
+              id: queuedId,
+              role: 'user',
+              type: 'text',
+              content: req.message ?? '',
+              isStreaming: false,
+              queued: true,
+            },
+            sid,
+          )
+        }
         return
       }
       // steer 模式：该会话已有流在进行时打断它，新消息立即接管（而非忽略本次提交）；

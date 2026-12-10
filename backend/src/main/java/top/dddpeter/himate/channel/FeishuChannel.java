@@ -67,6 +67,8 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     /** bot/v3/info 端点（取机器人自身 open_id，群聊 @ 判定用，2026-12-10-feishu-group-mention）。 */
     private static final String BOT_INFO_ENDPOINT =
             "https://open.feishu.cn/open-apis/bot/v3/info";
+    /** bot open_id 获取失败的节流窗口：同指纹失败后该窗口内不再重试（防重试风暴）。 */
+    private static final long BOT_OPEN_ID_FAIL_THROTTLE_MS = 60_000L;
 
     /** 通道状态（PLAN-FEISHU-UPGRADE §二.6）：WS SDK 无连接回调，CONNECTED 为预检通过的乐观标记。 */
     enum State {

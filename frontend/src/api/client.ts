@@ -129,6 +129,9 @@ export interface ActiveStream {
   ownerId?: string
   /** 仅 includeStopped 时出现：用户已叫停的余热流（后台收尾中，锁未释放） */
   stopped?: boolean
+  /** 回合类型：chat=流式对话，media=媒体生成（图/PPT/TTS，不建 hub）。
+   *  媒体回合此前不进活跃列表——观看端全程错显「已处理」（PLAN-UNIFIED-RUNTIME-STATE R6.1） */
+  kind?: 'chat' | 'media'
 }
 
 /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）；失败返回空。
