@@ -152,8 +152,8 @@ public class UserMemoryStore {
     }
 
     /**
-     * 纯代码精确去重：按「条目级首行」合并重复条目——首行完全相同的多个列表项只保留内容最长的一个
-     * （信息量保底），其余视为重复删除。不调用 LLM、不改写任何保留条目的文字。
+     * 纯代码精确去重：完全相同的条目（整条内容逐字一致）只保留一份，其余删除。
+     * 不调用 LLM、不改写任何保留条目的文字；首行相同但正文不同的条目视为不同条目，不合并。
      */
     static String dedupeExact(String content) {
         if (content == null || content.isBlank()) {
@@ -180,7 +180,7 @@ public class UserMemoryStore {
             boolean blank = line.isBlank();
             if (listItem || (blank && currentKey != null)) {
                 if (currentKey != null) {
-                    mergeEntry(entries, currentKey, current.toString().strip());
+                    mergeEntry(entries, current.toString().strip());
                 }
                 if (listItem) {
                     currentKey = line;
@@ -199,7 +199,7 @@ public class UserMemoryStore {
             }
         }
         if (currentKey != null) {
-            mergeEntry(entries, currentKey, current.toString().strip());
+            mergeEntry(entries, current.toString().strip());
         }
         StringBuilder result = new StringBuilder(header);
         for (String value : entries.values()) {
@@ -209,12 +209,9 @@ public class UserMemoryStore {
         return out.equals(content.strip()) ? content : out;
     }
 
-    /** 保留同键中内容最长者（信息量保底）。 */
-    private static void mergeEntry(java.util.Map<String, String> entries, String key, String value) {
-        String prev = entries.get(key);
-        if (prev == null || value.length() > prev.length()) {
-            entries.put(key, value);
-        }
+    /** 真精确去重：整条内容一致才视为重复，只保留一份。 */
+    private static void mergeEntry(java.util.Map<String, String> entries, String value) {
+        entries.putIfAbsent(value, value);
     }
 
     private static String read(Path path) {

@@ -109,13 +109,17 @@ class UserMemoryStoreTest {
 
     @Test
     void dedupeExactPreservesUniqueEntries() {
-        // 首行相同的多行条目合并，保留信息量更大（更长）的版本；不同首行互不干扰
-        String content = "# 长期记忆\n\n- 条目甲\n基础信息\n- 条目甲\n基础信息\n补充说明\n- 条目乙：另一内容";
+        // 真精确去重（2026-12-10 评审 P2）：整条内容一致才合并——首行相同但正文不同的条目全保留，不丢信息；
+        // 完全重复的条目只留一份；不同条目互不干扰
+        String content = "# 长期记忆\n\n- 条目甲\n基础信息\n- 条目甲\n基础信息\n补充说明\n- 条目甲\n基础信息\n- 条目乙：另一内容";
         String deduped = UserMemoryStore.dedupeExact(content);
-        assertTrue(deduped.contains("补充说明"), "同首行保留信息量更大的版本");
-        assertEquals(1, deduped.split("- 条目甲", -1).length - 1, "重复条目应只保留一个");
+        assertTrue(deduped.contains("补充说明"), "首行相同但正文不同的条目不合并");
+        assertEquals(2, deduped.split("- 条目甲", -1).length - 1, "首行相同、内容不同的两条都保留");
         assertTrue(deduped.contains("条目乙"));
         assertTrue(deduped.startsWith("# 长期记忆"));
+        // 完全重复的条目只留一份
+        String dup = "# 长期记忆\n\n- 重复项\n- 重复项\n- 其他";
+        assertEquals(1, UserMemoryStore.dedupeExact(dup).split("- 重复项", -1).length - 1);
     }
 
     @Test
