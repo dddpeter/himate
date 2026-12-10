@@ -121,7 +121,8 @@
 }
 
 .message-usage__model {
-  max-width: 120px;
+  font-size: 10px;
+  max-width: 220px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
