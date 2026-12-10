@@ -1,5 +1,7 @@
 package top.dddpeter.himate.channel;
 
+import com.lark.oapi.service.im.v1.model.MentionEvent;
+import com.lark.oapi.service.im.v1.model.UserId;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -150,6 +152,53 @@ class FeishuChannelTest {
         assertEquals(List.of("短文本"), FeishuChannel.chunkText("短文本", 4000));
         assertEquals(List.of(), FeishuChannel.chunkText(null, 4000));
         assertEquals(List.of(), FeishuChannel.chunkText("   ", 4000));
+    }
+
+    // ==================== mention 判定与占位符剥离（群聊 @ 触发，2026-12-10-feishu-group-mention Task 2） ====================
+
+    /** 测试辅助：构造一个 openId 指向的 mention 事件。 */
+    private static MentionEvent mentionOf(String openId) {
+        UserId id = new UserId();
+        id.setOpenId(openId);
+        return MentionEvent.newBuilder().id(id).build();
+    }
+
+    @Test
+    void 群聊mention命中机器人() {
+        MentionEvent[] mentions = {mentionOf("ou_bot"), mentionOf("ou_1")};
+        assertTrue(FeishuChannel.isBotMentioned(mentions, "ou_bot"));
+    }
+
+    @Test
+    void 群聊mention非机器人不命中() {
+        MentionEvent[] mentions = {mentionOf("ou_1"), mentionOf("ou_2")};
+        assertFalse(FeishuChannel.isBotMentioned(mentions, "ou_bot"));
+    }
+
+    @Test
+    void mentions空或botId空一律不命中() {
+        assertFalse(FeishuChannel.isBotMentioned(null, "ou_bot"), "mentions null fail-closed");
+        assertFalse(FeishuChannel.isBotMentioned(new MentionEvent[0], "ou_bot"), "空数组 fail-closed");
+        assertFalse(FeishuChannel.isBotMentioned(new MentionEvent[]{mentionOf("ou_bot")}, " "), "botId blank fail-closed");
+        assertFalse(FeishuChannel.isBotMentioned(new MentionEvent[]{mentionOf("ou_bot")}, null), "botId null fail-closed");
+        assertFalse(FeishuChannel.isBotMentioned(new MentionEvent[]{new MentionEvent()}, "ou_bot"), "id 对象缺失不炸不命中");
+    }
+
+    @Test
+    void 剥mention占位符() {
+        assertEquals("你好", FeishuChannel.stripMentionPlaceholders("@_user_1 你好"));
+        assertEquals("帮我", FeishuChannel.stripMentionPlaceholders("@_user_10 帮我"), "@_user_10 不被误剥");
+        assertEquals("看  这个", FeishuChannel.stripMentionPlaceholders("@_user_1 看 @_user_2 这个"), "多人提及剥空");
+        assertEquals("原样保留", FeishuChannel.stripMentionPlaceholders("原样保留"));
+        assertEquals("", FeishuChannel.stripMentionPlaceholders(null));
+    }
+
+    @Test
+    void botInfo响应解析openId() {
+        assertEquals("ou_x", FeishuChannel.extractBotOpenId("{\"code\":0,\"bot\":{\"open_id\":\"ou_x\"}}"));
+        assertNull(FeishuChannel.extractBotOpenId("{\"code\":99991663,\"msg\":\"forbidden\"}"), "code≠0 → null");
+        assertNull(FeishuChannel.extractBotOpenId("not-json"), "结构异常 → null");
+        assertNull(FeishuChannel.extractBotOpenId(null), "null → null");
     }
 
     // ==================== jsonEscape ====================

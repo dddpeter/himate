@@ -32,6 +32,7 @@ import com.lark.oapi.service.im.v1.model.GetMessageResourceReq;
 import com.lark.oapi.service.im.v1.model.GetMessageResourceResp;
 import com.lark.oapi.service.im.v1.model.ListMessageReq;
 import com.lark.oapi.service.im.v1.model.ListMessageResp;
+import com.lark.oapi.service.im.v1.model.MentionEvent;
 import com.lark.oapi.service.im.v1.model.P2MessageReadV1;
 import com.lark.oapi.service.im.v1.model.P2MessageReceiveV1;
 import com.lark.oapi.service.im.v1.model.ReplyMessageReq;
@@ -379,6 +380,53 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     static boolean isAttachmentType(String msgType) {
         return "image".equals(msgType) || "file".equals(msgType)
                 || "media".equals(msgType) || "audio".equals(msgType);
+    }
+
+    /**
+     * 群聊 @机器人 判定（2026-12-10-feishu-group-mention Task 2）：mentions 任一元素 open_id 命中即 true。
+     * fail-closed：mentions 空、botOpenId 空、元素或 id 缺失一律 false——拿不准就不触发。
+     */
+    static boolean isBotMentioned(MentionEvent[] mentions, String botOpenId) {
+        if (mentions == null || mentions.length == 0 || botOpenId == null || botOpenId.isBlank()) {
+            return false;
+        }
+        for (MentionEvent mention : mentions) {
+            if (mention != null && mention.getId() != null && botOpenId.equals(mention.getId().getOpenId())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 剥离群聊文本中的 @占位符（飞书把 mention 渲染成 {@code @_user_N}）后 trim。
+     * {@code \d+} 全量匹配数字，{@code @_user_10} 不会被 {@code @_user_1} 误剥；p2p 消息无占位符不适用。
+     */
+    static String stripMentionPlaceholders(String text) {
+        if (text == null) {
+            return "";
+        }
+        return text.replaceAll("@_user_\\d+", "").trim();
+    }
+
+    /**
+     * bot/v3/info 响应解析：{@code {"code":0,"bot":{"open_id":...}}} 取 open_id。
+     * code≠0 / 结构异常 / open_id 空 → null（fail-closed，告警由调用方负责）。
+     */
+    static String extractBotOpenId(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        try {
+            JsonNode node = POST_JSON.readTree(body);
+            if (node.path("code").asInt(-1) != 0) {
+                return null;
+            }
+            String openId = node.path("bot").path("open_id").asText("");
+            return openId.isBlank() ? null : openId;
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /**
