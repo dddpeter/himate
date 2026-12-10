@@ -43,6 +43,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     private static final int MAX_PENDING = 8;
     /** 补投递单批消息上限（头部注明省略数，对齐 Pi BATCH_CAP 口径）。 */
     private static final int CATCH_UP_CAP = 50;
+    /** 渠道端 clientId（PLAN-MULTI-CLIENT-SESSION）：流发起与插话同身份过 owner 收口，
+     *  浏览器窗口（各自 UUID）观看渠道流时插话被 NOT_OWNER 拒——观看端走普通发送排队。 */
+    static final String CHANNEL_CLIENT_ID = "channel:feishu";
     /** 最近已派发消息 id（LRU）：WS 重放、补投递与实时事件竞态的精确去重。 */
     private static final int SEEN_CAP = 500;
 
@@ -467,7 +470,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             // 生成中插话（对齐桌面端 send 语义：不打断，注入活跃流，模型下一轮看到）：
             // 仅纯文本入站走插话；带附件/文件仍走完整回合（视觉/文档链路需要工具，插话通道不带）
             if (isStreaming(sessionId) && msg.fileKey() == null) {
-                boolean injected = hiMateService.interject(sessionId, text, null)
+                boolean injected = hiMateService.interject(sessionId, text, CHANNEL_CLIENT_ID)
                         .getOrDefault("ok", false) == Boolean.TRUE;
                 if (injected) {
                     // 旧卡面板推「已插话」标记行（不建新卡——对齐桌面「气泡带已插话标记」）
@@ -549,7 +552,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
         feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
         try {
-            hiMateService.chatStreamObserved(request, streamer);
+            hiMateService.chatStreamObserved(request, streamer, CHANNEL_CLIENT_ID);
         } catch (RuntimeException e) {
             // chatStreamObserved 内部已兜底 onFinal(INTERNAL)；此处防御（如 ensureSession 失败）
             log.warn("渠道流式回合同步异常: chat={} {}", msg.chatId(), e.getMessage());

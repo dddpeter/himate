@@ -711,12 +711,12 @@ public class HiMateService {
      * 同步回调；流式接管路径在 TokenStream 回调线程回调；busy 立即回调）——observer 的 onFinal
      * 自行异步收尾（封卡等），本方法不阻塞等待。
      */
-    public void chatStreamObserved(ChatRequest request, StreamCardObserver observer) {
+    public void chatStreamObserved(ChatRequest request, StreamCardObserver observer, String clientId) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
         streamObservers.put(sessionId, observer);
         try {
-            chatStream(request, new DiscardingSseEmitter(), null);
+            chatStream(request, new DiscardingSseEmitter(), clientId);
         } catch (RuntimeException e) {
             log.error("渠道流式回合同步异常兜底: sessionId={}", sessionId, e);
             notifyObserverFinal(sessionId, null, "INTERNAL", String.valueOf(e.getMessage()));

@@ -7,13 +7,14 @@ const http = axios.create({
   timeout: 120_000,
 })
 
-/** 本机 clientId（X-Client-Id 头，PLAN-MULTI-CLIENT-SESSION R2）：惰性生成并持久化，
- *  多端并发模型里作为「发起端 owner」身份凭证；跨设备（浏览器实例）唯一。 */
+/** 本窗口 clientId（X-Client-Id 头，PLAN-MULTI-CLIENT-SESSION R2）：惰性生成并持久化，
+ *  多端并发模型里作为「发起端 owner」身份凭证。存 sessionStorage：同一浏览器开多个
+ *  窗口/标签各自独立身份（跨设备 + 跨窗口都唯一），窗口互为观看端走 owner 收口。 */
 export function getClientId(): string {
-  let id = localStorage.getItem('himate.clientId')
+  let id = sessionStorage.getItem('himate.clientId')
   if (!id) {
     id = crypto.randomUUID()
-    localStorage.setItem('himate.clientId', id)
+    sessionStorage.setItem('himate.clientId', id)
   }
   return id
 }
