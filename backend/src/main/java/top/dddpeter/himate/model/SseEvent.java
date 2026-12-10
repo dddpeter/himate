@@ -170,6 +170,16 @@ public final class SseEvent {
         return of("round", Map.of("round", round));
     }
 
+    /**
+     * 插话上屏广播（{@code interjected}）：interject 受理成功即经 hub 发到所有订阅端——
+     * 插话气泡不再只写在插话端本地（多端同会话画面分叉治根）。载荷 {@code {round,text}}：
+     * text 为用户原文（不带上模型前缀，展示口径与插话端本地一致），round 为当前所在轮，
+     * 观看端据此走与插话端一致的 consumed 判定。
+     */
+    public static SseEmitter.SseEventBuilder interjected(int round, String text) {
+        return of("interjected", Map.of("round", round, "text", text));
+    }
+
     public static SseEmitter.SseEventBuilder done(String sessionId) {
         return of("done", Map.of("sessionId", sessionId));
     }

@@ -708,19 +708,55 @@ public class AssistantRegistry {
     private final ConcurrentHashMap<String, java.util.Deque<InterjectionEntry>> pendingInterjections =
             new ConcurrentHashMap<>();
 
+    private final ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicBoolean> interjectionGates =
+            new ConcurrentHashMap<>();
+
     /**
      * 挂一条用户插话（生成中补充指示）：此后该会话**每一轮**出站请求尾部都携带，
      * 直到流收尾 {@link #clearInterjections} 清理。与写入 ChatMemory 的方式相比，
      * 出站追加不受 langchain4j replaceLast 影响，也不污染记忆序列。
+     * 插话闸门：流收尾序已进入「摘队列」阶段（{@link #closeInterjectionGate} 已关）时拒绝——
+     * 收尾的准入（hub 在）与摘队列之间存在竞态，迟到的插话既送不到模型也不再触发
+     * undelivered 事件，静默消失即 KNOWN-ISSUE-INTERJECT-TAIL-RACE 根因；拒绝后
+     * 调用方按 NO_ACTIVE_STREAM 处理，走补发链路。
      */
-    public void injectInterjection(String sessionId, String text) {
+    public boolean injectInterjection(String sessionId, String text) {
+        var gate = interjectionGates.get(sessionId);
+        if (gate != null && !gate.get()) {
+            return false;
+        }
         pendingInterjections.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
                 .add(new InterjectionEntry(text, new java.util.concurrent.atomic.AtomicBoolean(false)));
+        return true;
     }
 
     /** 清空某会话的插话队列（流收尾器调用；幂等）。 */
     public void clearInterjections(String sessionId) {
         pendingInterjections.remove(sessionId);
+    }
+
+    /**
+     * 插话闸门：新流开工即开（无条件 set true，覆盖旧流关闸后的残留 false——闸门条目
+     * 生命周期跟随流，非按「开闸次数」计数）。此后 {@link #injectInterjection} 放行。
+     */
+    public void openInterjectionGate(String sessionId) {
+        var gate = interjectionGates.computeIfAbsent(sessionId,
+                k -> new java.util.concurrent.atomic.AtomicBoolean(true));
+        gate.set(true);
+    }
+
+    /**
+     * 插话闸门：CAS 关闸（true→false 只成功一次）。返回 false 表示闸门不存在或已被
+     * 其他收尾方关闭（真死流不可再插话）。此后的 injectInterjection 一律拒绝。
+     */
+    public boolean closeInterjectionGate(String sessionId) {
+        var gate = interjectionGates.get(sessionId);
+        return gate != null && gate.compareAndSet(true, false);
+    }
+
+    /** 插话闸门条目摘除（流收尾末段调用；幂等）。关闸在先，条目清理在后。 */
+    public void removeInterjectionGate(String sessionId) {
+        interjectionGates.remove(sessionId);
     }
 
     /**

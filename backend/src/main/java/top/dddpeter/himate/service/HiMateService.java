@@ -751,25 +751,38 @@ public class HiMateService {
      *
      * @return ok=false 且 error=NO_ACTIVE_STREAM 表示当前没有进行中的流（前端回退普通发送）
      */
-    public java.util.Map<String, Object> interject(String sessionId, String message) {
-        String sid = ensureSession(sessionId);
-        String text = message == null ? "" : message.strip();
-        if (text.isEmpty()) {
-            return java.util.Map.of("ok", false, "error", "EMPTY");
-        }
-        if (text.length() > 2000) {
-            text = text.substring(0, 2000);
-        }
-        StreamHub hub = streamHubs.get(sid);
-        if (hub == null || hub.isUserStopped()) {
-            // 已叫停的余热流不接受插话（幽灵流不该再被牵引）——前端回退普通发送，
-            // 撞余热锁走 blockedByStopped 自动排队
-            return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
-        }
-        registry.injectInterjection(sid,
-                "【用户插话】用户在本次回复生成期间补充了以下指示，请结合当前任务消化执行：\n" + text);
-        return java.util.Map.of("ok", true, "round", roundTracker.current(sid));
-    }
+     public java.util.Map<String, Object> interject(String sessionId, String message) {
+         String sid = ensureSession(sessionId);
+         String text = message == null ? "" : message.strip();
+         if (text.isEmpty()) {
+             return java.util.Map.of("ok", false, "error", "EMPTY");
+         }
+         if (text.length() > 2000) {
+             text = text.substring(0, 2000);
+         }
+         StreamHub hub = streamHubs.get(sid);
+         if (hub == null || hub.isUserStopped()) {
+             // 已叫停的余热流不接受插话（幽灵流不该再被牵引）——前端回退普通发送，
+             // 撞余热锁走 blockedByStopped 自动排队
+             return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
+         }
+         if (!registry.injectInterjection(sid, interjectionText(text))) {
+             // 插话闸门已关：流收尾序进入摘队列阶段（准入与摘队列之间竞态窗口的迟到插话）。
+             // 送不到模型、也无 undelivered 事件可发——与无活跃流同语义，前端回退补发链路
+             return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
+         }
+         int round = roundTracker.current(sid);
+         try {
+             // 插话上屏广播：经 hub 发到所有订阅端（含观看窗口），插话气泡不再只写在插话端本地
+             hub.send(SseEvent.interjected(round, text));
+         } catch (Exception ignored) {}
+         return java.util.Map.of("ok", true, "round", round);
+     }
+
+     /** 插话注入模型的统一前缀（injectInterjection 携带）。 */
+     private static String interjectionText(String text) {
+         return "【用户插话】用户在本次回复生成期间补充了以下指示，请结合当前任务消化执行：\n" + text;
+     }
 
     /** @return true=锁已移交流回调（流式路径），false=本次调用已同步完成，锁仍由当前线程持有 */
     private boolean doChatStream(ChatRequest request, SseEmitter emitter, String sessionId) {
@@ -1236,11 +1249,13 @@ public class HiMateService {
         // 幽灵流后续轮次不再被插话牵引——停止就该连插话一起停。前端把未送达文本转正式
         // 消息补发 → 撞余热锁 → blockedByStopped 自动排队 → 收尾完成后发出。
         try {
+            registry.closeInterjectionGate(sessionId); // 关闸先于摘队列：叫停后余热窗口内迟到插话拒绝，不再吞掉
             var undelivered = registry.drainUnconsumedInterjections(sessionId);
             if (!undelivered.isEmpty()) {
                 hub.send(SseEvent.interjectionUndelivered(undelivered));
                 log.info("叫停时下发未送达插话 {} 条: sessionId={}", undelivered.size(), sessionId);
             }
+            registry.removeInterjectionGate(sessionId);
         } catch (Exception e) {
             log.warn("叫停时下发未送达插话失败: sessionId={} error={}", sessionId, e.getMessage());
         }
@@ -1355,16 +1370,25 @@ public class HiMateService {
         }
     }
 
-    private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
-                             ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
-        // 插话清理守卫（TOCTOU）：interject 与流收尾清队列之间存在竞态——收尾后到达的插话会
-        // 残留到队列里，串进下一个无关回合。开工先清。例外：以「继续」开头的续跑消息保留
-        // 队列——预算耗尽后用户/自动续跑的「继续」要能带上未消化的插话（detach 在 budget
-        // 路径同样条件保留，见 clearInterjectionsIfNotResuming）
+    /**
+     * 插话队列与闸门的回合初始化：开工清残留插话（TOCTOU 守卫——收尾后到达的插话会
+     * 残留到队列里，串进下一个无关回合），例外：以「继续」开头的续跑消息保留队列
+     * ——预算耗尽后用户/自动续跑的「继续」要能带上未消化的插话。同时打开插话闸门
+     * （KNOWN-ISSUE-INTERJECT-TAIL-RACE）：准入（hub 在）与收尾摘队列之间的竞态窗口内，
+     * 迟到插话会被静默吞掉。闸门在收尾摘队列时 CAS 关闭，injectInterjection 拒绝，
+     * 前端回退补发链路（与 NO_ACTIVE_STREAM 同语义）。
+     */
+    private void resetInterjectionStateForTurn(String sessionId, String userMessage) {
         String msgHead = userMessage == null ? "" : userMessage.strip();
         if (!msgHead.startsWith("继续")) {
             registry.clearInterjections(sessionId);
         }
+        registry.openInterjectionGate(sessionId);
+    }
+
+    private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
+                             ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
+        resetInterjectionStateForTurn(sessionId, userMessage);
         // 压缩摘要注入进行中任务：压缩发生时供给器查活跃回合的任务链目标（续跑回合继承的
         // 原始目标，旧数据回退 user_message）——摘要由此带上当前任务目标与进展
         //（治"摘要只写上一任务"的失忆，doom loop 第三根因；「继续」顶掉目标是时间线图事故根因）
@@ -1397,6 +1421,7 @@ public class HiMateService {
                     // 最终作答轮注入的插话没有下一轮可携带、从未到达模型——发
                     // interjection_undelivered 事件，前端把气泡标记未送达并自动补发
                     if (!keepInterjections.get()) {
+                        registry.closeInterjectionGate(sessionId); // 关闸先于摘队列：此后迟到插话拒绝，不再吞掉
                         var undelivered = registry.drainUnconsumedInterjections(sessionId);
                         if (!undelivered.isEmpty()) {
                             try {
@@ -1404,6 +1429,7 @@ public class HiMateService {
                             } catch (Exception ignored) {}
                         }
                     }
+                    registry.removeInterjectionGate(sessionId); // 条目清理（keep 场景一并：续跑完成后开新流重置闸门）
                     // 先摘 hub 再 completeAll：倒序窗口内 chatStream 的 join 会拿到已收尾的死 hub
                     // （订阅者挂进去既收不到事件也收不到 complete，挂到超时）——摘掉后 join 走 closed 拒绝
                     streamHubs.remove(sessionId);

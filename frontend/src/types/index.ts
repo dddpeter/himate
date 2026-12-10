@@ -343,6 +343,8 @@ export interface SsePayload {
   detail?: string
   /** interjection_undelivered 事件：从未到达模型的插话文本（前端标记气泡并自动补发） */
   texts?: unknown[]
+  /** interjected 事件：插话用户原文（观看端上屏气泡用，与插话端本地展示同口径） */
+  text?: string
   /** notice(watching)：发起端用户消息 id 与内容（观看端复用） */
   userMessageId?: string
   userMessage?: string

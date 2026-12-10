@@ -314,8 +314,12 @@ export default function InputArea() {
       const res = await interjectSession(sessionId, message)
       if (res.ok) {
         const msgId = uid()
-        addMessage({ id: msgId, role: 'user', content: message, type: 'text', interjected: true, interjectedRound: res.round })
-        useChatStore.getState().markInterjected(sessionId, msgId, res.round)
+        // 幂等：interjected 广播（含本窗口回环）可能已上过同文本插话气泡——本地已有则不再加
+        const local = useChatStore.getState().messages
+        if (!local.some((m) => m.interjected && m.content === message)) {
+          addMessage({ id: msgId, role: 'user', content: message, type: 'text', interjected: true, interjectedRound: res.round })
+          useChatStore.getState().markInterjected(sessionId, msgId, res.round)
+        }
         touchSession(message)
         setText('')
         return

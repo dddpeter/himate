@@ -423,6 +423,34 @@ class AssistantRegistryTest {
         assertTrue(registry.drainUnconsumedInterjections("s-drain").isEmpty(), "drain 后队列清空（幂等）");
     }
 
+    /**
+     * 插话闸门（KNOWN-ISSUE-INTERJECT-TAIL-RACE）：收尾序进入摘队列阶段后（闸门已关），
+     * 迟到插话被 injectInterjection 拒绝——闸门前通过者照常入队。这是「准入通过但被
+     * 收尾摘队列静默吞掉」竞态窗口的后端根治点。生产语义：HiMateService.interject 先
+     * 查 hub 准入（无流 NO_ACTIVE_STREAM），闸门只拦「hub 尚在、收尾已开始」的窗口。
+     */
+    @Test
+    void interjectionGateBlocksInjectionsAfterFinaleStarted() {
+        AssistantRegistry registry = newRegistry();
+
+        // 开闸（新流开工）
+        registry.openInterjectionGate("s-gate");
+        assertTrue(registry.injectInterjection("s-gate", "流中插话"), "闸门开启时注入放行");
+
+        // 关闸（收尾摘队列：先关闸再 drain）
+        assertTrue(registry.closeInterjectionGate("s-gate"), "首次关闸 CAS 成功");
+        assertFalse(registry.injectInterjection("s-gate", "迟到插话"), "关闸后迟到插话被拒（不再被收尾静默吞掉）");
+        assertFalse(registry.closeInterjectionGate("s-gate"), "重复关闸幂等返回 false");
+
+        // 摘条目后同语义（真死流——无流由调用方 hub 准入拦，registry 侧放行语义保持）
+        registry.removeInterjectionGate("s-gate");
+        assertTrue(registry.injectInterjection("s-gate", "无流插话"), "条目摘除后 registry 放行（hub 准入在调用方）");
+
+        // 新流开工重置闸门：可注入
+        registry.openInterjectionGate("s-gate");
+        assertTrue(registry.injectInterjection("s-gate", "新流插话"), "开新流后闸门重置，注入放行");
+    }
+
     @Test
     void 任务锚点随出站请求注入_无活跃回合零注入() {
         // PLAN-CONTEXT-ANCHOR L3：活跃回合的任务链目标每轮随出站 system 注入——

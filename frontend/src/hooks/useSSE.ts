@@ -271,6 +271,16 @@ export function useSSE() {
             consumeInterjection(sid, payload.round)
           }
           break
+        case 'interjected': {
+          // 插话上屏广播（KNOWN-ISSUE-INTERJECT-TAIL-RACE）：interject 受理成功即经 hub
+          // 发到所有订阅端——观看端同步上屏插话气泡（不再画面分叉），插话端本地已上过则幂等跳过
+          const round = typeof payload.round === 'number' ? payload.round : 0
+          const text = typeof payload.text === 'string' ? payload.text : ''
+          if (text) {
+            useChatStore.getState().addInterjectedMessage(sid, text, round)
+          }
+          break
+        }
         case 'usage': {
           const usagePatch: Partial<Message> = { usage: {
             model: payload.model ?? 'default',
@@ -291,6 +301,12 @@ export function useSSE() {
         case 'done':
           applySplit(true)
           updateMessage(ids.assistantId, { isStreaming: false }, sid)
+          // 插话挂起自愈（KNOWN-ISSUE-INTERJECT-TAIL-RACE 兜底）：流收尾后 5s 内既无
+          // consumed（round 事件）也无 undelivered（收尾事件丢失/迟到插话被闸门拒绝后
+          // 前端没走补发链路），挂起的「已插话」气泡转「未送达」并自动补发
+          setTimeout(() => {
+            useChatStore.getState().markInterjectionsStuck(sid)
+          }, 5000)
           break
         case 'notice':
           if (payload.type === 'watching') {

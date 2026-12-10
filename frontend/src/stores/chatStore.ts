@@ -197,6 +197,10 @@ interface ChatState {
   resetAutoResume: (sessionId: string) => void
   /** 插话追踪：发出时记 (messageId, round)；round 事件到达该轮后把消息标记为已注入 */
   markInterjected: (sessionId: string, messageId: string, round?: number) => void
+  /** 插话上屏广播（interjected 事件）：观看端补插话气泡；插话端本地已有同文本气泡则幂等跳过 */
+  addInterjectedMessage: (sessionId: string, text: string, round: number) => void
+  /** 插话挂起自愈（KNOWN-ISSUE-INTERJECT-TAIL-RACE 兜底）：流已结束但气泡 5s 内既无 consumed 也无 undelivered → 标未送达 */
+  markInterjectionsStuck: (sessionId: string) => void
   consumeInterjection: (sessionId: string, round: number) => void
   /** 插话未送达（interjection_undelivered 事件）：把匹配的气泡标记「未送达」供补发与展示 */
   markInterjectionsUndelivered: (sessionId: string, texts: string[]) => void
@@ -790,6 +794,57 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     markInterjected: (sessionId, messageId, round) => {
       set({ lastInterjection: { ...get().lastInterjection, [sessionId]: { messageId, round: round ?? 0 } } })
+    },
+
+    addInterjectedMessage: (sessionId, text, round) => {
+      const hit = get().lastInterjection[sessionId]
+      const sid = sessionId
+      const content = typeof text === 'string' && text.trim() ? text.trim() : ''
+      if (hit && content) {
+        // 插话端本地已上过气泡（send 路径 addMessage + markInterjected）：幂等跳过，
+        // 不重复上屏；观看端 lastInterjection 为空 → 走下方广播上屏
+        const source = get().sessionId === sid ? get().messages
+          : (get().messagesBySession[sid] ?? loadMessages(sid))
+        if (source.some((m) => m.id === hit.messageId || (m.interjected && m.content === content))) {
+          return
+        }
+      }
+      if (!content) return
+      // 观看端上屏：当前窗口作为广播端接入活跃流，其余窗口的插话也要出现在本窗口
+      const msgId = uid()
+      get().addMessage({ id: msgId, role: 'user', content, type: 'text',
+        interjected: true, interjectedRound: round }, sid)
+      set({ lastInterjection: { ...get().lastInterjection, [sid]: { messageId: msgId, round } } })
+    },
+
+    markInterjectionsStuck: (sessionId) => {
+      // 兜底自愈（KNOWN-ISSUE-INTERJECT-TAIL-RACE 前端侧）：流已收尾，但插话气泡
+      // 既没等到 consumed（模型没看到）也没等到 undelivered（收尾事件丢失/迟到插话被吞）。
+      // 延 5s 仍挂着 → 标未送达，复用既有补发链路（InputArea undeliveredHandler）
+      const sid = sessionId
+      const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      let changed = false
+      const next = source.map((m) => {
+        if (m.role === 'user' && m.interjected && !m.interjectedConsumed && !m.interjectionUndelivered) {
+          changed = true
+          return { ...m, interjectionUndelivered: true }
+        }
+        return m
+      })
+      if (changed) {
+        if (get().sessionId === sid) {
+          set({ messages: next })
+        } else {
+          set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+        }
+        persistAndSync(sid, next)
+        // 挂起插话转未送达后走同款自动补发通道
+        const texts = next.filter((m) => m.role === 'user' && m.interjected && m.interjectionUndelivered)
+          .map((m) => m.content)
+        if (texts.length) {
+          window.dispatchEvent(new CustomEvent('interjection-undelivered', { detail: { sessionId: sid, texts } }))
+        }
+      }
     },
 
     consumeInterjection: (sessionId, round) => {
