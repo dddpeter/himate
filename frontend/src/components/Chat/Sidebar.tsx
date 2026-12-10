@@ -177,6 +177,13 @@ const Icon = {
       <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
     </svg>
   ),
+  /** 未分组 / 历史会话分区头（lucide inbox）：与项目 Folder 区分，收容未归档会话 */
+  Inbox: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="22 12 16 12 14 15 10 15 8 12 2 12" />
+      <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
+    </svg>
+  ),
   Archive: () => (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <rect x="2" y="4" width="20" height="5" rx="1" /><path d="M4 9v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9" /><line x1="10" y1="13" x2="14" y2="13" />
@@ -745,6 +752,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         <span className={`sidebar__project-chevron ${ungroupedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
           <Icon.Chevron />
         </span>
+        <Icon.Inbox />
         <span className="sidebar__project-name">{label}</span>
         <span className="sidebar__project-count">{ungrouped.length}</span>
       </button>
