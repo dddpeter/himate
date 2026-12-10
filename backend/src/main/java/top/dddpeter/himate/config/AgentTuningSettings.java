@@ -238,7 +238,7 @@ public class AgentTuningSettings {
 
     /** 保存意图分类器推理强度（空串=清除回不设置；非法档位抛 IllegalArgumentException）。 */
     public void saveClassifyReasoningEffort(String value) {
-        String v = value == null ? "" : value.strip();
+        String v = value == null ? "" : value.strip().toLowerCase();
         if (!v.isEmpty() && !top.dddpeter.himate.llm.ReasoningEffort.isAllowed(v)) {
             throw new IllegalArgumentException("推理强度档位非法：" + v);
         }

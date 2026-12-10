@@ -1978,18 +1978,22 @@ public class HiMateService {
     /** 预算守卫单例（同步/流式研究链路共用），deleteSession 时清理。 */
     private volatile top.dddpeter.himate.tools.GuardedSearchTool searchBudgetGuard;
 
+    /** 缓存失效判定（纯函数，双维度任一变更即重建；供单测直测）。 */
+    static boolean classifierStale(IntentClassifier cached, String cachedPid, String cachedEffort,
+                                   String curPid, String curEffort) {
+        return cached == null || !Objects.equals(cachedPid, curPid) || !Objects.equals(cachedEffort, curEffort);
+    }
+
     private IntentClassifier getClassifier() {
         // 分类器的两个可配维度：档案（profileId）与推理强度（effort）——任一变更即失效重建
         String curProfileId = tuningSettings.classifyProfileIdOrDefault();
         String curEffort = tuningSettings.classifyReasoningEffortOrEmpty();
-        boolean stale = cachedClassifier == null
-                || !Objects.equals(cachedClassifierProfileId, curProfileId)
-                || !Objects.equals(cachedClassifierEffort, curEffort);
+        boolean stale = classifierStale(cachedClassifier, cachedClassifierProfileId, cachedClassifierEffort,
+                curProfileId, curEffort);
         if (stale) {
             synchronized (this) {
-                stale = cachedClassifier == null
-                        || !Objects.equals(cachedClassifierProfileId, curProfileId)
-                        || !Objects.equals(cachedClassifierEffort, curEffort);
+                stale = classifierStale(cachedClassifier, cachedClassifierProfileId, cachedClassifierEffort,
+                        curProfileId, curEffort);
                 if (stale) {
                     // 意图分类默认走 default 档案（省 token 降延迟）；db 配置轻量档案
                     // （agent.classify.profile-id，设置页「意图分类模型」）则走轻量——

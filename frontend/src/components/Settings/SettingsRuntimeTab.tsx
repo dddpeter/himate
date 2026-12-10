@@ -674,6 +674,7 @@ export default function SettingsRuntimeTab() {
               onChange={(e) => setDefaultEffortDraft(e.target.value)}
             >
               <option value="">不设置（走上游默认）</option>
+              <option value="none">关闭思考</option>
               <option value="minimal">极低</option>
               <option value="low">低</option>
               <option value="medium">中</option>
