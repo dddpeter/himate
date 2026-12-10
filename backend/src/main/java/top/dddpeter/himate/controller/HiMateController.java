@@ -207,6 +207,19 @@ public class HiMateController {
     }
 
     /**
+     * 会话连线窗口数（在场心跳端点）：调用即登记/续期本窗口在场（X-Client-Id，
+     * axios interceptor 全局注入），返回该会话 TTL（15s）内活跃窗口数。
+     * 前端随 3s 轮询调用，顶栏显示「N 窗口连线」。
+     */
+    @GetMapping("/chat/presence")
+    public Map<String, Object> presence(
+            @org.springframework.web.bind.annotation.RequestParam String sessionId,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Client-Id",
+                    required = false) String clientId) {
+        return service.sessionPresence(sessionId, clientId);
+    }
+
+    /**
      * 取消某会话正在运行的流（前端「停止」按钮）：脱离 hub 订阅者。
      * 底层生成继续至自然结束、锁保留到收尾器释放——保证取消期间新旧流不并发写会话记忆。
      * 幂等；无进行中的流时为空操作。

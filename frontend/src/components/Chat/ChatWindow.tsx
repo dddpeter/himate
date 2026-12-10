@@ -26,7 +26,7 @@ import './ChatWindow.css'
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
 export default function ChatWindow() {
-  const { isProcessing, busySessions, streamingSessions, activeStreams, dismissedStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
+  const { isProcessing, busySessions, streamingSessions, activeStreams, dismissedStreams, sessionId, refreshActiveStreams, presenceCounts, refreshPresence, compactions } = useChatStore()
   const { streamChat } = useSSE()
   // 登录通过后才挂载：补拉服务端历史会话（store 创建于登录页时首拉没有 token，401 空列表）
   useEffect(() => {
@@ -160,6 +160,17 @@ export default function ChatWindow() {
     return () => clearInterval(timer)
   }, [refreshActiveStreams])
 
+  // 会话连线窗口数心跳（/chat/presence：调用即续期本窗口在场）：随 3s 轮询刷新，
+  // 顶栏徽章显示；切会话立即拉一次，interval 随 sessionId 重建
+  useEffect(() => {
+    if (!sessionId) return
+    void refreshPresence(sessionId)
+    const timer = setInterval(() => {
+      void refreshPresence(sessionId)
+    }, 3000)
+    return () => clearInterval(timer)
+  }, [sessionId, refreshPresence])
+
   // 当前会话是否在生成中（本窗口 / 本浏览器其他窗口 / 其他浏览器）；
   // 用户已叫停的旧流不计入（停止按钮语义）。
   // activeStreams 数据源=后端统一运行态登记表（R6.1）：chat 流与媒体回合同表——
@@ -261,6 +272,24 @@ export default function ChatWindow() {
           <span className={`chat-header__status ${busy ? 'busy' : 'idle'}`} data-tip={statusTitle || undefined}>
             {statusText}
           </span>
+          {(() => {
+            // 会话连线窗口数（含本窗口；心跳丢失 15s 内掉线）：数字缺失/为 0 时不渲染，
+            // 避免会话刚打开的一瞬闪个空徽章
+            const n = presenceCounts[sessionId]
+            if (!n) return null
+            const tip = `${n} 个窗口连线此会话（含本窗口；关闭的窗口约 15s 内掉线）`
+            return (
+              <span className="chat-header__presence" data-tip={tip}>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87" />
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+                </svg>
+                {n}
+              </span>
+            )
+          })()}
           <ThemePicker />
           <button
             type="button"

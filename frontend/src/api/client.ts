@@ -148,6 +148,17 @@ export async function fetchActiveStreams(includeStopped = false): Promise<Active
   }
 }
 
+/** 当前会话连线窗口数（调用即心跳续期：后端登记本窗口 clientId 并返回 TTL 内活跃窗口数）。
+ *  失败返回 null（网络抖动保留旧值，不闪显 0）。 */
+export async function fetchPresenceCount(sessionId: string): Promise<number | null> {
+  try {
+    const { data } = await http.get<{ count: number }>('/chat/presence', { params: { sessionId } })
+    return typeof data?.count === 'number' ? data.count : null
+  } catch {
+    return null
+  }
+}
+
 /** 取消某会话正在运行的流（停止按钮）：释放服务端会话锁并关闭订阅；失败静默（幂等） */
 export async function cancelSessionStream(sessionId: string): Promise<void> {
   try {

@@ -81,6 +81,18 @@ public class HiMateService {
     /** 生效租约 TTL（单测可调短）。 */
     long leaseTtlMs = LEASE_TTL_MS;
     /**
+     * 窗口在场表（会话连线窗口计数，2026-12-10）：sessionId → (clientId → lastSeenMs)。
+     * 数据源=前端 3s 轮询 /chat/presence 心跳（axios 全局注入 X-Client-Id，每窗口/标签
+     * 独立 clientId）；TTL 惰性收割（窗口关闭/断网心跳停 → 15s 内掉线），deleteSession
+     * 级联清理。渠道观察者无 clientId 不计数——口径为「桌面端 Web 窗口」，含当前窗口自己。
+     */
+    private final ConcurrentHashMap<String, ConcurrentHashMap<String, Long>> sessionPresence =
+            new ConcurrentHashMap<>();
+    /** 在场 TTL：3s 心跳 × 5 次容错（网络抖动/标签页挂起不闪断）。 */
+    static final long PRESENCE_TTL_MS = 15 * 1000L;
+    /** 生效在场 TTL（单测可调短）。 */
+    long presenceTtlMs = PRESENCE_TTL_MS;
+    /**
      * 渠道流式回合观察者：sessionId → StreamCardObserver（PLAN-FEISHU-STREAMING-CARD §3.3）。
      * 生命周期与会话锁同步：chatStreamObserved 注册、notifyObserverFinal 摘除（幂等，done 双守卫）；
      * 本地 SSE 回合不注册，全部挂点零开销旁路。
@@ -244,6 +256,33 @@ public class HiMateService {
     /** 测试入口：登记一条运行态（媒体/chat 回合占锁语义模拟；包可见）。 */
     RuntimeEntry beginRuntimeStreamForTest(String sessionId, String clientId, String kind) {
         return beginRuntimeStream(sessionId, clientId, kind, "测试消息");
+    }
+
+    /**
+     * 会话在场心跳（窗口连线计数）：调用即登记/续期本窗口在场，返回该会话 TTL 内
+     * 活跃窗口数。clientId 缺失（旧端/异常请求）不登记但仍返回当前计数。
+     */
+    public Map<String, Object> sessionPresence(String sessionId, String clientId) {
+        if (clientId != null && !clientId.isBlank()) {
+            sessionPresence.computeIfAbsent(sessionId, k -> new ConcurrentHashMap<>())
+                    .put(clientId, System.currentTimeMillis());
+        }
+        return Map.<String, Object>of("count", presenceCount(sessionId));
+    }
+
+    /** 该会话 TTL 内活跃窗口数（读时惰性收割过期条目；空表顺手摘键防泄漏）。 */
+    int presenceCount(String sessionId) {
+        ConcurrentHashMap<String, Long> windows = sessionPresence.get(sessionId);
+        if (windows == null) {
+            return 0;
+        }
+        long now = System.currentTimeMillis();
+        windows.values().removeIf(lastSeen -> now - lastSeen > presenceTtlMs);
+        if (windows.isEmpty()) {
+            sessionPresence.remove(sessionId, windows);
+            return 0;
+        }
+        return windows.size();
     }
 
     /**
@@ -2611,6 +2650,7 @@ public class HiMateService {
         stopSignals.clear(sessionId);
         noHubTurnKinds.remove(sessionId);
         runtimeStreams.remove(sessionId);
+        sessionPresence.remove(sessionId);
         log.info("会话已删除: {}", sessionId);
     }
 

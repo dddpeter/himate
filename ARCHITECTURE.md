@@ -260,6 +260,8 @@ Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非
 
 同一会话可被多个浏览器实例同时打开：每个请求带 `X-Client-Id` 头（浏览器实例 uuid，axios interceptor 全局注入 + SSE 两处手写 fetch 手动补头）。发起流的那一端记为 **owner**（`StreamHub.ownerId`，`/chat/streams/active` 透出）；owner 直发消息与插话，跨浏览器观看端（ownerId 不一致）输入被拦截进**可靠发件箱**（≤5 条，localStorage 旁挂持久化），流收尾后由 3s 轮询自动串行发出并渲染「排队中」气泡。插话收口：观看端插话返回 NOT_OWNER，单流插话队列上限 16 条（TOO_MANY），受理后经 `interjected` 事件广播所有订阅端。刹车（停止）与危险操作拍板全员可用（安全操作不挑人）。同浏览器多标签 zustand 共享 store，视为 owner 分身。
 
+**会话连线窗口数（在场心跳，2026-12-10）**：顶栏显示当前会话连线的窗口数目（人形图标+数字，含本窗口）。数据源=窗口在场表 `HiMateService.sessionPresence`（sessionId → clientId → lastSeenMs）：前端随 3s 轮询调 `GET /chat/presence`（调用即登记/续期本窗口在场并返回 TTL 内活跃窗口数），TTL 15s（3s 心跳 × 5 次容错）惰性收割，窗口关闭/断网约 15s 内掉线；`deleteSession` 级联清理。口径为桌面端 Web 窗口（每窗口/标签独立 clientId，sessionStorage 持久），渠道观察者无 clientId 不计数；网络抖动时前端保留旧值不闪显，端点不可达时徽章不渲染（fail-safe）。
+
 ### 5.5 温度分档
 
 按链路配置采样温度（`agent.profiles.*.temperature`）：chat 0.5 / research 0.2 / docqa 0.2 / classify 0.0（贪心，保证分类可复现）。环境变量可覆盖（`LLM_TEMP_*`）。

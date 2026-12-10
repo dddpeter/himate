@@ -6,6 +6,7 @@ import {
   createProject,
   deleteProject,
   fetchActiveStreams,
+  fetchPresenceCount,
   fetchProjects,
   fetchServerSessions,
   fetchSessionMessages,
@@ -200,6 +201,8 @@ interface ChatState {
   streamingSessions: Record<string, number>
   /** 服务端活跃流列表（跨浏览器"聊天中"动效与自动接入），轮询刷新 */
   activeStreams: ActiveStream[]
+  /** 会话连线窗口数（sessionId → TTL 内活跃窗口数，含本窗口）：3s 轮询刷新，顶栏徽章 */
+  presenceCounts: Record<string, number>
   /** 观看端可靠发件箱（PLAN-MULTI-CLIENT-SESSION R3）：sessionId → 排队请求（≤5 条上限，
    *  随 localStorage 旁挂持久化防刷新丢失；流收尾后串行逐条发出） */
   pendingOutbox: Record<string, ChatRequest[] | undefined>
@@ -289,6 +292,8 @@ interface ChatState {
   setSessionStreaming: (sessionId: string, streaming: boolean) => void
   /** 轮询服务端活跃流列表（跨浏览器动效数据源） */
   refreshActiveStreams: () => Promise<void>
+  /** 心跳并拉取某会话连线窗口数（/chat/presence：调用即续期本窗口在场） */
+  refreshPresence: (sessionId: string) => Promise<void>
   /** 登录后补拉：合并服务端历史会话并定位上次活跃会话（登录前的首拉拿不到 token） */
   syncFromServer: () => Promise<void>
   /** 用首条用户消息更新会话标题 */
@@ -586,6 +591,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
+    presenceCounts: {},
     pendingOutbox: {},
     autoResumeCounts: {},
     lastInterjection: {},
@@ -795,6 +801,16 @@ export const useChatStore = create<ChatState>((set, get) => {
           && s.kind === streams[i]?.kind
           && s.userMessage === streams[i]?.userMessage)) return
       set({ activeStreams: streams })
+    },
+
+    refreshPresence: async (sessionId) => {
+      if (!sessionId) return
+      const count = await fetchPresenceCount(sessionId)
+      // null=网络抖动：保留旧值，不闪显
+      if (count == null) return
+      // 引用级短路：同值不 set——3s 心跳是常驻轮询，无变化通知会周期性重渲染顶栏
+      if (get().presenceCounts[sessionId] === count) return
+      set({ presenceCounts: { ...get().presenceCounts, [sessionId]: count } })
     },
 
     enqueueOutbox: (sessionId, req) => {

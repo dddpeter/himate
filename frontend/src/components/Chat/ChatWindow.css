@@ -93,6 +93,21 @@
   animation: pulse 1.4s ease-in-out infinite;
 }
 
+/* 会话连线窗口数徽章：与状态文本同字号同色调，图标+数字（含本窗口） */
+.chat-header__presence {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: nowrap;
+  cursor: default;
+}
+.chat-header__presence svg {
+  flex-shrink: 0;
+  opacity: 0.85;
+}
+
 @keyframes pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.5; }
