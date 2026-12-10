@@ -27,6 +27,13 @@ const FIXED_PORT: u16 = 18089;
 const PORT_PROBE_ATTEMPTS: u16 = 10;
 
 fn main() {
+    // WebKitGTK 创建 webview 时读这两个开关；必须早于 .build() 创建窗口。
+    // main 开头单线程，set_var 无竞争；内置后 desktop 文件里的 env 前缀可删。
+    #[cfg(target_os = "linux")]
+    {
+        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
+        std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    }
     // 开机自启项带 --minimized：静默启动驻留托盘（后端就绪后不 show，见 launch_backend）
     let minimized = std::env::args().any(|a| a == "--minimized");
     tauri::Builder::default()
