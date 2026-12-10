@@ -202,9 +202,19 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
      * 启动补投递（PLAN-FEISHU-UPGRADE §二.4，对齐 Pi catchUp）：逐绑定按游标拉历史，
      * 合格消息合成一批投给绑定会话。单绑定失败只跳过自身。
      */
+    /** 补投递参与资格（2026-12-10-feishu-group-mention Task 4）：仅 p2p 绑定；群聊/未知/旧行无类型一律跳过。 */
+    static boolean catchUpEligible(String chatType) {
+        return "p2p".equals(chatType);
+    }
+
     void catchUpMissed() {
         for (Map<String, Object> row : bindings.list()) {
             if (!FeishuChannel.TYPE.equals(String.valueOf(row.get("channel_type")))) {
+                continue;
+            }
+            Object chatType = row.get("chat_type");
+            if (!catchUpEligible(chatType == null ? null : String.valueOf(chatType))) {
+                log.debug("渠道补投递跳过非p2p绑定: chat={}", row.get("chat_id"));
                 continue;
             }
             try {
@@ -575,8 +585,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         return bindings.resolve(msg.channelType(), msg.chatId())
                 .orElseGet(() -> {
                     String sid = UUID.randomUUID().toString();
-                    bindings.bind(msg.channelType(), msg.chatId(), sid);
-                    log.info("渠道新会话: type={} chat={} -> session={}", msg.channelType(), msg.chatId(), sid);
+                    bindings.bind(msg.channelType(), msg.chatId(), msg.chatType(), sid);
+                    log.info("渠道新会话: type={} chat={} chatType={} -> session={}",
+                            msg.channelType(), msg.chatId(), msg.chatType(), sid);
                     return sid;
                 });
     }

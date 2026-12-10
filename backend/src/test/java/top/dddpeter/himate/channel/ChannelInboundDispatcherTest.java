@@ -161,4 +161,14 @@ class ChannelInboundDispatcherTest {
         assertTrue(ChannelInboundDispatcher.streamingCardEnabled(legacy, "feishu"), "旧配置缺字段默认开启");
         assertFalse(ChannelInboundDispatcher.streamingCardEnabled(on, "dingtalk"), "非飞书通道不走卡片");
     }
+
+    // ==================== 补投递群聊过滤（2026-12-10-feishu-group-mention Task 4） ====================
+
+    @Test
+    void 补投递仅p2p绑定参与群聊跳过() {
+        assertTrue(ChannelInboundDispatcher.catchUpEligible("p2p"), "p2p 绑定照常补投递");
+        assertFalse(ChannelInboundDispatcher.catchUpEligible("group"), "群聊绑定跳过补投递");
+        assertFalse(ChannelInboundDispatcher.catchUpEligible(null), "旧行无类型按跳过处理");
+        assertFalse(ChannelInboundDispatcher.catchUpEligible("external"), "未知类型一律跳过");
+    }
 }

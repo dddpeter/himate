@@ -43,6 +43,7 @@ public class ChannelBindingRegistry implements ApplicationRunner {
                 )""");
         addColumnIfMissing("last_message_id", "TEXT");
         addColumnIfMissing("last_message_time", "INTEGER");
+        addColumnIfMissing("chat_type", "TEXT");
         log.info("channel_bindings 表就绪");
     }
 
@@ -67,20 +68,23 @@ public class ChannelBindingRegistry implements ApplicationRunner {
         return Optional.of(String.valueOf(rows.get(0).get("session_id")));
     }
 
-    /** 落绑定（已存在则更新 session_id——重新绑定到别的会话是合法运维动作）。 */
-    public void bind(String channelType, String chatId, String sessionId) {
+    /** 落绑定（已存在则更新 session_id——重新绑定到别的会话是合法运维动作）；chatType 供补投递过滤群聊绑定。 */
+    public void bind(String channelType, String chatId, String chatType, String sessionId) {
         jdbc.update("""
-                INSERT INTO channel_bindings(channel_type, chat_id, session_id, created_at)
-                VALUES(?,?,?,?)
-                ON CONFLICT(channel_type, chat_id) DO UPDATE SET session_id=excluded.session_id""",
-                channelType, chatId, sessionId, System.currentTimeMillis());
-        log.info("渠道绑定: type={} chat={} -> session={}", channelType, chatId, sessionId);
+                INSERT INTO channel_bindings(
+                    channel_type, chat_id, chat_type, session_id, created_at)
+                VALUES(?,?,?,?,?)
+                ON CONFLICT(channel_type, chat_id) DO UPDATE
+                SET session_id=excluded.session_id, chat_type=excluded.chat_type""",
+                channelType, chatId, chatType, sessionId, System.currentTimeMillis());
+        log.info("渠道绑定: type={} chat={} chatType={} -> session={}", channelType, chatId, chatType, sessionId);
     }
 
     /** 列全部绑定（设置页展示）。 */
     public List<Map<String, Object>> list() {
         return jdbc.queryForList(
-                "SELECT channel_type, chat_id, session_id, created_at FROM channel_bindings ORDER BY created_at DESC");
+                "SELECT channel_type, chat_id, chat_type, session_id, created_at "
+                        + "FROM channel_bindings ORDER BY created_at DESC");
     }
 
     /** 解绑。 */
