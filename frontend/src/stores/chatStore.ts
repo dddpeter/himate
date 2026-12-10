@@ -50,6 +50,8 @@ const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
 /** 观看端发件箱旁挂持久化：sessionId → 排队请求（PLAN-MULTI-CLIENT-SESSION R3，防刷新丢失） */
 const OUTBOX_KEY_PREFIX = 'chat-demo-outbox-'
+/** 发件箱容量上限（plan §6.1）：满员入队时挤掉最早一条 */
+const OUTBOX_CAPACITY = 5
 /** 正在生成的会话表：sessionId → 开始时间戳（跨标签页共享，驱动侧边栏"聊天中"动效） */
 const STREAMING_KEY = 'chat-demo-streaming'
 /** 用户已叫停的会话表：sessionId → 叫停时间戳（跨标签页+跨刷新共享）；
@@ -787,11 +789,23 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     enqueueOutbox: (sessionId, req) => {
       if (!sessionId) return
-      // ≤5 条上限防积压（plan §6.1）：满员丢弃最早一条并置顶提示由发送方处理
+      // ≤OUTBOX_CAPACITY 条上限防积压（plan §6.1）：满员丢弃最早一条。被挤掉的不静默吞——
+      // 在目标会话补一条本地系统气泡说明哪条没发出（跟随观看端占位气泡先例，不写服务端记忆）。
       const cur = get().pendingOutbox[sessionId] ?? []
-      const next = [...cur, req].slice(-5)
+      const dropped = cur.length >= OUTBOX_CAPACITY ? cur[0] : undefined
+      const next = [...cur, req].slice(-OUTBOX_CAPACITY)
       lsSet(OUTBOX_KEY_PREFIX + sessionId, next)
       set({ pendingOutbox: { ...get().pendingOutbox, [sessionId]: next } })
+      if (dropped) {
+        const snippet = (dropped.message ?? '').trim().slice(0, 50) || '空消息'
+        get().addMessage({
+          id: uid(),
+          role: 'assistant',
+          type: 'text',
+          content: '',
+          error: `排队过长：最早一条排队消息（「${snippet}」）已被新消息挤出队列，未能发出。请等当前回复结束后重新发送。`,
+        }, sessionId)
+      }
     },
 
     dequeueOutbox: (sessionId) => {

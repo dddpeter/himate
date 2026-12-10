@@ -1,10 +1,12 @@
 .sidebar {
-  /* 侧栏局部字号阶梯：整体比全站基准大一档（xs 12→13、sm 13→14、base 14→15、lg 15→16），
-     只在本容器内生效，不污染聊天区/其他面板。10px/18px 等标题档硬编码字号不动。 */
-  --sidebar-text-xs: 13px;
-  --sidebar-text-sm: 14px;
-  --sidebar-text-base: 15px;
-  --sidebar-text-lg: 16px;
+  /* 侧栏局部字号阶梯：基于全局界面字号（--ui-font-size，设置→界面可调，body 基准 12px）
+     按比例缩放，整体比全站 token 档小一档（xs 12→11、sm 13→12、base 14→13、lg 15→14），
+     只在本容器内生效，不污染聊天区/其他面板。设置里调界面字号时侧栏同步缩放。 */
+  --sidebar-text-xs: calc(var(--ui-font-size, 12px) * 11 / 12);
+  --sidebar-text-sm: calc(var(--ui-font-size, 12px) * 12 / 12);
+  --sidebar-text-base: calc(var(--ui-font-size, 12px) * 13 / 12);
+  --sidebar-text-lg: calc(var(--ui-font-size, 12px) * 14 / 12);
+  --sidebar-text-badge: calc(var(--ui-font-size, 12px) * 10 / 12); /* 计数徽标专用档，与分区标题档（硬编码 10px）同基准 */
   width: var(--sidebar-w);
   flex-shrink: 0;
   background: var(--color-sidebar); /* 侧栏独立面色：明度深一档+饱和度更高（暗 bg0.155→侧0.105 / 亮 bg0.93→侧0.86），着色面板感 */
@@ -828,7 +830,7 @@
   border-radius: 999px;
   background: var(--color-hover);
   color: var(--color-muted);
-  font-size: 10px;
+  font-size: var(--sidebar-text-badge);
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -899,11 +901,13 @@
 }
 .sidebar__project-count {
   flex-shrink: 0;
-  font-size: var(--sidebar-text-xs);
-  color: var(--color-faint);
+  font-size: var(--sidebar-text-badge);
+  font-weight: 500;
+  letter-spacing: 0;
+  color: var(--color-muted);
   background: var(--color-hover);
-  border-radius: 8px;
-  padding: 1px 6px;
+  border-radius: 999px;
+  padding: 0 5px;
   font-variant-numeric: tabular-nums;
 }
 .sidebar__project-actions {

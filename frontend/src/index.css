@@ -103,11 +103,11 @@
    * 历史上有 14 个字号（10~22px），小字号 215 处；收敛映射：
    * 10/10.5/11/11.5/12/12.5→xs，13/13.5→sm，14→base，15/16→lg。
    * 标题档（18/19/22px，品牌名/弹窗标题/空态）不占此限；聊天正文走
-   * --chat-font-size（设置可调），两者均豁免。 */
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-base: 14px;
-  --text-lg: 15px;
+   * 四档随「设置→界面字号」（--ui-font-size）等比缩放：12px 默认基准下与原值一致。
+  --text-xs: calc(var(--ui-font-size, 12px) * 12 / 12);
+  --text-sm: calc(var(--ui-font-size, 12px) * 13 / 12);
+  --text-base: calc(var(--ui-font-size, 12px) * 14 / 12);
+  --text-lg: calc(var(--ui-font-size, 12px) * 15 / 12);
 
   /* ---- 侧边栏宽度 ---- */
   --sidebar-w: 300px;
@@ -255,7 +255,7 @@
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 162);
   --color-text-secondary: oklch(0.34 0.03 162);
-  --color-muted: oklch(0.45 0.025 162);
+  --color-muted: oklch(0.43 0.025 162);
   --color-faint: oklch(0.5 0.02 162);
 
   --color-border: rgba(40, 110, 80, 0.18);
@@ -321,7 +321,7 @@
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 262);
   --color-text-secondary: oklch(0.34 0.03 262);
-  --color-muted: oklch(0.45 0.025 262);
+  --color-muted: oklch(0.43 0.025 262);
   --color-faint: oklch(0.5 0.02 262);
 
   --color-border: rgba(59, 76, 133, 0.18);
@@ -387,7 +387,7 @@
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 45);
   --color-text-secondary: oklch(0.34 0.03 45);
-  --color-muted: oklch(0.45 0.025 50);
+  --color-muted: oklch(0.43 0.025 50);
   --color-faint: oklch(0.5 0.02 50);
 
   --color-border: rgba(133, 90, 60, 0.18);
@@ -581,7 +581,7 @@
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 350);
   --color-text-secondary: oklch(0.34 0.03 350);
-  --color-muted: oklch(0.45 0.025 350);
+  --color-muted: oklch(0.43 0.025 350);
   --color-faint: oklch(0.5 0.02 350);
 
   --color-border: rgba(150, 60, 105, 0.18);
@@ -647,7 +647,7 @@
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
   --color-text: oklch(0.22 0.03 300);
   --color-text-secondary: oklch(0.34 0.03 300);
-  --color-muted: oklch(0.45 0.025 300);
+  --color-muted: oklch(0.43 0.025 300);
   --color-faint: oklch(0.5 0.02 300);
 
   --color-border: rgba(105, 70, 160, 0.18);
@@ -722,7 +722,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   /* 界面基准字号：设置 → 界面可调（App.tsx 写 --ui-font-size 到根节点） */
-  font-size: var(--ui-font-size, 14px);
+  font-size: var(--ui-font-size, 12px);
 }
 
 button {

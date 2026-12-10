@@ -308,7 +308,11 @@ public class HiMateService {
         return !imagePathList(request).isEmpty();
     }
 
-    /** 请求携带的图片路径列表（新 attachments 优先，旧单附件字段兜底；兼容观看端旧前端与历史重发）。 */
+    /** 单请求图片数量上限（与前端 MAX_IMAGES=4 对齐；服务端兜底，防超量多模态请求打爆上游 token）。 */
+    static final int MAX_IMAGES_PER_REQUEST = 4;
+
+    /** 请求携带的图片路径列表（新 attachments 优先，旧单附件字段兜底；兼容观看端旧前端与历史重发）。
+     *  超过 {@link #MAX_IMAGES_PER_REQUEST} 时截断保留前 N 张并告警（前端已限流，此处是服务端兜底）。 */
     static java.util.List<String> imagePathList(ChatRequest request) {
         java.util.List<String> images = new java.util.ArrayList<>();
         if (request.getAttachments() != null) {
@@ -322,6 +326,10 @@ public class HiMateService {
         if (images.isEmpty() && request.getFilePath() != null && !request.getFilePath().isBlank()
                 && "image".equalsIgnoreCase(request.getFileType())) {
             images.add(request.getFilePath());
+        }
+        if (images.size() > MAX_IMAGES_PER_REQUEST) {
+            log.warn("图片附件超限: {} 张，截断保留前 {} 张", images.size(), MAX_IMAGES_PER_REQUEST);
+            images = images.subList(0, MAX_IMAGES_PER_REQUEST);
         }
         return images;
     }

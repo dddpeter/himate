@@ -79,4 +79,15 @@ class MultiAttachmentRoutingTest {
         req.setFileType("image");
         assertEquals(List.of("new.png"), HiMateService.imagePathList(req), "attachments 非空时旧字段不再叠加");
     }
+
+    @Test
+    void 图片超服务端上限截断() {
+        ChatRequest req = new ChatRequest();
+        req.setAttachments(List.of(
+                att("1.png", "image"), att("2.png", "image"), att("3.png", "image"), att("4.png", "image"),
+                att("5.png", "image"), att("6.png", "image"), att("7.png", "image")));
+        java.util.List<String> paths = HiMateService.imagePathList(req);
+        assertEquals(4, paths.size(), "超限截断保留前 4 张");
+        assertEquals("1.png", paths.get(0), "截断保留最早的图片");
+    }
 }

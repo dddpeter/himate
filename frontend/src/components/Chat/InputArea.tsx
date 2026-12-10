@@ -22,13 +22,25 @@ function tidyInput(text: string): string {
     .trim()
 }
 
+/** 附件条目（上传完成后的服务端路径 + 类型） */
+type UploadAttachment = { name: string; path: string; type: string }
+
 /** 输入区域: 快捷动作行 + 输入框(上传 + 文本框 + 发送)。 */
 export default function InputArea() {
   const [text, setText] = useState('')
   /** 多附件上限：总数 5 / 图片 4（多模态 token 与上游报错风险，计划 §5 决策点） */
   const MAX_ATTACHMENTS = 5
   const MAX_IMAGES = 4
-  const [attachments, setAttachments] = useState<{ name: string; path: string; type: string }[]>([])
+  const [attachments, setAttachments] = useState<UploadAttachment[]>([])
+  /** attachments 同步镜像：所有写入一律走 setAtts（直接 setAttachments 会与镜像脱钩）。
+   *  state 批处理是异步的，上传限流若读闭包快照，一次选/贴/拖多个文件时每个调用都看到
+   *  同一旧列表，可确定性击穿 MAX_ATTACHMENTS/MAX_IMAGES。 */
+  const attachmentsRef = useRef<UploadAttachment[]>([])
+  const setAtts = (value: UploadAttachment[] | ((prev: UploadAttachment[]) => UploadAttachment[])) => {
+    const next = typeof value === 'function' ? value(attachmentsRef.current) : value
+    attachmentsRef.current = next
+    setAttachments(next)
+  }
   const [dragOver, setDragOver] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
@@ -69,13 +81,21 @@ export default function InputArea() {
   const [selectedSkills, setSelectedSkills] = useState<string[]>([])
   const [skillMenuOpen, setSkillMenuOpen] = useState(false)
   const [skillList, setSkillList] = useState<SkillItem[] | null>(null)
+  const [skillQuery, setSkillQuery] = useState('')
   const skillPickerRef = useRef<HTMLDivElement>(null)
-  // 只列已启用技能（禁用的技能服务端不会注入，选了也无效）
+  // 只列已启用技能（禁用的技能服务端不会注入，选了也无效）；再按名称/描述过滤搜索词
   const enabledSkills = (skillList ?? []).filter((s) => s.enabled)
+  const q = skillQuery.trim().toLowerCase()
+  const visibleSkills = q
+    ? enabledSkills.filter(
+        (s) => s.name.toLowerCase().includes(q) || (s.description ?? '').toLowerCase().includes(q),
+      )
+    : enabledSkills
 
   const toggleSkillMenu = async () => {
     const next = !skillMenuOpen
     setSkillMenuOpen(next)
+    if (next) setSkillQuery('')
     if (next && skillList == null) {
       const res = await fetchSkills()
       setSkillList(res?.skills ?? [])
@@ -369,7 +389,7 @@ export default function InputArea() {
 
     setText('')
     const reqAttachments = attachments
-    setAttachments([])
+    setAtts([])
 
     // 默认文案按附件构成生成（多图/图文混发/多文档各有默认问题）
     const defaultPrompt = images.length && docs.length
@@ -507,23 +527,32 @@ export default function InputArea() {
     }
   }
 
-  /** 上传一个 File 并加入附件列表（按钮/粘贴/拖拽三入口共用）；超限报错不覆盖提示条 */
+  /** 上  /** 上传一个 File 并加入附件列表（按钮/粘贴/拖拽三入口共用）；超限报错不覆盖提示条。
+   *  限流判定读 attachmentsRef 同步镜像而非 state 闭包快照（否则一次多选可击穿上限）。
+   *  上传等待期列表可能被其他入口填满，落库前基于最新镜像再判一次（此刻文件已上传，
+   *  被拒的会留在服务端成孤儿文件，无害）。 */
   const uploadOne = async (file: File) => {
-    const imgCount = attachments.filter((a) => a.type === 'image').length
-    if (attachments.length >= MAX_ATTACHMENTS) {
-      setUploadError(`附件最多 ${MAX_ATTACHMENTS} 个`)
-      return
-    }
     const isImg = /\.(png|jpe?g|webp|gif)$/i.test(file.name) || file.type.startsWith('image/')
-    if (isImg && imgCount >= MAX_IMAGES) {
-      setUploadError(`图片最多 ${MAX_IMAGES} 张`)
+    const overflowError = (list: UploadAttachment[]) =>
+      list.length >= MAX_ATTACHMENTS ? `附件最多 ${MAX_ATTACHMENTS} 个`
+        : isImg && list.filter((a) => a.type === 'image').length >= MAX_IMAGES
+          ? `图片最多 ${MAX_IMAGES} 张`
+          : null
+    const preCheck = overflowError(attachmentsRef.current)
+    if (preCheck) {
+      setUploadError(preCheck)
       return
     }
     setUploading(true)
     setUploadError(null)
     try {
       const res = await uploadFile(file)
-      setAttachments((prev) => [...prev, { name: res.fileName, path: res.filePath, type: res.fileType }])
+      const postCheck = overflowError(attachmentsRef.current)
+      if (postCheck) {
+        setUploadError(postCheck)
+        return
+      }
+      setAtts((prev) => [...prev, { name: res.fileName, path: res.filePath, type: res.fileType }])
     } catch (err) {
       const detail = err instanceof Error ? err.message : String(err)
       setUploadError(`上传失败：${detail}`)
@@ -570,7 +599,7 @@ export default function InputArea() {
   }
 
   const removeAttachment = (idx: number) => {
-    setAttachments((prev) => prev.filter((_, i) => i !== idx))
+    setAtts((prev) => prev.filter((_, i) => i !== idx))
   }
 
   return (
@@ -718,11 +747,29 @@ export default function InputArea() {
               </button>
               {skillMenuOpen && (
                 <div className="input-area__skill-menu" role="menu">
+                  {skillList != null && enabledSkills.length > 0 && (
+                    <div className="input-area__skill-search">
+                      <input
+                        type="text"
+                        value={skillQuery}
+                        onChange={(e) => setSkillQuery(e.target.value)}
+                        placeholder="搜索技能…"
+                        aria-label="搜索技能"
+                        spellCheck={false}
+                      />
+                      {skillQuery && (
+                        <button type="button" className="input-area__skill-search-clear" onClick={() => setSkillQuery('')} aria-label="清空搜索">✕</button>
+                      )}
+                    </div>
+                  )}
                   {skillList == null && <div className="input-area__skill-empty">加载中…</div>}
                   {skillList != null && enabledSkills.length === 0 && (
                     <div className="input-area__skill-empty">暂无已启用技能（可在设置中启用）</div>
                   )}
-                  {enabledSkills.map((s) => {
+                  {skillList != null && enabledSkills.length > 0 && visibleSkills.length === 0 && (
+                    <div className="input-area__skill-empty">无匹配技能</div>
+                  )}
+                  {visibleSkills.map((s) => {
                     const on = selectedSkills.includes(s.name)
                     return (
                       <button

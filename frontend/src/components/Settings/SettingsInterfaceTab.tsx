@@ -17,7 +17,7 @@ const MODES: Array<{ value: SidebarMode; label: string }> = [
 /** 聊天字号档位：13.5 为历史默认基准，其余按需微调 */
 const FONT_SIZES: number[] = [12, 13, 13.5, 14, 15, 16, 18, 20]
 
-/** 界面字号档位：14 为 body 历史基准，范围略窄于聊天字号 */
+/** 界面字号档位：12 为 body 历史基准，范围略窄于聊天字号 */
 const UI_FONT_SIZES: number[] = [12, 13, 14, 15, 16, 17, 18]
 
 const THEME_LABEL: Record<ThemePref, string> = {

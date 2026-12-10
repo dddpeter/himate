@@ -354,12 +354,18 @@ public class HiMateController {
         return Map.of("status", "ok");
     }
 
-    /** 入参校验：message 与 filePath 至少一项非空，否则 400。 */
+    /** 附件总数服务端上限（前端 MAX_ATTACHMENTS=5，放宽余量容纳历史重发/多端场景）。 */
+    private static final int MAX_ATTACHMENTS_PER_REQUEST = 8;
+
+    /** 入参校验：message 与 filePath 至少一项非空、附件总数不超上限，违规抛 {@link IllegalArgumentException} → 400。 */
     private static void requireMessage(ChatRequest request) {
         boolean hasMessage = request.getMessage() != null && !request.getMessage().isBlank();
         boolean hasFile = request.getFilePath() != null && !request.getFilePath().isBlank();
         if (!hasMessage && !hasFile) {
             throw new IllegalArgumentException("message 不能为空");
+        }
+        if (request.getAttachments() != null && request.getAttachments().size() > MAX_ATTACHMENTS_PER_REQUEST) {
+            throw new IllegalArgumentException("附件最多 " + MAX_ATTACHMENTS_PER_REQUEST + " 个");
         }
     }
 

@@ -52,12 +52,12 @@ function readChatFontSize(): number {
   }
 }
 
-/** 界面字号持久化键；合法档位 12–18px，越界/缺失回退 14（index.css body 基准） */
+/** 界面字号持久化键；合法档位 12–18px，越界/缺失回退 12（index.css body 基准） */
 const UI_FONT_SIZE_KEY = 'himate.ui.font-size'
 
 export const UI_FONT_SIZE_MIN = 12
 export const UI_FONT_SIZE_MAX = 18
-export const UI_FONT_SIZE_DEFAULT = 14
+export const UI_FONT_SIZE_DEFAULT = 12
 
 function readUiFontSize(): number {
   try {
