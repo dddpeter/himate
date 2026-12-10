@@ -20,6 +20,23 @@ public class ChatRequest {
     /** 已上传文件类型：pdf / word / ppt */
     private String fileType;
 
+    /**
+     * 多附件列表（可选；单附件场景前端同时写旧 filePath/fileType 字段保证兼容）。
+     * 图片走多模态 ImageContent（每张逐一 safeImagePath 校验），文档解析文本拼接走问答链路。
+     */
+    private java.util.List<Attachment> attachments;
+
+    /** 单个聊天附件：服务端存储相对路径 + 类型（image / pdf / word / ppt / txt）。 */
+    @Data
+    public static class Attachment {
+        /** 展示名（原始文件名） */
+        private String name;
+        /** 服务端存储相对路径（/upload 返回的 filePath） */
+        private String path;
+        /** 类型：image / pdf / word / ppt / txt（与 fileType 字典一致） */
+        private String type;
+    }
+
     /** 前端生成的用户消息 id（可选；观看端复用同一 id 保证多窗口合并去重） */
     private String clientUserMessageId;
 

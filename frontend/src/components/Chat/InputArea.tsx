@@ -25,7 +25,11 @@ function tidyInput(text: string): string {
 /** 输入区域: 快捷动作行 + 输入框(上传 + 文本框 + 发送)。 */
 export default function InputArea() {
   const [text, setText] = useState('')
-  const [attached, setAttached] = useState<{ name: string; path: string; type: string } | null>(null)
+  /** 多附件上限：总数 5 / 图片 4（多模态 token 与上游报错风险，计划 §5 决策点） */
+  const MAX_ATTACHMENTS = 5
+  const MAX_IMAGES = 4
+  const [attachments, setAttachments] = useState<{ name: string; path: string; type: string }[]>([])
+  const [dragOver, setDragOver] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
@@ -297,7 +301,7 @@ export default function InputArea() {
 
   const send = async (override?: string, opts?: { autoResumeSegment?: number; resumeTurnId?: string }) => {
     const message = (override ?? text).trim()
-    if (!message && !attached) return
+    if (!message && !attachments.length) return
 
     // 自动续跑段（BUDGET_EXHAUSTED 通道）：标记段号，不重置计数；手动发送重置计数
     const isAutoResume = opts?.autoResumeSegment != null
@@ -310,7 +314,7 @@ export default function InputArea() {
     // 其余失败（网络抖动/请求错误）→ 原地提示并终止，绝不静默落进打断重发路径
     // （旧口径会把"以为插上了话"的用户变成打断正在跑的任务）。
     // 插话仅支持纯文本（附件会丢上下文），带附件时仍走打断重发（steer）。
-    if (currentBusy && !attached) {
+    if (currentBusy && !attachments.length) {
       const res = await interjectSession(sessionId, message)
       if (res.ok) {
         const msgId = uid()
@@ -332,33 +336,55 @@ export default function InputArea() {
 
     // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重
     const userMsgId = uid()
-    const isImage = attached?.type === 'image'
+    const images = attachments.filter((a) => a.type === 'image')
+    const docs = attachments.filter((a) => a.type !== 'image')
+    // 多附件消息模型：files 数组（image 缩略图 + doc 文件卡片）；单附件同时写旧字段保证观看端旧版兼容
+    const msgFiles = attachments.map((a) => ({
+      name: a.name,
+      path: a.path,
+      url: a.type === 'image' ? `/files/${a.path}` : undefined,
+      kind: (a.type === 'image' ? 'image' : 'doc') as 'image' | 'doc',
+    }))
     const skills = selectedSkills.length ? [...selectedSkills] : undefined
+    const firstImage = images[0]
+    const firstDoc = docs[0]
     addMessage({
       id: userMsgId,
       role: 'user',
       content: message,
       skills,
       autoResumeSegment: opts?.autoResumeSegment,
-      fileName: attached?.name,
-      // 附件服务端路径：文档类消息文件行点击可打开通用预览
-      filePath: attached?.path,
-      // 图片单独用 image 类型展示缩略图（/files/** 静态映射），文档仍走文件卡片
-      fileUrl: isImage ? `/files/${attached!.path}` : undefined,
-      type: attached ? (isImage ? 'image' : 'file') : 'text',
+      // 旧字段（单附件兼容）：取首个图片或首个文档
+      fileName: (firstDoc ?? firstImage)?.name,
+      filePath: (firstDoc ?? firstImage)?.path,
+      fileUrl: firstImage ? `/files/${firstImage.path}` : undefined,
+      type: attachments.length ? (images.length ? 'image' : 'file') : 'text',
+      files: attachments.length ? msgFiles : undefined,
     })
     // 空消息+附件场景标题用文件名（原实现把标题设为空串）
-    touchSession(message || attached?.name || (isImage ? '图片理解' : '文档分析'))
+    const titleFallback = images.length && docs.length
+      ? `图文分析（${images.length}图/${docs.length}文档）`
+      : firstDoc?.name || (images.length ? (images.length > 1 ? `图片理解（${images.length}张）` : '图片理解') : '文档分析')
+    touchSession(message || titleFallback)
 
     setText('')
-    const reqAttached = attached
-    setAttached(null)
+    const reqAttachments = attachments
+    setAttachments([])
 
+    // 默认文案按附件构成生成（多图/图文混发/多文档各有默认问题）
+    const defaultPrompt = images.length && docs.length
+      ? `请结合这 ${images.length} 张图片与 ${docs.length} 份文档回答我的问题`
+      : images.length > 1 ? `请描述这 ${images.length} 张图片的内容`
+      : images.length ? '请描述这张图片的内容'
+      : docs.length > 1 ? '请综合分析这几份文档' : '请分析这份文档'
+    // 空文案兜底要在清空 attachments 前算好（docs/images 引用旧数组，不受影响）
     await streamChat({
-      message: message || (isImage ? '请描述这张图片的内容。' : '请分析这份文档'),
+      message: message || defaultPrompt,
       sessionId,
-      filePath: reqAttached?.path,
-      fileType: reqAttached?.type,
+      // 单附件时同时写旧字段：升级窗口期对旧后端仍可用
+      filePath: reqAttachments.length === 1 ? reqAttachments[0].path : undefined,
+      fileType: reqAttachments.length === 1 ? reqAttachments[0].type : undefined,
+      attachments: reqAttachments.length ? reqAttachments : undefined,
       clientUserMessageId: userMsgId,
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
@@ -373,7 +399,7 @@ export default function InputArea() {
 
   /** 发送语义：空闲=新回复；生成中且有输入=插话（不打断，send 内部分流）；生成中无输入=停止。 */
   const handleSendClick = () => {
-    if (currentBusy && !text.trim() && !attached) {
+    if (currentBusy && !text.trim() && !attachments.length) {
       abort()
       return
     }
@@ -481,37 +507,95 @@ export default function InputArea() {
     }
   }
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]
-    if (!file) return
+  /** 上传一个 File 并加入附件列表（按钮/粘贴/拖拽三入口共用）；超限报错不覆盖提示条 */
+  const uploadOne = async (file: File) => {
+    const imgCount = attachments.filter((a) => a.type === 'image').length
+    if (attachments.length >= MAX_ATTACHMENTS) {
+      setUploadError(`附件最多 ${MAX_ATTACHMENTS} 个`)
+      return
+    }
+    const isImg = /\.(png|jpe?g|webp|gif)$/i.test(file.name) || file.type.startsWith('image/')
+    if (isImg && imgCount >= MAX_IMAGES) {
+      setUploadError(`图片最多 ${MAX_IMAGES} 张`)
+      return
+    }
     setUploading(true)
     setUploadError(null)
     try {
       const res = await uploadFile(file)
-      setAttached({ name: res.fileName, path: res.filePath, type: res.fileType })
+      setAttachments((prev) => [...prev, { name: res.fileName, path: res.filePath, type: res.fileType }])
     } catch (err) {
-      // axios 错误优先取服务端返回的 error 字段（如类型白名单提示）
       const detail = err instanceof Error ? err.message : String(err)
       setUploadError(`上传失败：${detail}`)
     } finally {
       setUploading(false)
-      if (fileRef.current) fileRef.current.value = ''
     }
   }
 
+  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? [])
+    if (!files.length) return
+    for (const f of files) {
+      await uploadOne(f)
+    }
+    if (fileRef.current) fileRef.current.value = ''
+  }
+
+  /** 粘贴入口：clipboardData 带文件（截图/复制的文件）→ 上传为附件；纯文本不拦截走默认行为 */
+  const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const files = Array.from(e.clipboardData.files ?? [])
+    if (!files.length) return
+    e.preventDefault()
+    for (const f of files) {
+      void uploadOne(f)
+    }
+  }
+
+  /** 拖拽入口：dragover 必须拦否则浏览器打开文件；drop 取 dataTransfer.files 走同款上传 */
+  const handleDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    if (e.dataTransfer.types.includes('Files')) setDragOver(true)
+  }
+  const handleDragLeave = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
+  }
+  const handleDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDragOver(false)
+    const files = Array.from(e.dataTransfer.files ?? [])
+    if (!files.length) return
+    for (const f of files) {
+      void uploadOne(f)
+    }
+  }
+
+  const removeAttachment = (idx: number) => {
+    setAttachments((prev) => prev.filter((_, i) => i !== idx))
+  }
+
   return (
-    <div className="input-area">
+    <div
+      className={`input-area ${dragOver ? 'input-area--dragover' : ''}`}
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={handleDrop}
+    >
       {uploadError && (
         <div className="input-area__upload-error" role="alert">
           <span>{uploadError}</span>
           <button type="button" onClick={() => setUploadError(null)} aria-label="关闭提示">✕</button>
         </div>
       )}
-      {attached && (
+      {attachments.length > 0 && (
         <div className="input-area__attachment">
-          <Icon.Doc />
-          <span className="input-area__attachment-name">{attached.name}</span>
-          <button type="button" onClick={() => setAttached(null)} aria-label="移除附件">✕</button>
+          {attachments.map((a, idx) => (
+            <span key={a.path} className="input-area__attachment-chip">
+              {a.type === 'image' && <img src={`/files/${a.path}`} alt="" className="input-area__attachment-thumb" />}
+              {a.type !== 'image' && <Icon.Doc />}
+              <span className="input-area__attachment-name">{a.name}</span>
+              <button type="button" onClick={() => removeAttachment(idx)} aria-label={`移除附件 ${a.name}`}>✕</button>
+            </span>
+          ))}
         </div>
       )}
 
@@ -594,6 +678,7 @@ export default function InputArea() {
             rows={1}
             onChange={(e) => setText(e.target.value)}
             onKeyDown={handleKeyDown}
+            onPaste={handlePaste}
             disabled={confirmPending}
           />
         </div>
@@ -719,18 +804,18 @@ export default function InputArea() {
             <button
               type="button"
               className={`input-area__send ${
-                currentBusy && !text.trim() && !attached
+                currentBusy && !text.trim() && !attachments.length
                   ? 'input-area__send--stop'
-                  : currentBusy && (text.trim() || attached)
+                  : currentBusy && (text.trim() || attachments.length)
                     ? 'input-area__send--steer'
                     : ''
               }`}
-              data-tip={currentBusy && (text.trim() || attached) ? '发送即插话（不打断当前任务）' : undefined}
+              data-tip={currentBusy && (text.trim() || attachments.length) ? '发送即插话（不打断当前任务）' : undefined}
               onClick={handleSendClick}
-              disabled={confirmPending || (!currentBusy && !text.trim() && !attached)}
-              aria-label={currentBusy ? (text.trim() || attached ? '打断并发送' : '停止') : '发送'}
+              disabled={confirmPending || (!currentBusy && !text.trim() && !attachments.length)}
+              aria-label={currentBusy ? (text.trim() || attachments.length ? '打断并发送' : '停止') : '发送'}
             >
-              {currentBusy && !(text.trim() || attached) ? (
+              {currentBusy && !(text.trim() || attachments.length) ? (
                 <span className="input-area__stop-square" />
               ) : (
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -748,6 +833,7 @@ export default function InputArea() {
       <input
         ref={fileRef}
         type="file"
+        multiple
         accept=".pdf,.docx,.pptx,.txt,.png,.jpg,.jpeg,.webp,.gif"
         onChange={handleFile}
         hidden

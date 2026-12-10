@@ -236,11 +236,45 @@ class MessageSanitizerTest {
     }
 
     @Test
-    void minimalSequenceWithoutUserKeepsLastMessage() {
+    void minimalSequenceWithoutUserSynthesizesUser() {
         List<ChatMessage> in = List.of(SystemMessage.from("s"), AiMessage.from("只剩这条"));
         List<ChatMessage> minimal = MessageSanitizer.minimalSequence(in);
 
-        assertEquals(2, minimal.size());
+        assertEquals(3, minimal.size());
         assertEquals(AiMessage.from("只剩这条"), minimal.get(1));
+        assertEquals(UserMessage.class, minimal.get(2).getClass());
+    }
+
+    // ---- GLM 1214 防线：无 user 序列兜底 ----
+
+    @Test
+    void sanitizePreservesExistingUserWithoutSynthesis() {
+        List<ChatMessage> in = List.of(
+                SystemMessage.from("你是助手"),
+                UserMessage.from("查天气"),
+                AiMessage.builder().text("").toolExecutionRequests(List.of(req("call_1", "weather", "{}"))).build(),
+                ToolExecutionResultMessage.from("call_1", "weather", "晴"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertFalse(result.fixes().containsKey(MessageSanitizer.FixType.SYNTHESIZED_USER_MESSAGE));
+        assertEquals(UserMessage.from("查天气"), result.messages().get(1));
+    }
+
+    @Test
+    void sanitizeWithoutAnyUserSynthesizesPlaceholder() {
+        List<ChatMessage> in = List.of(SystemMessage.from("s"), AiMessage.from("答"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertTrue(result.fixes().containsKey(MessageSanitizer.FixType.SYNTHESIZED_USER_MESSAGE));
+        assertEquals(UserMessage.class, result.messages().get(result.messages().size() - 1).getClass());
+    }
+
+    @Test
+    void sanitizeWithUserIsUnchangedByUserGate() {
+        List<ChatMessage> in = List.of(SystemMessage.from("s"), UserMessage.from("在吗"));
+        MessageSanitizer.Result result = MessageSanitizer.sanitize(in);
+
+        assertFalse(result.changed());
+        assertEquals(2, result.messages().size());
     }
 }

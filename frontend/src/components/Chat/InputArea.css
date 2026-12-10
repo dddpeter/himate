@@ -43,18 +43,42 @@
   color: var(--color-icon-hover);
 }
 
-/* 附件预览 */
+/* 附件预览（多附件 chips 容器） */
 .input-area__attachment {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+
+/* 单个附件 chip */
+.input-area__attachment-chip {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
   max-width: 280px;
-  margin-bottom: var(--space-2);
   padding: var(--space-2) var(--space-3);
   background: var(--color-primary-light);
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   color: var(--color-primary-hover);
+}
+
+.input-area__attachment-thumb {
+  width: 28px;
+  height: 28px;
+  object-fit: cover;
+  border-radius: 4px;
+  flex-shrink: 0;
+}
+
+/* 拖拽悬停高亮 */
+.input-area--dragover {
+  outline: 2px dashed var(--color-primary-hover);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-light);
 }
 
 .input-area__attachment-name {

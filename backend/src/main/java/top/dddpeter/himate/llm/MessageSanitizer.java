@@ -48,7 +48,8 @@ public final class MessageSanitizer {
     /** 修复类型计数。 */
     public enum FixType {
         FILLED_NULL_REQUEST_ID, FILLED_NULL_RESULT_ID, DROPPED_ORPHAN_RESULT,
-        SYNTHESIZED_INTERRUPTED_RESULT, REPLACED_BLANK_TEXT, DROPPED_EMPTY_MESSAGE
+        SYNTHESIZED_INTERRUPTED_RESULT, REPLACED_BLANK_TEXT, DROPPED_EMPTY_MESSAGE,
+        SYNTHESIZED_USER_MESSAGE
     }
 
     /** 净化结果：修复后的列表 + 各修复类型计数（{@link #changed()} 为 false 表示原本就合法）。 */
@@ -140,7 +141,36 @@ public final class MessageSanitizer {
             }
         }
         flushPending(out, pending, fixes);
+        ensureUserMessage(out, input, fixes);
         return new Result(List.copyOf(out), fixes);
+    }
+
+    /**
+     * GLM 1214 防线：出站序列必须含至少一条 UserMessage。多轮工具调用后历史被裁剪
+     * 可能只剩 system/assistant/tool——智谱等严格提供方直接 400。优先回插原序列里
+     * 最后一条 user；全无则合成一条续跑提示（minimalSequence 的兜底取「最后一条消息」
+     * 可能是 tool 结果，靠这里的合成兜住）。
+     */
+    private static void ensureUserMessage(List<ChatMessage> out, List<ChatMessage> original,
+                                          Map<FixType, Integer> fixes) {
+        // 空/仅 system 的序列（新会话 bindStore 场景）不出站，不合成——否则幽灵 user
+        // 会被持久化进记忆，后续每轮都带着
+        boolean hasReal = out.stream().anyMatch(m -> !(m instanceof SystemMessage));
+        if (!hasReal || out.stream().anyMatch(m -> m instanceof UserMessage)) {
+            return;
+        }
+        UserMessage restored = null;
+        for (int i = original.size() - 1; i >= 0; i--) {
+            if (original.get(i) instanceof UserMessage um) {
+                restored = um;
+                break;
+            }
+        }
+        if (restored == null) {
+            restored = UserMessage.from("继续。");
+        }
+        out.add(restored);
+        fixes.merge(FixType.SYNTHESIZED_USER_MESSAGE, 1, Integer::sum);
     }
 
     /** 用户新消息（或助手消息）前把未回应的 tool_calls 补上"被中断"合成结果，否则网关必拒。 */
