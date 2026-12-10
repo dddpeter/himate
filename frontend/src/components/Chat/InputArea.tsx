@@ -46,7 +46,7 @@ export default function InputArea() {
     setSessionChatMode,
     pendingRetry,
     clearPendingRetry,
-    dropMessage,
+    updateMessage,
     messages,
     sessionConfirms,
   } = useChatStore()
@@ -96,7 +96,8 @@ export default function InputArea() {
     return () => document.removeEventListener('mousedown', onDoc)
   }, [skillMenuOpen])
 
-  // 错误气泡「重试」：丢弃失败气泡，按其上一条纯文本用户消息原样重发
+  // 错误气泡「重试」：清除该气泡错误提示并挂「已重试」标记（推理/工具过程保留），按其上一条
+  // 纯文本用户消息原样重发，新回复落到新气泡（streamChat 每次新建 assistantId）
   // （InputArea 是 streamChat 的唯一持有方，重试经 store 信号中转到这里执行）
   useEffect(() => {
     if (!pendingRetry || pendingRetry.sessionId !== sessionId) return
@@ -115,7 +116,8 @@ export default function InputArea() {
       }
     }
     if (!userText) return
-    dropMessage(messageId, sessionId)
+    // 清错保留：去掉错误提示块（含重试按钮），气泡挂「已重试」标记，过程原样保留
+    updateMessage(messageId, { error: undefined, errorCode: undefined, errorDetail: undefined, retried: true }, sessionId)
     void streamChat({
       message: userText,
       sessionId,
@@ -126,7 +128,7 @@ export default function InputArea() {
       // 则 applyChatMode 空转、粘滞永不清除，工具门继续拦（模式切换失效 bug）
       chatMode: currentChatMode,
     })
-  }, [pendingRetry, sessionId, messages, clearPendingRetry, dropMessage, streamChat, currentModelId, currentEffort, currentChatMode])
+  }, [pendingRetry, sessionId, messages, clearPendingRetry, updateMessage, streamChat, currentModelId, currentEffort, currentChatMode])
 
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
   // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）。

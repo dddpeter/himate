@@ -153,6 +153,8 @@ export interface Message {
   errorCode?: string
   /** 上游原始错误 body（错误事件的 detail，折叠展示用于排障） */
   errorDetail?: string
+  /** 该气泡已重试过（点重试清错保留过程后置位；气泡尾部挂「已重试」标记，随消息持久化） */
+  retried?: boolean
   /** 场景卡（scene SSE 事件写入；随消息持久化，多窗口同步） */
   scene?: ScenePayload
   /** 本条消息用户指定的技能（用户气泡展示 chips；随消息持久化） */
