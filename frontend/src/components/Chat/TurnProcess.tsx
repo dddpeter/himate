@@ -14,7 +14,10 @@ import './TurnProcess.css'
  * timeline 时从 thinking/toolCalls/skillsLoaded 推导，保证历史可渲染。
  */
 export default function TurnProcess({ message }: { message: Message }) {
-  const [open, setOpen] = useState(true)
+  // 默认收起（2026-12-10 用户口径）：思考/工具过程默认不展开，「正在处理，用时 X」
+  // 组头始终可见作为活跃信号；用户想看细节时点组头展开。历史消息 isStreaming 落库
+  // 时已清掉，进会话天然全收起，无需额外处理
+  const [open, setOpen] = useState(false)
   const streaming = !!message.isStreaming
   // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）。
   // 页面隐藏时停跳：计时展示无人看，Interval 照跑会让长 timeline 气泡每秒全量
@@ -59,6 +62,9 @@ export default function TurnProcess({ message }: { message: Message }) {
           {elapsedText && `，用时 ${elapsedText}`}
         </span>
         {streaming && <ProgressChips message={message} />}
+        {streaming && !open && (
+          <CurrentTaskLabel message={message} segments={segments} />
+        )}
         <span className={`turn-process__arrow ${open ? 'open' : ''}`}>▾</span>
       </button>
 
@@ -114,6 +120,30 @@ function resolveTimeline(message: Message): TurnSegment[] {
     }
   }
   return segments
+}
+
+/** 收起时组头上的「当前事项」单行预览：取 timeline 末段摘要，超长省略。
+ *  仅流式中渲染（完成后没有"正在处理"的概念）；互补色取主题色色相 +180°。 */
+function CurrentTaskLabel({ message, segments }: { message: Message; segments: TurnSegment[] }) {
+  const last = segments[segments.length - 1]
+  let text: string | null = null
+  if (last) {
+    if (last.kind === 'thinking') {
+      text = '思考中…'
+    } else if (last.kind === 'skill') {
+      text = `加载技能：${last.name}`
+    } else {
+      // 工具段：优先 running 中的工具摘要，未落库 toolCalls 时退回工具名
+      const tc = (message.toolCalls ?? []).find((t) => t.id === last.id)
+      text = tc ? summarizeToolCall(tc.name, tc.input, 60) : (last.name ?? null)
+    }
+  }
+  if (!text) return null
+  return (
+    <span className="turn-process__current" data-tip={text}>
+      {text}
+    </span>
+  )
 }
 
 /** 流式计时（紧凑）：50s / 2m05s */

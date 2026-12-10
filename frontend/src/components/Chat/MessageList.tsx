@@ -109,6 +109,8 @@ export default function MessageList() {
    *  滚动事件时兜底，防「程序滚动误判离底后无事件可挂」的死局）。 */
   const idleTimerRef = useRef<number | undefined>(undefined)
   const activeNowRef = useRef(false)
+  /** 合帧跳底的 rAF 句柄：一帧内多次消息变更合并成一次 scrollTop 写 */
+  const rafRef = useRef<number | undefined>(undefined)
   /** 挂 5s 静置定时器（幂等：已有定时器不重复挂；handleScroll 每次滚动先清后挂） */
   const armIdleTimer = () => {
     if (idleTimerRef.current !== undefined) return
@@ -123,7 +125,10 @@ export default function MessageList() {
       jumpToBottom()
     }, 5000)
   }
-  useEffect(() => () => window.clearTimeout(idleTimerRef.current), [])
+  useEffect(() => () => {
+    window.clearTimeout(idleTimerRef.current)
+    if (rafRef.current !== undefined) window.cancelAnimationFrame(rafRef.current)
+  }, [])
 
   // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
   // 一直带着大 DOM（用户口径：切走即重置）。在渲染期重置（React 官方
@@ -133,6 +138,11 @@ export default function MessageList() {
   if (renderedSessionId !== sessionId) {
     setRenderedSessionId(sessionId)
     setExpandedCount(0)
+    // 切会话清残留：上一会话的补偿锚点与静置定时器不带走——锚点错会推歪新会话的
+    // 滚动补偿；定时器跨会话到点误跳底（虽有 stillAway 复核兜底，属防御缺口）
+    loadAnchorRef.current = 0
+    window.clearTimeout(idleTimerRef.current)
+    idleTimerRef.current = undefined
   }
 
   // 折叠窗口（仅「非活动会话」启用）：当前会话正在生成/有活跃流时不折叠——加载更多
@@ -156,6 +166,17 @@ export default function MessageList() {
       lastJumpAtRef.current = Date.now()
       el.scrollTop = el.scrollHeight
     }
+  }
+
+  /** 合帧跳底：rAF 把一帧内的多次消息变更合并成一次 scrollTop 写——每次「读
+   *  scrollHeight + 写 scrollTop」都强制 reflow，长会话高频 delta 下逐条跳底
+   *  会拖慢流式渲染。回调复核 stick：本帧内用户已上滑（wheel 置 false）则不拽 */
+  const scheduleJump = () => {
+    if (rafRef.current !== undefined) return
+    rafRef.current = window.requestAnimationFrame(() => {
+      rafRef.current = undefined
+      if (stickToBottom.current) jumpToBottom()
+    })
   }
 
   /** 进入会话与回合开始的跳底（useLayoutEffect：绘制前执行，用户看不到中间态）。
@@ -205,6 +226,20 @@ export default function MessageList() {
     if (!stickToBottom.current && activeNowRef.current) armIdleTimer()
   }
 
+  /** 用户上滑意图监听（wheel：滚轮/触控板）：跳底后 100ms 静默窗口会吞 scroll 事件
+   *  （流式 delta 连发让窗口持续灼热），用户上滑在窗口内被无视、下个 delta 又被拽回底
+   *  ——「流式跑得快时往上滚会被弹回」的根源。wheel 在滚动发生前就携带意图，直接暂停
+   *  跟随；静置定时器顺手挂上（scroll 被吞时 handleScroll 挂不了）。内容不足一屏时
+   *  无跟随可言，直接忽略（避免误报浮标）。 */
+  const handleWheel = (e: WheelEvent) => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el || el.scrollHeight <= el.clientHeight) return
+    if (e.deltaY >= 0) return // 向下滚交给 scroll 事件处理（回底恢复跟随）
+    stickToBottom.current = false
+    setShowBackToBottom(true)
+    if (activeNowRef.current) armIdleTimer()
+  }
+
   /** 加载一页更早消息（滚动触顶与顶部哨兵共用）：节流防惯性滚动一帧内重复累加 */
   const loadEarlier = (el: HTMLElement) => {
     if (hiddenCount <= 0 || loadingRef.current) return
@@ -217,6 +252,8 @@ export default function MessageList() {
   // 原生监听需要拿到「最新一版」handleScroll（它闭包了 hiddenCount 等渲染期值）
   const handleScrollRef = useRef(handleScroll)
   handleScrollRef.current = handleScroll
+  const handleWheelRef = useRef(handleWheel)
+  handleWheelRef.current = handleWheel
 
   // 滚动监听接管：滚动容器是父级的 .chat-body（MessageList 拿不到它的 JSX onScroll），
   // 用原生监听挂到父元素上——否则滚动事件永远不触发（2026-12-09 实测：滑到顶不加载）。
@@ -226,8 +263,13 @@ export default function MessageList() {
     const el = bottomRef.current?.parentElement?.parentElement
     if (!el) return
     const onScroll = () => handleScrollRef.current()
+    const onWheel = (e: WheelEvent) => handleWheelRef.current(e)
     el.addEventListener('scroll', onScroll, { passive: true })
-    return () => el.removeEventListener('scroll', onScroll)
+    el.addEventListener('wheel', onWheel, { passive: true })
+    return () => {
+      el.removeEventListener('scroll', onScroll)
+      el.removeEventListener('wheel', onWheel)
+    }
     // 消息数变化也要重挂：空会话先渲染空态分支（bottomRef 未挂载），首条消息到位后才有滚动容器
   }, [sessionId, messages.length > 0])
 
@@ -241,11 +283,13 @@ export default function MessageList() {
   useEffect(() => {
     const countChanged = messages.length !== lastCount.current
     lastCount.current = messages.length
-    // 新消息/流式更新都瞬时跳底——content 长度只是高度的近似，工具轨迹、usage 徽章、
-    // 代码块闭合重排、图片加载都会在 content 不变时增高，漏滚就停在半路。
+    // 新消息/流式更新都跳底（scheduleJump 合帧：一帧多次变更只做一次 scrollTop 写，
+    // 高频 delta 下逐条「读高度+写位置」强制 reflow 会拖慢渲染）——content 长度只是
+    // 高度的近似，工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时
+    // 增高，漏滚就停在半路。
     // 用户已上滑（stickToBottom=false）时不强拽：思考过程想看多久看多久。
     if ((countChanged || currentStreaming) && stickToBottom.current) {
-      jumpToBottom()
+      scheduleJump()
     } else if (currentStreaming && !stickToBottom.current) {
       // 流式中已离底但无滚动事件（程序滚动误判等路径）：兜底挂静置定时器，保证 5s
       // 后仍能自愈回底。不先 clear——静置定时器要能在 delta 连发之间存活
@@ -254,8 +298,10 @@ export default function MessageList() {
   }, [messages, currentStreaming])
 
   // 加载更早消息后补偿滚动位置：新内容插在上方会让视口「往下掉」，按加载前记录的
-  // (scrollHeight - scrollTop) 差值补偿，用户的阅读位置保持不动
-  useEffect(() => {
+  // (scrollHeight - scrollTop) 差值补偿，用户的阅读位置保持不动。
+  // useLayoutEffect（非 useEffect）：补偿必须在 expandedCount 提交后的同一帧绘制前
+  // 生效，用 useEffect 会先以未补偿位置绘制一帧，视口闪跳
+  useLayoutEffect(() => {
     const el = bottomRef.current?.parentElement?.parentElement
     if (!el || !loadAnchorRef.current) return
     const delta = el.scrollHeight - el.scrollTop - loadAnchorRef.current
@@ -265,7 +311,7 @@ export default function MessageList() {
 
   if (messages.length === 0) {
     return (
-      <div className="message-list message-list--empty" onScroll={handleScroll}>
+      <div className="message-list message-list--empty">
         <div className="empty-hint">
           <div className="empty-hint__logo"><Icon.Logo /></div>
           <h2>你好，我是 HiMate</h2>
@@ -280,7 +326,7 @@ export default function MessageList() {
   }
 
   return (
-    <div className="message-list" onScroll={handleScroll}>
+    <div className="message-list">
       {/* 上下文压缩进度横幅：压缩/失败/完成三态（顶栏小字看不见，消息流顶部必须可见） */}
       {bannerNotice && <CompactionBanner notice={bannerNotice} />}
       {/* 折叠提示：还有多少条更早消息未渲染（上滑到顶自动加载下一页） */}
@@ -315,7 +361,7 @@ export default function MessageList() {
       <div ref={bottomRef} />
       {/* 回到底部浮标：用户上滑离底后出现（流式期间不被自动滚动强拽回去的出口） */}
       {showBackToBottom && (
-        <button type="button" className="message-list__back-bottom" onClick={scrollToBottom} data-tip="回到底部（恢复自动跟随）">
+        <button type="button" className="message-list__back-bottom" onClick={scrollToBottom} aria-label="回到底部" data-tip="回到底部（恢复自动跟随）">
           <Icon.Chevron />
         </button>
       )}

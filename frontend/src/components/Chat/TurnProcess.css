@@ -64,6 +64,19 @@
   color: var(--color-warning);
 }
 
+/* 收起时组头当前事项单行预览：占满 chips 与箭头之间的剩余空间，超长省略；
+   字号再小一档，颜色取主题互补色（oklch 色相 +180°，六套主题自动适配） */
+.turn-process__current {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85em;
+  font-style: normal;
+  color: oklch(from var(--color-primary) calc(l + 0.08) c calc(h + 180));
+}
+
 .turn-process__arrow {
   margin-left: auto;
   transition: transform 0.2s;
