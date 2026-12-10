@@ -85,6 +85,55 @@
   flex-direction: column;
   gap: 8px;
 }
+
+/* 行内编辑表单：复用新建表单的控件样式，仅容器定位不同 */
+.settings-cron__edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 1;
+}
+.settings-cron__edit label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+.settings-cron__edit input,
+.settings-cron__edit select,
+.settings-cron__edit textarea {
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  padding: 6px 8px;
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-size: var(--text-sm);
+  font-family: inherit;
+}
+.settings-cron__edit textarea {
+  resize: vertical;
+}
+.settings-cron__edit-actions {
+  display: flex;
+  gap: 6px;
+}
+.settings-cron__edit-actions button {
+  font-size: var(--text-xs);
+  padding: 4px 12px;
+  border: 1px solid var(--color-border);
+  background: none;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--color-text);
+}
+.settings-cron__edit-actions button:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+.settings-cron__edit-actions button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
 .settings-cron__form label {
   display: flex;
   flex-direction: column;

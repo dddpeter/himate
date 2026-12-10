@@ -402,6 +402,11 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
     // 全量重渲染 Markdown/时间线，这是切会话卡的主因。只重建真正要补元数据的消息
     const other = better === m ? prev : m
     const patch = {} as Partial<Message>
+    // 时间戳取最早（首现锚定）：迟到副本胜出（观看端重放按 Date.now() 重建同 id 气泡、
+    // 跨端时钟漂移）会把 user 压到其后 assistant 回复之后——合并排序颠倒且随 persist
+    // 落盘固化，刷新/跨浏览器同步后仍然颠倒。取 min 幂等自愈已污染数据，常态两侧
+    // 等值时不产生 patch、不破坏引用保持优化
+    if (better.timestamp > other.timestamp) patch.timestamp = other.timestamp
     if (better.usage == null && other.usage != null) patch.usage = other.usage
     if (better.agentRounds == null && other.agentRounds != null) patch.agentRounds = other.agentRounds
     if (better.thinking == null && other.thinking != null) patch.thinking = other.thinking
@@ -428,6 +433,7 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
     }
     map.set(m.id, {
       ...better,
+      timestamp: Math.min(better.timestamp, other.timestamp),
       usage: better.usage ?? other.usage,
       agentRounds: better.agentRounds ?? other.agentRounds,
       thinking: better.thinking ?? other.thinking,
@@ -951,7 +957,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         content: msg.content ?? '',
         fileName: msg.fileName,
         fileUrl: msg.fileUrl,
-        timestamp: Date.now(),
+        // 尊重传入时间戳：重建同一消息 id 的副本（观看端重放/插话广播）若固定取
+        // Date.now() 会拿到迟到时间戳，合并排序时可能压到其后 assistant 回复之后
+        timestamp: msg.timestamp ?? Date.now(),
         toolCalls: msg.toolCalls,
         timeline: msg.timeline,
         skills: msg.skills,

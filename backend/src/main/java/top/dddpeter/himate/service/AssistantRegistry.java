@@ -576,6 +576,10 @@ public class AssistantRegistry {
             var interjections = sessionId == null ? null : pendingInterjections.get(sessionId);
             if (interjections != null) {
                 for (InterjectionEntry entry : interjections) {
+                    // 注入即消费：只送一轮——同一条插话每轮重放会浪费 token 并诱发模型重复确认
+                    if (entry.consumed().get()) {
+                        continue;
+                    }
                     next = appendMessage(next,
                             dev.langchain4j.data.message.UserMessage.from(entry.text()));
                     entry.consumed().set(true);

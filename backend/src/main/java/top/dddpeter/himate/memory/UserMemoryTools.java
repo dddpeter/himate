@@ -51,9 +51,19 @@ public class UserMemoryTools {
             return "内容为空，未保存。";
         }
         try {
-            boolean ok = store.appendMemory(entry.strip());
-            return ok ? "已写入长期记忆（MEMORY.md）。"
-                    : "MEMORY.md 已达大小上限（16KB），请调用 rewriteMemory 合并去重、精简旧条目后再试。";
+            UserMemoryStore.AppendOutcome outcome = store.appendMemory(entry.strip());
+            if (!outcome.ok()) {
+                return "MEMORY.md 已达大小上限（16KB）且自动去重后仍超限，请调用 rewriteMemory 合并去重、精简旧条目后再试。";
+            }
+            StringBuilder msg = new StringBuilder(outcome.autoCompacted()
+                    ? "已写入长期记忆（MEMORY.md），写入前已自动合并重复条目。"
+                    : "已写入长期记忆（MEMORY.md）。");
+            if (outcome.usagePercent() >= UserMemoryStore.SOFT_WATERMARK_PERCENT) {
+                msg.append("用量提示：MEMORY.md 已用 ").append(outcome.usagePercent())
+                        .append("%（上限 16KB），建议尽快调用 rewriteMemory 合并去重、精简旧条目，"
+                                + "当前仍可继续追加。");
+            }
+            return msg.toString();
         } catch (IOException e) {
             log.warn("saveMemory 失败: {}", e.getMessage());
             return "保存失败：" + e.getMessage();

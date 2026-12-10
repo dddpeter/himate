@@ -64,6 +64,23 @@ public class HiMateService {
     /** 会话流广播器：sessionId → 正在运行的流（多窗口同会话观看）。 */
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
     /**
+     * 统一运行态登记表（PLAN-UNIFIED-RUNTIME-STATE R6.1）：sessionId → 当前占锁回合。
+     * 覆盖 chat 流与媒体回合（媒体回合此前不进任何列表，观看端全程错显「已处理」）——
+     * 本表是 busy/插话门禁/全员刹车的单一事实源。生命周期与会话锁同步：拿锁登记、
+     * release（放锁）出表；隔离口径沿用绑定表 (channelType, chatId) → sessionId，
+     * 各聊天互不相交。TTL 惰性收割兜死锁（见 {@link #LEASE_TTL_MS}）。
+     */
+    private final ConcurrentHashMap<String, RuntimeEntry> runtimeStreams = new ConcurrentHashMap<>();
+    /**
+     * 无续租租约 TTL：条目超过该时长无任何事件（token/工具/媒体步骤）即视为挂死，
+     * 读取方（activeStreams 惰性收割）强制掐断+出表+放锁。量的是「无进展时长」而非
+     * 回合年龄——正常流每 token 续租永不触发。取值=前端 SSE 5 分钟超时（对齐：
+     * 前端都断了的流没资格占锁），≥2.5× 最大无中间事件单调用（文生图 120s）。
+     */
+    static final long LEASE_TTL_MS = 5 * 60 * 1000L;
+    /** 生效租约 TTL（单测可调短）。 */
+    long leaseTtlMs = LEASE_TTL_MS;
+    /**
      * 渠道流式回合观察者：sessionId → StreamCardObserver（PLAN-FEISHU-STREAMING-CARD §3.3）。
      * 生命周期与会话锁同步：chatStreamObserved 注册、notifyObserverFinal 摘除（幂等，done 双守卫）；
      * 本地 SSE 回合不注册，全部挂点零开销旁路。
@@ -162,6 +179,114 @@ public class HiMateService {
             return new ProfileRef(AssistantRegistry.DEFAULT_PROFILE_ID, aiConfig.defaultProfile());
         }
         return new ProfileRef(modelId, profile);
+    }
+
+    // ======================== 运行态登记表（PLAN-UNIFIED-RUNTIME-STATE R6.1） ========================
+
+    /** 运行态条目：一次占锁回合（chat 流或媒体回合）。续租戳/叫停戳可变，其余登记即固定。 */
+    static final class RuntimeEntry {
+        final String ownerId;
+        final String kind;
+        final long startedAt;
+        final String userMessage;
+        /** 最近一次进展（token/工具/媒体步骤）时刻——TTL 收割依据。 */
+        volatile long lastRenewedAt;
+        /** 用户叫停时刻（余热态标记）；0=未叫停。 */
+        volatile long stoppedAt;
+
+        RuntimeEntry(String ownerId, String kind, long startedAt, String userMessage) {
+            this.ownerId = ownerId == null ? "" : ownerId.trim();
+            this.kind = kind;
+            this.startedAt = startedAt;
+            this.userMessage = userMessage == null ? "" : userMessage;
+            this.lastRenewedAt = startedAt;
+            this.stoppedAt = 0L;
+        }
+
+        boolean userStopped() {
+            return stoppedAt != 0L;
+        }
+
+        /** 幂等叫停戳：首次置位返回 true（收割/取消并发防重）。 */
+        synchronized boolean stoppedAtStamp() {
+            if (stoppedAt != 0L) {
+                return false;
+            }
+            stoppedAt = System.currentTimeMillis();
+            return true;
+        }
+    }
+
+    /** 拿锁成功后登记运行态（chat 流在 createHub、媒体回合在开工点）；返回条目供收尾出表。 */
+    private RuntimeEntry beginRuntimeStream(String sessionId, String clientId, String kind, String userMessage) {
+        RuntimeEntry entry = new RuntimeEntry(clientId, kind, System.currentTimeMillis(), userMessage);
+        runtimeStreams.put(sessionId, entry);
+        return entry;
+    }
+
+    /** 进展续租（TTL 惰性收割的免死金牌）：流事件/媒体步骤回调内联调用；条目已出表则空转。
+     *  onIntermediateResponse 与 onToolExecuted 相邻（间隙毫秒级）不续租；最长静默段=单工具
+     *  执行（≤120s）或单轮 LLM（readTimeout 60s），均远小于租约 300s。 */
+    private void renewRuntimeStream(String sessionId) {
+        RuntimeEntry entry = runtimeStreams.get(sessionId);
+        if (entry != null) {
+            entry.lastRenewedAt = System.currentTimeMillis();
+        }
+    }
+
+    /** 条目出表（两参 remove=世代所有权：被收割/顶替后的迟到回调不误删新回合条目）。 */
+    private void endRuntimeStream(String sessionId, RuntimeEntry entry) {
+        if (entry != null) {
+            runtimeStreams.remove(sessionId, entry);
+        }
+    }
+
+    /**
+     * TTL 惰性收割：条目超租约无续租（收尾器与看门狗全死的挂死流）→ 强制掐断+出表+放锁。
+     * 有收尾器的经其 CAS 释放（detach 先于 release：摘 hub 时锁仍在手，新回合无法插队；
+     * 晚到的自然收尾被 release CAS 拦下，不会二次放新流的锁）；无收尾器（前置阶段挂死）
+     * 沿用前置叫停看门狗同款手动清理。危险操作确认等待期（confirm 挂起）视为活流不收割。
+     * 读取方（activeStreams）顺路执行，不加常驻线程。
+     */
+    private void reapExpiredRuntime(String sessionId, RuntimeEntry entry) {
+        if (System.currentTimeMillis() - entry.lastRenewedAt <= leaseTtlMs) {
+            return;
+        }
+        try {
+            if (!confirmService.pendingFor(sessionId).isEmpty()) {
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        // 幂等收割锁：首次置位成功才继续，并发读取方到此处直接让路
+        if (!entry.stoppedAtStamp()) {
+            return;
+        }
+        log.warn("运行态租约到期（无进展超 {}ms，强制收割）: sessionId={} kind={}",
+                leaseTtlMs, sessionId, entry.kind);
+        endRuntimeStream(sessionId, entry);
+        stoppedTurns.put(sessionId, Boolean.TRUE); // 收割窗口内撞锁走 blockedByStopped 排队
+        stopSignals.stop(sessionId);
+        llmCancellation.cancel(sessionId);
+        StreamFinale finale = streamFinishers.remove(sessionId);
+        if (finale != null) {
+            finale.detach();
+            finale.release(top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED, "LEASE_EXPIRED");
+            return;
+        }
+        unlockSession(sessionId);
+        StreamHub hub = streamHubs.remove(sessionId);
+        if (hub != null) {
+            hub.completeAll();
+        }
+        roundTracker.remove(sessionId);
+        registry.unbindEffort(sessionId);
+        registry.setCompactionListener(sessionId, null);
+        registry.setCurrentTaskSupplier(sessionId, null);
+        registry.setFileConfirmNotifier(sessionId, null);
+        registry.setShellConfirmNotifier(sessionId, null);
+        registry.setStopCheck(sessionId, null);
+        notifyObserverFinal(sessionId, null, "INTERRUPTED", "LEASE_EXPIRED");
     }
 
     // ======================== 同步聊天 ========================
@@ -529,12 +654,13 @@ public class HiMateService {
     }
 
     /** SSE 媒体过程透出：每步生成独立 tool id，end 按工具名配对回填（媒体链路步骤串行，同名不嵌套）。 */
-    private MediaTrace sseMediaTrace(SseEmitter emitter) {
+    private MediaTrace sseMediaTrace(String sessionId, SseEmitter emitter) {
         return new MediaTrace() {
             private final Map<String, String> ids = new java.util.HashMap<>();
 
             @Override
             public void start(String tool, String inputJson) {
+                renewRuntimeStream(sessionId); // 媒体步骤即进展（TTL 续租）
                 String id = UUID.randomUUID().toString();
                 ids.put(tool, id);
                 try {
@@ -545,6 +671,7 @@ public class HiMateService {
 
             @Override
             public void end(String tool, String output, Long durationMs) {
+                renewRuntimeStream(sessionId);
                 String id = ids.get(tool);
                 if (id == null) {
                     return;
@@ -921,6 +1048,8 @@ public class HiMateService {
                 // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见。
                 // 登记 turn 类型：叫停放锁只认 media（sync 聊天写记忆不能早放锁）
                 noHubTurnKinds.put(sessionId, "media");
+                // 统一运行态登记（R6.1）：媒体回合与 chat 流同表，观看端 busy/全员刹车单一事实源
+                final RuntimeEntry rtMedia = beginRuntimeStream(sessionId, clientId, "media", request.getMessage());
                 try {
                     try {
                         emitter.send(SseEvent.text("正在生成，请稍候…"));
@@ -932,7 +1061,7 @@ public class HiMateService {
                         notifyObserverFinal(sessionId, "", "USER_STOPPED", null);
                         return false;
                     }
-                    ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(emitter));
+                    ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(sessionId, emitter));
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 用户已叫停本媒体回合（cancelStream 已提前放锁）：结果弃用静默收尾。
                         // 媒体不写会话记忆，早放锁无污染风险——「停止后继续」可即刻开新流
@@ -955,6 +1084,7 @@ public class HiMateService {
                     return false;
                 } finally {
                     noHubTurnKinds.remove(sessionId);
+                    endRuntimeStream(sessionId, rtMedia);
                 }
             }
 
@@ -1184,6 +1314,7 @@ public class HiMateService {
         StreamHub hub = new StreamHub(emitter, request.getMessage(),
                 request.getClientUserMessageId(), request.getClientAssistantId(), clientId);
         streamHubs.put(sessionId, hub);
+        beginRuntimeStream(sessionId, clientId, "chat", request.getMessage());
         registry.setCompactionListener(sessionId,
                 event -> {
                     hub.send(SseEvent.of("notice", compactionPayload(event)));
@@ -1256,25 +1387,35 @@ public class HiMateService {
     /**
      * 活跃流列表。includeStopped=true 时已叫停的余热流也列出（带 stopped 标记）——供前端
      * 「停止后发消息」的排队重发轮询判断后台是否仍在收尾；展示/自动接入走默认重载（不含）。
+     * 数据源=统一运行态登记表（R6.1），读取顺路执行 TTL 惰性收割（挂死流最后防线，无常驻线程）。
      */
     public java.util.List<Map<String, Object>> activeStreams(boolean includeStopped) {
-        return activeStreamPayloads(streamHubs, includeStopped);
+        for (var e : runtimeStreams.entrySet()) {
+            reapExpiredRuntime(e.getKey(), e.getValue());
+        }
+        return runtimeStreamPayloads(runtimeStreams, includeStopped);
     }
 
-    /** 活跃流列表组装（包内可见供单测）：默认用户已叫停的流不出现在列表里。 */
-    static java.util.List<Map<String, Object>> activeStreamPayloads(java.util.Map<String, StreamHub> hubs,
-                                                                    boolean includeStopped) {
+    /**
+     * 运行态载荷组装（包内可见供单测）：默认用户已叫停的余热流不出现在列表里（2026-12-06
+     * 幽灵流口径，登记表继承）；includeStopped=true 时带 stopped 标记列出（排队重发/余热
+     * 感知用）。覆盖 chat 流与媒体回合——媒体回合此前不进任何列表，观看端全程错显「已处理」。
+     */
+    static java.util.List<Map<String, Object>> runtimeStreamPayloads(java.util.Map<String, RuntimeEntry> streams,
+                                                                     boolean includeStopped) {
         java.util.List<Map<String, Object>> result = new ArrayList<>();
-        for (var e : hubs.entrySet()) {
-            boolean stopped = e.getValue().isUserStopped();
+        for (var e : streams.entrySet()) {
+            RuntimeEntry entry = e.getValue();
+            boolean stopped = entry.userStopped();
             if (stopped && !includeStopped) {
                 continue;
             }
             Map<String, Object> item = new java.util.LinkedHashMap<>();
             item.put("sessionId", e.getKey());
-            item.put("startedAt", e.getValue().startedAt());
-            item.put("userMessage", e.getValue().userMessage());
-            item.put("ownerId", e.getValue().ownerId());
+            item.put("startedAt", entry.startedAt);
+            item.put("userMessage", entry.userMessage);
+            item.put("ownerId", entry.ownerId);
+            item.put("kind", entry.kind);
             if (stopped) {
                 item.put("stopped", true);
             }
@@ -1347,6 +1488,7 @@ public class HiMateService {
             if ("media".equals(noHubTurnKinds.get(sessionId))) {
                 stoppedTurns.put(sessionId, Boolean.TRUE);
                 unlockSession(sessionId);
+                runtimeStreams.remove(sessionId); // 媒体回合即刻出表（锁已同步释放）
                 log.info("媒体回合叫停：立即放锁+结果弃用标记: sessionId={}", sessionId);
             }
             return;
@@ -1369,6 +1511,11 @@ public class HiMateService {
         log.info("会话流取消（真停止：在途 LLM 流已物理掐断 + 工具边界自杀；锁由自杀/收尾/"
                 + STOP_GRACE_MS / 1000 + "s 看门狗兑底归还）: sessionId={}", sessionId);
         hub.markUserStopped();
+        // 运行态同步打余热标记（includeStopped 视角的 stopped 字段）；条目随收尾器 release 出表
+        RuntimeEntry rtStopped = runtimeStreams.get(sessionId);
+        if (rtStopped != null) {
+            rtStopped.stoppedAtStamp();
+        }
         hub.completeAll();
         // 渠道观察者立即收口（尾流 token 因 done 守卫不再上卡）；本地窗口的取消不涉及观察者
         notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
@@ -1420,6 +1567,7 @@ public class HiMateService {
                 }
                 log.warn("叫停后宽限期结束仍未登记收尾器（前置阶段卡死？），强制放锁: sessionId={}", sessionId);
                 unlockSession(sessionId);
+                runtimeStreams.remove(sessionId);
                 StreamHub hub = streamHubs.remove(sessionId);
                 if (hub != null) {
                     hub.completeAll();
@@ -1508,6 +1656,7 @@ public class HiMateService {
         });
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage, autoResumeSegment, family);
+        final RuntimeEntry rtEntry = runtimeStreams.get(sessionId); // 快照：release 时两参 remove 出表
         // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
         // 正常结束/超时摘除路径照旧清理
         final java.util.concurrent.atomic.AtomicBoolean keepInterjections =
@@ -1550,6 +1699,7 @@ public class HiMateService {
                     registry.setStopCheck(sessionId, null);
                 },
                 (status, error) -> {
+                    endRuntimeStream(sessionId, rtEntry);
                     unlockSession(sessionId);
                     // 会话键表解绑线程无关（回调线程上执行）；入口线程的 ThreadLocal
                     // 已在 chatStream finally 即用即清
@@ -1600,6 +1750,7 @@ public class HiMateService {
         // 链式注册整体包 try：start() 抛异常时 onError 不会再回调，必须显式收尾（见下方 catch）
         try {
         stream.onPartialResponse(token -> {
+                    renewRuntimeStream(sessionId);
                     try {
                         hub.broadcastText(token);
                     } catch (Exception e) {
@@ -1612,6 +1763,7 @@ public class HiMateService {
                     notifyObserver(sessionId, o -> o.onToken(token));
                 })
                 .onPartialThinking(thinking -> {
+                    renewRuntimeStream(sessionId);
                     // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
                     // 前端与 <think> 内联拆分并列展示
                     try {
@@ -1620,6 +1772,7 @@ public class HiMateService {
                     notifyObserver(sessionId, o -> o.onThinking(thinking.text()));
                 })
                 .beforeToolExecution(before -> {
+                    renewRuntimeStream(sessionId);
                     // 工具调用开始：先在上一轮旁白后补段落分隔（多轮文本会被框架直接拼接）
                     try {
                         hub.ensureParagraphBreak();
@@ -1654,6 +1807,7 @@ public class HiMateService {
                     } catch (Exception ignored) {}
                 })
                 .onToolExecuted(toolExecution -> {
+                    renewRuntimeStream(sessionId);
                     // 工具调用结束：耗时 + 预算进度（含轮数）随结果下发
                     try {
                         dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
@@ -2401,6 +2555,7 @@ public class HiMateService {
         stoppedTurns.remove(sessionId);
         stopSignals.clear(sessionId);
         noHubTurnKinds.remove(sessionId);
+        runtimeStreams.remove(sessionId);
         log.info("会话已删除: {}", sessionId);
     }
 

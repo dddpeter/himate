@@ -37,28 +37,25 @@ class StreamHubStopTest {
 
     @Test
     void 活跃流列表不列出已停止的会话() {
-        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null, "");
-        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null, "");
-        stopped.markUserStopped();
-        stopped.completeAll();
-        Map<String, StreamHub> hubs = new LinkedHashMap<>();
-        hubs.put("sess-live", live);
-        hubs.put("sess-stopped", stopped);
-        List<Map<String, Object>> payloads = HiMateService.activeStreamPayloads(hubs, false);
+        Map<String, HiMateService.RuntimeEntry> streams = new LinkedHashMap<>();
+        streams.put("sess-live", new HiMateService.RuntimeEntry("", "chat", 1, "进行中"));
+        HiMateService.RuntimeEntry stopped = new HiMateService.RuntimeEntry("", "media", 1, "已叫停");
+        stopped.stoppedAtStamp();
+        streams.put("sess-stopped", stopped);
+        List<Map<String, Object>> payloads = HiMateService.runtimeStreamPayloads(streams, false);
         assertEquals(1, payloads.size(), "已停止的流必须从活跃列表摘除");
         assertEquals("sess-live", payloads.get(0).get("sessionId"));
+        assertEquals("chat", payloads.get(0).get("kind"), "载荷带 kind（前端身份/媒体回合 busy 判定依据）");
     }
 
     @Test
     void includeStopped时已停止的流带标记列出() {
-        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null, "");
-        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null, "");
-        stopped.markUserStopped();
-        stopped.completeAll();
-        Map<String, StreamHub> hubs = new LinkedHashMap<>();
-        hubs.put("sess-live", live);
-        hubs.put("sess-stopped", stopped);
-        List<Map<String, Object>> payloads = HiMateService.activeStreamPayloads(hubs, true);
+        Map<String, HiMateService.RuntimeEntry> streams = new LinkedHashMap<>();
+        streams.put("sess-live", new HiMateService.RuntimeEntry("owner-1", "chat", 1, "进行中"));
+        HiMateService.RuntimeEntry stopped = new HiMateService.RuntimeEntry("owner-2", "media", 1, "已叫停");
+        stopped.stoppedAtStamp();
+        streams.put("sess-stopped", stopped);
+        List<Map<String, Object>> payloads = HiMateService.runtimeStreamPayloads(streams, true);
         assertEquals(2, payloads.size(), "排队重发轮询需要看到余热流还在收尾");
         Map<String, Object> stoppedItem = payloads.stream()
                 .filter(p -> "sess-stopped".equals(p.get("sessionId")))
@@ -68,5 +65,24 @@ class StreamHubStopTest {
                 .filter(p -> "sess-live".equals(p.get("sessionId")))
                 .findFirst().orElseThrow();
         assertFalse(liveItem.containsKey("stopped"), "正常流不带 stopped 标记");
+        assertEquals("owner-1", liveItem.get("ownerId"), "载荷带 ownerId（前端身份渲染依据）");
+    }
+
+    @Test
+    void 媒体回合与chat流同表列出() {
+        Map<String, HiMateService.RuntimeEntry> streams = new LinkedHashMap<>();
+        streams.put("sess-media", new HiMateService.RuntimeEntry("owner-m", "media", 1, "画一张图"));
+        List<Map<String, Object>> payloads = HiMateService.runtimeStreamPayloads(streams, false);
+        assertEquals(1, payloads.size(), "媒体回合必须出现在活跃列表（R6.1 目标：观看端不再错显已处理）");
+        assertEquals("sess-media", payloads.get(0).get("sessionId"));
+        assertEquals("media", payloads.get(0).get("kind"));
+    }
+
+    @Test
+    void 叫停戳幂等防并发收割() {
+        HiMateService.RuntimeEntry entry = new HiMateService.RuntimeEntry("", "chat", 1, "消息");
+        assertTrue(entry.stoppedAtStamp(), "首次置位成功");
+        assertFalse(entry.stoppedAtStamp(), "重复置位返回 false（并发收割/取消防重）");
+        assertTrue(entry.userStopped());
     }
 }

@@ -42,7 +42,9 @@ class UserMemoryStoreTest {
     @Test
     void appendMemoryCreatesFileWithHeader() throws IOException {
         UserMemoryStore store = newStore();
-        assertTrue(store.appendMemory("- 用户偏好：中文回复"));
+        UserMemoryStore.AppendOutcome out = store.appendMemory("- 用户偏好：中文回复");
+        assertTrue(out.ok());
+        assertTrue(out.usagePercent() < UserMemoryStore.SOFT_WATERMARK_PERCENT);
         assertTrue(store.memoryExists());
         String content = store.readMemory();
         assertTrue(content.startsWith("# 长期记忆"));
@@ -57,9 +59,12 @@ class UserMemoryStoreTest {
         java.util.Arrays.fill(bulk, 'a');
         store.writeMemory(new String(bulk));
         // 追加 512 字节以内的条目可以成功
-        assertTrue(store.appendMemory("- ok"));
-        // 再次追加超出剩余空间 → 拒绝
-        assertFalse(store.appendMemory("- " + "a".repeat(1024)));
+        assertTrue(store.appendMemory("- ok").ok());
+        // 再次追加超出剩余空间（无重复可去）→ 拒绝
+        UserMemoryStore.AppendOutcome rejected = store.appendMemory("- " + "a".repeat(1024));
+        assertFalse(rejected.ok());
+        assertEquals(100, rejected.usagePercent());
+        assertFalse(rejected.autoCompacted());
     }
 
     @Test
@@ -80,6 +85,37 @@ class UserMemoryStoreTest {
         assertThrows(IOException.class,
                 () -> store.writeMemory("a".repeat(UserMemoryStore.MAX_MEMORY_BYTES + 1)),
                 "MEMORY.md 覆盖写必须受大小上限约束");
+    }
+
+    @Test
+    void appendAutoCompactsDuplicatesWhenOverCap() throws IOException {
+        UserMemoryStore store = newStore();
+        // 总量 ≤ 16KB 可写入，但追加后超限：长条目 14011 字节 + 150 × 15 字节重复短条目
+        StringBuilder near = new StringBuilder("# 长期记忆\n\n");
+        near.append("- 固定项：").append("a".repeat(14000)).append('\n');
+        for (int i = 0; i < 150; i++) {
+            near.append("- 重复条目").append('\n');
+        }
+        store.writeMemory(near.toString());
+        // 追加 202 字节使直接写入超限 → 自动去重（合并重复短条目）后写入成功
+        UserMemoryStore.AppendOutcome out = store.appendMemory("- " + "a".repeat(200));
+        assertTrue(out.ok());
+        assertTrue(out.autoCompacted());
+        assertTrue(out.usagePercent() >= UserMemoryStore.SOFT_WATERMARK_PERCENT);
+        String content = store.readMemory();
+        assertTrue(content.contains("固定项"));
+        assertEquals(1, content.split("- 重复条目", -1).length - 1);
+    }
+
+    @Test
+    void dedupeExactPreservesUniqueEntries() {
+        // 首行相同的多行条目合并，保留信息量更大（更长）的版本；不同首行互不干扰
+        String content = "# 长期记忆\n\n- 条目甲\n基础信息\n- 条目甲\n基础信息\n补充说明\n- 条目乙：另一内容";
+        String deduped = UserMemoryStore.dedupeExact(content);
+        assertTrue(deduped.contains("补充说明"), "同首行保留信息量更大的版本");
+        assertEquals(1, deduped.split("- 条目甲", -1).length - 1, "重复条目应只保留一个");
+        assertTrue(deduped.contains("条目乙"));
+        assertTrue(deduped.startsWith("# 长期记忆"));
     }
 
     @Test

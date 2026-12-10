@@ -1228,6 +1228,17 @@ export async function createCronJob(input: {
   return data
 }
 
+/** 编辑任务字段（名称/触发描述/类型/投递内容）；绑定会话创建后不可改。 */
+export async function updateCronJob(id: string, input: {
+  name: string
+  scheduleSpec: string
+  prompt: string
+  taskType: string
+}): Promise<{ ok: boolean; job?: CronJobView; error?: string }> {
+  const { data } = await http.put(`/cron/jobs/${encodeURIComponent(id)}`, input)
+  return data
+}
+
 export async function setCronJobEnabled(id: string, enabled: boolean): Promise<{ ok: boolean; error?: string }> {
   const { data } = await http.put(`/cron/jobs/${encodeURIComponent(id)}/enabled`, { enabled })
   return data
