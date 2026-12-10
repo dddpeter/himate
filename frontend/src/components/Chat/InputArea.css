@@ -343,11 +343,34 @@
 }
 
 /* 模型选择器触发器：降字号与内边距（0,2,0 特异性压过 ModelPicker.css 的 0,1,0） */
+.input-area__toolbar .model-picker {
+  flex: 0 1 auto;
+  min-width: 0;
+}
 .input-area__toolbar .model-picker__trigger {
-  font-size: var(--text-xs);
-  padding: 3px 6px;
+  font-size: 0.72em;
+  letter-spacing: -0.01em;
+  padding: 3px 5px;
   gap: 4px;
-  max-width: 180px;
+  min-width: 180px;
+  max-width: 100%;
+}
+/* 名字可压缩到右栏剩余空间，但保留最小宽度以免被挤成省略号 */
+.input-area__toolbar .model-picker__name {
+  min-width: 140px;
+  /* 兜底：不支持相对颜色语法的内核仍用次文本色 */
+  color: var(--color-text-secondary);
+}
+/* 模型名显示主题色的互补色（oklch 色相 +180，自动跟随 5 套主题的 --color-primary） */
+@supports (color: oklch(from red l c h)) {
+  .input-area__toolbar .model-picker__name {
+    color: oklch(from var(--color-primary) l c calc(h + 180));
+  }
+}
+/* 箭头同步缩小，避免小字号下箭头显大 */
+.input-area__toolbar .model-picker__chevron {
+  width: 12px;
+  height: 12px;
 }
 
 /* 会话级档位下拉（确认/模式/强度）：与快捷芯片同款胶囊，去原生外观 + 自绘箭头 */

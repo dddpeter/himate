@@ -533,10 +533,18 @@ export default function SettingsModelTab() {
       {profiles.length === 0 && !wizardOpen && (
         <p className="settings-hint">暂无模型，聊天走服务端默认模型。</p>
       )}
-      {groups.map((g) => (
+      {groups.map((g) => {
+        // 组内模型共享提供商级信息（协议/端点/key 掩码），只在组头显示一次，行内不再重复
+        const gProvider = providers.find((x) => x.id === g.profiles[0]?.providerId)
+        const hint = [
+          gProvider?.baseUrl || (g.profiles[0]?.baseUrl ?? ''),
+          gProvider?.apiKeyMasked || gProvider?.keyIdMasked || g.profiles[0]?.apiKeyMasked || '',
+        ].filter(Boolean).join(' · ')
+        return (
         <div key={g.name} className="settings-provider-group">
           <div className="settings-provider-group__head">
             <ProviderBadge name={g.name} color={g.color} />
+            {hint && <span className="settings-provider-group__hint">{hint}</span>}
           </div>
           <ul className="settings-list">
             {g.profiles.map((p) => (
@@ -551,9 +559,7 @@ export default function SettingsModelTab() {
                     {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
                   </span>
                   <span className="settings-item__meta">
-                    <ProviderBadge name={g.name} color={g.color} size="sm" />
-                    {p.model ? ` ${p.model}` : ''}
-                    {p.apiKeyMasked ? ` · ${p.apiKeyMasked}` : ''}
+                    {p.model || ''}
                     {p.reasoning ? ' · 推理' : ''}
                     {p.vision !== false ? ' · 视觉' : ''}
                     {p.streaming === false ? ' · 非流式' : ''}
@@ -579,7 +585,8 @@ export default function SettingsModelTab() {
             ))}
           </ul>
         </div>
-      ))}
+        )
+      })}
     </div>
   )
 }

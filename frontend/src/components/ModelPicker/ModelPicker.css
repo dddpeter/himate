@@ -12,7 +12,7 @@
   border: none;
   border-radius: 8px;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: 0.8em;
   padding: 5px 8px;
   cursor: pointer;
   max-width: 220px;
@@ -26,6 +26,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  text-align: left;
 }
 .model-picker__chevron {
   flex-shrink: 0;

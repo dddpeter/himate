@@ -19,7 +19,15 @@
 .settings-provider-group__head {
   display: flex;
   align-items: center;
+  gap: 8px;
   padding: 4px 2px 8px;
+}
+.settings-provider-group__hint {
+  font-size: var(--text-xs, 12px);
+  color: var(--color-faint, var(--color-muted));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 /* 模型行 meta 里的徽章与文字间距 */
