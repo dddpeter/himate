@@ -1,6 +1,6 @@
 # PLAN-UNIFIED-RUNTIME-STATE — 单一事实源运行态与全员刹车
 
-> 2026-12-10 立项。状态：**R6.1 已完工待提交（编译+9+16 测试全绿）；R6.2/R6.3/R6.4 待实施**，见 §3.1 实施记录与 §8 剩余工作。
+> 2026-12-10 立项。状态：**R6.1–R6.4 全部完工（2026-12-10 双浏览器手工收口通过，计划完结）**，见 §3.1 实施记录与 §8 实施记录。
 > 背景：观看端错显「已处理」而发起端/后端真在生成。根因：媒体回合（图/PPT/TTS，`noHubTurnKinds`）不建 StreamHub，永远不进 `activeStreams`；观看端 busy 判定依赖该列表 → 媒体回合全程显示已处理。前置：2026-12-09-PLAN-MULTI-CLIENT-SESSION（owner/viewer 模型、R1–R3 已定稿），本计划是其 R6 续作，收敛「运行态事实源」。
 
 ## 1. 目标口径（四条，Peter 定案）
@@ -75,6 +75,7 @@
 - 前端 `npm run build`（`export PATH=/data/devsoft/nvm/versions/node/v24.19.0/bin:$PATH`）。
 - 提交前 `bash backend/devtest.sh`（带 JAVA_HOME 前缀）。
 - 双浏览器手工：A 发起**媒体生成** → B 观看端显示「正在观看」而非「已处理」（本次 bug 直接复现点）→ B 可停止 → B 输入排队 → 收尾后自动发出。
+- ✅ 2026-12-10 双浏览器手工收口通过（上述五步全验），R6.4 完结，计划全量完工。
 
 ## 7. 风险与回滚
 
@@ -82,19 +83,22 @@
 - 媒体回合 owner 无 SSE 重连需求（发起端连接即事实），登记表仅补状态可见性，不改媒体流链路。
 - 回滚：R6.1–R6.3 各自独立 commit，逐 revert 无数据迁移；登记表纯内存，重启自清。
 
-## 8. 实施顺序与剩余工作
+## 8. 实施记录（全部完工）
 
-1. ~~R6.1 登记表 + 登记点 + 收尾统一（后端核心）~~ ✅ 已完工（见 §3.1），**待提交**（代码在工作区）
-2. R6.2 interject 门禁对齐（小，后端一处：owner 校验改读登记表）
-3. R6.3 前端切换（媒体回合 bug 验证点在此闭环）：
-   - `api/client.ts` `ActiveStream` 接口补 `kind` 字段（载荷后端已带）
-   - `ChatWindow.tsx:158` busy 判定换数据源：会话在 running 列表即 busy（跨浏览器观看端媒体回合生效——原 bug 闭环点）
-   - `InputArea.tsx` ownerId 身份渲染：owner 显示插话/停止；非 owner 显示「正在观看 · 另一端生成中」+ 停止按钮（全员刹车，调既有 cancel 端点）
-   - 媒体回合 busy 期间观看端输入走 R3 发件箱排队
-4. R6.4 测试 + 手工验证：
-   - 后端新增 `HiMateServiceRuntimeStateTest`（媒体进/出表、叫停余热 includeStopped、interject 媒体期 NOT_OWNER、迟到回调不误删）
-   - 前端 `npm run build`
-   - 提交前 `bash backend/devtest.sh`（JAVA_HOME 前缀）
-   - 双浏览器手工：A 发起媒体生成 → B 显示「正在观看」→ B 可停止 → B 输入排队 → 收尾后自动发出
-
-**建议下一步**：R6.2（一处校验 + 一条测试，半小时级）→ R6.3（前端三文件，约 2 小时）→ R6.4 双浏览器手工收口。R6.1 提交与 R6.2 可合并一个 commit：`feat(runtime): 统一运行态登记表与插话门禁`。
+1. ~~R6.1 登记表 + 登记点 + 收尾统一（后端核心）~~ ✅ 已完工（见 §3.1），已入库 `aede308`
+2. ~~R6.2 interject 门禁对齐~~ ✅ 已完工（2026-12-10）：
+   - `interject` 准入与 owner 校验改读 `runtimeStreams`（running 存在且未叫停才受理；owner=entry.ownerId）
+   - 媒体回合补插话生命周期：开工 `resetInterjectionStateForTurn`（开闸）、收尾 `drainMediaInterjections`（关闸→摘队列→undelivered 事件→前端转正式消息补发）——媒体链路无轮次消费，插话统一走未送达补发（与 chat 最终作答轮同语义，不静默吞）
+   - cancelStream 媒体分支同步关闸摘队列（余热窗口迟到插话拒绝，不残留）
+   - 顺带修复上游 main 既有编译错误：`FeishuChannel.BOT_OPEN_ID_FAIL_THROTTLE_MS` 未定义（8fc8992 漏），按计划口径补 60s 节流常量
+   - 测试：`HiMateServiceRuntimeStateTest` 6 例（媒体期 NOT_OWNER/owner 受理/无活跃/余热拒/chat 口径/无头放行）全绿
+3. ~~R6.3 前端切换~~ ✅ 已完工（2026-12-10）：
+   - `client.ts` `ActiveStream` 补 `kind` 字段
+   - `ChatWindow.tsx` busy 判定确认走登记表数据源（`activeStreams` 已含媒体回合，R6.1 生效即闭环）；顶栏身份渲染（观看端「正在观看 · 另一端生成中」）
+   - `InputArea.tsx` 身份渲染四态：owner 忙=插话/停止；观看端=「正在观看」提示条 + 排队发送/停止（全员刹车走既有 cancel 端点）
+   - `useSSE.ts` 发件箱入口判定只看 ownerId（修复 watch 控制器占用 abortRefs 导致观看端被误判 owner、steer 分支误杀发起端流的问题）；排队气泡就地复用乐观气泡（`clientUserMessageId` 去重，不再追加第二条）
+   - `chatStore.ts` addMessage 补 `queued` 字段传递（「排队中」徽章此前在 store 层静默丢失）；refreshActiveStreams 短路比较补 ownerId/kind；出箱摘排队徽章
+4. ~~R6.4 测试~~ ✅ 全部完工（2026-12-10）：
+   - 自动验证全绿：`HiMateServiceRuntimeStateTest` 6 例 + devtest.sh 242 例 + `npm run build`
+   - 双浏览器手工收口通过：A 发起媒体生成 → B 显示「正在观看」→ B 可停止 → B 输入排队 → 收尾后自动发出
+   - 手工期间补强：StreamHub 过程事件快照重放（round/progress/tool_call→tool_result/thinking 按 id 压缩，join 重放先快照后正文），观看端 turn-process 头部与发起端同源同构，`StreamHubJoinTest` 补重放验证用例
