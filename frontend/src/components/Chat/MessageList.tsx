@@ -96,6 +96,12 @@ export default function MessageList() {
   const loadAnchorRef = useRef(0)
   /** 单页加载中的节流锁：惯性滚动会在一帧内多次触顶 */
   const loadingRef = useRef(false)
+  /** 上滑静置自动恢复跟随：会话进行中且用户上滑离底后，5s 无滚动即自动恢复跟随跳底。
+   *  让用户回看思考过程不被强拽，但停留足够久（5s）说明已看完，流式继续时不至于越落越远。
+   *  activeNow 持于 ref 供定时器闭包读取，避免重挂定时器 */
+  const idleTimerRef = useRef<number | undefined>(undefined)
+  const activeNowRef = useRef(false)
+  useEffect(() => () => window.clearTimeout(idleTimerRef.current), [])
 
   // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
   // 一直带着大 DOM（用户口径：切走即重置）。在渲染期重置（React 官方
@@ -116,6 +122,8 @@ export default function MessageList() {
     ? 0
     : Math.max(0, messages.length - COLLAPSE_PAGE - expandedCount)
   const visibleMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages
+  // activeNow 在渲染期同步进 ref（声明顺序原因，ref 初始化不能直接引用 activeNow）
+  activeNowRef.current = activeNow
 
   /** 程序化滚动一律瞬时跳底（scrollTop 直设，无动画）：瞬时滚动只触发一次 scroll
    *  事件且距底≈0，stick 不会被误判；smooth 长距离动画途中的 scroll 事件距底>64px
@@ -161,6 +169,20 @@ export default function MessageList() {
     stickToBottom.current = distance <= 64
     setShowBackToBottom(!stickToBottom.current)
     if (el.scrollTop <= 48) loadEarlier(el)
+    // 上滑离底 + 会话进行中 → 起 5s 静置定时器：期间任何滚动都重置；到点且仍活跃
+    // 则自动恢复跟随（把当前会话置回粘底状态）。静置或非活跃会话不拽
+    window.clearTimeout(idleTimerRef.current)
+    if (!stickToBottom.current && activeNowRef.current) {
+      idleTimerRef.current = window.setTimeout(() => {
+        const box = bottomRef.current?.parentElement?.parentElement
+        if (!box) return
+        const stillAway = box.scrollHeight - box.scrollTop - box.clientHeight > 64
+        if (!activeNowRef.current || !stillAway) return
+        stickToBottom.current = true
+        setShowBackToBottom(false)
+        jumpToBottom()
+      }, 5000)
+    }
   }
 
   /** 加载一页更早消息（滚动触顶与顶部哨兵共用）：节流防惯性滚动一帧内重复累加 */
