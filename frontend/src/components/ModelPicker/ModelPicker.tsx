@@ -127,7 +127,6 @@ export default function ModelPicker() {
                             {p.isDefault && <em className="model-picker__badge">默认</em>}
                           </span>
                           <span className="model-picker__option-meta">
-                            <ProviderBadge name={g.name} color={g.color} size="sm" />
                             {p.model || PROTOCOL_LABEL[p.protocol] || p.protocol}
                           </span>
                         </span>
