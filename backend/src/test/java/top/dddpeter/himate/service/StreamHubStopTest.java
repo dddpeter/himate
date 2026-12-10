@@ -21,7 +21,7 @@ class StreamHubStopTest {
 
     @Test
     void 停止标记语义() {
-        StreamHub hub = new StreamHub(new SseEmitter(), "消息", null, null);
+        StreamHub hub = new StreamHub(new SseEmitter(), "消息", null, null, "");
         assertFalse(hub.isUserStopped(), "新流未叫停");
         hub.markUserStopped();
         assertTrue(hub.isUserStopped(), "叫停后标记为真");
@@ -29,7 +29,7 @@ class StreamHubStopTest {
 
     @Test
     void 已停止的流拒绝观看接入() {
-        StreamHub hub = new StreamHub(new SseEmitter(), "消息", null, null);
+        StreamHub hub = new StreamHub(new SseEmitter(), "消息", null, null, "");
         hub.markUserStopped();
         hub.completeAll();
         assertFalse(hub.join(new SseEmitter()), "停止后的 join 必须被拒（观看窗口不得复活余热流）");
@@ -37,8 +37,8 @@ class StreamHubStopTest {
 
     @Test
     void 活跃流列表不列出已停止的会话() {
-        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null);
-        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null);
+        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null, "");
+        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null, "");
         stopped.markUserStopped();
         stopped.completeAll();
         Map<String, StreamHub> hubs = new LinkedHashMap<>();
@@ -51,8 +51,8 @@ class StreamHubStopTest {
 
     @Test
     void includeStopped时已停止的流带标记列出() {
-        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null);
-        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null);
+        StreamHub live = new StreamHub(new SseEmitter(), "进行中", null, null, "");
+        StreamHub stopped = new StreamHub(new SseEmitter(), "已叫停", null, null, "");
         stopped.markUserStopped();
         stopped.completeAll();
         Map<String, StreamHub> hubs = new LinkedHashMap<>();

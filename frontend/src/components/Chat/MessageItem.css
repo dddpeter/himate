@@ -447,6 +447,14 @@
   color: var(--color-primary);
 }
 
+/* 多附件容器：图片缩略图与文档卡片纵向排列 */
+.message-item__attachments {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
 .message-item__file {
   display: inline-flex;
   align-items: center;
@@ -768,6 +776,16 @@
   font-family: var(--font-mono);
   color: var(--color-primary);
   border: 1px solid color-mix(in srgb, var(--color-primary) 40%, transparent);
+  border-radius: 6px;
+  padding: 1px 6px;
+  white-space: nowrap;
+}
+
+/* 观看端排队气泡徽标（PLAN-MULTI-CLIENT-SESSION R3）：橙黄警示，流收尾自动发出后消失 */
+.message-item__queued {
+  font-size: var(--text-xs);
+  color: var(--color-warning, #d97706);
+  border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 40%, transparent);
   border-radius: 6px;
   padding: 1px 6px;
   white-space: nowrap;

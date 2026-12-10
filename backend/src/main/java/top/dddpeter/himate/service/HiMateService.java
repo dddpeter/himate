@@ -255,6 +255,8 @@ public class HiMateService {
 
     /** 用户指定技能数上限（防止一次指定过多把上下文择爆）。 */
     private static final int MAX_FORCED_SKILLS = 5;
+    /** 单流插话队列上限（PLAN-MULTI-CLIENT-SESSION R1）：防多端插话无上限积压；第 17 条起拒 TOO_MANY。 */
+    private static final int MAX_INTERJECTIONS_PER_STREAM = 16;
 
     /** 请求里用户指定技能的规范化：trim、去空去重、上限 {@value #MAX_FORCED_SKILLS} 个。 */
     private static java.util.List<String> sanitizeSkills(java.util.List<String> skills) {
@@ -301,10 +303,78 @@ public class HiMateService {
         }
     }
 
-    /** 请求是否携带图片（上传类型为 image）。 */
-    private boolean isImageRequest(ChatRequest request) {
-        return request.getFilePath() != null && !request.getFilePath().isBlank()
-                && "image".equalsIgnoreCase(request.getFileType());
+    /** 请求是否携带图片（新 attachments 含 image，或旧单字段 filePath+fileType==image）。 */
+    static boolean isImageRequest(ChatRequest request) {
+        return !imagePathList(request).isEmpty();
+    }
+
+    /** 请求携带的图片路径列表（新 attachments 优先，旧单附件字段兜底；兼容观看端旧前端与历史重发）。 */
+    static java.util.List<String> imagePathList(ChatRequest request) {
+        java.util.List<String> images = new java.util.ArrayList<>();
+        if (request.getAttachments() != null) {
+            for (ChatRequest.Attachment a : request.getAttachments()) {
+                if (a != null && a.getPath() != null && !a.getPath().isBlank()
+                        && "image".equalsIgnoreCase(a.getType())) {
+                    images.add(a.getPath());
+                }
+            }
+        }
+        if (images.isEmpty() && request.getFilePath() != null && !request.getFilePath().isBlank()
+                && "image".equalsIgnoreCase(request.getFileType())) {
+            images.add(request.getFilePath());
+        }
+        return images;
+    }
+
+    /** 请求携带的文档附件（attachments 里非 image 的项；旧单字段兜底）。 */
+    static java.util.List<ChatRequest.Attachment> docAttachments(ChatRequest request) {
+        java.util.List<ChatRequest.Attachment> docs = new java.util.ArrayList<>();
+        if (request.getAttachments() != null) {
+            for (ChatRequest.Attachment a : request.getAttachments()) {
+                if (a != null && a.getPath() != null && !a.getPath().isBlank()
+                        && !"image".equalsIgnoreCase(a.getType())) {
+                    docs.add(a);
+                }
+            }
+        }
+        if (docs.isEmpty() && request.getFilePath() != null && !request.getFilePath().isBlank()
+                && !"image".equalsIgnoreCase(String.valueOf(request.getFileType()))) {
+            ChatRequest.Attachment legacy = new ChatRequest.Attachment();
+            legacy.setName(null);
+            legacy.setPath(request.getFilePath());
+            legacy.setType(request.getFileType());
+            docs.add(legacy);
+        }
+        return docs;
+    }
+
+    /**
+     * 构建多模态 UserMessage：文本（含文档附件解析文本拼接，图文混发场景）+ 全部图片。
+     * 每张图逐一 safeImagePath 校验（防路径穿越）+ imageContentOf 读字节。
+     * 图片路径或读取非法时抛 IllegalArgumentException，由调用方转可读提示。
+     */
+    private dev.langchain4j.data.message.UserMessage buildMultimodalMessage(ChatRequest request) {
+        String text = request.getMessage() == null || request.getMessage().isBlank()
+                ? "请描述这张图片的内容。" : request.getMessage();
+        StringBuilder sb = new StringBuilder(text);
+        for (ChatRequest.Attachment doc : docAttachments(request)) {
+            try {
+                String parsed = documentTools.parseDocument(doc.getPath(), doc.getType());
+                sb.append("\n\n【附件文档：").append(doc.getName() == null ? doc.getPath() : doc.getName()).append("】\n")
+                        .append(parsed);
+            } catch (Exception e) {
+                log.warn("图文混发文档解析失败: {} ({}) {}", doc.getPath(), doc.getType(), e.getMessage());
+                sb.append("\n\n【附件文档：").append(doc.getName() == null ? doc.getPath() : doc.getName())
+                        .append("】解析失败: ").append(e.getMessage());
+            }
+        }
+        java.util.List<dev.langchain4j.data.message.Content> contents = new java.util.ArrayList<>();
+        contents.add(dev.langchain4j.data.message.TextContent.from(sb.toString()));
+        for (String path : imagePathList(request)) {
+            contents.add(imageContentOf(safeImagePath(path)));
+        }
+        return dev.langchain4j.data.message.UserMessage.from(
+                contents.toArray(new dev.langchain4j.data.message.Content[0]));
     }
 
     /**
@@ -315,18 +385,13 @@ public class HiMateService {
      */
     private ChatResponse handleImageChat(ChatRequest request, String sessionId) {
         ProfileRef ref = resolveProfile(request);
-        java.nio.file.Path imagePath;
+        dev.langchain4j.data.message.UserMessage um;
         try {
-            imagePath = safeImagePath(request.getFilePath());
+            um = buildMultimodalMessage(request);
         } catch (IllegalArgumentException e) {
             return ChatResponse.text(e.getMessage(), sessionId);
         }
-        String text = request.getMessage() == null || request.getMessage().isBlank()
-                ? "请描述这张图片的内容。" : request.getMessage();
         try {
-            dev.langchain4j.data.message.UserMessage um = dev.langchain4j.data.message.UserMessage.from(
-                    dev.langchain4j.data.message.TextContent.from(text),
-                    imageContentOf(imagePath));
             String answer = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT)
                     .chatWithImage(um, sessionId);
             return ChatResponse.text(answer, sessionId);
@@ -397,12 +462,25 @@ public class HiMateService {
     }
 
     private ChatResponse handleFileQa(ChatRequest request, String sessionId) {
-        String text;
-        try {
-            text = documentTools.parseDocument(request.getFilePath(), request.getFileType());
-        } catch (Exception e) {
-            return ChatResponse.text("文件解析失败: " + e.getMessage(), sessionId);
+        // 多文档：attachments 全部解析文本拼接；旧单附件请求（无 attachments）走现有单文档逻辑
+        java.util.List<ChatRequest.Attachment> docs = docAttachments(request);
+        StringBuilder combined = new StringBuilder();
+        for (ChatRequest.Attachment doc : docs) {
+            String parsed;
+            try {
+                parsed = documentTools.parseDocument(doc.getPath(), doc.getType());
+            } catch (Exception e) {
+                return ChatResponse.text("文件解析失败: " + e.getMessage(), sessionId);
+            }
+            if (docs.size() > 1) {
+                combined.append("【文档：").append(doc.getName() == null ? doc.getPath() : doc.getName()).append("】\n");
+            }
+            combined.append(parsed);
+            if (docs.size() > 1) {
+                combined.append("\n\n");
+            }
         }
+        String text = combined.toString();
         // 文件问答也接入会话记忆，支持多轮追问
         ProfileRef ref = resolveProfile(request);
         // 只传文件不打字时给默认问题，避免空 user 消息被严格网关拒绝（图片链路同款兜底）
@@ -630,7 +708,7 @@ public class HiMateService {
         request.setSessionId(sessionId);
         streamObservers.put(sessionId, observer);
         try {
-            chatStream(request, new DiscardingSseEmitter());
+            chatStream(request, new DiscardingSseEmitter(), null);
         } catch (RuntimeException e) {
             log.error("渠道流式回合同步异常兜底: sessionId={}", sessionId, e);
             notifyObserverFinal(sessionId, null, "INTERNAL", String.valueOf(e.getMessage()));
@@ -668,7 +746,7 @@ public class HiMateService {
         }
     }
 
-    public void chatStream(ChatRequest request, SseEmitter emitter) {
+    public void chatStream(ChatRequest request, SseEmitter emitter, String clientId) {
         String sessionId = ensureSession(request.getSessionId());
         request.setSessionId(sessionId);
         AssistantRegistry.CURRENT_SESSION_ID.set(sessionId);
@@ -720,7 +798,7 @@ public class HiMateService {
                     emitter.send(SseEvent.skill(forcedSkills));
                 } catch (Exception ignored) {}
             }
-            lockDelegatedToStream = doChatStream(request, emitter, sessionId);
+            lockDelegatedToStream = doChatStream(request, emitter, sessionId, clientId);
         } finally {
             // 异步流式路径把锁移交给 TokenStream 回调释放（流结束才解锁，多窗口同会话在流式期间正确互斥）；
             // 同步完成的路径（媒体/文档/降级/异常）在此兜底释放。移交后重复释放是幂等的
@@ -741,6 +819,19 @@ public class HiMateService {
     }
 
     /**
+     * 插话 owner 判定（PLAN-MULTI-CLIENT-SESSION R1，纯函数便于单测）：
+     * 双方都声明了 clientId 且不一致 → NOT_OWNER；owner 或 caller 任一为空（无头旧端）→ 放行。
+     */
+    static String interjectOwnerError(String hubOwnerId, String callerClientId) {
+        String owner = hubOwnerId == null ? "" : hubOwnerId.trim();
+        String caller = callerClientId == null ? "" : callerClientId.trim();
+        if (!owner.isBlank() && !caller.isBlank() && !owner.equals(caller)) {
+            return "NOT_OWNER";
+        }
+        return null;
+    }
+
+    /**
      * 生成中插话（不打断）：把用户补充指示挂到活跃流的会话队列上，chatRequestTransformer
      * 在**每一轮**出站请求里携带（追加在消息尾部，流收尾清理）——不走 ChatMemory，避开
      * langchain4j replaceLast（出站请求最后一条 UserMessage 被换回原始消息）吞掉插话的问题。
@@ -751,7 +842,7 @@ public class HiMateService {
      *
      * @return ok=false 且 error=NO_ACTIVE_STREAM 表示当前没有进行中的流（前端回退普通发送）
      */
-     public java.util.Map<String, Object> interject(String sessionId, String message) {
+     public java.util.Map<String, Object> interject(String sessionId, String message, String clientId) {
          String sid = ensureSession(sessionId);
          String text = message == null ? "" : message.strip();
          if (text.isEmpty()) {
@@ -765,6 +856,16 @@ public class HiMateService {
              // 已叫停的余热流不接受插话（幽灵流不该再被牵引）——前端回退普通发送，
              // 撞余热锁走 blockedByStopped 自动排队
              return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
+         }
+         // owner 收口（PLAN-MULTI-CLIENT-SESSION R1）：只有发起端（或未声明身份的无头端）可插话；
+         // 观看端插话被拒 NOT_OWNER，前端提示等待。双方都有头且不一致才拒——兼容旧无头端。
+         String ownerError = interjectOwnerError(hub.ownerId(), clientId);
+         if (ownerError != null) {
+             return java.util.Map.of("ok", false, "error", ownerError);
+         }
+         if (registry.pendingInterjectionCount(sid) >= MAX_INTERJECTIONS_PER_STREAM) {
+             // 插话队列上限：防多端无上限积压拖垮出站请求长度（plan §1 症状 1）
+             return java.util.Map.of("ok", false, "error", "TOO_MANY");
          }
          if (!registry.injectInterjection(sid, interjectionText(text))) {
              // 插话闸门已关：流收尾序进入摘队列阶段（准入与摘队列之间竞态窗口的迟到插话）。
@@ -785,12 +886,12 @@ public class HiMateService {
      }
 
     /** @return true=锁已移交流回调（流式路径），false=本次调用已同步完成，锁仍由当前线程持有 */
-    private boolean doChatStream(ChatRequest request, SseEmitter emitter, String sessionId) {
+    private boolean doChatStream(ChatRequest request, SseEmitter emitter, String sessionId, String clientId) {
         // 断点续跑（中断横幅「从断点继续」）：先于意图分类分流——续跑消息是「继续当前任务：…」
         // 这类衍生短文本，过分类器会被关键词表截胡（e734395 教训），必须按中断回合存档的
         // family 直派原链路（research 任务不降级成 chat 人设/预算）
         if (request.getResumeTurnId() != null && !request.getResumeTurnId().isBlank()) {
-            return resumeInterruptedTurn(request, emitter, sessionId);
+            return resumeInterruptedTurn(request, emitter, sessionId, clientId);
         }
         Intent intent = classifyIntent(request);
         ProfileRef ref = resolveProfile(request);
@@ -850,16 +951,13 @@ public class HiMateService {
             }
 
             if (isImageRequest(request)) {
-                // 图片理解走多模态流式：文字 + 图片一次性送入
+                // 图片理解走多模态流式：文字（含文档附件拼接）+ 全部图片一次性送入
                 try {
-                    java.nio.file.Path imagePath = safeImagePath(request.getFilePath());
+                    dev.langchain4j.data.message.UserMessage um = buildMultimodalMessage(request);
                     String text = request.getMessage() == null || request.getMessage().isBlank()
                             ? "请描述这张图片的内容。" : request.getMessage();
-                    dev.langchain4j.data.message.UserMessage um = dev.langchain4j.data.message.UserMessage.from(
-                            dev.langchain4j.data.message.TextContent.from(text),
-                            imageContentOf(imagePath));
                     var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
-                    StreamHub hub = createHub(emitter, sessionId, request);
+                    StreamHub hub = createHub(emitter, sessionId, request, clientId);
                     streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text, "chat",
                             request.getAutoResumeSegment());
                     return true;
@@ -878,7 +976,7 @@ public class HiMateService {
             } else if (intent == Intent.RESEARCH) {
                 // 带工具的流式：LLM 可自主调用 MCP + SearXNG + 记忆/技能工具
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH);
-                StreamHub hub = createHub(emitter, sessionId, request);
+                StreamHub hub = createHub(emitter, sessionId, request, clientId);
                 streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
                         request.getMessage(), "research", request.getAutoResumeSegment());
                 return true;
@@ -915,7 +1013,7 @@ public class HiMateService {
                 } catch (Exception ignored) {
                 }
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
-                StreamHub hub = createHub(emitter, sessionId, request);
+                StreamHub hub = createHub(emitter, sessionId, request, clientId);
                 // 只传文件不打字时给默认问题，避免空 user 消息被严格网关拒绝
                 String question = request.getMessage() == null || request.getMessage().isBlank()
                         ? "请总结这篇文档的核心内容。" : request.getMessage();
@@ -925,7 +1023,7 @@ public class HiMateService {
             } else {
                 // 简单聊天
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
-                StreamHub hub = createHub(emitter, sessionId, request);
+                StreamHub hub = createHub(emitter, sessionId, request, clientId);
                 streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
                         request.getMessage(), "chat", request.getAutoResumeSegment());
                 return true;
@@ -961,7 +1059,7 @@ public class HiMateService {
      *
      * @return true=锁已移交流回调；false=校验失败已同步收尾
      */
-    private boolean resumeInterruptedTurn(ChatRequest request, SseEmitter emitter, String sessionId) {
+    private boolean resumeInterruptedTurn(ChatRequest request, SseEmitter emitter, String sessionId, String clientId) {
         try {
             var turnOpt = turnStore.findResumable(sessionId, request.getResumeTurnId().strip(), RESUME_WINDOW_MS);
             if (turnOpt.isEmpty()) {
@@ -991,7 +1089,7 @@ public class HiMateService {
             boolean research = "research".equals(turn.family());
             var assistant = registry.streamAssistant(ref.id(), ref.profile(),
                     research ? AssistantRegistry.Family.RESEARCH : AssistantRegistry.Family.CHAT);
-            StreamHub hub = createHub(emitter, sessionId, request);
+            StreamHub hub = createHub(emitter, sessionId, request, clientId);
             streamToken(assistant.chat(message, sessionId), hub, sessionId, ref, message,
                     research ? "research" : "chat", null);
             return true;
@@ -1074,9 +1172,9 @@ public class HiMateService {
     }
 
     /** 创建会话流广播器并登记（流结束后由 streamToken 回调移除）；同时接上压缩进度通知。 */
-    private StreamHub createHub(SseEmitter emitter, String sessionId, ChatRequest request) {
+    private StreamHub createHub(SseEmitter emitter, String sessionId, ChatRequest request, String clientId) {
         StreamHub hub = new StreamHub(emitter, request.getMessage(),
-                request.getClientUserMessageId(), request.getClientAssistantId());
+                request.getClientUserMessageId(), request.getClientAssistantId(), clientId);
         streamHubs.put(sessionId, hub);
         registry.setCompactionListener(sessionId,
                 event -> {
@@ -1168,6 +1266,7 @@ public class HiMateService {
             item.put("sessionId", e.getKey());
             item.put("startedAt", e.getValue().startedAt());
             item.put("userMessage", e.getValue().userMessage());
+            item.put("ownerId", e.getValue().ownerId());
             if (stopped) {
                 item.put("stopped", true);
             }

@@ -256,6 +256,10 @@ Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非
 
 同会话 tryLock 互斥（防并发写坏记忆）；SSE 线程池有界（防长连接 OOM）；SseEmitter 5 分钟超时覆盖长调研；意图分类 LLM 调用计遥测延迟。
 
+### 5.4b 多端会话并发模型（PLAN-MULTI-CLIENT-SESSION）
+
+同一会话可被多个浏览器实例同时打开：每个请求带 `X-Client-Id` 头（浏览器实例 uuid，axios interceptor 全局注入 + SSE 两处手写 fetch 手动补头）。发起流的那一端记为 **owner**（`StreamHub.ownerId`，`/chat/streams/active` 透出）；owner 直发消息与插话，跨浏览器观看端（ownerId 不一致）输入被拦截进**可靠发件箱**（≤5 条，localStorage 旁挂持久化），流收尾后由 3s 轮询自动串行发出并渲染「排队中」气泡。插话收口：观看端插话返回 NOT_OWNER，单流插话队列上限 16 条（TOO_MANY），受理后经 `interjected` 事件广播所有订阅端。刹车（停止）与危险操作拍板全员可用（安全操作不挑人）。同浏览器多标签 zustand 共享 store，视为 owner 分身。
+
 ### 5.5 温度分档
 
 按链路配置采样温度（`agent.profiles.*.temperature`）：chat 0.5 / research 0.2 / docqa 0.2 / classify 0.0（贪心，保证分类可复现）。环境变量可覆盖（`LLM_TEMP_*`）。

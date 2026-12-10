@@ -16,6 +16,7 @@ import FileDock from './FileDock'
 import TerminalPanel from './TerminalPanel'
 import PanelErrorBoundary from './PanelErrorBoundary'
 import { usePreviewStore } from '../../stores/previewStore'
+import { useSSE } from '../../hooks/useSSE'
 import './ChatWindow.css'
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
@@ -25,11 +26,29 @@ import './ChatWindow.css'
  */
 export default function ChatWindow() {
   const { isProcessing, busySessions, streamingSessions, activeStreams, dismissedStreams, sessionId, refreshActiveStreams, compactions } = useChatStore()
+  const { streamChat } = useSSE()
   // 登录通过后才挂载：补拉服务端历史会话（store 创建于登录页时首拉没有 token，401 空列表）
   useEffect(() => {
     void useChatStore.getState().syncFromServer()
   }, [])
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
+
+  /** 观看端发件箱出箱（R3）：箱非空 && 该会话流已收尾 && 本端没在生成 → 发出最早一条。
+   *  每轮 interval 最多发一条（串行）；queued 气泡随入箱消息保留为历史。 */
+  function drainOutbox() {
+    const st = useChatStore.getState()
+    for (const sid of Object.keys(st.pendingOutbox ?? {})) {
+      const queued = st.pendingOutbox[sid]
+      if (!queued || queued.length === 0) continue
+      const stillStreaming = st.activeStreams.some((s) => s.sessionId === sid)
+      const localBusy = (st.busySessions[sid] ?? 0) > 0
+      if (stillStreaming || localBusy) return
+      const head = st.dequeueOutbox(sid)
+      if (head) void streamChat(head, sid)
+      return
+    }
+  }
+
   const [isNarrow, setIsNarrow] = useState(() => window.matchMedia('(max-width: 768px)').matches)
   const [collapsed, setCollapsed] = useState(isNarrow)
   // 桌面窄侧栏（icon 栏）偏好存 uiStore（localStorage 持久化）：出厂默认宽侧栏，
@@ -122,10 +141,15 @@ export default function ChatWindow() {
     return () => mq.removeEventListener('change', onChange)
   }, [])
 
-  // 轮询服务端活跃流（3s）：驱动跨浏览器"正在聊天"动效与自动接入
+  // 轮询服务端活跃流（3s）：驱动跨浏览器"正在聊天"动效与自动接入；
+  // 顺带驱动观看端发件箱（PLAN-MULTI-CLIENT-SESSION R3）：流收尾（不在 activeStreams）
+  // 且本端没在生成时，串行逐条发出排队消息（每轮最多一条，下轮续发，天然串行）
   useEffect(() => {
     void refreshActiveStreams()
-    const timer = setInterval(() => void refreshActiveStreams(), 3000)
+    const timer = setInterval(() => {
+      void refreshActiveStreams()
+      void drainOutbox()
+    }, 3000)
     return () => clearInterval(timer)
   }, [refreshActiveStreams])
 

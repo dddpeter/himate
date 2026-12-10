@@ -53,7 +53,7 @@ class StreamHubBreakTest {
     @Test
     void 无文本时不补分隔() {
         CapturingEmitter em = new CapturingEmitter();
-        StreamHub hub = new StreamHub(em, "u", "uid", "aid");
+        StreamHub hub = new StreamHub(em, "u", "uid", "aid", "");
         hub.ensureParagraphBreak();
         assertEquals(0, em.texts.size());
     }
@@ -61,7 +61,7 @@ class StreamHubBreakTest {
     @Test
     void 末尾非换行时补空行() {
         CapturingEmitter em = new CapturingEmitter();
-        StreamHub hub = new StreamHub(em, "u", "uid", "aid");
+        StreamHub hub = new StreamHub(em, "u", "uid", "aid", "");
         hub.broadcastText("第一轮旁白：");
         hub.ensureParagraphBreak();
         assertEquals("第一轮旁白：" + NL + NL, joined(em));
@@ -70,7 +70,7 @@ class StreamHubBreakTest {
     @Test
     void 末尾单换行补成空行() {
         CapturingEmitter em = new CapturingEmitter();
-        StreamHub hub = new StreamHub(em, "u", "uid", "aid");
+        StreamHub hub = new StreamHub(em, "u", "uid", "aid", "");
         hub.broadcastText("旁白：" + NL);
         hub.ensureParagraphBreak();
         assertEquals("旁白：" + NL + NL, joined(em));
@@ -79,7 +79,7 @@ class StreamHubBreakTest {
     @Test
     void 已有空行时不重复补() {
         CapturingEmitter em = new CapturingEmitter();
-        StreamHub hub = new StreamHub(em, "u", "uid", "aid");
+        StreamHub hub = new StreamHub(em, "u", "uid", "aid", "");
         hub.broadcastText("旁白：" + NL + NL);
         hub.ensureParagraphBreak();
         hub.ensureParagraphBreak();
@@ -89,7 +89,7 @@ class StreamHubBreakTest {
     @Test
     void 后接入窗口重放已积累文本() {
         CapturingEmitter main = new CapturingEmitter();
-        StreamHub hub = new StreamHub(main, "u", "uid", "aid");
+        StreamHub hub = new StreamHub(main, "u", "uid", "aid", "");
         hub.broadcastText("第一段");
         hub.broadcastText("第二段");
 

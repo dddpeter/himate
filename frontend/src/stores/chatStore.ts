@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { CompactionNotice, ConfirmRequest, Message, ToolCall, TurnSegment } from '../types'
+import type { ChatRequest, CompactionNotice, ConfirmRequest, Message, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   archiveProject as archiveProjectApi,
@@ -48,6 +48,8 @@ const titleTried = new Set<string>()
 
 const SESSIONS_KEY = 'chat-demo-sessions'
 const MSGS_KEY_PREFIX = 'chat-demo-msgs-'
+/** 观看端发件箱旁挂持久化：sessionId → 排队请求（PLAN-MULTI-CLIENT-SESSION R3，防刷新丢失） */
+const OUTBOX_KEY_PREFIX = 'chat-demo-outbox-'
 /** 正在生成的会话表：sessionId → 开始时间戳（跨标签页共享，驱动侧边栏"聊天中"动效） */
 const STREAMING_KEY = 'chat-demo-streaming'
 /** 用户已叫停的会话表：sessionId → 叫停时间戳（跨标签页+跨刷新共享）；
@@ -146,6 +148,19 @@ function loadMessages(sessionId: string): Message[] {
       next = { ...next, isStreaming: false }
       changed = true
     }
+    // 旧单附件字段 → files 数组一次性迁移（渲染层优先读 files，回退旧字段）
+    if (!next.files && (next.fileName || next.filePath)) {
+      next = {
+        ...next,
+        files: [{
+          name: next.fileName ?? next.filePath!,
+          path: next.filePath ?? '',
+          url: next.type === 'image' && next.filePath ? `/files/${next.filePath}` : next.fileUrl,
+          kind: next.type === 'image' ? 'image' : 'doc',
+        }],
+      }
+      changed = true
+    }
     return next
   })
   // 同 id 去重自愈：addMessage 幂等守卫（观看端 join 重放复用发起端 id 曾无条件 append）
@@ -183,6 +198,13 @@ interface ChatState {
   streamingSessions: Record<string, number>
   /** 服务端活跃流列表（跨浏览器"聊天中"动效与自动接入），轮询刷新 */
   activeStreams: ActiveStream[]
+  /** 观看端可靠发件箱（PLAN-MULTI-CLIENT-SESSION R3）：sessionId → 排队请求（≤5 条上限，
+   *  随 localStorage 旁挂持久化防刷新丢失；流收尾后串行逐条发出） */
+  pendingOutbox: Record<string, ChatRequest[] | undefined>
+  /** viewer 被拦截的消息入箱并渲染「排队中」气泡 */
+  enqueueOutbox: (sessionId: string, req: ChatRequest) => void
+  /** 取出最早排队请求（先进先出）；空箱返回 undefined */
+  dequeueOutbox: (sessionId: string) => ChatRequest | undefined
   /** 用户已叫停的会话（sessionId → 叫停时刻毫秒）：旧活跃流不再驱动 spinner/「正在思考」，
    *  之后新起的流（startedAt 更晚）自然恢复显示。内存态，整页刷新即复位。 */
   dismissedStreams: Record<string, number>
@@ -556,6 +578,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     isProcessing: false,
     streamingSessions: streamingInit,
     activeStreams: [],
+    pendingOutbox: {},
     autoResumeCounts: {},
     lastInterjection: {},
     dismissedStreams: dismissedInit,
@@ -760,6 +783,28 @@ export const useChatStore = create<ChatState>((set, get) => {
           && s.stopped === streams[i]?.stopped
           && s.userMessage === streams[i]?.userMessage)) return
       set({ activeStreams: streams })
+    },
+
+    enqueueOutbox: (sessionId, req) => {
+      if (!sessionId) return
+      // ≤5 条上限防积压（plan §6.1）：满员丢弃最早一条并置顶提示由发送方处理
+      const cur = get().pendingOutbox[sessionId] ?? []
+      const next = [...cur, req].slice(-5)
+      lsSet(OUTBOX_KEY_PREFIX + sessionId, next)
+      set({ pendingOutbox: { ...get().pendingOutbox, [sessionId]: next } })
+    },
+
+    dequeueOutbox: (sessionId) => {
+      const cur = get().pendingOutbox[sessionId]
+      if (!cur || cur.length === 0) return undefined
+      const [head, ...rest] = cur
+      if (rest.length === 0) {
+        lsDel(OUTBOX_KEY_PREFIX + sessionId)
+      } else {
+        lsSet(OUTBOX_KEY_PREFIX + sessionId, rest)
+      }
+      set({ pendingOutbox: { ...get().pendingOutbox, [sessionId]: rest } })
+      return head
     },
 
     syncFromServer: () => syncServerSessions(),

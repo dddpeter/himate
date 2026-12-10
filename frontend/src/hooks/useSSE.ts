@@ -1,6 +1,6 @@
 import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
-import { cancelSessionStream } from '../api/client'
+import { cancelSessionStream, getClientId } from '../api/client'
 import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, Message, SsePayload } from '../types'
 
@@ -467,6 +467,7 @@ export function useSSE() {
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
+            'X-Client-Id': getClientId(),
             ...(localStorage.getItem('himate.auth.token')
               ? { Authorization: `Bearer ${localStorage.getItem('himate.auth.token')}` }
               : {}),
@@ -574,6 +575,32 @@ export function useSSE() {
     async (req: ChatRequest, targetSid?: string) => {
       // 发起时刻的会话固化：排队重发时仍归属原会话，不受用户切走影响
       const sid = targetSid ?? useChatStore.getState().sessionId
+      // 观看端输入锁（PLAN-MULTI-CLIENT-SESSION R2/R3）：非 owner 的跨浏览器观看端
+      // 不打断别人的流，消息入可靠发件箱（≤5 条），流收尾后由轮询自动串行发出。
+      // abortRefs 命中说明本端就是发起端（owner 分身），照旧直发。
+      const active = useChatStore
+        .getState()
+        .activeStreams.find((s) => s.sessionId === sid)
+      if (
+        active &&
+        active.ownerId &&
+        active.ownerId !== getClientId() &&
+        !abortRefs.current.has(sid)
+      ) {
+        useChatStore.getState().enqueueOutbox(sid, req)
+        addMessage(
+          {
+            id: uid(),
+            role: 'user',
+            type: 'text',
+            content: req.message ?? '',
+            isStreaming: false,
+            queued: true,
+          },
+          sid,
+        )
+        return
+      }
       // steer 模式：该会话已有流在进行时打断它，新消息立即接管（而非忽略本次提交）；
       // 服务端同步脱离订阅。新请求若撞上未释放的会话锁会回落观看模式，等旧流结束后自动重发
       const existing = abortRefs.current.get(sid)
@@ -604,6 +631,7 @@ export function useSSE() {
           headers: {
             'Content-Type': 'application/json',
             Accept: 'text/event-stream',
+            'X-Client-Id': getClientId(),
             ...(localStorage.getItem('himate.auth.token')
               ? { Authorization: `Bearer ${localStorage.getItem('himate.auth.token')}` }
               : {}),

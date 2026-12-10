@@ -730,6 +730,12 @@ public class AssistantRegistry {
         return true;
     }
 
+    /** 某会话当前待注入插话条数（TOO_MANY 上限判定用；无队列=0）。 */
+    public int pendingInterjectionCount(String sessionId) {
+        var q = pendingInterjections.get(sessionId);
+        return q == null ? 0 : q.size();
+    }
+
     /** 清空某会话的插话队列（流收尾器调用；幂等）。 */
     public void clearInterjections(String sessionId) {
         pendingInterjections.remove(sessionId);

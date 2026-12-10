@@ -55,7 +55,7 @@ class StreamHubJoinTest {
     @Test
     void join先重放再实时_不丢不重() {
         CapturingEmitter main = new CapturingEmitter();
-        StreamHub hub = new StreamHub(main, "", "", "");
+        StreamHub hub = new StreamHub(main, "", "", "", "");
         hub.broadcastText("a");
 
         CapturingEmitter watcher = new CapturingEmitter();
@@ -71,7 +71,7 @@ class StreamHubJoinTest {
     @Test
     void 多窗口同时观看各自完整重放() {
         CapturingEmitter main = new CapturingEmitter();
-        StreamHub hub = new StreamHub(main, "", "", "");
+        StreamHub hub = new StreamHub(main, "", "", "", "");
         hub.broadcastText("x");
         CapturingEmitter w1 = new CapturingEmitter();
         CapturingEmitter w2 = new CapturingEmitter();
@@ -85,7 +85,7 @@ class StreamHubJoinTest {
     @Test
     void 收尾后的join被拒绝() {
         CapturingEmitter main = new CapturingEmitter();
-        StreamHub hub = new StreamHub(main, "", "", "");
+        StreamHub hub = new StreamHub(main, "", "", "", "");
         hub.broadcastText("x");
         hub.completeAll();
 

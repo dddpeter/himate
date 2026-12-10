@@ -137,8 +137,8 @@ services:
 | POST | `/api/v1/himate/sessions/{id}/compact` | 手动触发会话记忆压缩（绕过自动阈值/冷却；会话生成中拒绝，返回 `{ok, outcome}`：compacted/nothing_to_compact/busy/failed） |
 | POST | `/api/v1/himate/chat/stream/join` | 观看窗口接入活跃会话流（SSE） |
 | POST | `/api/v1/himate/chat/stream/cancel` | 取消会话正在运行的流（停止按钮：脱离订阅；底层生成继续至自然结束，锁由收尾器释放，幂等） |
-| POST | `/api/v1/himate/chat/interject` | 生成中插话（不打断）：注入活跃流每轮请求尾部，模型从下一轮看到；无活跃流返回 NO_ACTIVE_STREAM |
-| GET | `/api/v1/himate/chat/streams/active` | 活跃流列表（多窗口自动接入） |
+| POST | `/api/v1/himate/chat/interject` | 生成中插话（不打断）：注入活跃流每轮请求尾部，模型从下一轮看到；无活跃流返回 NO_ACTIVE_STREAM；仅发起端（X-Client-Id 匹配 owner）可插话，观看端返回 NOT_OWNER，队列达 16 条返回 TOO_MANY |
+| GET | `/api/v1/himate/chat/streams/active` | 活跃流列表（多窗口自动接入；含 ownerId 供观看端判定输入排队） |
 | GET/PUT | `/api/v1/himate/config/{key}` | app_config KV 读写 |
 | GET/POST | `/api/v1/himate/model-profiles` | 模型档案列表（含提供商）/新增 |
 | DELETE | `/api/v1/himate/model-profiles/{id}` | 删除模型档案 |
@@ -173,7 +173,7 @@ services:
 | GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |
 | DELETE | `/api/v1/himate/memories?uri=` | 删除共享记忆（契约未实测，失败降级只读） |
 
-SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `durationMs` 耗时）/ `thinking`（原生思考流）/ `round`（agent 循环第 N 轮 LLM 调用）/ `round_stat`（每轮 token/耗时小计）/ `progress`（搜索/抓取预算进度）/ `media` / `skill`（用户指定技能强制注入）/ `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。done 前的 `usage` 事件携带 token 用量、`rounds`（权威轮数）与 `durationMs`（总耗时）。
+SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `durationMs` 耗时）/ `thinking`（原生思考流）/ `round`（agent 循环第 N 轮 LLM 调用）/ `round_stat`（每轮 token/耗时小计）/ `progress`（搜索/抓取预算进度）/ `media` / `skill`（用户指定技能强制注入）/ `error`（含类型化 code：SESSION_BUSY、FILE_PARSE、UPSTREAM_FAIL、INTERNAL）/ `done`。done 前的 `usage` 事件携带 token 用量、`rounds`（权威轮数）与 `durationMs`（总耗时）。多端会话：`interjected`（插话受理广播，所有订阅端渲染插话气泡）。所有请求头 `X-Client-Id`（浏览器实例 uuid，axios interceptor + SSE fetch 手动注入）标识发起端身份。
 
 生成中插话：`POST /chat/interject`——不打断当前回复，把用户补充指示注入活跃流（每轮请求携带，`ChatRequest` transformer 追加），模型从下一轮看到；无进行中的流返回 `NO_ACTIVE_STREAM`（前端回退普通发送）。
 

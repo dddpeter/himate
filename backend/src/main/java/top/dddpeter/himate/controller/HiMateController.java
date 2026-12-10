@@ -124,10 +124,12 @@ public class HiMateController {
      * <p>{@code produces} 必须显式带 {@code charset=UTF-8}：否则响应默认按 ISO-8859-1 写出，中文变 '?'。
      */
     @PostMapping(value = "/chat/stream", produces = "text/event-stream;charset=UTF-8")
-    public SseEmitter chatStream(@RequestBody ChatRequest request) {
+    public SseEmitter chatStream(@RequestBody ChatRequest request,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Client-Id",
+                    required = false) String clientId) {
         requireMessage(request);
-        log.info("chatStream: sessionId={}, messageChars={}", request.getSessionId(),
-                request.getMessage() == null ? 0 : request.getMessage().length());
+        log.info("chatStream: sessionId={}, messageChars={}, clientId={}", request.getSessionId(),
+                request.getMessage() == null ? 0 : request.getMessage().length(), clientId);
         // 超时 0 = 不限时。Tomcat 的 async 超时是「自流开始起的绝对时长」而非空闲计时，
         // 任何正值都会把健康运行中的长流掐断（hub 被摘、BUDGET_EXHAUSTED/自动续跑事件无人
         // 接收）——轮数预算加码后 >5 分钟是长任务常态。上游挂死有模型客户端读超时兜底
@@ -142,7 +144,7 @@ public class HiMateController {
         emitter.onCompletion(() -> log.debug("SSE 完成: sessionId={}", request.getSessionId()));
         sseExecutor.execute(() -> {
             try {
-                service.chatStream(request, emitter);
+                service.chatStream(request, emitter, clientId);
             } catch (Exception e) {
                 if (HiMateService.isClientDisconnect(e)) {
                     log.debug("SSE 客户端断开: sessionId={}", request.getSessionId());
@@ -222,11 +224,13 @@ public class HiMateController {
      * 前端回退为普通发送（等价于流已结束的排队发送）。
      */
     @PostMapping("/chat/interject")
-    public Map<String, Object> interject(@RequestBody Map<String, Object> body) {
+    public Map<String, Object> interject(@RequestBody Map<String, Object> body,
+            @org.springframework.web.bind.annotation.RequestHeader(value = "X-Client-Id",
+                    required = false) String clientId) {
         String sessionId = (String) body.get("sessionId");
         String message = (String) body.get("message");
         log.info("interject: sessionId={}", sessionId);
-        return service.interject(sessionId, message);
+        return service.interject(sessionId, message, clientId);
     }
 
     /** 拉取会话消息的服务端副本（跨浏览器历史同步）。 */

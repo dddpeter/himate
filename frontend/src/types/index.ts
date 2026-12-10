@@ -139,6 +139,8 @@ export interface Message {
   fileUrl?: string
   /** 附件在服务端的路径（存储相对名或绝对路径）：点击文件行打开通用预览 */
   filePath?: string
+  /** 多附件（新版字段）：旧单附件消息由 loadMessages 迁移为单元素数组 */
+  files?: { name: string; path: string; url?: string; kind: 'image' | 'doc' }[]
   timestamp: number
   toolCalls?: ToolCall[]
   thinking?: ThinkingStep[]
@@ -151,6 +153,8 @@ export interface Message {
   error?: string
   /** 错误码（SESSION_BUSY/FILE_PARSE/IMAGE_INVALID/UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/INTERNAL） */
   errorCode?: string
+  /** 排队中（观看端发件箱 PLAN-MULTI-CLIENT-SESSION R3）：气泡显示「排队中」，流收尾自动发出 */
+  queued?: boolean
   /** 上游原始错误 body（错误事件的 detail，折叠展示用于排障） */
   errorDetail?: string
   /** 该气泡已重试过（点重试清错保留过程后置位；气泡尾部挂「已重试」标记，随消息持久化） */
@@ -291,6 +295,8 @@ export interface ChatRequest {
   sessionId?: string
   filePath?: string
   fileType?: string
+  /** 多附件列表（单附件时同时写旧 filePath/fileType，升级窗口期对旧后端仍可用） */
+  attachments?: { name: string; path: string; type: string }[]
   /** 前端生成的用户消息 id（观看端复用同一 id，多窗口合并去重） */
   clientUserMessageId?: string
   /** 前端生成的 assistant 消息 id（用途同上） */

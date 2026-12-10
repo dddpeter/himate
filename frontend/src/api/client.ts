@@ -7,6 +7,17 @@ const http = axios.create({
   timeout: 120_000,
 })
 
+/** 本机 clientId（X-Client-Id 头，PLAN-MULTI-CLIENT-SESSION R2）：惰性生成并持久化，
+ *  多端并发模型里作为「发起端 owner」身份凭证；跨设备（浏览器实例）唯一。 */
+export function getClientId(): string {
+  let id = localStorage.getItem('himate.clientId')
+  if (!id) {
+    id = crypto.randomUUID()
+    localStorage.setItem('himate.clientId', id)
+  }
+  return id
+}
+
 /** token 存取（AuthGate 持久化在 localStorage，这里只读）。
  * 精确白名单而非 /auth/ 子串：PUT /auth/password（改密码）等认证后端点必须带 token；
  * 子串匹配还会误伤路径含 /auth/ 的业务接口（如 sessionId 恰为 auth）。 */
@@ -17,6 +28,9 @@ http.interceptors.request.use((config) => {
   if (token && !AUTH_EXEMPT(config.url)) {
     config.headers.Authorization = `Bearer ${token}`
   }
+  // X-Client-Id 全局注入（PLAN-MULTI-CLIENT-SESSION R2）：一处覆盖所有 XHR 端点，新端点不漏；
+  // 手写 fetch 的 SSE 两处（chat/stream 与 join）在 useSSE 内单独补头
+  config.headers['X-Client-Id'] = getClientId()
   return config
 })
 
@@ -110,6 +124,8 @@ export interface ActiveStream {
   sessionId: string
   startedAt: number
   userMessage: string
+  /** 发起端 clientId（X-Client-Id）：本端身份一致视为 owner，否则观看端（输入排队） */
+  ownerId?: string
   /** 仅 includeStopped 时出现：用户已叫停的余热流（后台收尾中，锁未释放） */
   stopped?: boolean
 }

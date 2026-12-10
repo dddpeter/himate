@@ -15,8 +15,8 @@ class HiMateServiceWatchdogTest {
 
     private final ConcurrentHashMap<String, Boolean> stoppedTurns = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, StreamHub> streamHubs = new ConcurrentHashMap<>();
-    private final StreamHub hubA = new StreamHub(null, "msg", null, null);
-    private final StreamHub hubB = new StreamHub(null, "msg2", null, null);
+    private final StreamHub hubA = new StreamHub(null, "msg", null, null, "");
+    private final StreamHub hubB = new StreamHub(null, "msg2", null, null, "");
 
     @Test
     void 幽灵仍在_标记与hub都在_不跳过() {

@@ -57,12 +57,19 @@ class StreamHub {
     /** 发起端的消息 id（观看端复用，保证合并去重）。 */
     private final String userMessageId;
     private final String assistantId;
+    /** 发起端 clientId（X-Client-Id 头，唯一 owner）；空=未声明（无头旧端，插话放行）。 */
+    private final String ownerId;
 
-    StreamHub(SseEmitter mainEmitter, String userMessage, String userMessageId, String assistantId) {
+    StreamHub(SseEmitter mainEmitter, String userMessage, String userMessageId, String assistantId, String ownerId) {
         this.userMessage = userMessage == null ? "" : userMessage;
         this.userMessageId = userMessageId == null || userMessageId.isBlank() ? "watch-u-" + startedAt : userMessageId;
         this.assistantId = assistantId == null || assistantId.isBlank() ? "watch-a-" + startedAt : assistantId;
+        this.ownerId = ownerId == null ? "" : ownerId.trim();
         subscribers.add(mainEmitter);
+    }
+
+    String ownerId() {
+        return ownerId;
     }
 
     long startedAt() {

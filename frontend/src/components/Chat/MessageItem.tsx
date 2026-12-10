@@ -320,6 +320,13 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
               </span>
             </span>
           )}
+          {isUser && message.queued && (
+            <span className="message-item__meta-end">
+              <span className="message-item__queued" data-tip="当前会话在另一窗口生成中，本条排队等待自动发出">
+                排队中
+              </span>
+            </span>
+          )}
           {!isUser && (message.usage || (message.agentRounds != null && message.agentRounds > 1)) && (
             <span className="message-item__meta-end">
               <RoundsBadge
@@ -334,6 +341,36 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
 
         {/* 回复过程折叠组：思考/工具/技能按发生顺序交替，最下面是最终文本（时序化气泡） */}
         {!isUser && <TurnProcess message={message} />}
+
+        {/* 多附件（files 数组）：图片缩略图 + 文档文件卡片；旧单附件消息已由 loadMessages 迁移 */}
+        {message.files && message.files.length > 0 && (
+          <div className="message-item__attachments">
+            {message.files.filter((f) => f.kind === 'image').map((f) => (
+              <img
+                key={f.path}
+                src={f.url}
+                alt={f.name}
+                className="message-media message-media--image message-media--zoomable"
+                onClick={() => setPreview(f.url!)}
+              />
+            ))}
+            {message.files.filter((f) => f.kind === 'doc').map((f) => (
+              f.path ? (
+                <button
+                  key={f.path}
+                  type="button"
+                  className="message-item__file message-item__file--link"
+                  data-tip="点击预览"
+                  onClick={() => openFilePreview(f.path, f.name)}
+                >
+                  <Icon.Doc /> {f.name}
+                </button>
+              ) : (
+                <div key={f.name} className="message-item__file"><Icon.Doc /> {f.name}</div>
+              )
+            ))}
+          </div>
+        )}
 
         {message.fileName && (
           message.filePath ? (
