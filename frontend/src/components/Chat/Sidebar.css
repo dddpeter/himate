@@ -1,4 +1,10 @@
 .sidebar {
+  /* 侧栏局部字号阶梯：整体比全站基准大一档（xs 12→13、sm 13→14、base 14→15、lg 15→16），
+     只在本容器内生效，不污染聊天区/其他面板。10px/18px 等标题档硬编码字号不动。 */
+  --sidebar-text-xs: 13px;
+  --sidebar-text-sm: 14px;
+  --sidebar-text-base: 15px;
+  --sidebar-text-lg: 16px;
   width: var(--sidebar-w);
   flex-shrink: 0;
   background: var(--color-sidebar); /* 侧栏独立面色：明度深一档+饱和度更高（暗 bg0.155→侧0.105 / 亮 bg0.93→侧0.86），着色面板感 */
@@ -44,7 +50,7 @@
   width: 48px;
   height: auto;
   padding: var(--space-2) 0;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   text-align: center;
 }
 
@@ -118,7 +124,7 @@
 }
 
 .sidebar__rail-status {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-muted);
 }
 .sidebar__rail-status--down {
@@ -148,7 +154,7 @@
 }
 
 .sidebar__flyout-head {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   font-weight: 600;
   color: var(--color-faint);
     letter-spacing: 0.02em;
@@ -188,7 +194,7 @@
   padding: 7px 4px 7px 8px;
   background: none;
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
   text-align: left;
   border-radius: 8px;
   transition: color 0.15s;
@@ -247,7 +253,7 @@
   padding: 7px 4px 7px 7px;
 }
 .sidebar__flyout-subempty {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
   padding: 4px 8px 6px 7px;
 }
@@ -295,13 +301,13 @@
 
 .sidebar__flyout-meta {
   flex-shrink: 0;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
 }
 
 .sidebar__flyout-empty {
   padding: 12px 10px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-muted);
   text-align: center;
 }
@@ -316,7 +322,7 @@
   border-top: 1px solid var(--color-border-light);
   border-radius: 0;
   color: var(--color-text-secondary);
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   transition: color 0.15s, background 0.15s;
 }
 .sidebar__flyout-foot:hover {
@@ -371,7 +377,7 @@
   border: 1px solid color-mix(in srgb, var(--color-primary) 32%, transparent);
   background: var(--color-primary-lighter); /* 淡淡的主题色底（6~9% 透明度） */
   color: var(--color-primary);
-  font-size: var(--text-lg);
+  font-size: var(--sidebar-text-lg);
   font-weight: 700;
   transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
 }
@@ -407,7 +413,7 @@
 }
 
 .sidebar__nav-title {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   font-weight: 600;
     letter-spacing: 0.06em;
   color: var(--color-faint);
@@ -423,7 +429,7 @@
   height: 38px;
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
   transition: background 0.15s, color 0.15s;
 }
 
@@ -468,7 +474,7 @@
   display: flex;
   align-items: center;
   gap: var(--space-2);
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
 }
 
@@ -490,7 +496,7 @@
 }
 
 .sidebar__footer-ver {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
   margin-top: var(--space-1);
 }
@@ -565,7 +571,7 @@
   border: none;
   padding: 8px 9px;
   text-align: left;
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
   color: inherit;
   cursor: pointer;
   border-radius: 8px;
@@ -582,7 +588,7 @@
   flex: 1;
   min-width: 0;
   padding: 7px 9px;
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
   font-family: inherit;
   color: var(--color-text);
   background: none;
@@ -602,9 +608,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  /* 比界面基准字号小一号（--ui-font-size 设置可调，纯比例跟随——设置最小 12px 时
-     算出 11px 仍成立，不设 max 下限：比例关系优先，可读性由用户字号设置自己兜底） */
-  font-size: calc(var(--ui-font-size, 14px) - 1px);
+  /* 字号与上级分区标题（--text-xs）保持一致，避免层级错位 */
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   transition: color 0.15s ease;
 }
@@ -711,7 +716,7 @@
 }
 
 .sidebar__session-del--confirm {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: #fff;
   background: var(--color-error);
   padding: 3px 8px;
@@ -753,9 +758,91 @@
 .sidebar__project-add .sidebar__project-chevron {
   color: inherit;
 }
-/* 未分组分区头：与项目头同构，顶部留出与项目区分隔的间距 */
-.sidebar__project-head--ungrouped {
+/* ---- 顶层分区标题行（项目 / 未分组 / 已归档 / 已归档项目）：同一套骨架，靠 icon 颜色区分 ----
+   与项目分区同级：分组标题不再缩在项目列表里，各自独立成段 */
+.sidebar__section-bar {
+  /* 整行即折叠开关（button 重置）：左内边距与项目行 8px 对齐，与标题自身 padding 叠加后同起点 */
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  width: 100%;
+  padding: 0 2px 0 0;
+  background: none;
+  border: none;
+  border-radius: 8px;
+  text-align: left;
+  transition: background 0.15s ease;
+}
+.sidebar__section-bar:hover {
+  background: var(--color-hover);
+}
+/* 「项目」自带独立标题栏（右侧有两个操作按钮），与 section-bar 共用标题排版 */
+.sidebar__section-bar .sidebar__nav-title,
+.sidebar__project-bar .sidebar__nav-title {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  letter-spacing: 0.04em;
+}
+/* 「项目」标题本身即一键折叠/展开开关（与 section-bar 同观感）：按钮重置 + 悬停底色 */
+.sidebar__project-bar__toggle {
+  background: none;
+  border: none;
+  font-family: inherit;
+  text-align: left;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.sidebar__project-bar__toggle:hover {
+  background: var(--color-hover);
+}
+/* 分区图标：尺寸统一，颜色由下面的 --project/--ungrouped/--archived 决定 */
+.sidebar__section-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+.sidebar__section-icon svg {
+  width: 13px;
+  height: 13px;
+}
+/* 三种分区色（跟随主题）：项目=主题主色，未分组=辅助青色，已归档=灰 */
+.sidebar__section-icon--project {
+  color: var(--color-primary);
+}
+.sidebar__section-icon--ungrouped {
+  color: var(--color-cyan);
+}
+.sidebar__section-icon--archived {
+  color: var(--color-faint);
+}
+/* 计数徽标：跟在标题文字后面，弱化成数字 · 不抢标题 */
+.sidebar__section-bar .sidebar__section-count {
+  margin-left: 2px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--color-hover);
+  color: var(--color-muted);
+  font-size: 10px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+/* 归档两段与上方会话列表之间留出间距，视觉上独立成段 */
+.sidebar__archived,
+.sidebar__archived-projects {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
   margin-top: var(--space-2);
+}
+/* 归档分区内的会话行保持一层缩进（与项目内会话行一致） */
+.sidebar__archived .sidebar__session {
+  margin-left: 14px;
 }
 
 .sidebar__project {
@@ -781,7 +868,7 @@
   background: none;
   border: none;
   padding: 6px 8px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
   text-align: left;
@@ -812,7 +899,7 @@
 }
 .sidebar__project-count {
   flex-shrink: 0;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
   background: var(--color-hover);
   border-radius: 8px;
@@ -840,7 +927,7 @@
   align-items: center;
   gap: 4px;
   padding: 4px 6px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   background: rgba(229, 72, 77, 0.08);
   border-radius: 8px;
@@ -860,16 +947,21 @@
   white-space: nowrap;
 }
 .sidebar__project-empty {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
   padding: 2px 8px 4px 26px;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* 项目内会话行缩进一层 */
+/* 项目内会话：标题文字左缘 = 项目行 icon 左缘（容器内 36px）
+   项目行 10+8(pad)+12(箭头)+6(gap) = 36；会话行 10+0(margin)+6(pad)+20(状态位占位) = 36 */
 .sidebar__project .sidebar__session {
-  margin-left: 14px;
+  margin-left: 0;
+}
+.sidebar__project .sidebar__session-btn,
+.sidebar__project .sidebar__session-rename {
+  padding-left: 6px;
 }
 
 /* ---- 已归档项目分组：行 = 名称 + 会话数 + 恢复按钮；只露条目数不露会话 ---- */
@@ -920,7 +1012,7 @@
   width: 100%;
   justify-content: flex-start;
   padding: 7px 10px;
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
 }
 
 .sidebar__actions-menu .sidebar__move-item:disabled {
@@ -945,7 +1037,7 @@
   background: none;
   border: none;
   padding: 6px 8px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
   border-radius: 6px;
@@ -961,7 +1053,7 @@
 }
 .sidebar__move-current-tag {
   margin-left: auto;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
 }
 .sidebar__move-sep {
@@ -997,7 +1089,7 @@
   justify-content: space-between;
 }
 .project-dialog__title {
-  font-size: var(--text-base);
+  font-size: var(--sidebar-text-base);
   font-weight: 600;
   color: var(--color-text);
 }
@@ -1008,7 +1100,7 @@
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
 }
 .project-dialog__close:hover {
   color: var(--color-text);
@@ -1018,12 +1110,12 @@
   display: flex;
   flex-direction: column;
   gap: 4px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
 }
 .project-dialog__field > em {
   font-style: normal;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
 }
 .project-dialog__field input {
@@ -1032,7 +1124,7 @@
   border-radius: 8px;
   color: var(--color-text);
   padding: 8px 10px;
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
   outline: none;
 }
 .project-dialog__field input:focus {
@@ -1042,7 +1134,7 @@
   background: none;
   border: none;
   text-align: left;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-muted);
   cursor: pointer;
   padding: 2px 0;
@@ -1057,7 +1149,7 @@
 }
 .project-dialog__env > em {
   font-style: normal;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
 }
 .project-dialog__env-row {
@@ -1072,7 +1164,7 @@
   border-radius: 8px;
   color: var(--color-text);
   padding: 6px 8px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   outline: none;
   min-width: 0;
 }
@@ -1083,7 +1175,7 @@
   border-radius: 8px;
   color: var(--color-text);
   padding: 6px 8px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   outline: none;
   min-width: 0;
 }
@@ -1098,7 +1190,7 @@
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
 }
 .project-dialog__env-del:hover {
   color: var(--color-error);
@@ -1112,14 +1204,14 @@
   color: var(--color-muted);
   cursor: pointer;
   padding: 4px 10px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
 }
 .project-dialog__env-add:hover {
   color: var(--color-text);
   border-color: var(--color-primary);
 }
 .project-dialog__error {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-error);
   margin: 0;
 }
@@ -1135,7 +1227,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   padding: 7px 14px;
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
 }
 .project-dialog__btn:hover {
   color: var(--color-text);
@@ -1165,7 +1257,7 @@
   border: 1px dashed var(--color-border);
   border-radius: 8px;
   color: var(--color-muted);
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   cursor: pointer;
   text-align: left;
   white-space: nowrap;
@@ -1192,7 +1284,7 @@
 .project-dialog__dir-path {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text);
   white-space: nowrap;
   overflow: hidden;
@@ -1203,7 +1295,7 @@
 .project-dialog__dir-primary {
   font-style: normal;
   flex-shrink: 0;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-primary);
   border: 1px solid currentColor;
   border-radius: 6px;
@@ -1216,7 +1308,7 @@
   cursor: pointer;
   padding: 2px 5px;
   border-radius: 6px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   flex-shrink: 0;
 }
 .project-dialog__dir-del:hover {
@@ -1235,7 +1327,7 @@
   border-radius: 8px;
   color: var(--color-text);
   padding: 6px 8px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   outline: none;
 }
 .project-dialog__dir-add input:focus {
@@ -1274,7 +1366,7 @@
   justify-content: space-between;
 }
 .dir-picker__title {
-  font-size: var(--text-base);
+  font-size: var(--sidebar-text-base);
   font-weight: 600;
   color: var(--color-text);
 }
@@ -1285,7 +1377,7 @@
   cursor: pointer;
   padding: 4px 6px;
   border-radius: 6px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
 }
 .dir-picker__close:hover {
   color: var(--color-text);
@@ -1299,7 +1391,7 @@
 .dir-picker__path code {
   flex: 1;
   min-width: 0;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   background: var(--color-surface-2);
   border: 1px solid var(--color-border);
@@ -1319,7 +1411,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   padding: 6px 10px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
 }
 .dir-picker__up:hover:not(:disabled) {
   color: var(--color-text);
@@ -1347,7 +1439,7 @@
   background: none;
   border: none;
   padding: 7px 9px;
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
   border-radius: 6px;
@@ -1365,13 +1457,13 @@
   color: var(--color-muted);
 }
 .dir-picker__hint {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
   padding: 10px;
   margin: 0;
 }
 .dir-picker__error {
-  font-size: var(--text-xs);
+  font-size: var(--sidebar-text-xs);
   color: var(--color-error);
   padding: 10px;
   margin: 0;
@@ -1388,7 +1480,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   padding: 7px 14px;
-  font-size: var(--text-sm);
+  font-size: var(--sidebar-text-sm);
 }
 .dir-picker__btn:hover:not(:disabled) {
   color: var(--color-text);

@@ -172,7 +172,16 @@ const Icon = {
       <path d="M13 5v2" /><path d="M13 11v2" /><path d="M13 17v2" />
     </svg>
   ),
+  /** 项目分区头（lucide layers）：层叠表示一个项目聚合多个工作目录 */
   Folder: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polygon points="12 2 2 7 12 12 22 7 12 2" />
+      <polyline points="2 17 12 22 22 17" />
+      <polyline points="2 12 12 17 22 12" />
+    </svg>
+  ),
+  /** 项目条目（lucide folder）：与顶部分区头的 layers 区分——分区头是「一组」，条目是一个具体项目 */
+  Project: () => (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
     </svg>
@@ -334,6 +343,8 @@ const UNGROUPED_ID = '__ungrouped__'
 const ARCHIVED_ID = '__archived__'
 /** 已归档项目分组在折叠集合中的哨兵 id（同上） */
 const ARCHIVED_PROJECTS_ID = '__archived_projects__'
+/** 顶层「项目」分区折叠态（一级）：与各项目自己的折叠态互不影响 */
+const PROJECTS_SECTION_ID = '__projects_section__'
 
 function readCollapsedProjects(): Set<string> {
   try {
@@ -562,25 +573,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
   const archivedProjectsCollapsed = collapsedProjects.has(ARCHIVED_PROJECTS_ID)
 
-  /** 可折叠分区 id 全集：项目分区 + 未分组 + 已归档（有归档会话时） */
-  const collapsibleIds = [
-    ...projects.map((p) => p.id),
-    UNGROUPED_ID,
-    ...(archivedSessions.length > 0 ? [ARCHIVED_ID] : []),
-    ...(archivedProjects.length > 0 ? [ARCHIVED_PROJECTS_ID] : []),
-  ]
-  /** 是否所有分区均已折叠：决定一键按钮当前语义是「全部展开」还是「全部折叠」 */
-  const allCollapsed = collapsibleIds.every((id) => collapsedProjects.has(id))
-
-  /** 全部展开（collapse=false）/全部折叠（collapse=true）：作用于项目分区 + 未分组 + 已归档，
-   *  走同一持久化键——重启后恢复用户离开时的展开/折叠状态 */
-  const toggleAllProjectSections = (collapse: boolean) => {
-    setCollapsedProjects(() => {
-      const next = collapse ? new Set<string>(collapsibleIds) : new Set<string>()
-      try { localStorage.setItem(PROJECT_COLLAPSE_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
-      return next
-    })
-  }
+  /** 「项目」分区自身是否折叠（一级）：只控制项目条目这一层的显隐，
+   *  不动各项目内部的会话展开状态——它们由 collapsedProjects 里各自的 id 独立记忆 */
+  const projectsSectionCollapsed = collapsedProjects.has(PROJECTS_SECTION_ID)
 
   /** 会话行（项目内 / 未分组共用）；projects 非空时多一个「移动到项目」入口 */
   const renderSession = (s: SessionMeta) => {
@@ -740,23 +735,25 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     </div>
   )
 
-  /** 未分组分区头（无项目时叫「历史会话」）：与项目头同构，可折叠，计数随列表变化 */
+  /** 未分组分区头（无项目时叫「历史会话」）：与「项目」同级的顶层标题行，可折叠，计数随列表变化 */
   const renderUngroupedHead = (label: string) => (
-    <div className="sidebar__project-head sidebar__project-head--ungrouped">
-      <button
-        type="button"
-        className="sidebar__project-toggle"
-        onClick={() => toggleProjectCollapse(UNGROUPED_ID)}
-        data-tip={ungroupedCollapsed ? '展开' : '折叠'}
-      >
-        <span className={`sidebar__project-chevron ${ungroupedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
-          <Icon.Chevron />
-        </span>
-        <Icon.Inbox />
-        <span className="sidebar__project-name">{label}</span>
-        <span className="sidebar__project-count">{ungrouped.length}</span>
-      </button>
-    </div>
+    /* 整行即折叠开关（曾只有行尾小箭头可点，点击目标太小） */
+    <button
+      type="button"
+      className="sidebar__section-bar"
+      data-tip={ungroupedCollapsed ? '展开' : '折叠'}
+      aria-expanded={!ungroupedCollapsed}
+      onClick={() => toggleProjectCollapse(UNGROUPED_ID)}
+    >
+      <span className="sidebar__nav-title">
+        <span className="sidebar__section-icon sidebar__section-icon--ungrouped" aria-hidden="true"><Icon.Inbox /></span>
+        {label}
+        <span className="sidebar__section-count">{ungrouped.length}</span>
+      </span>
+      <span className={`sidebar__project-chevron ${ungroupedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+        <Icon.Chevron />
+      </span>
+    </button>
   )
 
   const openCreateDialog = () => {
@@ -857,17 +854,26 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
 
           {/* 项目区常驻：保证零项目时也有创建入口；有项目时带「全部展开/折叠」一键操作 */}
           <div className="sidebar__project-bar">
-            <p className="sidebar__nav-title">项目</p>
+            <button
+              type="button"
+              className="sidebar__nav-title sidebar__project-bar__toggle"
+              aria-expanded={!projectsSectionCollapsed}
+              aria-label={projectsSectionCollapsed ? '展开项目区' : '折叠项目区'}
+              onClick={() => toggleProjectCollapse(PROJECTS_SECTION_ID)}
+            >
+              <span className="sidebar__section-icon sidebar__section-icon--project" aria-hidden="true"><Icon.Folder /></span>
+              项目
+            </button>
             {projects.length > 0 && (
               <button
                 type="button"
                 className="sidebar__project-add"
-                data-tip={allCollapsed ? '全部展开' : '全部折叠'}
-                aria-label={allCollapsed ? '全部展开' : '全部折叠'}
-                aria-expanded={!allCollapsed}
-                onClick={() => toggleAllProjectSections(!allCollapsed)}
+                data-tip={projectsSectionCollapsed ? '展开项目列表' : '折叠项目列表'}
+                aria-label={projectsSectionCollapsed ? '展开项目列表' : '折叠项目列表'}
+                aria-expanded={!projectsSectionCollapsed}
+                onClick={() => toggleProjectCollapse(PROJECTS_SECTION_ID)}
               >
-                <span className={`sidebar__project-chevron ${allCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                <span className={`sidebar__project-chevron ${projectsSectionCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <polyline points="6 9 12 15 18 9" />
                   </svg>
@@ -884,7 +890,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               <span>新建项目（分组会话 · 绑定工作目录）</span>
             </button>
           )}
-          {projects.length > 0 && (
+          {projects.length > 0 && !projectsSectionCollapsed && (
             <>
               {projects.map((p) => {
                 const list = byProject.get(p.id) ?? []
@@ -901,7 +907,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                         <span className={`sidebar__project-chevron ${isCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
                           <Icon.Chevron />
                         </span>
-                        <Icon.Folder />
+                        <Icon.Project />
                         <span className="sidebar__project-name" data-tip={p.dirs.length ? p.dirs.join(" ; ") : p.name}>{p.name}</span>
                       </button>
                       <span className="sidebar__project-actions">
@@ -942,10 +948,10 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                   </div>
                 )
               })}
-              {renderUngroupedHead('未分组')}
             </>
           )}
-          {projects.length === 0 && renderUngroupedHead('历史会话')}
+          {/* 未分组：与「项目」同级的顶层分区（曾缩在项目列表内部，层级与视觉都低了一档） */}
+          {renderUngroupedHead(projects.length > 0 ? '未分组' : '历史会话')}
 
           {!ungroupedCollapsed && ungrouped.map(renderSession)}
           {!ungroupedCollapsed && projects.length > 0 && !ungrouped.length && (
@@ -954,44 +960,46 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
 
           {/* 已归档分区（「删除」的新语义：隐藏不删，可恢复） */}
           {archivedSessions.length > 0 && (
-            <div className="sidebar__project sidebar__archived">
-              <div className="sidebar__project-head">
-                <button
-                  type="button"
-                  className="sidebar__project-toggle"
-                  onClick={() => toggleProjectCollapse(ARCHIVED_ID)}
-                  data-tip={archivedCollapsed ? '展开' : '折叠'}
-                >
-                  <span className={`sidebar__project-chevron ${archivedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
-                    <Icon.Chevron />
-                  </span>
-                  <Icon.Archive />
-                  <span className="sidebar__project-name">已归档</span>
-                  <span className="sidebar__project-count">{archivedSessions.length}</span>
-                </button>
-              </div>
+            <div className="sidebar__archived">
+              <button
+                type="button"
+                className="sidebar__section-bar"
+                data-tip={archivedCollapsed ? '展开' : '折叠'}
+                aria-expanded={!archivedCollapsed}
+                onClick={() => toggleProjectCollapse(ARCHIVED_ID)}
+              >
+                <span className="sidebar__nav-title">
+                  <span className="sidebar__section-icon sidebar__section-icon--archived" aria-hidden="true"><Icon.Archive /></span>
+                  已归档
+                  <span className="sidebar__section-count">{archivedSessions.length}</span>
+                </span>
+                <span className={`sidebar__project-chevron ${archivedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                  <Icon.Chevron />
+                </span>
+              </button>
               {!archivedCollapsed && archivedSessions.map(renderArchivedSession)}
             </div>
           )}
 
           {/* 已归档项目分组（「删除项目」的新语义）：只露条目数，不露会话；可整体恢复到项目列表 */}
           {archivedProjects.length > 0 && (
-            <div className="sidebar__project sidebar__archived-projects">
-              <div className="sidebar__project-head">
-                <button
-                  type="button"
-                  className="sidebar__project-toggle"
-                  onClick={() => toggleProjectCollapse(ARCHIVED_PROJECTS_ID)}
-                  data-tip={archivedProjectsCollapsed ? '展开' : '折叠'}
-                >
-                  <span className={`sidebar__project-chevron ${archivedProjectsCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
-                    <Icon.Chevron />
-                  </span>
-                  <Icon.Folder />
-                  <span className="sidebar__project-name">已归档项目</span>
-                  <span className="sidebar__project-count">{archivedProjects.length}</span>
-                </button>
-              </div>
+            <div className="sidebar__archived-projects">
+              <button
+                type="button"
+                className="sidebar__section-bar"
+                data-tip={archivedProjectsCollapsed ? '展开' : '折叠'}
+                aria-expanded={!archivedProjectsCollapsed}
+                onClick={() => toggleProjectCollapse(ARCHIVED_PROJECTS_ID)}
+              >
+                <span className="sidebar__nav-title">
+                  <span className="sidebar__section-icon sidebar__section-icon--archived" aria-hidden="true"><Icon.ArchiveBox /></span>
+                  已归档项目
+                  <span className="sidebar__section-count">{archivedProjects.length}</span>
+                </span>
+                <span className={`sidebar__project-chevron ${archivedProjectsCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                  <Icon.Chevron />
+                </span>
+              </button>
               {!archivedProjectsCollapsed && archivedProjects.map((p) => (
                 <div key={p.id} className="sidebar__archived-project-row">
                   <span className="sidebar__session-title" data-tip={`已归档 · ${p.sessionCount} 条会话`}>{p.name}</span>
@@ -1113,7 +1121,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                       <span className={`sidebar__flyout-chevron ${expanded ? 'sidebar__flyout-chevron--open' : ''}`}>
                         <Icon.Chevron />
                       </span>
-                      <span className="sidebar__flyout-icon"><Icon.Folder /></span>
+                      <span className="sidebar__flyout-icon"><Icon.Project /></span>
                       <span className="sidebar__flyout-main">
                         <span className="sidebar__flyout-title">{p.name}</span>
                         <span className="sidebar__flyout-meta">{list.length} 个会话</span>
