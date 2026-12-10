@@ -64,6 +64,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     /** 凭证预检端点（拿一次 tenant_access_token；比 SDK auth 服务更薄，失败原因直读 code）。 */
     private static final String TOKEN_ENDPOINT =
             "https://open.feishu.cn/open-apis/auth/v3/tenant_access_token/internal";
+    /** bot/v3/info 端点（取机器人自身 open_id，群聊 @ 判定用，2026-12-10-feishu-group-mention）。 */
+    private static final String BOT_INFO_ENDPOINT =
+            "https://open.feishu.cn/open-apis/bot/v3/info";
 
     /** 通道状态（PLAN-FEISHU-UPGRADE §二.6）：WS SDK 无连接回调，CONNECTED 为预检通过的乐观标记。 */
     enum State {
@@ -80,6 +83,11 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     /** REST 客户端按凭证指纹缓存复用：SDK 每个 Client 独立 token 缓存，逐条新建会反复走取 token 往返。 */
     private volatile com.lark.oapi.Client apiClient;
     private volatile String apiClientKey;
+    /** 机器人 open_id 按凭证指纹缓存（群聊 @ 判定用，镜像 api() 模式）；失败不缓存结果，只记指纹+时间供节流。 */
+    private volatile String botOpenId;
+    private volatile String botOpenIdKey;
+    private volatile long botOpenIdFailAt;
+    private volatile String botOpenIdFailKey;
     private final CopyOnWriteArraySet<ChannelListener> listeners = new CopyOnWriteArraySet<>();
 
     public FeishuChannel(FeishuSettings settings) {
@@ -184,16 +192,7 @@ public class FeishuChannel implements Channel, FeishuCardApi {
      */
     static String precheckError(String appId, String appSecret) {
         try {
-            String body = "{\"app_id\":\"" + jsonEscape(appId) + "\",\"app_secret\":\"" + jsonEscape(appSecret) + "\"}";
-            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
-                    .uri(java.net.URI.create(TOKEN_ENDPOINT))
-                    .header("Content-Type", "application/json")
-                    .timeout(java.time.Duration.ofSeconds(5))
-                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
-                    .build();
-            java.net.http.HttpResponse<String> resp =
-                    PRECHECK_HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
-            JsonNode node = POST_JSON.readTree(resp.body());
+            JsonNode node = POST_JSON.readTree(postTenantTokenRaw(appId, appSecret));
             if (node.path("code").asInt(-1) == 0 && !node.path("tenant_access_token").asText("").isBlank()) {
                 return null;
             }
@@ -206,6 +205,75 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         } catch (Exception e) {
             log.warn("飞书凭证预检异常: {}", e.getMessage());
             return "连不上飞书开放平台（网络/代理问题）：" + e.getMessage();
+        }
+    }
+
+    /** POST tenant_access_token 端点返回原始响应体（precheckError 与 botOpenId 共用的薄封装）。 */
+    private static String postTenantTokenRaw(String appId, String appSecret) throws Exception {
+        String body = "{\"app_id\":\"" + jsonEscape(appId) + "\",\"app_secret\":\"" + jsonEscape(appSecret) + "\"}";
+        java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                .uri(java.net.URI.create(TOKEN_ENDPOINT))
+                .header("Content-Type", "application/json")
+                .timeout(java.time.Duration.ofSeconds(5))
+                .POST(java.net.http.HttpRequest.BodyPublishers.ofString(body))
+                .build();
+        java.net.http.HttpResponse<String> resp =
+                PRECHECK_HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+        return resp.body();
+    }
+
+    /**
+     * 机器人 open_id（群聊 @ 判定用，2026-12-10-feishu-group-mention Task 3）：取自 bot/v3/info，
+     * 按凭证指纹缓存（镜像 {@link #api()} 模式）。fail-closed：取不到返回 null 且不缓存结果，
+     * 同指纹失败 {@link #BOT_OPEN_ID_FAIL_THROTTLE_MS} 窗口内节流。冷启动首条群聊消息有一次网络往返，
+     * 命中缓存后零开销（线程纪律：WS 回调线程可接受的一次性代价）。
+     */
+    private String botOpenId() {
+        FeishuSettings.Config cfg = settings.current();
+        if (cfg.appId().isBlank() || cfg.appSecret().isBlank()) {
+            return null;
+        }
+        String key = cfg.appId() + ":" + cfg.appSecret();
+        String cached = botOpenId;
+        if (cached != null && key.equals(botOpenIdKey)) {
+            return cached;
+        }
+        if (botOpenIdFailAt != 0 && key.equals(botOpenIdFailKey)
+                && System.currentTimeMillis() - botOpenIdFailAt < BOT_OPEN_ID_FAIL_THROTTLE_MS) {
+            return null;
+        }
+        try {
+            JsonNode tokenNode = POST_JSON.readTree(postTenantTokenRaw(cfg.appId(), cfg.appSecret()));
+            if (tokenNode.path("code").asInt(-1) != 0) {
+                log.warn("飞书 bot open_id 获取失败（tenant_access_token）: code={} msg={}",
+                        tokenNode.path("code").asInt(-1), tokenNode.path("msg").asText(""));
+                botOpenIdFailKey = key;
+                botOpenIdFailAt = System.currentTimeMillis();
+                return null;
+            }
+            java.net.http.HttpRequest request = java.net.http.HttpRequest.newBuilder()
+                    .uri(java.net.URI.create(BOT_INFO_ENDPOINT))
+                    .header("Authorization", "Bearer " + tokenNode.path("tenant_access_token").asText(""))
+                    .timeout(java.time.Duration.ofSeconds(5))
+                    .GET()
+                    .build();
+            java.net.http.HttpResponse<String> resp =
+                    PRECHECK_HTTP.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            String openId = extractBotOpenId(resp.body());
+            if (openId == null) {
+                log.warn("飞书 bot open_id 获取失败（bot/v3/info 无 open_id）：群聊 @ 将不响应（fail-closed）");
+                botOpenIdFailKey = key;
+                botOpenIdFailAt = System.currentTimeMillis();
+                return null;
+            }
+            botOpenId = openId;
+            botOpenIdKey = key;
+            return openId;
+        } catch (Exception e) {
+            log.warn("飞书 bot open_id 获取异常: {}", e.getMessage());
+            botOpenIdFailKey = key;
+            botOpenIdFailAt = System.currentTimeMillis();
+            return null;
         }
     }
 
@@ -361,10 +429,19 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             String chatId = msg.getChatId();
             String chatType = "p2p".equals(msg.getChatType()) ? "p2p" : "group";
             String msgType = msg.getMessageType();
+            boolean p2p = "p2p".equals(chatType);
+            // 群聊 @判定（2026-12-10-feishu-group-mention）：mentions 命中机器人 open_id 才算 @；
+            // fail-closed——mentions 空或 open_id 取不到一律 false（未 @ 的群聊消息不触发 openId 网络调用），
+            // 群聊事件最终由派发器开关+白名单门控；p2p 视为永远被 @（口径不变）
+            MentionEvent[] mentions = p2p ? null : msg.getMentions();
+            boolean mentionMe = p2p
+                    || (mentions != null && mentions.length > 0 && isBotMentioned(mentions, botOpenId()));
             // 附件类消息无文本语义（评审 P1-3）：置空走派发器的默认提问/提示，别把 content 原始 JSON 当提问
             String text = isAttachmentType(msgType) ? "" : extractText(msg.getContent());
+            if (!p2p) {
+                text = stripMentionPlaceholders(text); // 群聊剥 @_user_N 占位符，p2p 不适用
+            }
             long ts = toEpochMs(msg.getCreateTime(), System.currentTimeMillis());
-            boolean mentionMe = "p2p".equals(chatType); // 群聊 @判定一期不做（p2p only），群聊事件由派发器白名单+mention 双门拦
             InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts,
                     msg.getMessageId(), msgType, extractFileKey(msgType, msg.getContent()),
                     extractFileName(msgType, msg.getContent()));
