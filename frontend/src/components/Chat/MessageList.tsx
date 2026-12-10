@@ -71,7 +71,8 @@ function fmtTokensShort(n?: number): string {
  *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
  *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
  *  ——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回底部附近（≤64px）
- *  自动恢复跟随。程序化滚动一律瞬时（无动画）：smooth 动画途中的 scroll 事件距底
+ *  自动恢复跟随；离底且会话活跃时 5s 无滚动也自动恢复跟随（到点只复核是否仍离底）。
+ *  程序化滚动一律瞬时（无动画）：smooth 动画途中的 scroll 事件距底
  *  超过阈值，会把 stick 误判成 false 导致跟随停摆。 */
 /** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
 const COLLAPSE_PAGE = 20
@@ -87,6 +88,12 @@ export default function MessageList() {
   const lastCount = useRef(0)
   /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
   const stickToBottom = useRef(true)
+  /** 最近一次程序化跳底的时间戳：跳底触发的 scroll 事件是异步派发的，若派发前流式
+   *  内容又增高（单条 delta 增高 >64px 很常见），事件处理器会按「新 scrollHeight -
+   *  已设 scrollTop」误判用户离底 → stick 翻 false → 跟随停摆，且用户没滚动就不会
+   *  再有滚动事件去挂静置恢复——这就是「没动滚轮却不再自动跟底」的根源。
+   *  跳底后 100ms 内的 scroll 事件一律忽略（handleScroll 顶部短路）。 */
+  const lastJumpAtRef = useRef(0)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
   const [showBackToBottom, setShowBackToBottom] = useState(false)
   /** 已展开的较早消息条数（渐进加载）：非活动会话默认只渲染最近 COLLAPSE_PAGE 条，
@@ -96,11 +103,26 @@ export default function MessageList() {
   const loadAnchorRef = useRef(0)
   /** 单页加载中的节流锁：惯性滚动会在一帧内多次触顶 */
   const loadingRef = useRef(false)
-  /** 上滑静置自动恢复跟随：会话进行中且用户上滑离底后，5s 无滚动即自动恢复跟随跳底。
-   *  让用户回看思考过程不被强拽，但停留足够久（5s）说明已看完，流式继续时不至于越落越远。
-   *  activeNow 持于 ref 供定时器闭包读取，避免重挂定时器 */
+  /** 上滑离底静置自动恢复跟随：离底且会话活跃后，5s 无滚动即恢复跟随跳底。到点只复核
+   *  stillAway——流若在这 5s 内恰好结束也照样回底（用户停在半路看不见收尾，2026-12-10 定）。
+   *  挂定时器入口有两处：handleScroll（滚动离底时）与跟随 effect（流式中已离底但无新
+   *  滚动事件时兜底，防「程序滚动误判离底后无事件可挂」的死局）。 */
   const idleTimerRef = useRef<number | undefined>(undefined)
   const activeNowRef = useRef(false)
+  /** 挂 5s 静置定时器（幂等：已有定时器不重复挂；handleScroll 每次滚动先清后挂） */
+  const armIdleTimer = () => {
+    if (idleTimerRef.current !== undefined) return
+    idleTimerRef.current = window.setTimeout(() => {
+      idleTimerRef.current = undefined
+      const box = bottomRef.current?.parentElement?.parentElement
+      if (!box) return
+      const stillAway = box.scrollHeight - box.scrollTop - box.clientHeight > 64
+      if (!stillAway) return
+      stickToBottom.current = true
+      setShowBackToBottom(false)
+      jumpToBottom()
+    }, 5000)
+  }
   useEffect(() => () => window.clearTimeout(idleTimerRef.current), [])
 
   // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
@@ -130,7 +152,10 @@ export default function MessageList() {
    *  会把 stick 打成 false，跟随随之停摆（动画没滚完就「停在中途」的根源） */
   const jumpToBottom = () => {
     const el = bottomRef.current?.parentElement?.parentElement
-    if (el) el.scrollTop = el.scrollHeight
+    if (el) {
+      lastJumpAtRef.current = Date.now()
+      el.scrollTop = el.scrollHeight
+    }
   }
 
   /** 进入会话与回合开始的跳底（useLayoutEffect：绘制前执行，用户看不到中间态）。
@@ -160,6 +185,10 @@ export default function MessageList() {
    *  （程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底）；
    *  触顶（≤48px）时再放一页较早消息 */
   const handleScroll = () => {
+    // 程序化跳底触发的 scroll 事件一律忽略（100ms 窗口）：它异步派发，若派发前流式内容
+    // 又增高 >64px，会按新 scrollHeight 误判「用户离底」把 stick 打成 false——跟随停摆
+    // 且用户没滚动就再无滚动事件，静置恢复也无从挂起（见 lastJumpAtRef 注释）
+    if (Date.now() - lastJumpAtRef.current < 100) return
     // 滚动容器是 .chat-body（.message-list 的父元素，overflow-y:auto 在它身上）；
     // bottomRef 的父元素是 .message-list 自身——它不滚动，读它的 scrollTop 恒为 0/不触发
     const el = bottomRef.current?.parentElement?.parentElement
@@ -169,20 +198,11 @@ export default function MessageList() {
     stickToBottom.current = distance <= 64
     setShowBackToBottom(!stickToBottom.current)
     if (el.scrollTop <= 48) loadEarlier(el)
-    // 上滑离底 + 会话进行中 → 起 5s 静置定时器：期间任何滚动都重置；到点且仍活跃
-    // 则自动恢复跟随（把当前会话置回粘底状态）。静置或非活跃会话不拽
+    // 上滑离底 + 会话进行中 → 挂 5s 静置定时器：期间任何滚动都先清后挂；到点仍离底
+    // 则自动恢复跟随。静置或非活跃会话不拽
     window.clearTimeout(idleTimerRef.current)
-    if (!stickToBottom.current && activeNowRef.current) {
-      idleTimerRef.current = window.setTimeout(() => {
-        const box = bottomRef.current?.parentElement?.parentElement
-        if (!box) return
-        const stillAway = box.scrollHeight - box.scrollTop - box.clientHeight > 64
-        if (!activeNowRef.current || !stillAway) return
-        stickToBottom.current = true
-        setShowBackToBottom(false)
-        jumpToBottom()
-      }, 5000)
-    }
+    idleTimerRef.current = undefined
+    if (!stickToBottom.current && activeNowRef.current) armIdleTimer()
   }
 
   /** 加载一页更早消息（滚动触顶与顶部哨兵共用）：节流防惯性滚动一帧内重复累加 */
@@ -226,6 +246,10 @@ export default function MessageList() {
     // 用户已上滑（stickToBottom=false）时不强拽：思考过程想看多久看多久。
     if ((countChanged || currentStreaming) && stickToBottom.current) {
       jumpToBottom()
+    } else if (currentStreaming && !stickToBottom.current) {
+      // 流式中已离底但无滚动事件（程序滚动误判等路径）：兜底挂静置定时器，保证 5s
+      // 后仍能自愈回底。不先 clear——静置定时器要能在 delta 连发之间存活
+      armIdleTimer()
     }
   }, [messages, currentStreaming])
 

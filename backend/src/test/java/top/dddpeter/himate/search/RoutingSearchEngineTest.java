@@ -15,7 +15,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * RoutingSearchEngine 单测：引擎委托、tavily 无 key 回退、惰性构建与 key 变更重建。
+ * RoutingSearchEngine 单测：引擎委托、tavily 无 key 回退、惰性构建与 key 变更重建、
+ * 引擎全不可用时返回结构化配置指引。
  */
 class RoutingSearchEngineTest {
 
@@ -109,12 +110,14 @@ class RoutingSearchEngineTest {
     }
 
     @Test
-    void 引擎全不可用时返回空结果不抛异常() {
+    void 引擎全不可用时返回配置指引不抛异常() {
         WebSearchSettings settings = new WebSearchSettings(memoryStore(), "tavily", "");
         RoutingSearchEngine router = new RoutingSearchEngine(settings, null,
                 key -> new StubEngine("tavily"));
 
         WebSearchResults results = router.search(WebSearchRequest.from("任何词"));
-        assertTrue(results.results().isEmpty());
+        assertEquals(1, results.results().size());
+        assertTrue(results.results().get(0).snippet().contains("联网搜索当前不可用"),
+                "降级应为结构化配置指引而非空洞 0 条结果");
     }
 }

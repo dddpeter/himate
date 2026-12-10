@@ -746,47 +746,60 @@ export default function InputArea() {
                 )}
               </button>
               {skillMenuOpen && (
-                <div className="input-area__skill-menu" role="menu">
-                  {skillList != null && enabledSkills.length > 0 && (
-                    <div className="input-area__skill-search">
-                      <input
-                        type="text"
-                        value={skillQuery}
-                        onChange={(e) => setSkillQuery(e.target.value)}
-                        placeholder="搜索技能…"
-                        aria-label="搜索技能"
-                        spellCheck={false}
-                      />
-                      {skillQuery && (
-                        <button type="button" className="input-area__skill-search-clear" onClick={() => setSkillQuery('')} aria-label="清空搜索">✕</button>
-                      )}
+                <div className="tpl-backdrop" onMouseDown={(e) => { if (e.target === e.currentTarget) setSkillMenuOpen(false) }}>
+                  <aside className="tpl-drawer input-area__skill-drawer" role="dialog" aria-modal="true" aria-label="指定技能">
+                    <div className="tpl-drawer__head">
+                      <span className="tpl-drawer__title">指定技能</span>
+                      <button type="button" className="tpl-dialog__close" onClick={() => setSkillMenuOpen(false)} aria-label="关闭">✕</button>
                     </div>
-                  )}
-                  {skillList == null && <div className="input-area__skill-empty">加载中…</div>}
-                  {skillList != null && enabledSkills.length === 0 && (
-                    <div className="input-area__skill-empty">暂无已启用技能（可在设置中启用）</div>
-                  )}
-                  {skillList != null && enabledSkills.length > 0 && visibleSkills.length === 0 && (
-                    <div className="input-area__skill-empty">无匹配技能</div>
-                  )}
-                  {visibleSkills.map((s) => {
-                    const on = selectedSkills.includes(s.name)
-                    return (
-                      <button
-                        key={s.name}
-                        type="button"
-                        role="menuitemcheckbox"
-                        aria-checked={on}
-                        className={`input-area__skill-item ${on ? 'on' : ''}`}
-                        onClick={() => toggleSkill(s.name)}
-                        data-tip={s.description}
-                      >
-                        <span className="input-area__skill-check" aria-hidden>{on ? '✓' : ''}</span>
-                        <span className="input-area__skill-name">{s.name}</span>
-                        {s.description && <span className="input-area__skill-desc">{s.description}</span>}
-                      </button>
-                    )
-                  })}
+                    <p className="tpl-drawer__hint">勾选后本轮强制加载该技能全文（SKILL.md），不依赖模型自主判断</p>
+                    {skillList != null && enabledSkills.length > 0 && (
+                      <div className="input-area__skill-search input-area__skill-search--drawer">
+                        <input
+                          type="text"
+                          value={skillQuery}
+                          onChange={(e) => setSkillQuery(e.target.value)}
+                          placeholder="搜索技能…"
+                          aria-label="搜索技能"
+                          spellCheck={false}
+                          autoFocus
+                        />
+                        {skillQuery && (
+                          <button type="button" className="input-area__skill-search-clear" onClick={() => setSkillQuery('')} aria-label="清空搜索">✕</button>
+                        )}
+                      </div>
+                    )}
+                    <div className="tpl-drawer__body input-area__skill-list">
+                      {skillList == null && <div className="input-area__skill-empty">加载中…</div>}
+                      {skillList != null && enabledSkills.length === 0 && (
+                        <div className="input-area__skill-empty">暂无已启用技能（可在设置中启用）</div>
+                      )}
+                      {skillList != null && enabledSkills.length > 0 && visibleSkills.length === 0 && (
+                        <div className="input-area__skill-empty">无匹配技能</div>
+                      )}
+                      {visibleSkills.map((s) => {
+                        const on = selectedSkills.includes(s.name)
+                        return (
+                          <button
+                            key={s.name}
+                            type="button"
+                            role="menuitemcheckbox"
+                            aria-checked={on}
+                            className={`input-area__skill-item ${on ? 'on' : ''}`}
+                            onClick={() => toggleSkill(s.name)}
+                            title={s.description}
+                          >
+                            <span className="input-area__skill-check" aria-hidden>{on ? '✓' : ''}</span>
+                            <span className="input-area__skill-name">{s.name}</span>
+                            {s.description && <span className="input-area__skill-desc">{s.description}</span>}
+                          </button>
+                        )
+                      })}
+                    </div>
+                    <div className="tpl-drawer__foot">
+                      <button type="button" className="tpl-btn" onClick={() => setSkillMenuOpen(false)}>完成（已选 {selectedSkills.length} 项）</button>
+                    </div>
+                  </aside>
                 </div>
               )}
             </div>

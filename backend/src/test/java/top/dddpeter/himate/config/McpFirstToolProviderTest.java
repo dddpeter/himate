@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -23,7 +24,7 @@ import static org.mockito.Mockito.when;
 
 /**
  * McpFirstToolProvider 单测：MCP 与内置工具同名时 MCP 优先（内置被遮蔽）、异名共存、
- * 无 MCP 时全量内置、热重载后即时用新 provider。
+ * 无 MCP 时全量内置、热重载后即时用新 provider、内置保护名单反向豁免（搜索除外）。
  */
 class McpFirstToolProviderTest {
 
@@ -37,6 +38,14 @@ class McpFirstToolProviderTest {
         @Tool("内置版写文件")
         public String write_file(@P("路径") String path, @P("内容") String content) {
             return "ok";
+        }
+    }
+
+    /** 搜索豁免测试桩：webSearch 与 MCP 场景同名（内置保护名单用）。 */
+    static class SearchDemoTools {
+        @Tool("内置版搜索")
+        public String webSearch(@P("关键词") String query) {
+            return "builtin-search:" + query;
         }
     }
 
@@ -130,5 +139,49 @@ class McpFirstToolProviderTest {
 
         assertTrue(tools.containsKey("fresh_tool"), "重载后新工具应出现");
         assertTrue(tools.containsKey("read_file"), "内置工具仍应保留");
+    }
+
+    @Test
+    void 搜索同名时内置保护名单反向豁免() {
+        // 2026-12-10 定案：MCP 工具优先于内置的，但搜索工具除外——内置 webSearch 带
+        // 预算守卫与降级指引，同名 MCP 工具被剔除、内置版本胜出
+        ToolProviderResult mcpResult = ToolProviderResult.builder()
+                .add(tool("webSearch", "MCP 版搜索", (req, mem) -> "mcp-search"))
+                .build();
+        McpManager manager = mock(McpManager.class);
+        ToolProvider current = mock(ToolProvider.class);
+        when(manager.provider()).thenReturn(current);
+        when(current.provideTools(org.mockito.ArgumentMatchers.any(ToolProviderRequest.class)))
+                .thenReturn(mcpResult);
+        McpFirstToolProvider provider = new McpFirstToolProvider(manager,
+                List.of(new SearchDemoTools()), Set.of("webSearch"));
+
+        Map<String, AiServiceTool> tools = byName(provider.provideTools(request()));
+
+        assertEquals(1, tools.size());
+        assertEquals("内置版搜索", tools.get("webSearch").toolSpecification().description());
+        // 内置胜出版本只包重复调用熔断，不再有 McpToolGuard 内层
+        assertInstanceOf(ToolRepetitionGuard.class, tools.get("webSearch").toolExecutor());
+    }
+
+    @Test
+    void 保护名单外同名仍mcp优先() {
+        ToolProviderResult mcpResult = ToolProviderResult.builder()
+                .add(tool("webSearch", "MCP 版搜索", (req, mem) -> "mcp-search"))
+                .build();
+        McpManager manager = mock(McpManager.class);
+        ToolProvider current = mock(ToolProvider.class);
+        when(manager.provider()).thenReturn(current);
+        when(current.provideTools(org.mockito.ArgumentMatchers.any(ToolProviderRequest.class)))
+                .thenReturn(mcpResult);
+        // 不传保护名单（旧构造器）：同名 MCP 版本照旧胜出
+        McpFirstToolProvider provider = new McpFirstToolProvider(manager, List.of(new SearchDemoTools()));
+
+        Map<String, AiServiceTool> tools = byName(provider.provideTools(request()));
+
+        assertEquals(1, tools.size());
+        assertEquals("MCP 版搜索", tools.get("webSearch").toolSpecification().description());
+        assertInstanceOf(McpToolGuard.class,
+                assertInstanceOf(ToolRepetitionGuard.class, tools.get("webSearch").toolExecutor()).delegate());
     }
 }

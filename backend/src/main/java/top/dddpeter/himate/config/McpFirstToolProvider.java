@@ -24,6 +24,11 @@ import java.util.Set;
  * MCP 工具全部保留，内置工具中与 MCP 同名的剔除，从而同名工具在模型侧只看到 MCP 版本、
  * 调用时也只执行 MCP 版本。
  *
+ * <p>例外（内置保护名单）：构造时可传入保护名单（如内置搜索 webSearch），名单内的内置工具
+ * 与 MCP 同名时反向豁免——内置版本胜出、MCP 版本被剔除。来历：2026-12-10 定案「MCP 工具
+ * 优先于内置的，但是搜索工具除外」——内置搜索带会话级预算守卫与无引擎降级指引，不希望被
+ * MCP 版本顶掉。
+ *
  * <p>热重载语义：本对象在 assistant 构建时创建并长期持有，每次 {@link #provideTools}} 都向 {@link McpManager} 取当前 provider，
  * MCP 重载后已缓存的 assistant 立即用上新工具集，无需逐出缓存。
  *
@@ -40,13 +45,26 @@ public class McpFirstToolProvider implements ToolProvider {
     /** 构造时解析好的内置工具（不可变；对象集合在 assistant 生命周期内固定）。 */
     private final List<AiServiceTool> builtinTools;
 
+    /**
+     * 内置保护名单：名单内名字与 MCP 同名冲突时内置版本胜出（MCP 版本剔除），
+     * 与全局「MCP 优先」相反；空集合即维持纯 MCP 优先。
+     */
+    private final Set<String> protectedBuiltinNames;
+
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects) {
+        this(manager, builtinToolObjects, Set.of());
+    }
+
+    public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
+            Set<String> protectedBuiltinNames) {
         this.manager = manager;
+        this.protectedBuiltinNames = Set.copyOf(protectedBuiltinNames);
         this.builtinTools = builtinToolObjects.stream()
                 .map(ToolService::findTools)
                 .flatMap(List::stream)
                 .toList();
-        log.info("MCP 优先工具合并器就绪：内置工具 {} 个", builtinTools.size());
+        log.info("MCP 优先工具合并器就绪：内置工具 {} 个，保护名单 {}",
+                builtinTools.size(), protectedBuiltinNames.isEmpty() ? "空" : protectedBuiltinNames);
     }
 
     @Override
@@ -71,7 +89,17 @@ public class McpFirstToolProvider implements ToolProvider {
         tools.forEach(tool -> mcpNames.add(tool.name()));
         for (AiServiceTool builtin : builtinTools) {
             if (mcpNames.contains(builtin.name())) {
-                log.debug("工具 [{}] 同名冲突，MCP 版本优先，内置版本被遮蔽", builtin.name());
+                if (protectedBuiltinNames.contains(builtin.name())) {
+                    // 保护名单内的内置工具反向豁免：MCP 版本被剔除、内置版本胜出（搜索豁免）。
+                    // 因 MCP 工具先行加入，需按名移除其包装版本再补内置版（内置版同样包熔断）。
+                    tools.removeIf(tool -> tool.name().equals(builtin.name()));
+                    tools.add(builtin.toBuilder()
+                            .toolExecutor(new ToolRepetitionGuard(builtin.toolExecutor()))
+                            .build());
+                    log.debug("工具 [{}] 属内置保护名单（如搜索豁免），MCP 同名版本被剔除", builtin.name());
+                } else {
+                    log.debug("工具 [{}] 同名冲突，MCP 版本优先，内置版本被遮蔽", builtin.name());
+                }
                 continue;
             }
             // 内置工具同样包重复调用熔断：死循环不分内外（事故样本正是内置 shell 工具）

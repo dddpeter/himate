@@ -53,6 +53,15 @@ public class AssistantRegistry {
     private static final Logger log = LoggerFactory.getLogger(AssistantRegistry.class);
 
     public static final String DEFAULT_PROFILE_ID = "default";
+
+    /**
+     * MCP 同名冲突时反向豁免的内置保护名单：内置搜索（webSearch）带会话级搜索预算守卫与
+     * 无引擎降级指引（2026-12-10 定案「MCP 工具优先于内置的，但是搜索工具除外」），
+     * 同名 MCP 工具会被剔除；名单外维持 MCP 优先。内置搜索完全未配置时清单中本就没有
+     * webSearch，MCP 同名工具自然顶上，无需额外分支。
+     */
+    static final Set<String> MCP_MERGE_PROTECTED_BUILTIN_TOOLS = Set.of("webSearch");
+
     private static final int MAX_CACHE_SIZE = 32;
     private static final long MEMORY_TTL_MINUTES = 30;
 
@@ -455,7 +464,7 @@ public class AssistantRegistry {
                 Set<String> chatToolNames = builtinToolNames(chatTools);
                 // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
                 HallucinatedToolRecovery.registerKnownNames(chatToolNames);
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools))
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools, MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             }
@@ -463,7 +472,8 @@ public class AssistantRegistry {
                 List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
                 Set<String> researchToolNames = builtinToolNames(researchTools);
                 HallucinatedToolRecovery.registerKnownNames(researchToolNames);
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools))
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -483,7 +493,7 @@ public class AssistantRegistry {
             List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
             Set<String> researchToolNames = builtinToolNames(researchTools);
             HallucinatedToolRecovery.registerKnownNames(researchToolNames);
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools))
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools, MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -494,7 +504,7 @@ public class AssistantRegistry {
             Set<String> chatToolNames = builtinToolNames(chatTools);
             // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
             HallucinatedToolRecovery.registerKnownNames(chatToolNames);
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools))
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools, MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
         }

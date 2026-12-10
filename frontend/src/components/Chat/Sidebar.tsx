@@ -540,6 +540,54 @@ const ArchivedRow = memo(function ArchivedRow({ session: s, projectName, onSwitc
   )
 })
 
+/** rail 浮层会话行（历史/项目子级/归档三态共用）：独立 memo，流式期间非目标行跳过重渲染 */
+interface RailSessionRowProps {
+  session: SessionMeta
+  active: boolean
+  live: boolean
+  done: boolean
+  tip: string
+  busy: boolean
+  variant?: 'normal' | 'sub' | 'archived'
+  onSwitch: (id: string) => void
+  onAction: (id: string) => void
+}
+
+const RailSessionRow = memo(function RailSessionRow({
+  session: s, active, live, done, tip, busy, variant = 'normal', onSwitch, onAction,
+}: RailSessionRowProps) {
+  const cls = variant === 'normal'
+    ? `sidebar__flyout-item ${active ? 'sidebar__flyout-item--active' : ''}`
+    : `sidebar__flyout-item sidebar__flyout-item--${variant} ${active ? 'sidebar__flyout-item--active' : ''}`
+  return (
+    <div className={cls}>
+      <button type="button" className="sidebar__flyout-main-btn" onClick={() => onSwitch(s.id)} data-tip={tip}>
+        <span className="sidebar__flyout-main">
+          <span className="sidebar__flyout-title">
+            {variant !== 'archived' && <LiveIndicator on={live} done={done} />}
+            {s.title}
+          </span>
+        </span>
+      </button>
+      {variant === 'archived' ? (
+        <button type="button" className="sidebar__flyout-act" onClick={() => onAction(s.id)} data-tip="恢复会话">
+          <Icon.Restore />
+        </button>
+      ) : (
+        <button
+          type="button"
+          className="sidebar__flyout-act"
+          onClick={() => onAction(s.id)}
+          disabled={busy}
+          data-tip={busy ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
+        >
+          <Icon.Archive />
+        </button>
+      )}
+    </div>
+  )
+})
+
 /** 未分组分区在折叠集合中的哨兵 id：与项目共用同一套持久化与折叠交互 */
 const UNGROUPED_ID = '__ungrouped__'
 /** 已归档分区在折叠集合中的哨兵 id（同上） */
@@ -602,6 +650,12 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     return archived ? `${base}\n（已归档，点击打开）` : base
   }
   const sessionListRef = useRef<HTMLDivElement>(null)
+  /** rail 浮层切换会话：切换 + 收浮层 + 回聊天视图（依赖仅 store 稳定动作，引用恒稳） */
+  const railSwitch = useCallback((id: string) => {
+    switchSession(id)
+    setRailMenu(null)
+    goChat()
+  }, [switchSession])
 
   // 正在聊天的会话 = 本浏览器标记 ∪ 服务端活跃流（跨浏览器可见）；
   // 用户已叫停的旧流不计入（停止按钮语义：UI 不再转，后端余热生成不算）
@@ -1030,7 +1084,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                             if (collapsedProjects.has(p.id)) toggleProjectCollapse(p.id)
                             goChat()
                           }} data-tip="在此项目下新建会话">
-                          <Icon.Plus />
+                          <Icon.NewChat />
                         </button>
                         <button type="button" className="sidebar__session-del" onClick={() => openEditDialog(p)} data-tip="编辑项目">
                           <Icon.Pencil />
@@ -1146,58 +1200,34 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               <p className="sidebar__flyout-empty">还没有会话</p>
             )}
             {visibleSessions.map((s) => (
-              <div
+              <RailSessionRow
                 key={s.id}
-                className={`sidebar__flyout-item ${s.id === sessionId ? 'sidebar__flyout-item--active' : ''}`}
-              >
-                <button
-                  type="button"
-                  className="sidebar__flyout-main-btn"
-                  onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
-                  data-tip={tooltipOf(s)}
-                >
-                  <span className="sidebar__flyout-main">
-                    <span className="sidebar__flyout-title">
-                      <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
-                      {s.title}
-                    </span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  className="sidebar__flyout-act"
-                  onClick={() => archiveSession(s.id)}
-                  disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-                  data-tip={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
-                >
-                  <Icon.Archive />
-                </button>
-              </div>
+                session={s}
+                active={s.id === sessionId}
+                live={liveSessionIds.has(s.id)}
+                done={doneSessionIds.has(s.id)}
+                tip={tooltipOf(s)}
+                busy={!!busySessions[s.id] || !!streamingSessions[s.id]}
+                onSwitch={railSwitch}
+                onAction={archiveSession}
+              />
             ))}
             {archivedSessions.length > 0 && (
               <>
                 <p className="sidebar__flyout-head sidebar__flyout-head--group">已归档</p>
                 {archivedSessions.map((s) => (
-                  <div key={s.id} className="sidebar__flyout-item sidebar__flyout-item--archived">
-                    <button
-                      type="button"
-                      className="sidebar__flyout-main-btn"
-                      onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
-                      data-tip={tooltipOf(s, true)}
-                    >
-                      <span className="sidebar__flyout-main">
-                        <span className="sidebar__flyout-title">{s.title}</span>
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      className="sidebar__flyout-act"
-                      onClick={() => restoreSession(s.id)}
-                      data-tip="恢复会话"
-                    >
-                      <Icon.Restore />
-                    </button>
-                  </div>
+                  <RailSessionRow
+                    key={s.id}
+                    session={s}
+                    active={s.id === sessionId}
+                    live={false}
+                    done={false}
+                    tip={tooltipOf(s, true)}
+                    busy={false}
+                    variant="archived"
+                    onSwitch={railSwitch}
+                    onAction={restoreSession}
+                  />
                 ))}
               </>
             )}
@@ -1245,40 +1275,25 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                       onClick={() => { newSession(p.id); setRailMenu(null); goChat() }}
                       data-tip="在此项目下新建会话"
                     >
-                      <Icon.Plus />
+                      <Icon.NewChat />
                     </button>
                   </div>
                   {expanded && (
                     <div className="sidebar__flyout-sub">
                       {list.length === 0 && <p className="sidebar__flyout-subempty">暂无会话，点 + 新建</p>}
                       {list.map((s) => (
-                        <div
+                        <RailSessionRow
                           key={s.id}
-                          className={`sidebar__flyout-item sidebar__flyout-item--sub ${s.id === sessionId ? 'sidebar__flyout-item--active' : ''}`}
-                        >
-                          <button
-                            type="button"
-                            className="sidebar__flyout-main-btn"
-                            onClick={() => { switchSession(s.id); setRailMenu(null); goChat() }}
-                            data-tip={tooltipOf(s)}
-                          >
-                            <span className="sidebar__flyout-main">
-                              <span className="sidebar__flyout-title">
-                                <LiveIndicator on={liveSessionIds.has(s.id)} done={doneSessionIds.has(s.id)} />
-                                {s.title}
-                              </span>
-                            </span>
-                          </button>
-                          <button
-                            type="button"
-                            className="sidebar__flyout-act"
-                            onClick={() => archiveSession(s.id)}
-                            disabled={!!busySessions[s.id] || !!streamingSessions[s.id]}
-                            data-tip={busySessions[s.id] || streamingSessions[s.id] ? '会话正在生成中，无法归档' : '归档会话（可恢复）'}
-                          >
-                            <Icon.Archive />
-                          </button>
-                        </div>
+                          session={s}
+                          active={s.id === sessionId}
+                          live={liveSessionIds.has(s.id)}
+                          done={doneSessionIds.has(s.id)}
+                          tip={tooltipOf(s)}
+                          busy={!!busySessions[s.id] || !!streamingSessions[s.id]}
+                          variant="sub"
+                          onSwitch={railSwitch}
+                          onAction={archiveSession}
+                        />
                       ))}
                     </div>
                   )}
