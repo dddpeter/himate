@@ -80,7 +80,8 @@ export default function InputArea() {
   const confirmPending = (sessionConfirms[sessionId]?.length ?? 0) > 0
   // 会话级模型/强度选择：切换只影响当前会话
   const currentModelId = sessionModels[sessionId] || ''
-  const currentEffort = sessionEfforts[sessionId] || ''
+  // 未显式选择时新会话默认 low（省思考量）；显式选「默认强度」存 ''，走后端全局默认/上游默认
+  const currentEffort = sessionEfforts[sessionId] ?? 'low'
   // 会话级对话模式（ask=只答不干 / plan=只出计划 / craft=自由执行）
   const currentChatMode = sessionChatModes[sessionId] || 'craft'
 

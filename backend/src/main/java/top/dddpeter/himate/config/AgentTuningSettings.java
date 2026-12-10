@@ -29,7 +29,10 @@ public class AgentTuningSettings {
     public static final String KEY_TOOL_CHAT_ROUND_TRIPS = "agent.tool.chat-round-trips";
     public static final String KEY_TOOL_RESEARCH_ROUND_TRIPS = "agent.tool.research-round-trips";
     public static final String KEY_TOOL_AUTO_RESUME = "agent.tool.auto-resume";
-    /** 默认推理强度（db 键；空 = 不设置，走上游默认）。会话级选择优先于此值。 */
+    /**
+     * 默认推理强度（db 键）。会话级选择优先于此值；db 无记录（出厂/全新实例）兜底 low，
+     * 显式清除（空串记录）才是「不设置走上游默认」。
+     */
     public static final String KEY_DEFAULT_REASONING_EFFORT = "agent.default.reasoning-effort";
     /** 意图分类器推理强度（db 键；空 = 不设置，走模型默认）。分类只需一个意图标签，不需思考链。 */
     public static final String KEY_CLASSIFY_REASONING_EFFORT = "agent.classify.reasoning-effort";
@@ -83,8 +86,13 @@ public class AgentTuningSettings {
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
-        this.defaultReasoningEffort = rawEffort == null || rawEffort.isBlank() ? null
-                : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawEffort);
+        if (rawEffort == null) {
+            // 出厂兜底：db 无记录（全新实例）默认 low；显式清除落空串记录，重启后不会被兜底覆盖
+            this.defaultReasoningEffort = "low";
+        } else {
+            this.defaultReasoningEffort = rawEffort.isBlank() ? null
+                    : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawEffort);
+        }
         String rawClassifyEffort = store.getConfig(KEY_CLASSIFY_REASONING_EFFORT);
         this.classifyReasoningEffort = rawClassifyEffort == null || rawClassifyEffort.isBlank() ? null
                 : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawClassifyEffort);
@@ -198,14 +206,15 @@ public class AgentTuningSettings {
     /** 意图分类模型档案 id（db 可配；null/空 = default 档案）。volatile：设置页写、分类线程读。 */
     private volatile String classifyProfileId;
 
-    /** 默认推理强度（db 可配；null/空 = 不设置）。volatile：设置页写、请求线程读。 */
+    /** 默认推理强度（db 可配；无记录出厂兜底 low，显式清除=null 不设置）。volatile：设置页写、请求线程读。 */
     private volatile String defaultReasoningEffort;
 
     /** 意图分类器推理强度（db 可配；null/空 = 不设置）。volatile：设置页写、分类器构建时读。 */
     private volatile String classifyReasoningEffort;
 
     /**
-     * 默认推理强度（全局兜底）：会话级未显式选择时用它；空串 = 不设置，走上游默认。
+     * 默认推理强度（全局兜底）：会话级未显式选择时用它；空串 = 不设置，走上游默认；
+     * db 无记录时出厂兜底 low（见构造器）。
      *
      * <p>实测依据（3425 网关 group/never-stuck，同一 prompt）：unset 105 reasoning_tokens、
      * minimal 21、low 18、high 63、medium 114——medium 比不设更费，low/minimal 才真省。
@@ -215,7 +224,7 @@ public class AgentTuningSettings {
         return v != null && !v.isBlank() ? v : "";
     }
 
-    /** 保存默认推理强度（空串=清除回不设置；非法档位抛 IllegalArgumentException）。先落库后改内存。 */
+    /** 保存默认推理强度（空串=显式清除落空串记录，不回落出厂兜底；非法档位抛 IllegalArgumentException）。先落库后改内存。 */
     public void saveDefaultReasoningEffort(String value) {
         String v = value == null ? "" : value.strip();
         if (!v.isEmpty() && !top.dddpeter.himate.llm.ReasoningEffort.isAllowed(v)) {

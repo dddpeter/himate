@@ -7,10 +7,12 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 /**
- * 意图分类器推理强度档位校验（41ef73d 评审补测）：
+ * 推理强度档位校验（41ef73d 评审补测）：
  * 非法档位必须入口拒绝（ IllegalArgumentException），空串=清除回退默认，合法档位 db 持久化。
+ * 另覆盖全局默认推理强度的出厂兜底口径：db 无记录→low，显式清除（空串记录）→不设置，db 档位归一。
  */
 class AgentTuningSettingsTest {
 
@@ -53,5 +55,37 @@ class AgentTuningSettingsTest {
         // null 视同清除
         s.saveClassifyReasoningEffort(null);
         assertEquals("", s.classifyReasoningEffortOrEmpty());
+    }
+
+    @Test
+    void 默认强度出厂兜底low() {
+        // mock 未 stub getConfig → 返回 null = db 无记录（全新实例）→ 出厂兜底 low
+        AgentTuningSettings s = newSettings(mock(SessionMetaStore.class));
+        assertEquals("low", s.defaultReasoningEffortOrEmpty());
+    }
+
+    @Test
+    void 默认强度显式清除不回落出厂值() {
+        // db 空串记录 = 用户显式清除 → 不设置走上游默认，不被出厂兜底覆盖
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_DEFAULT_REASONING_EFFORT)).thenReturn("");
+        AgentTuningSettings s = newSettings(store);
+        assertEquals("", s.defaultReasoningEffortOrEmpty());
+    }
+
+    @Test
+    void 默认强度db档位大小写归一() {
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_DEFAULT_REASONING_EFFORT)).thenReturn(" HIGH ");
+        AgentTuningSettings s = newSettings(store);
+        assertEquals("high", s.defaultReasoningEffortOrEmpty());
+    }
+
+    @Test
+    void 默认强度运行时清除不回落出厂值() {
+        // 运行期保存空串 = 显式清除；重启后 db 仍是空串记录，同样不会被出厂兜底覆盖
+        AgentTuningSettings s = newSettings(mock(SessionMetaStore.class));
+        s.saveDefaultReasoningEffort("");
+        assertEquals("", s.defaultReasoningEffortOrEmpty());
     }
 }
