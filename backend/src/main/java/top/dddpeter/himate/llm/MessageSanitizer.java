@@ -72,7 +72,17 @@ public final class MessageSanitizer {
         return request.toBuilder().messages(result.messages()).build();
     }
 
+    /** 出站净化（默认允许合成兜底 user）。 */
     public static Result sanitize(List<ChatMessage> input) {
+        return sanitize(input, true);
+    }
+
+    /**
+     * @param synthesizeUser 是否允许合成兜底 user（「继续。」）：出站链路必须开启（严格提供方
+     *                       要求序列含 user）；记忆持久化路径必须传 false——幽灵 user 一旦随
+     *                       sanitize 写回记忆会固化进窗口，每轮诱导模型擅自续跑。
+     */
+    public static Result sanitize(List<ChatMessage> input, boolean synthesizeUser) {
         List<ChatMessage> out = new ArrayList<>(input.size());
         // 尚未收到结果的 tool_calls（id 已补齐），顺序即应答顺序
         Deque<ToolExecutionRequest> pending = new ArrayDeque<>();
@@ -141,7 +151,7 @@ public final class MessageSanitizer {
             }
         }
         flushPending(out, pending, fixes);
-        ensureUserMessage(out, input, fixes);
+        ensureUserMessage(out, input, fixes, synthesizeUser);
         return new Result(List.copyOf(out), fixes);
     }
 
@@ -152,7 +162,7 @@ public final class MessageSanitizer {
      * 可能是 tool 结果，靠这里的合成兜住）。
      */
     private static void ensureUserMessage(List<ChatMessage> out, List<ChatMessage> original,
-                                          Map<FixType, Integer> fixes) {
+                                          Map<FixType, Integer> fixes, boolean synthesizeUser) {
         // 空/仅 system 的序列（新会话 bindStore 场景）不出站，不合成——否则幽灵 user
         // 会被持久化进记忆，后续每轮都带着
         boolean hasReal = out.stream().anyMatch(m -> !(m instanceof SystemMessage));
@@ -167,6 +177,11 @@ public final class MessageSanitizer {
             }
         }
         if (restored == null) {
+            if (!synthesizeUser) {
+                // 记忆持久化路径：窗口本就无 user（如 system+纯工具对的崩溃残留）时原样保留，
+                // 不把合成「继续。」写进记忆——出站防线由 SelfHealing 模型侧 sanitize 兜底
+                return;
+            }
             restored = UserMessage.from("继续。");
         }
         out.add(restored);
