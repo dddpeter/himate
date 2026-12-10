@@ -593,8 +593,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     }
 
     /**
-     * 白名单（个人代理口径 2026-12-08：空 = 全允许，主人自己填名单时才收紧）。
-     * p2p only（群聊一期不启用，直接拒）；名单非空时双命中（sender×chat）才放行。
+     * 白名单（个人代理口径 2026-12-08：p2p 空 = 全允许，主人自己填名单时才收紧）。
+     * 群聊四门（2026-12-10-feishu-group-mention）：开关开 + 被@ + chat 白名单命中才放行。
      */
     private boolean allowed(InboundMessage msg) {
         return allowed(feishuSettings.current(), msg);
@@ -602,11 +602,16 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
 
     /** 白名单纯函数（包可见供单测）；sender/chat 判空，null 按不匹配处理。 */
     static boolean allowed(FeishuSettings.Config cfg, InboundMessage msg) {
-        if (!"p2p".equals(msg.chatType())) {
+        boolean p2p = "p2p".equals(msg.chatType());
+        boolean group = "group".equals(msg.chatType());
+        if (!p2p && !(group && msg.mentionMe() && cfg.groupMentionEnabled())) {
             return false;
         }
         Set<String> senders = lower(cfg.allowedSenderIds());
         Set<String> chats = lower(cfg.allowedChatIds());
+        if (group && chats.isEmpty()) {
+            return false; // 群聊白名单必配：空名单拒绝（fail-closed，与 p2p 空名单语义刻意不同）
+        }
         String sender = msg.senderId() == null ? "" : msg.senderId().toLowerCase();
         String chat = msg.chatId() == null ? "" : msg.chatId().toLowerCase();
         boolean senderOk = senders.isEmpty() || senders.contains(sender);

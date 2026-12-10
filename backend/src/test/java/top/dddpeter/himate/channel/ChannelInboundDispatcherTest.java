@@ -141,9 +141,10 @@ class ChannelInboundDispatcherTest {
         assertFalse(ChannelInboundDispatcher.allowed(cfg,
                 new InboundMessage("feishu", "oc_9", "p2p", "ou_a", "hi", true, 1L, "om_3", null, null, null)),
                 "chat 不在名单");
-        assertFalse(ChannelInboundDispatcher.allowed(cfg,
+        var groupOn = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of("oc_1"));
+        assertFalse(ChannelInboundDispatcher.allowed(groupOn,
                 new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", false, 1L, "om_4", null, null, null)),
-                "群聊一期直接拒");
+                "群聊未@拒（开关开也不行）");
         assertFalse(ChannelInboundDispatcher.allowed(cfg,
                 new InboundMessage("feishu", "oc_1", "p2p", null, "hi", true, 1L, "om_5", null, null, null)),
                 "名单非空时 null sender 不匹配（不 NPE）");
@@ -170,5 +171,38 @@ class ChannelInboundDispatcherTest {
         assertFalse(ChannelInboundDispatcher.catchUpEligible("group"), "群聊绑定跳过补投递");
         assertFalse(ChannelInboundDispatcher.catchUpEligible(null), "旧行无类型按跳过处理");
         assertFalse(ChannelInboundDispatcher.catchUpEligible("external"), "未知类型一律跳过");
+    }
+
+    // ==================== 群聊@门（2026-12-10-feishu-group-mention Task 5） ====================
+
+    @Test
+    void 群聊mention放行与拦截() {
+        var on = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of("oc_1"));
+        assertTrue(ChannelInboundDispatcher.allowed(on,
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g1", null, null, null)),
+                "核心放行：开关开+@+chat命中+sender空名单全允许");
+        var off = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of(), List.of("oc_1"));
+        var legacy = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, null, List.of(), List.of("oc_1"));
+        assertFalse(ChannelInboundDispatcher.allowed(off,
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g2", null, null, null)),
+                "开关 false 拒");
+        assertFalse(ChannelInboundDispatcher.allowed(legacy,
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g3", null, null, null)),
+                "旧配置缺字段（null）默认关");
+        var noChats = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of());
+        assertFalse(ChannelInboundDispatcher.allowed(noChats,
+                new InboundMessage("feishu", "oc_9", "group", "ou_a", "hi", true, 1L, "om_g4", null, null, null)),
+                "群聊 chat 白名单空名单拒绝（fail-closed，与 p2p 空名单语义刻意不同）");
+        var senderList = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE,
+                List.of("ou_boss"), List.of("oc_1"));
+        assertFalse(ChannelInboundDispatcher.allowed(senderList,
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g5", null, null, null)),
+                "sender 名单非空不匹配拒");
+        assertTrue(ChannelInboundDispatcher.allowed(senderList,
+                new InboundMessage("feishu", "oc_1", "group", "ou_boss", "hi", true, 1L, "om_g6", null, null, null)),
+                "sender×chat 双命中放行");
+        assertFalse(ChannelInboundDispatcher.allowed(on,
+                new InboundMessage("feishu", "oc_1", "external", "ou_a", "hi", true, 1L, "om_g7", null, null, null)),
+                "非法 chatType 拒");
     }
 }
