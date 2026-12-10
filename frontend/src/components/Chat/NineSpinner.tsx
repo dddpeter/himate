@@ -4,7 +4,7 @@
  * rect fill=currentColor —— 颜色跟随调用点容器的 color。
  * 用于：流式占位（.message-typing 内，AI 三角色）。流式光标已换 BarsSpinner（三竖条）。
  */
-export default function NineSpinner({ size = 24, className }: { size?: number; className?: string }) {
+export default function NineSpinner({ size = '1em', className }: { size?: string | number; className?: string }) {
   return (
     <svg
       className={`nine-spinner${className ? ` ${className}` : ''}`}
