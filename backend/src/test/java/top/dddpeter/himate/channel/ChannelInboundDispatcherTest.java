@@ -169,7 +169,7 @@ class ChannelInboundDispatcherTest {
     void 补投递仅p2p绑定参与群聊跳过() {
         assertTrue(ChannelInboundDispatcher.catchUpEligible("p2p"), "p2p 绑定照常补投递");
         assertFalse(ChannelInboundDispatcher.catchUpEligible("group"), "群聊绑定跳过补投递");
-        assertFalse(ChannelInboundDispatcher.catchUpEligible(null), "旧行无类型按跳过处理");
+        assertTrue(ChannelInboundDispatcher.catchUpEligible(null), "旧行无类型视为 p2p 参与补投递（升级回归修复，2026-12-10 评审 P1）");
         assertFalse(ChannelInboundDispatcher.catchUpEligible("external"), "未知类型一律跳过");
     }
 
@@ -190,9 +190,9 @@ class ChannelInboundDispatcherTest {
                 new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g3", null, null, null)),
                 "旧配置缺字段（null）默认关");
         var noChats = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of());
-        assertFalse(ChannelInboundDispatcher.allowed(noChats,
+        assertTrue(ChannelInboundDispatcher.allowed(noChats,
                 new InboundMessage("feishu", "oc_9", "group", "ou_a", "hi", true, 1L, "om_g4", null, null, null)),
-                "群聊 chat 白名单空名单拒绝（fail-closed，与 p2p 空名单语义刻意不同）");
+                "群聊 chat 空白名单放行（@我仍是门槛，2026-12-10 开放语义）");
         var senderList = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE,
                 List.of("ou_boss"), List.of("oc_1"));
         assertFalse(ChannelInboundDispatcher.allowed(senderList,

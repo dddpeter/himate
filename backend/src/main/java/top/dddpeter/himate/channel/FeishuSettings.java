@@ -51,7 +51,9 @@ public class FeishuSettings {
                           @Value("${channels.feishu.enabled:false}") boolean envEnabled,
                           @Value("${channels.feishu.app-id:}") String envAppId,
                           @Value("${channels.feishu.app-secret:}") String envAppSecret) {
-        String expanded = path.startsWith("~") ? path.replaceFirst("^~", System.getProperty("user.home")) : path;
+        String expanded = path.startsWith("~")
+        ? path.replaceFirst("^~", java.util.regex.Matcher.quoteReplacement(System.getProperty("user.home")))
+        : path;
         this.configPath = Path.of(expanded);
         this.config = loadOrCreate(envEnabled, envAppId, envAppSecret);
         log.info("飞书通道配置: path={} enabled={} senders={} chats={}",

@@ -202,9 +202,10 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
      * 启动补投递（PLAN-FEISHU-UPGRADE §二.4，对齐 Pi catchUp）：逐绑定按游标拉历史，
      * 合格消息合成一批投给绑定会话。单绑定失败只跳过自身。
      */
-    /** 补投递参与资格（2026-12-10-feishu-group-mention Task 4）：仅 p2p 绑定；群聊/未知/旧行无类型一律跳过。 */
+    /** 补投递参与资格（2026-12-10 Task 4）：仅 p2p；chat_type 列为本批次新增，旧行为 null——
+     * null 视为 p2p 参与补投递，否则历史绑定被永久跳过且不自愈（2026-12-10 评审 P1）。 */
     static boolean catchUpEligible(String chatType) {
-        return "p2p".equals(chatType);
+        return chatType == null || "p2p".equals(chatType);
     }
 
     void catchUpMissed() {
@@ -381,6 +382,15 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 .anyMatch(m -> sessionId.equals(String.valueOf(m.get("sessionId"))));
     }
 
+    /** 插话准入判定：不含已叫停余热流（2026-12-10 评审 P2）——余热期 isStreaming(true) 为真但
+     *  interject 必返 NO_ACTIVE_STREAM，落回完整回合会撞余热锁进 busy/pending 而非插话。
+     *  改为余热期直接不尝试插话，消息走完整回合由 blockedByStopped 自动排队接管；
+     *  闸门关闭的收尾竞态窗口极窄，NO_ACTIVE_STREAM 落回完整回合仍是安全兜底。 */
+    private boolean isStreamingActive(String sessionId) {
+        return hiMateService.activeStreams(false).stream()
+                .anyMatch(m -> sessionId.equals(String.valueOf(m.get("sessionId"))));
+    }
+
     /** 生成中任务的起始消息摘要（截 40 字），无则 null。 */
     private String activeUserMessage(String sessionId) {
         return hiMateService.activeStreams().stream()
@@ -479,7 +489,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             text = withScenePreamble(newBinding, text);
             // 生成中插话（对齐桌面端 send 语义：不打断，注入活跃流，模型下一轮看到）：
             // 仅纯文本入站走插话；带附件/文件仍走完整回合（视觉/文档链路需要工具，插话通道不带）
-            if (isStreaming(sessionId) && msg.fileKey() == null) {
+            if (isStreamingActive(sessionId) && msg.fileKey() == null) {
                 boolean injected = hiMateService.interject(sessionId, text, CHANNEL_CLIENT_ID)
                         .getOrDefault("ok", false) == Boolean.TRUE;
                 if (injected) {
@@ -609,9 +619,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
         Set<String> senders = lower(cfg.allowedSenderIds());
         Set<String> chats = lower(cfg.allowedChatIds());
-        if (group && chats.isEmpty()) {
-            return false; // 群聊白名单必配：空名单拒绝（fail-closed，与 p2p 空名单语义刻意不同）
-        }
+        // 群聊空白名单放行：@我（groupMention）仍是门槛（2026-12-10 用户拍板「开放一些」，原 fail-closed 拦死全部群消息）
         String sender = msg.senderId() == null ? "" : msg.senderId().toLowerCase();
         String chat = msg.chatId() == null ? "" : msg.chatId().toLowerCase();
         boolean senderOk = senders.isEmpty() || senders.contains(sender);

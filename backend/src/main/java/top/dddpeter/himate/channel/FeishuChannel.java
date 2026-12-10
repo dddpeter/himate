@@ -158,6 +158,14 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         this.lastError = null;
         log.info("飞书 WS 长连接已启动: appId={} senders={} chats={}",
                 mask(cfg.appId()), cfg.allowedSenderIds().size(), cfg.allowedChatIds().size());
+        // 预热 bot open_id（2026-12-10 评审 P2）：拉取含两次 5s 超时网络往返，绝不在 WS 回调线程做——
+        // 异步预取填缓存，回调线程 botOpenId() 读缓存即命中；失败只影响事件时按节流窗口懒加载
+        java.util.concurrent.CompletableFuture.runAsync(this::botOpenId)
+                .exceptionally(e -> {
+                    log.debug("飞书 bot open_id 预热失败: {}",
+                            e.getCause() == null ? e.getMessage() : e.getCause().getMessage());
+                    return null;
+                });
     }
 
     @Override
@@ -228,7 +236,8 @@ public class FeishuChannel implements Channel, FeishuCardApi {
      * 机器人 open_id（群聊 @ 判定用，2026-12-10-feishu-group-mention Task 3）：取自 bot/v3/info，
      * 按凭证指纹缓存（镜像 {@link #api()} 模式）。fail-closed：取不到返回 null 且不缓存结果，
      * 同指纹失败 {@link #BOT_OPEN_ID_FAIL_THROTTLE_MS} 窗口内节流。冷启动首条群聊消息有一次网络往返，
-     * 命中缓存后零开销（线程纪律：WS 回调线程可接受的一次性代价）。
+     * 命中缓存后零开销。启动时 CompletableFuture.runAsync 异步预热（2026-12-10 评审 P2：
+ * 拉取含两次 5s 超时往返，禁止 WS 回调线程承担）；预热失败时首条群聊事件按节流窗口懒加载。
      */
     private String botOpenId() {
         FeishuSettings.Config cfg = settings.current();
