@@ -1,15 +1,20 @@
 package top.dddpeter.himate.llm;
 
+import dev.langchain4j.model.anthropic.AnthropicTokenUsage;
 import dev.langchain4j.model.chat.listener.ChatModelErrorContext;
 import dev.langchain4j.model.chat.listener.ChatModelListener;
 import dev.langchain4j.model.chat.listener.ChatModelRequestContext;
 import dev.langchain4j.model.chat.listener.ChatModelResponseContext;
+import dev.langchain4j.model.openai.OpenAiChatRequestParameters;
+import dev.langchain4j.model.openai.OpenAiTokenUsage;
 import dev.langchain4j.model.output.TokenUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import top.dddpeter.himate.db.LlmUsageStatsStore;
 
 /**
- * 大模型调用日志监听器：每次模型请求一行流水——请求期记起点，响应期算耗时并取 token 用量，失败记 WARN。
+ * 大模型调用日志与用量统计监听器：每次模型请求一行流水——请求期记起点与推理强度，
+ * 响应期算耗时、取 token 用量（输入/输出/缓存/思考）落库，失败也落库（success=0）。
  *
  * <p>挂载点在 {@code ModelFactory}（chatModelOf / streamingChatModelOf 的 openai / anthropic / hqai 分支），
  * demo 预构建实例与连通性测试模型不挂。日志走专用 logger 名 {@code LLM_CALL}：
@@ -17,7 +22,11 @@ import org.slf4j.LoggerFactory;
  * 配置 {@code himate.llm.call-log=false}（不挂载，重启生效），或
  * {@code logging.level.LLM_CALL=OFF}（只静默本监听，其余 INFO 级日志不受影响）。
  *
- * <p>所有回调内部兜异常：监听器自身故障绝不能打断聊天链路，最多丢一行日志。
+ * <p>落库走 {@link LlmUsageStatsStore}（旁路容错：写失败只 warn，绝不影响聊天链路）。
+ * 思考开关口径：请求级 reasoningEffort = none 视为关闭，minimal~high 视为开启；
+ * 请求未设置（NULL）时按档案推理模型标注（profileReasoningEnabled）兜底。
+ *
+ * <p>所有回调内部兜异常：监听器自身故障绝不能打断聊天链路，最多丢一行统计。
  */
 public class LlmCallLogListener implements ChatModelListener {
 
@@ -27,13 +36,26 @@ public class LlmCallLogListener implements ChatModelListener {
     static final Object ATTR_START_NANOS = "himate.callLog.startNanos";
     /** 请求消息条数，同上贯穿（工具循环的每一跳独立计一次调用）。 */
     static final Object ATTR_MESSAGE_COUNT = "himate.callLog.messageCount";
+    /** 请求级推理强度（OpenAI 兼容协议从请求参数读；Anthropic 恒为 null）。 */
+    static final Object ATTR_REASONING_EFFORT = "himate.callLog.reasoningEffort";
 
     private final String profileId;
     private final String protocol;
+    private final String providerName;
+    private final boolean profileReasoningEnabled;
+    private final LlmUsageStatsStore statsStore;
 
     public LlmCallLogListener(String profileId, String protocol) {
+        this(profileId, protocol, null, false, null);
+    }
+
+    public LlmCallLogListener(String profileId, String protocol, String providerName,
+                              boolean profileReasoningEnabled, LlmUsageStatsStore statsStore) {
         this.profileId = profileId;
         this.protocol = protocol;
+        this.providerName = providerName;
+        this.profileReasoningEnabled = profileReasoningEnabled;
+        this.statsStore = statsStore;
     }
 
     @Override
@@ -41,6 +63,7 @@ public class LlmCallLogListener implements ChatModelListener {
         try {
             context.attributes().put(ATTR_START_NANOS, System.nanoTime());
             context.attributes().put(ATTR_MESSAGE_COUNT, context.chatRequest().messages().size());
+            context.attributes().put(ATTR_REASONING_EFFORT, reasoningEffortOf(context));
         } catch (Exception e) {
             CALL_LOG.debug("LLM 调用日志请求期记录失败（忽略）: {}", e.toString());
         }
@@ -58,13 +81,38 @@ public class LlmCallLogListener implements ChatModelListener {
             if (model == null) {
                 model = context.chatRequest().modelName();
             }
+            String effort = effortOf(context.attributes());
+            boolean thinkingOn = thinkingOn(effort);
+            Long in = usage == null || usage.inputTokenCount() == null
+                    ? null : usage.inputTokenCount().longValue();
+            Long out = usage == null || usage.outputTokenCount() == null
+                    ? null : usage.outputTokenCount().longValue();
+            Long total = usage == null || usage.totalTokenCount() == null
+                    ? null : usage.totalTokenCount().longValue();
+            Long cached = null;
+            Long reasoning = null;
+            if (usage instanceof OpenAiTokenUsage openai) {
+                if (openai.inputTokensDetails() != null && openai.inputTokensDetails().cachedTokens() != null) {
+                    cached = openai.inputTokensDetails().cachedTokens().longValue();
+                }
+                if (openai.outputTokensDetails() != null
+                        && openai.outputTokensDetails().reasoningTokens() != null) {
+                    reasoning = openai.outputTokensDetails().reasoningTokens().longValue();
+                }
+            } else if (usage instanceof AnthropicTokenUsage anthropic) {
+                cached = anthropic.cacheReadInputTokens() == null
+                        ? null : anthropic.cacheReadInputTokens().longValue();
+            }
+            record(new LlmUsageStatsStore.LlmCallRecord(
+                    profileId, providerName, protocol, model, thinkingOn, effort, costMs,
+                    in, out, cached, reasoning, total, true, null));
             CALL_LOG.info("LLM 调用: profile={} protocol={} model={} 消息={} 耗时={}ms tokens(in/out/total)={}/{}/{}",
                     profileId, protocol, model,
                     messageCount == null ? -1 : messageCount,
                     costMs,
-                    usage == null || usage.inputTokenCount() == null ? -1 : usage.inputTokenCount(),
-                    usage == null || usage.outputTokenCount() == null ? -1 : usage.outputTokenCount(),
-                    usage == null || usage.totalTokenCount() == null ? -1 : usage.totalTokenCount());
+                    in == null ? -1 : in,
+                    out == null ? -1 : out,
+                    total == null ? -1 : total);
         } catch (Exception e) {
             CALL_LOG.debug("LLM 调用日志响应期记录失败（忽略）: {}", e.toString());
         }
@@ -73,12 +121,53 @@ public class LlmCallLogListener implements ChatModelListener {
     @Override
     public void onError(ChatModelErrorContext context) {
         try {
+            long costMs = costMs(context.attributes());
+            String model = context.chatRequest().modelName();
+            String effort = effortOf(context.attributes());
+            String error = String.valueOf(context.error());
+            record(new LlmUsageStatsStore.LlmCallRecord(
+                    profileId, providerName, protocol, model, thinkingOn(effort), effort, costMs,
+                    null, null, null, null, null, false, error));
             CALL_LOG.warn("LLM 调用失败: profile={} protocol={} model={} 耗时={}ms error={}",
-                    profileId, protocol, context.chatRequest().modelName(),
-                    costMs(context.attributes()), context.error().toString());
+                    profileId, protocol, model, costMs, error);
         } catch (Exception e) {
             CALL_LOG.debug("LLM 调用日志失败期记录失败（忽略）: {}", e.toString());
         }
+    }
+
+    // ==================== 内部 ====================
+
+    private void record(LlmUsageStatsStore.LlmCallRecord sample) {
+        if (statsStore == null) {
+            return;
+        }
+        try {
+            statsStore.recordLlmCall(sample);
+        } catch (Exception ignored) {
+            // store 自身已容错，这里再兜一层（监听器绝不抛）
+        }
+    }
+
+    /** 请求级推理强度：OpenAI 兼容协议从请求参数读，其余协议/未设置为 null。 */
+    private static String reasoningEffortOf(ChatModelRequestContext context) {
+        if (context.chatRequest().parameters() instanceof OpenAiChatRequestParameters params
+                && params.reasoningEffort() != null) {
+            return params.reasoningEffort();
+        }
+        return null;
+    }
+
+    private static String effortOf(java.util.Map<Object, Object> attributes) {
+        Object value = attributes.get(ATTR_REASONING_EFFORT);
+        return value instanceof String s ? s : null;
+    }
+
+    /** 思考开关口径：effort=none 关；minimal~high 开；未设置按档案推理标注兜底。 */
+    private boolean thinkingOn(String effort) {
+        if (effort == null) {
+            return profileReasoningEnabled;
+        }
+        return !"none".equalsIgnoreCase(effort);
     }
 
     private static long costMs(java.util.Map<Object, Object> attributes) {

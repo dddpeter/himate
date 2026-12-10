@@ -10,6 +10,7 @@ import dev.langchain4j.model.openai.OpenAiStreamingChatModel;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.LlmUsageStatsStore;
 import top.dddpeter.himate.hqai.HqaiHttpClientBuilder;
 import top.dddpeter.himate.llm.LlmCallLogListener;
 import top.dddpeter.himate.llm.LlmStreamCancellation;
@@ -43,6 +44,7 @@ public class ModelFactory {
 
     private final AiConfig aiConfig;
     private final LlmStreamCancellation llmCancellation;
+    private final LlmUsageStatsStore usageStatsStore;
     private final String hqaiBaseUrl;
     private final String hqaiKeyId;
     private final String hqaiSecretKey;
@@ -50,12 +52,14 @@ public class ModelFactory {
 
     public ModelFactory(LlmStreamCancellation llmCancellation,
                         AiConfig aiConfig,
+                        LlmUsageStatsStore usageStatsStore,
                         @Value("${hqai.base-url:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}") String hqaiBaseUrl,
                         @Value("${hqai.key-id:}") String hqaiKeyId,
                         @Value("${hqai.secret-key:}") String hqaiSecretKey,
                         @Value("${himate.llm.call-log:true}") boolean llmCallLog) {
         this.aiConfig = aiConfig;
         this.llmCancellation = llmCancellation;
+        this.usageStatsStore = usageStatsStore;
         this.hqaiBaseUrl = hqaiBaseUrl;
         this.hqaiKeyId = hqaiKeyId;
         this.hqaiSecretKey = hqaiSecretKey;
@@ -253,11 +257,15 @@ public class ModelFactory {
 
     /**
      * 大模型调用日志监听器（{@code himate.llm.call-log}，默认开）：正式模型每次请求一行流水
-     * （档案/协议/模型/耗时/token），见 {@link LlmCallLogListener}。关闭时返回空表不挂载。
-     * demo 预构建实例与连通性测试模型不挂（短调直出，保持原样）。
+     * （档案/协议/模型/耗时/token），并同步落库用量统计表（{@code LlmUsageStatsStore}）。
+     * 关闭时返回空表不挂载。demo 预构建实例与连通性测试模型不挂（短调直出，保持原样）。
      */
     private List<ChatModelListener> callLogListeners(ModelProfile p) {
-        return llmCallLog ? List.of(new LlmCallLogListener(p.getId(), protocolOf(p))) : List.of();
+        if (!llmCallLog) {
+            return List.of();
+        }
+        return List.of(new LlmCallLogListener(p.getId(), protocolOf(p), p.getProviderName(),
+                Boolean.TRUE.equals(p.getReasoning()), usageStatsStore));
     }
 
     private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout,

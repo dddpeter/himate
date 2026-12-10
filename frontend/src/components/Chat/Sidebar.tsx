@@ -166,6 +166,12 @@ const Icon = {
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
     </svg>
   ),
+  /** 用量统计（lucide chart-column-big）：三根竖柱代表 token/调用/耗时三维度 */
+  Stats: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 3v18h18" /><rect x="8" y="10" width="3" height="8" rx="0.5" /><rect x="14" y="6" width="3" height="12" rx="0.5" />
+    </svg>
+  ),
   Ticket: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z" />
@@ -1325,6 +1331,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         >
           <span className="sidebar__nav-icon"><Icon.Scenes /></span>
           <span>场景中心</span>
+        </button>
+        {/* 用量统计：LLM token 与工具调用的账本页面（PLAN-USAGE-STATS） */}
+        <button
+          type="button"
+          className={`sidebar__nav-item ${view === 'stats' ? 'sidebar__nav-item--active' : ''}`}
+          onClick={() => setView('stats')}
+          data-tip="用量统计"
+        >
+          <span className="sidebar__nav-icon"><Icon.Stats /></span>
+          <span>用量统计</span>
         </button>
       </nav>
 

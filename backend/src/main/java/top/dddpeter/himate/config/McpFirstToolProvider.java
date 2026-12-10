@@ -1,10 +1,12 @@
 package top.dddpeter.himate.config;
 
 import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolExecutor;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolService;
+import top.dddpeter.himate.db.LlmUsageStatsStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -51,14 +53,23 @@ public class McpFirstToolProvider implements ToolProvider {
      */
     private final Set<String> protectedBuiltinNames;
 
+    /** 工具统计落库（PLAN-USAGE-STATS）：内置工具包装时用；可为 null（测试）。 */
+    private final LlmUsageStatsStore usageStatsStore;
+
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects) {
-        this(manager, builtinToolObjects, Set.of());
+        this(manager, builtinToolObjects, Set.of(), null);
     }
 
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
             Set<String> protectedBuiltinNames) {
+        this(manager, builtinToolObjects, protectedBuiltinNames, null);
+    }
+
+    public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
+            Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore) {
         this.manager = manager;
         this.protectedBuiltinNames = Set.copyOf(protectedBuiltinNames);
+        this.usageStatsStore = usageStatsStore;
         this.builtinTools = builtinToolObjects.stream()
                 .map(ToolService::findTools)
                 .flatMap(List::stream)
@@ -91,10 +102,10 @@ public class McpFirstToolProvider implements ToolProvider {
             if (mcpNames.contains(builtin.name())) {
                 if (protectedBuiltinNames.contains(builtin.name())) {
                     // 保护名单内的内置工具反向豁免：MCP 版本被剔除、内置版本胜出（搜索豁免）。
-                    // 因 MCP 工具先行加入，需按名移除其包装版本再补内置版（内置版同样包熔断）。
+                    // 因 MCP 工具先行加入，需按名移除其包装版本再补内置版（内置版同样包熔断+统计）。
                     tools.removeIf(tool -> tool.name().equals(builtin.name()));
                     tools.add(builtin.toBuilder()
-                            .toolExecutor(new ToolRepetitionGuard(builtin.toolExecutor()))
+                            .toolExecutor(wrapBuiltin(builtin))
                             .build());
                     log.debug("工具 [{}] 属内置保护名单（如搜索豁免），MCP 同名版本被剔除", builtin.name());
                 } else {
@@ -104,9 +115,19 @@ public class McpFirstToolProvider implements ToolProvider {
             }
             // 内置工具同样包重复调用熔断：死循环不分内外（事故样本正是内置 shell 工具）
             tools.add(builtin.toBuilder()
-                    .toolExecutor(new ToolRepetitionGuard(builtin.toolExecutor()))
+                    .toolExecutor(wrapBuiltin(builtin))
                     .build());
         }
         return ToolProviderResult.builder().addAll(tools).build();
+    }
+
+    /**
+     * 内置工具统一包装：外层重复调用熔断 + 内层统计装饰器（PLAN-USAGE-STATS，mcpServer=null）。
+     * 统计在熔断内层：被熔断拦截的调用不产生真实执行，不计数。
+     */
+    private ToolExecutor wrapBuiltin(AiServiceTool builtin) {
+        ToolExecutor inner = new ToolCallStatsExecutor(builtin.name(), null,
+                builtin.toolExecutor(), usageStatsStore);
+        return new ToolRepetitionGuard(inner);
     }
 }

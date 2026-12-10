@@ -110,6 +110,7 @@ public class AssistantRegistry {
     private final AiConfig aiConfig;
     private final ModelProfileCatalog profileCatalog;
     private final McpManager mcpManager;
+    private final top.dddpeter.himate.db.LlmUsageStatsStore usageStatsStore;
     private final WebSearchTool webSearchTool;
     private final MemoryTools memoryTools;
     private final SkillRegistry skillRegistry;
@@ -183,6 +184,7 @@ public class AssistantRegistry {
                              AiConfig aiConfig,
                              ModelProfileCatalog profileCatalog,
                              McpManager mcpManager,
+                             top.dddpeter.himate.db.LlmUsageStatsStore usageStatsStore,
                              ObjectProvider<WebSearchTool> webSearchToolProvider,
                              ObjectProvider<MemoryTools> memoryToolsProvider,
                              top.dddpeter.himate.memory.UserMemoryStore userMemoryStore,
@@ -209,6 +211,7 @@ public class AssistantRegistry {
         this.aiConfig = aiConfig;
         this.profileCatalog = profileCatalog;
         this.mcpManager = mcpManager;
+        this.usageStatsStore = usageStatsStore;
         this.webSearchTool = webSearchToolProvider.getIfAvailable();
         this.memoryTools = memoryToolsProvider.getIfAvailable();
         this.userMemoryStore = userMemoryStore;
@@ -464,7 +467,8 @@ public class AssistantRegistry {
                 Set<String> chatToolNames = builtinToolNames(chatTools);
                 // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
                 HallucinatedToolRecovery.registerKnownNames(chatToolNames);
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools, MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
+                builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             }
@@ -473,7 +477,7 @@ public class AssistantRegistry {
                 Set<String> researchToolNames = builtinToolNames(researchTools);
                 HallucinatedToolRecovery.registerKnownNames(researchToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -493,7 +497,8 @@ public class AssistantRegistry {
             List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
             Set<String> researchToolNames = builtinToolNames(researchTools);
             HallucinatedToolRecovery.registerKnownNames(researchToolNames);
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools, MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -504,7 +509,8 @@ public class AssistantRegistry {
             Set<String> chatToolNames = builtinToolNames(chatTools);
             // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
             HallucinatedToolRecovery.registerKnownNames(chatToolNames);
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools, MCP_MERGE_PROTECTED_BUILTIN_TOOLS))
+            builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
         }

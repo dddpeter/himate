@@ -11,6 +11,7 @@ import { fmtTokens } from './ContextRing'
 
 import SettingsDrawer from '../Settings/SettingsDrawer'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
+import StatsPage from '../Stats/StatsPage'
 import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
 import FileDock from './FileDock'
@@ -99,6 +100,10 @@ export default function ChatWindow() {
         useUiStore.getState().setView('scenes')
         return
       }
+      if (hash.startsWith('#/stats')) {
+        useUiStore.getState().setView('stats')
+        return
+      }
       useUiStore.getState().setView('chat')
       if (hash.startsWith('#/new')) {
         // 草稿路由：#/new=无归属；#/new/:projectId=预绑定项目（项目已删则转正时按无归属落库）
@@ -124,9 +129,11 @@ export default function ChatWindow() {
     const v = useUiStore.getState().view
     const desired = v === 'scenes'
       ? '#/scenes'
-      : st.draft && st.draft.id === st.sessionId
-        ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
-        : `#/chat/${encodeURIComponent(st.sessionId)}`
+      : v === 'stats'
+        ? '#/stats'
+        : st.draft && st.draft.id === st.sessionId
+          ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
+          : `#/chat/${encodeURIComponent(st.sessionId)}`
     if (window.location.hash !== desired) history.replaceState(null, '', desired)
   }, [view, sessionId, draft])
 
@@ -248,6 +255,12 @@ export default function ChatWindow() {
         {view === 'scenes' ? (
           /* 场景中心页面：占满侧栏以外的整个主区 */
           <SceneCenterPage
+            onToggleSidebar={toggleSidebar}
+            sidebarToggleLabel={sidebarToggleLabel}
+          />
+        ) : view === 'stats' ? (
+          /* 用量统计页面：token 与工具调用两维度（PLAN-USAGE-STATS） */
+          <StatsPage
             onToggleSidebar={toggleSidebar}
             sidebarToggleLabel={sidebarToggleLabel}
           />

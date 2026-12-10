@@ -25,7 +25,7 @@ class ModelFactoryTest {
 
     private ModelFactory newFactory() {
         return new ModelFactory(new top.dddpeter.himate.llm.LlmStreamCancellation(),
-                newAiConfig(), "http://hqai.example/passthrough", "", "", true);
+                newAiConfig(), null, "http://hqai.example/passthrough", "", "", true);
     }
 
     private ModelProfile profile(String protocol, String apiKey, String model) {

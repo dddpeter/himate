@@ -1267,3 +1267,89 @@ export async function deleteCronJob(id: string): Promise<{ ok: boolean; error?: 
   const { data } = await http.delete(`/cron/jobs/${encodeURIComponent(id)}`)
   return data
 }
+
+// ==================== 用量统计（PLAN-USAGE-STATS） ====================
+
+/** LLM 调用明细行（llm_call_stats 列名直传）。 */
+export interface StatsLlmCallRow {
+  ts: number
+  provider: string | null
+  protocol: string | null
+  model: string | null
+  thinking_enabled: number
+  reasoning_effort: string | null
+  duration_ms: number
+  input_tokens: number | null
+  output_tokens: number | null
+  cached_tokens: number | null
+  reasoning_tokens: number | null
+  total_tokens: number | null
+  success: number
+  error: string | null
+}
+
+/** 工具调用明细行（tool_call_stats 列名直传；mcp_server NULL=内置）。 */
+export interface StatsToolCallRow {
+  ts: number
+  session_id: string | null
+  tool_name: string
+  mcp_server: string | null
+  duration_ms: number | null
+  success: number
+  error: string | null
+}
+
+export interface StatsDayRow { day: string; in_tokens: number; out_tokens: number; cached_tokens: number; calls: number }
+export interface StatsToolDayRow { day: string; calls: number; fails: number }
+export interface StatsModelRow {
+  model: string; provider: string; calls: number; fails: number
+  in_tokens: number; out_tokens: number; cached_tokens: number; avg_ms: number
+}
+export interface StatsProviderRow { provider: string; calls: number; in_tokens: number; out_tokens: number; cached_tokens: number }
+export interface StatsEffortRow { thinking_on: number; effort: string | null; calls: number; out_tokens: number; avg_ms: number }
+export interface StatsToolRankRow {
+  tool: string; mcp_server: string | null; calls: number; fails: number
+  avg_ms: number; max_ms: number; total_ms: number
+}
+export interface StatsServerRow { server: string; calls: number; fails: number; avg_ms: number }
+export interface StatsLlmMetrics {
+  calls: number; fails: number; in_tokens: number; out_tokens: number
+  cached_tokens: number; reasoning_tokens: number; thinking_on: number
+  avg_ms: number; max_ms: number
+}
+export interface StatsToolMetrics { calls: number; fails: number; avg_ms: number; max_ms: number }
+
+export interface StatsDashboard {
+  rangeDays: string
+  fromTs: number
+  earliestTs: number | null
+  llm: StatsLlmMetrics
+  tool: StatsToolMetrics
+  llmTrend: StatsDayRow[]
+  toolTrend: StatsToolDayRow[]
+  byModel: StatsModelRow[]
+  byProvider: StatsProviderRow[]
+  effortSplit: StatsEffortRow[]
+  toolRanking: StatsToolRankRow[]
+  toolByServer: StatsServerRow[]
+  recentLlm: StatsLlmCallRow[]
+  recentTools: StatsToolCallRow[]
+}
+
+/** 仪表盘一次拉齐（时间范围 days：1/7/30/all）。 */
+export async function fetchStatsDashboard(days: string): Promise<StatsDashboard> {
+  const { data } = await http.get('/stats/dashboard', { params: { days } })
+  return data
+}
+
+/** LLM 调用明细分页（时间倒序）。 */
+export async function fetchStatsLlmCalls(days: string, limit = 200, offset = 0): Promise<{ items: StatsLlmCallRow[] }> {
+  const { data } = await http.get('/stats/llm-calls', { params: { days, limit, offset } })
+  return data
+}
+
+/** 工具调用明细分页（时间倒序）。 */
+export async function fetchStatsToolCalls(days: string, limit = 200, offset = 0): Promise<{ items: StatsToolCallRow[] }> {
+  const { data } = await http.get('/stats/tool-calls', { params: { days, limit, offset } })
+  return data
+}

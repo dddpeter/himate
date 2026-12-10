@@ -47,6 +47,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.config.AiConfig.class),
                 Mockito.mock(ModelProfileCatalog.class),
                 Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                null,
                 Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
                 Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
                 Mockito.mock(top.dddpeter.himate.memory.UserMemoryStore.class),
@@ -76,6 +77,7 @@ class HiMateServiceRuntimeStateTest {
         return new top.dddpeter.himate.config.ModelFactory(
                 new top.dddpeter.himate.llm.LlmStreamCancellation(),
                 Mockito.mock(top.dddpeter.himate.config.AiConfig.class),
+                null,
                 "http://hqai.example/passthrough", "", "", true);
     }
 

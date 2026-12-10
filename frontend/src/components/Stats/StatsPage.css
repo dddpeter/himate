@@ -1,0 +1,448 @@
+/* ============================================================
+ * 用量统计页（PLAN-USAGE-STATS）——账本式排版：
+ * 数字 tabular-nums 密排，指标行竖线分隔（不做等宽卡片阵），
+ * 色彩全部来自全站 CSS 变量（十套主题自适应）。
+ * ============================================================ */
+
+.stats-page {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  background: var(--color-bg);
+  color: var(--color-text);
+}
+
+/* 顶栏：与聊天/场景页同构（汉堡键 + 标题 + 右侧范围切换） */
+.stats-page__header {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--color-border-light);
+  flex-shrink: 0;
+}
+
+.stats-page__title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* 账本装订线：主色 2px 顶线，整页唯一装饰 */
+.stats-page__rule {
+  height: 2px;
+  flex-shrink: 0;
+  background: linear-gradient(90deg, var(--color-primary) 0%, transparent 55%);
+}
+
+.stats-page__range {
+  margin-left: auto;
+  display: flex;
+  gap: 2px;
+  background: var(--color-surface-2);
+  border-radius: var(--radius-full);
+  padding: 2px;
+}
+
+.stats-page__range-btn {
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  font-family: inherit;
+  padding: 4px 12px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.stats-page__range-btn:hover { color: var(--color-text); }
+
+.stats-page__range-btn--active {
+  background: var(--color-primary);
+  color: #fff;
+}
+
+/* ==================== 指标行（账本行，竖线分隔） ==================== */
+
+.stats-metrics {
+  display: flex;
+  flex-wrap: wrap;
+  padding: var(--space-4) var(--space-5) var(--space-2);
+  flex-shrink: 0;
+}
+
+.stats-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px var(--space-5);
+  border-left: 1px solid var(--color-border-light);
+  min-width: 96px;
+}
+
+.stats-metric:first-child { border-left: none; padding-left: 0; }
+
+.stats-metric__value {
+  font-size: 26px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.15;
+  color: var(--color-text);
+}
+
+.stats-metric__value small {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--color-faint);
+  margin-left: 3px;
+}
+
+.stats-metric__label {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.stats-metric__value--fail { color: var(--color-error); }
+
+/* 指标下的注脚（如缓存命中率折算） */
+.stats-metric__note {
+  font-size: var(--text-xs);
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== 内容区 ==================== */
+
+.stats-body {
+  padding: var(--space-3) var(--space-5) var(--space-6);
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: var(--space-5) var(--space-5);
+  align-content: start;
+}
+
+.stats-section { min-width: 0; }
+
+.stats-section--wide { grid-column: 1 / -1; }
+
+.stats-section__title {
+  margin: 0 0 var(--space-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+/* 图例 */
+.stats-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.stats-legend__swatch {
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  margin-right: 5px;
+  vertical-align: -1px;
+}
+
+/* ==================== token 天趋势（SVG 堆叠柱） ==================== */
+
+.stats-trend-wrap {
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+  padding: var(--space-4);
+}
+
+.stats-trend__svg { display: block; width: 100%; }
+
+/* ==================== 横向条形（模型排行） ==================== */
+
+.stats-bars { display: flex; flex-direction: column; gap: var(--space-2); }
+
+.stats-bar-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-2);
+  align-items: baseline;
+  font-size: var(--text-xs);
+}
+
+.stats-bar-row__name {
+  color: var(--color-text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stats-bar-row__meta {
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.stats-bar-track {
+  grid-column: 1 / -1;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--color-surface-2);
+  overflow: hidden;
+}
+
+.stats-bar-fill {
+  height: 100%;
+  border-radius: 4px;
+  background: var(--color-primary);
+}
+
+.stats-bar-fill--amber { background: var(--color-role-tool, oklch(0.78 0.14 75)); }
+
+/* ==================== 提供商堆叠条 ==================== */
+
+.stats-stack {
+  height: 14px;
+  border-radius: 7px;
+  overflow: hidden;
+  display: flex;
+  background: var(--color-surface-2);
+}
+
+.stats-stack__seg { height: 100%; }
+
+.stats-stack-legend {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--space-3);
+}
+
+.stats-stack-legend__row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-stack-legend__name { color: var(--color-text-secondary); }
+
+.stats-stack-legend__num { color: var(--color-faint); margin-left: auto; }
+
+/* ==================== 思考分布 ==================== */
+
+.stats-effort-gauge {
+  height: 10px;
+  border-radius: 5px;
+  overflow: hidden;
+  background: var(--color-surface-2);
+  display: flex;
+}
+
+.stats-effort-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: var(--space-3);
+}
+
+.stats-effort-row {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 6px 0;
+  border-bottom: 1px solid var(--color-border-light);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-effort-row:last-child { border-bottom: none; }
+
+.stats-effort-row__badge {
+  min-width: 52px;
+  text-align: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-full);
+  font-weight: 600;
+}
+
+.stats-effort-row__badge--on {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+}
+
+.stats-effort-row__badge--off {
+  background: var(--color-surface-2);
+  color: var(--color-muted);
+}
+
+.stats-effort-row__num { color: var(--color-faint); }
+
+.stats-effort-row__num--right { margin-left: auto; }
+
+/* ==================== 工具排行表 ==================== */
+
+.stats-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+.stats-table th {
+  text-align: left;
+  font-weight: 500;
+  color: var(--color-faint);
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--color-border);
+  white-space: nowrap;
+}
+
+.stats-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--color-border-light);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.stats-table th:not(:first-child),
+.stats-table td:not(:first-child) { text-align: right; }
+
+.stats-table td:first-child { color: var(--color-text); font-weight: 500; }
+
+.stats-table tr:last-child td { border-bottom: none; }
+
+.stats-table__tag {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  background: var(--color-surface-2);
+  color: var(--color-muted);
+}
+
+.stats-table__tag--builtin { background: var(--color-primary-lighter); color: var(--color-primary); }
+
+.stats-table__fail { color: var(--color-error); font-weight: 600; }
+
+/* ==================== 明细 tabs ==================== */
+
+.stats-detail-tabs {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+}
+
+.stats-detail-tabs button {
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  padding: 5px 14px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.stats-detail-tabs button:hover { color: var(--color-text); }
+
+.stats-detail-tabs button.stats-detail-tabs__active {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: #fff;
+}
+
+.stats-detail-more {
+  display: block;
+  margin: var(--space-3) auto 0;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-muted);
+  font-family: inherit;
+  font-size: var(--text-xs);
+  padding: 6px 18px;
+  border-radius: var(--radius-full);
+  cursor: pointer;
+}
+
+.stats-detail-more:hover { color: var(--color-text); border-color: var(--color-primary); }
+
+.stats-table td.stats-cell__model { color: var(--color-text-secondary); }
+
+.stats-table td .stats-thinking-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  margin-right: 5px;
+  vertical-align: 1px;
+}
+
+.stats-table td .stats-thinking-dot--off { background: var(--color-faint); }
+
+.stats-cell__err {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--color-error);
+}
+
+/* ==================== 空态 / 加载态 ==================== */
+
+.stats-empty {
+  padding: var(--space-6) var(--space-4);
+  text-align: center;
+  color: var(--color-faint);
+  font-size: var(--text-sm);
+  border: 1px dashed var(--color-border);
+  border-radius: var(--radius);
+  background: var(--color-surface);
+}
+
+.stats-empty p { margin: 0 0 4px; }
+
+.stats-empty small { color: var(--color-faint); font-size: var(--text-xs); }
+
+.stats-loading {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--color-faint);
+  font-size: var(--text-sm);
+  padding: var(--space-6);
+}
+
+.stats-error {
+  margin: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius);
+  background: var(--color-error-soft);
+  color: var(--color-error);
+  font-size: var(--text-sm);
+}
+
+/* ==================== 响应式 ==================== */
+
+@media (max-width: 900px) {
+  .stats-body { grid-template-columns: 1fr; }
+  .stats-metric { padding: 2px var(--space-3); min-width: 72px; }
+  .stats-metric__value { font-size: 22px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stats-page *,
+  .stats-page *::before,
+  .stats-page *::after {
+    transition: none !important;
+    animation: none !important;
+  }
+}

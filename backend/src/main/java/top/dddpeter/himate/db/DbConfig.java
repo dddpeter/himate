@@ -240,6 +240,41 @@ public class DbConfig {
                     created_at  INTEGER NOT NULL DEFAULT 0
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_cron_jobs_session ON cron_jobs(session_id)");
+        // 用量统计（PLAN-USAGE-STATS）：LLM 每跳调用与工具执行两维度，环形修剪（LlmUsageStatsStore）
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS llm_call_stats (
+                    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts               INTEGER NOT NULL,     -- 完成时刻 epoch ms
+                    profile_id       TEXT,                 -- 模型档案 id
+                    provider         TEXT,                 -- 提供商名（档案 providerName）
+                    protocol         TEXT,                 -- openai/anthropic/hqai
+                    model            TEXT,                 -- 模型名
+                    thinking_enabled INTEGER NOT NULL DEFAULT 0, -- 思考开/关（effort=none 关；空=按档案能力）
+                    reasoning_effort TEXT,                 -- none/minimal/low/medium/high（NULL=模型默认）
+                    duration_ms      INTEGER NOT NULL DEFAULT 0,
+                    input_tokens     INTEGER,
+                    output_tokens    INTEGER,
+                    cached_tokens    INTEGER,              -- OpenAI cachedTokens / Anthropic cacheReadInputTokens
+                    reasoning_tokens INTEGER,              -- OpenAI outputTokensDetails.reasoningTokens
+                    total_tokens     INTEGER,
+                    success          INTEGER NOT NULL DEFAULT 1,
+                    error            TEXT
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_ts ON llm_call_stats(ts)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_model ON llm_call_stats(model)");
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS tool_call_stats (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts          INTEGER NOT NULL,           -- 开始时刻 epoch ms
+                    session_id  TEXT,
+                    tool_name   TEXT NOT NULL,
+                    mcp_server  TEXT,                       -- NULL=内置工具
+                    duration_ms INTEGER,
+                    success     INTEGER NOT NULL DEFAULT 1,
+                    error       TEXT
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_tool_stats_ts ON tool_call_stats(ts)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_tool_stats_name ON tool_call_stats(tool_name)");
         // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS llm_providers (

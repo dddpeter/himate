@@ -1,9 +1,9 @@
 import { create } from 'zustand'
 
-/** 主区视图：chat=聊天 / scenes=场景中心页面。
+/** 主区视图：chat=聊天 / scenes=场景中心页面 / stats=用量统计页面。
  *  放 store 而非 ChatWindow 本地 state：Sidebar 要据它点亮导航项 active 态
  *  （原先靠单向 window 事件中转，Sidebar 永远不知道当前视图，rail 态没 active 效果）。 */
-export type MainView = 'chat' | 'scenes'
+export type MainView = 'chat' | 'scenes' | 'stats'
 
 /** 桌面侧栏宽度偏好：'wide'（宽栏，出厂默认）| 'rail'（窄 icon 栏）；窄屏覆盖层不受其影响 */
 export type SidebarMode = 'rail' | 'wide'

@@ -7,11 +7,15 @@ import dev.langchain4j.mcp.client.McpClient;
 import dev.langchain4j.mcp.client.transport.McpTransport;
 import dev.langchain4j.mcp.client.transport.http.HttpMcpTransport;
 import dev.langchain4j.mcp.client.transport.stdio.StdioMcpTransport;
+import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderRequest;
+import dev.langchain4j.service.tool.ToolProviderResult;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.db.LlmUsageStatsStore;
 import top.dddpeter.himate.runtime.SubprocessEnv;
 
 import java.net.URI;
@@ -59,6 +63,8 @@ public class McpManager implements AutoCloseable {
 
     private final McpServerLoader loader;
     private final SubprocessEnv subprocessEnv;
+    /** 工具统计落库（PLAN-USAGE-STATS）：MCP 工具在 provider 构建时包统计层；可为 null（测试）。 */
+    private final LlmUsageStatsStore usageStatsStore;
     private volatile Snapshot snapshot;
     /** 最近一次加载的 server 定义（自愈重建客户端时需要） */
     private volatile Map<String, McpServerLoader.ServerDef> lastDefs = Map.of();
@@ -76,9 +82,10 @@ public class McpManager implements AutoCloseable {
 
     @Autowired
     public McpManager(ObjectMapper objectMapper, org.springframework.core.env.Environment env,
-                      SubprocessEnv subprocessEnv) {
+                      SubprocessEnv subprocessEnv, LlmUsageStatsStore usageStatsStore) {
         this.loader = new McpServerLoader(objectMapper, env);
         this.subprocessEnv = subprocessEnv;
+        this.usageStatsStore = usageStatsStore;
         this.snapshot = load();
         // 自愈巡检（真因：langchain4j 1.18-beta28 内置重连在 Streamable HTTP 回传 SSE 通道
         // 坏掉时同样超时失败——initialize 响应走同一坏通道，陷入 ping 超时→reconnect 超时
@@ -90,6 +97,7 @@ public class McpManager implements AutoCloseable {
     McpManager(Snapshot initial) {
         this.loader = null;
         this.subprocessEnv = null;
+        this.usageStatsStore = null;
         this.snapshot = initial;
     }
 
@@ -159,10 +167,7 @@ public class McpManager implements AutoCloseable {
                 } catch (Exception ignored) {}
                 return;
             }
-            ToolProvider provider = McpToolProvider.builder()
-                    .mcpClients(newClients)
-                    .failIfOneServerFails(false)
-                    .build();
+            ToolProvider provider = providerOf(newClients);
             List<ServerStatus> newStatuses = cur.statuses().stream()
                     .map(s -> s.name().equals(name)
                             ? new ServerStatus(name, s.type(), s.url(), s.commandSummary(),
@@ -345,11 +350,49 @@ public class McpManager implements AutoCloseable {
         }
     }
 
-    private static ToolProvider providerOf(List<McpClient> clients) {
-        return clients.isEmpty() ? null : McpToolProvider.builder()
-                .mcpClients(clients)
-                .failIfOneServerFails(false)
-                .build();
+    /**
+     * 带 server 归属的工具提供方（PLAN-USAGE-STATS）：逐 client 单独取工具并包统计装饰器
+     * （{@link ToolCallStatsExecutor}，MCP server 名只有这里知道——langchain4j 的多 client
+     * {@code McpToolProvider} 不暴露归属信息）。逐 client 取用 + 异常跳过，等价原
+     * {@code failIfOneServerFails(false)} 语义：单个 server 失败不拖累其他。
+     */
+    private ToolProvider providerOf(List<McpClient> clients) {
+        return clients.isEmpty() ? null : new ServerTaggedToolProvider(clients, usageStatsStore);
+    }
+
+    /**
+     * 逐 server 取工具并包统计层的 ToolProvider。每次 provideTools 现取现包（与热重载语义一致：
+     * 客户端被自愈/启停替换后，下一次工具合并即拿到新实例）。统计装饰器在最内层——
+     * 外层由 {@code McpFirstToolProvider} 再包 {@code McpToolGuard}/{@code ToolRepetitionGuard}。
+     */
+    private record ServerTaggedToolProvider(List<McpClient> clients, LlmUsageStatsStore statsStore)
+            implements ToolProvider {
+
+        @Override
+        public ToolProviderResult provideTools(ToolProviderRequest request) {
+            List<AiServiceTool> tools = new ArrayList<>();
+            for (McpClient client : clients) {
+                try {
+                    ToolProviderResult one = McpToolProvider.builder()
+                            .mcpClients(List.of(client))
+                            .failIfOneServerFails(true)
+                            .build()
+                            .provideTools(request);
+                    if (one == null) {
+                        continue;
+                    }
+                    for (AiServiceTool tool : one.aiServiceTools()) {
+                        tools.add(tool.toBuilder()
+                                .toolExecutor(new ToolCallStatsExecutor(tool.name(), client.key(),
+                                        tool.toolExecutor(), statsStore))
+                                .build());
+                    }
+                } catch (Exception e) {
+                    log.warn("MCP server [{}] 工具提供失败（跳过）: {}", client.key(), e.toString());
+                }
+            }
+            return ToolProviderResult.builder().addAll(tools).build();
+        }
     }
 
     private static List<ServerStatus> append(List<ServerStatus> statuses, ServerStatus status) {
@@ -429,10 +472,7 @@ public class McpManager implements AutoCloseable {
             }
         }
 
-        ToolProvider provider = clients.isEmpty() ? null : McpToolProvider.builder()
-                .mcpClients(clients)
-                .failIfOneServerFails(false)
-                .build();
+        ToolProvider provider = providerOf(clients);
         return new Snapshot(new McpClients(clients), provider, List.copyOf(statuses), System.currentTimeMillis());
     }
 

@@ -69,7 +69,7 @@ class AssistantRegistryTest {
         when(aiConfig.demoChatModel()).thenReturn(chatModel);
         when(aiConfig.demoStreamingChatModel()).thenReturn(streamingModel);
         ModelFactory modelFactory = new ModelFactory(new top.dddpeter.himate.llm.LlmStreamCancellation(),
-                aiConfig, "http://hqai.example/passthrough", "", "", true);
+                aiConfig, null, "http://hqai.example/passthrough", "", "", true);
         FileChatMemoryStore memoryStore = mock(FileChatMemoryStore.class);
         when(memoryStore.getMessages(any())).thenReturn(List.of());
 
@@ -98,6 +98,7 @@ class AssistantRegistryTest {
                 new top.dddpeter.himate.llm.LlmStreamCancellation(),
                 aiConfig, profileCatalog,
                 mcpProvider,
+                null,
                 searchProvider, memoryProvider,
                 userMemoryStore, mock(top.dddpeter.himate.memory.UserMemoryTools.class),
                 projectDocs,
