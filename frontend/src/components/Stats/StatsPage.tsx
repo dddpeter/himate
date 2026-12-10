@@ -39,17 +39,24 @@ const C_IN = 'var(--color-role-tool, oklch(0.78 0.14 75))'
 const C_OUT = 'var(--color-primary)'
 const C_CACHED = 'var(--color-role-ai, oklch(0.76 0.165 155))'
 
+/** token 计数：<10000 原样 / ≥1G / ≥1M / else K，整值去 .0（对齐卡片 footer formatCount 口径）。 */
 function fmtInt(v: number | null | undefined): string {
   const n = Number(v ?? 0)
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`
-  if (n >= 10_000) return `${(n / 10_000).toFixed(1)}万`
-  return String(Math.round(n))
+  const one = (x: number): string => {
+    const s = x.toFixed(1)
+    return s.endsWith('.0') ? s.slice(0, -2) : s
+  }
+  if (n < 10_000) return String(Math.round(n))
+  if (n >= 1_000_000_000) return `${one(n / 1_000_000_000)}G`
+  if (n >= 1_000_000) return `${one(n / 1_000_000)}M`
+  return `${one(n / 1_000)}K`
 }
 
+/** 耗时：<100ms 用 ms，其余统一 s（1 位小数），分钟以上 min——全页单一口径。 */
 function fmtMs(v: number | null | undefined): string {
   const n = Number(v ?? 0)
   if (n <= 0) return '—'
-  if (n < 1000) return `${Math.round(n)}ms`
+  if (n < 100) return `${Math.round(n)}ms`
   if (n < 60_000) return `${(n / 1000).toFixed(1)}s`
   return `${Math.round(n / 60_000)}min`
 }
