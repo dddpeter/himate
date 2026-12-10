@@ -546,6 +546,28 @@
   border-radius: 6px;
 }
 
+/* 已重试标记：点重试后保留的失败气泡尾部小徽标（hover 出 data-tip 说明） */
+.message-item__retried {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 4px;
+  padding: 1px 8px;
+  font-size: var(--text-xs);
+  color: var(--text-dim, rgba(127, 127, 127, 0.9));
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  border-radius: 999px;
+  cursor: default;
+  opacity: 0.85;
+  width: fit-content;
+  transition: opacity 160ms cubic-bezier(0.22, 1, 0.36, 1), border-color 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.message-item__retried:hover {
+  opacity: 1;
+  border-color: rgba(127, 127, 127, 0.6);
+}
+
 /* ---- 媒体 ---- */
 .message-media {
   max-width: min(100%, 480px);
@@ -570,16 +592,6 @@
   transform: translateY(-2px);
 }
 
-/* 流式光标：三竖条角标（BarsSpinner），挂气泡右上角（.message-bubble 已 relative）；有正文才渲染，
-   isStreaming 结束即卸载消失。色随 AI 三角色与气泡同源 */
-.streaming-cursor {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  color: var(--color-triad-b);
-  opacity: 0.85;
-}
-
 /* 三竖条脉冲（equalizer 风格，动画照搬用户 SVG：负 delay 交错相位，波形扫过三根条） */
 .bars-spinner .spinner_GmWz { animation: bars-pulse 0.8s linear infinite; animation-delay: -0.8s; }
 .bars-spinner .spinner_NuDr { animation-delay: -0.65s; }
@@ -595,6 +607,18 @@
 
 /* 输入中占位：九宫格方块脉冲（SVG 几何动画：x/y/width/height 走 CSS，SVG2 geometry properties）
    颜色走 currentColor = AI 三角色（--color-triad-b），暗/亮主题均可见；原 SVG 默认黑 fill 在暗底不可见 */
+/* ---- meta 行内流式指示器：三竖条脉冲（BarsSpinner），色随 AI 三角色（--color-triad-b） ---- */
+.message-item__typing {
+  display: inline-flex;
+  padding: 0 2px;
+  color: var(--color-triad-b);
+  opacity: 0.85;
+}
+
+.message-item__typing svg {
+  display: block;
+}
+
 .message-typing {
   display: inline-flex;
   padding: 3px 0;

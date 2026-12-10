@@ -4,10 +4,10 @@ import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
 import { copyText } from '../../utils/clipboard'
 import MarkdownContent from './MarkdownContent'
-import TurnProcess, { hasProcessContent } from './TurnProcess'
+import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
-import NineSpinner from './NineSpinner'
 import BarsSpinner from './BarsSpinner'
+import NineSpinner from './NineSpinner'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -289,6 +289,12 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
+          {/* 流式中：三竖条脉冲指示器挂 meta 行尾部 */}
+          {!isUser && !message.content && message.isStreaming && (
+            <span className="message-item__typing" aria-label="正在思考">
+              <BarsSpinner size={14} />
+            </span>
+          )}
           {isUser && message.interjected && (
             <span className="message-item__meta-end">
               <span
@@ -371,9 +377,10 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
-        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息；停止且无正文同理，时间线组头已带「已停止」） */}
+        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息；停止且无正文同理，时间线组头已带「已停止」；重试后清错且无正文同理，挂「已重试」徽标即可） */}
         {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
-          && !(message.error && !message.content) && !(message.stopped && !message.content) && (
+          && !(message.error && !message.content) && !(message.stopped && !message.content)
+          && !(message.retried && !message.content) && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
@@ -387,15 +394,14 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
                 <NineSpinner />
               </span>
             ) : (
-              /* 已结束但内容为空时显示占位（覆盖历史空消息；停止场景已在外层排除） */
+              /* 已结束但内容为空时显示占位（覆盖历史空消息；停止场景已在外层排除）；
+               * 清错重试后的气泡（retried 且无正文）不显占位——过程都在，正文缺失是本次失败的语义 */
               <div className="message-text">
-                {!message.isStreaming && !message.error && EMPTY_REPLY}
+                {!message.isStreaming && !message.error && !message.retried && EMPTY_REPLY}
               </div>
             )}
             {/* 文档产物卡：本轮 write_file/edit_file 写出的文档，挂在气泡内正文最下方（用户插话 2026-12-09），点击打开预览侧边栏 */}
             {!isUser && <DocArtifactCards message={message} />}
-            {/* 流式角标：三竖条脉冲挂气泡右上角，有正文或思考/工具过程内容即出现（否则模型先流思考的阶段两个指示器都不亮，看似 loading 消失），流结束即卸载消失 */}
-            {message.isStreaming && (!!message.content || hasProcessContent(message)) && <BarsSpinner size={16} className="streaming-cursor" />}
             {/* 气泡悬浮动作：复制（两种气泡都有）+ 从此处编辑（仅用户气泡） */}
             {!message.isStreaming && !!message.content && (
               <div className="message-bubble__actions">
@@ -437,6 +443,21 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             detail={message.errorDetail}
             onRetry={onRetry}
           />
+        )}
+
+        {/* 已重试标记：点重试后清错保留的气泡尾部小图标，hover 出说明（data-tip） */}
+        {!isUser && message.retried && (
+          <span
+            className="message-item__retried"
+            data-tip="此气泡曾失败，已重试——失败过程保留在此，重试回复见下方新气泡"
+            aria-label="已重试"
+          >
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+              <path d="M3 3v5h5" />
+            </svg>
+            已重试
+          </span>
         )}
       </div>
     </div>
