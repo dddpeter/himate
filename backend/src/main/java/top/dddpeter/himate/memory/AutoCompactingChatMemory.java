@@ -35,7 +35,8 @@ import java.util.function.UnaryOperator;
  * 摘要失败则保留原窗口并指数退避（60s 起步封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点；
  * 增量不足时跳过（防「摘要摘要」空转）。摘要调用优先流式（GLM 等网关同步大输入必超时），
  * 流式超时但已回流足够字数时采用部分摘要。窗口恒含 user 消息（Anthropic 类严格提供方要求）
- * 由保留区钳制保证：keepFromFor 恒把保留区起点钳到当前回合 UserMessage，无需逐字钉首条。
+ * 由保留区钳制保证：keepFromFor 恒把保留区起点钳到当前回合起点（含 pending 问答链），
+ * 无需逐字钉首条。
  *
  * <p>占位降级（驱逐的第二道闸）：估算越过窗口 × {@link #DEGRADE_CEILING_RATIO} 时，把当前回合
  * 之前的工具结果按体量降序整批替换为占位提示（消息槽保留，配对不破；原文归档为 DEGRADE
@@ -436,7 +437,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         List<ChatMessage> next;
         do {
             cur = messages.get();
-            MessageSanitizer.Result result = MessageSanitizer.sanitize(cur);
+            // synthesizeUser=false：记忆持久化不合成「继续。」幽灵 user（会固化进窗口诱导擅自续跑），
+            // 出站序列缺 user 由 SelfHealing 模型侧 sanitize 兜底
+            MessageSanitizer.Result result = MessageSanitizer.sanitize(cur, false);
             if (!result.changed()) {
                 return false;
             }
@@ -648,16 +651,57 @@ public class AutoCompactingChatMemory implements ChatMemory {
         thresholdResolvedAt = now;
     }
 
-    /** 压缩边界：最近 KEEP_RECENT 条原文，且不越过当前回合起点（最后一条 UserMessage）。 */
+    /**
+     * 压缩边界：最近 KEEP_RECENT 条原文，且不越过当前回合起点。
+     * 当前回合起点 = pending 问答链头：从最后一条 UserMessage 向前，把「用户答复的所答对象」
+     * ——紧邻的非块 AiMessage 及其间的工具序列——一并纳入保留区。AI 澄清提问与用户答复是
+     * 一条逻辑回合：若折叠把提问折进摘要而答复留在原文，模型拿着答复去配旧任务，做的和
+     * 用户答的是两回事（上下文粘滞缺陷）。扫描下界是块序列尾（折叠块属于旧内容浓缩，
+     * 不属于 pending 链），截断于块边界的畸形序列由孤儿扩展兜住。
+     */
     private static int keepFromFor(List<ChatMessage> current) {
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
         int oldFrom = hasSystem ? 1 : 0;
+        int blockEnd = lastFoldBlockIndex(current, oldFrom) + 1;
         int keepFrom = recentStart(current, KEEP_RECENT, oldFrom);
         int lastUserIdx = lastUserMessageIndex(current);
-        if (lastUserIdx > oldFrom) {
-            keepFrom = Math.min(keepFrom, lastUserIdx);
+        if (lastUserIdx > blockEnd) {
+            // 从最后一条 UserMessage（用户答复）向前扩 pending 问答链：工具对逐个扩入；
+            // 扩到「纯文本 AiMessage」（AI 澄清提问）即为链头——立即停，防止穿透答复之前的
+            // 历史工具回合导致钳制失效（否则 recentStart 会把提问截进摘要，问答对被切开：
+            // 模型拿用户答复去配旧任务，做的和答的是两回事）
+            int anchor = lastUserIdx;
+            while (anchor > blockEnd) {
+                ChatMessage prev = current.get(anchor - 1);
+                if (!isPendingChainMessage(prev)) {
+                    break;
+                }
+                anchor--;
+                if (prev instanceof AiMessage ai && !ai.hasToolExecutionRequests()) {
+                    break;
+                }
+            }
+            if (anchor > oldFrom) {
+                keepFrom = Math.min(keepFrom, anchor);
+                // 防御：畸形序列的工具对被扫描截断时向前扩到闭合（保留区只会变大，无新增孤儿）
+                while (keepFrom > blockEnd && hasOrphanResultBefore(current, keepFrom)) {
+                    keepFrom--;
+                }
+            }
         }
         return keepFrom;
+    }
+
+    /** pending 问答链成员：非折叠块的 AiMessage（提问/中间输出）与 ToolExecutionResultMessage。 */
+    private static boolean isPendingChainMessage(ChatMessage m) {
+        if (m instanceof ToolExecutionResultMessage) {
+            return true;
+        }
+        if (m instanceof AiMessage ai) {
+            String t = ai.text();
+            return t == null || (!t.startsWith(FOLD_BLOCK_HEAD) && !t.startsWith(SUMMARY_HEAD));
+        }
+        return false;
     }
 
     /** 手动压缩触发结果：COMPACTED=已完成压缩；NOTHING_TO_COMPACT=无可压缩内容；BUSY=已有压缩进行中；FAILED=压缩失败（详情见日志与 COMPACT_FAIL 检查点）。 */

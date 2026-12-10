@@ -570,6 +570,40 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
+    void clarifyQuestionSurvivesCompactionWithItsAnswer() {
+        // 原始粘滞场景：AI 澄清提问 → 用户答复 → 答复后长工具执行触发压缩。
+        // 问答对不得拆开：提问/答复都不得进摘要（否则模型拿答复去配旧任务，答非所答）。
+        // toolRounds 自带 system，勿再手动加（重复 system 会污染窗口）。
+        // 工具对体量 ≥500 tok：首轮可折叠增量直接过 MIN_SUMMARY_REGION_TOKENS，
+        // 避免「增量过小跳过 + SKIP_COOLDOWN_MS 冷却」在毫秒级测试里吞掉后续折叠。
+        List<ChatMessage> seed = toolRounds(2, 2_000, 2_000);
+        seed.add(AiMessage.from("用方案 A 还是方案 B？"));
+        seed.add(UserMessage.from("用方案 B"));
+        Fixture f = fixture("这是摘要。", seed, newStore(newDb(true)), 1);
+        // 答复之后 AI 开始执行：6 对大体量工具消息，窗口增长把 Q/A 推出 recentStart(8 条)
+        // 覆盖范围；后续折叠的 keepFrom 必须被 pending 问答链钳在 Q——否则 Q 进摘要、
+        // A 留原文，模型拿答复去配旧任务，粘滞复现
+        for (int i = 0; i < 6; i++) {
+            f.memory().add(AiMessage.from(List.of(ToolExecutionRequest.builder().id("p" + i)
+                    .name("executeCommand")
+                    .arguments("{\"step\":\"p-" + i + "\"}" + "a".repeat(2_000)).build())));
+            f.memory().add(ToolExecutionResultMessage.from("p" + i, "executeCommand",
+                    "POST-" + i + "x".repeat(2_000)));
+        }
+
+        String allPrompts = String.join("\n", f.model().prompts);
+        assertTrue(allPrompts.contains("MARKER-0"), "历史工具输出应被折叠进摘要");
+        assertFalse(allPrompts.contains("用方案 A"), "澄清提问不得进摘要（问答对拆开会答非所答）");
+        assertFalse(allPrompts.contains("用方案 B"), "用户答复不得进摘要");
+
+        List<ChatMessage> msgs = f.memory().messages();
+        assertTrue(msgs.stream().anyMatch(m -> m instanceof AiMessage ai
+                && ai.text() != null && ai.text().contains("用方案 A")), "提问应在保留区");
+        assertTrue(msgs.stream().anyMatch(m -> m instanceof UserMessage um
+                && um.singleText().contains("用方案 B")), "答复应在保留区");
+    }
+
+    @Test
     void oversizedToolOutputIsCappedInSummaryInput() {
         List<ChatMessage> seed = toolRounds(5, 100, 50_000);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
