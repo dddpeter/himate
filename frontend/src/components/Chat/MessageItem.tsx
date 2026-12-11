@@ -7,7 +7,6 @@ import MarkdownContent from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
 import BarsSpinner from './BarsSpinner'
-import NineSpinner from './NineSpinner'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -426,9 +425,9 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
               /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
               <MarkdownContent text={message.content} className="message-text" />
             ) : message.isStreaming && message.type === 'text' ? (
-              /* 流式中尚无内容：九宫格占位放气泡内，由气泡 padding 对称包裹（此前占位挂在气泡外，上方空气泡壳的 padding 造成上间隙下无间隙） */
+              /* 流式中尚无内容：三竖条脉冲占位放气泡内（1.05em，CSS 强制）；此前九宫格已换 BarsSpinner（用户指定 2026-12-11） */
               <span className="message-typing" aria-label="正在思考">
-                <NineSpinner />
+                <BarsSpinner size={16} />
               </span>
             ) : (
               /* 已结束但内容为空时显示占位（覆盖历史空消息；停止场景已在外层排除）；

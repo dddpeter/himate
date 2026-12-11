@@ -643,6 +643,9 @@
 
 .message-typing svg {
   display: block;
+  /* 气泡内占位 spinner 尺寸：1.05em（CSS 覆盖 svg 的 width/height 属性） */
+  width: 1.05em;
+  height: 1.05em;
 }
 
 .message-typing rect {

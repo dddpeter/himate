@@ -626,11 +626,13 @@ export function useSSE() {
         existing.abort()
         void cancelSessionStream(sid)
       }
-      // assistant 消息 id 生成后随请求上报（供观看端复用）
+      // assistant 消息 id 生成后随请求上报（供观看端复用）；type 必须带：气泡渲染分支按 type 判定，
+      // 缺 type 时气泡壳渲染但内容分支全跳过——出现「空白气泡」（2026-12-11）
       const assistantId = uid()
       addMessage({
         id: assistantId,
         role: 'assistant',
+        type: 'text',
         content: '',
         isStreaming: true,
         toolCalls: [],

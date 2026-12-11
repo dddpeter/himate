@@ -104,6 +104,20 @@
   gap: 3px;
 }
 
+/* 无块时 flow 内的 BarsSpinner 占位：思考/工具未出时不再留空框（1.05em，CSS 覆盖 svg 属性尺寸） */
+.turn-process__flow-empty {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 0;
+  color: var(--color-triad-b);
+}
+
+.turn-process__flow-empty svg {
+  display: block;
+  width: 1.05em;
+  height: 1.05em;
+}
+
 /* 展开其余块按钮：低调一行居中 */
 .turn-process__more {
   font-size: 0.9em;

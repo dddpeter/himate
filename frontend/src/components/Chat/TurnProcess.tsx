@@ -93,6 +93,12 @@ export default function TurnProcess({ message }: { message: Message }) {
 
       {flowOpen && (
       <div className="turn-process__flow">
+        {/* 无任何块且正文未到：flow 区渲染 BarsSpinner 占位（1.05em），不再留空框（用户指定 2026-12-11） */}
+        {!visible.length && streaming && !message.content && (
+          <div className="turn-process__flow-empty" aria-label="正在思考">
+            <BarsSpinner size={16} />
+          </div>
+        )}
         {visible.map((seg, i) => {
           const live = streaming && i === segments.length - 1
           if (seg.kind === 'thinking') return <ThinkingBlock key={seg.id} seg={seg} live={live} />
@@ -114,7 +120,8 @@ export default function TurnProcess({ message }: { message: Message }) {
             ⋯ 展开其余 {hiddenCount} 块
           </button>
         )}
-        {/* 收起全部：长任务 flow 很长时不必滚回顶部点状态行（2026-12-11 反馈） */}
+        {/* 收起全部：长任务 flow 很长时不必滚回顶部点状态行（2026-12-11 反馈）；无块时不用收起 */}
+        {visible.length > 0 && (
         <button
           type="button"
           className="turn-process__more"
@@ -123,6 +130,7 @@ export default function TurnProcess({ message }: { message: Message }) {
         >
           ⌃ 收起
         </button>
+        )}
       </div>
       )}
     </div>
