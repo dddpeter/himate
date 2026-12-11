@@ -78,25 +78,69 @@ class ChannelInboundDispatcherTest {
         assertTrue(batch.contains("- 消息60"), "最新的保留");
     }
 
-    // ==================== 附件（PLAN-FEISHU-UPGRADE §二.7） ====================
+    // ==================== 多附件（DESIGN-FEISHU-ATTACHMENTS §三） ====================
 
     @Test
-    void 附件fileType图片进视觉分支() {
-        assertEquals("image", ChannelInboundDispatcher.attachmentFileType("image", null));
-        assertEquals("image", ChannelInboundDispatcher.attachmentFileType("image", "奇怪名字.jpg"));
-        assertEquals("pdf", ChannelInboundDispatcher.attachmentFileType("file", "报告.PDF "));
-        assertEquals("docx", ChannelInboundDispatcher.attachmentFileType("media", "a.b.docx"));
-        assertEquals("bin", ChannelInboundDispatcher.attachmentFileType("file", "无扩展名"));
-        assertEquals("bin", ChannelInboundDispatcher.attachmentFileType("file", null));
-        assertEquals("php", ChannelInboundDispatcher.attachmentFileType("file", "注入.exe..php"), "末段口径同 FileStorageService");
+    void 附件门禁群聊未at机器人时不下载() {
+        assertFalse(ChannelInboundDispatcher.shouldDownloadAttachments("group", false));
     }
 
     @Test
-    void 附件落盘扩展名防注入与图片默认png() {
-        assertEquals("pdf", ChannelInboundDispatcher.attachmentExtension("报告.PDF ", "file"));
-        assertEquals("png", ChannelInboundDispatcher.attachmentExtension(null, "image"));
-        assertEquals("bin", ChannelInboundDispatcher.attachmentExtension(null, "file"));
-        assertEquals("bin", ChannelInboundDispatcher.attachmentExtension("evil.exe;drop", "file"), "末段含非法字符整体丢弃");
+    void 附件门禁群聊at机器人时下载() {
+        assertTrue(ChannelInboundDispatcher.shouldDownloadAttachments("group", true));
+    }
+
+    @Test
+    void 附件门禁私聊恒下载() {
+        assertTrue(ChannelInboundDispatcher.shouldDownloadAttachments("p2p", false));
+    }
+
+    @Test
+    void 附件提示文案按原因区分() {
+        assertTrue(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.tooLarge("a.zip")).contains("25MB"));
+        assertTrue(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.failed("权限")).contains("下载失败"));
+        assertTrue(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.failed("权限")).contains("权限"));
+        assertFalse(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.tooLarge("a.zip")).contains("下载失败"),
+                "超限与下载失败文案必须可区分（验收标准 8）");
+    }
+
+    @Test
+    void 超限提示带文件名() {
+        assertTrue(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.tooLarge("季度报告.zip")).contains("季度报告.zip"));
+    }
+
+    @Test
+    void 类型不支持与保存失败各有文案() {
+        assertTrue(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.unsupportedType("a.exe", "application/x-msdownload"))
+                .contains("类型不支持"));
+        assertTrue(ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.saveFailed("a.pdf", "磁盘满")).contains("磁盘满"));
+        assertEquals("", ChannelInboundDispatcher.attachmentNote(
+                AttachmentDownloadResult.ok(new byte[] {1}, "image/png")), "成功不产提示");
+    }
+
+    @Test
+    void 附件总数超限截断到八个() {
+        List<ChannelAttachment> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            many.add(new ChannelAttachment("k" + i, "f" + i + ".pdf", "file", i));
+        }
+        assertEquals(8, ChannelInboundDispatcher.limitAttachments(many).size());
+    }
+
+    @Test
+    void 附件不超限保持原样() {
+        List<ChannelAttachment> two = List.of(
+                new ChannelAttachment("k1", "a.pdf", "file", 0),
+                new ChannelAttachment("k2", "b.pdf", "file", 1));
+        assertEquals(2, ChannelInboundDispatcher.limitAttachments(two).size());
+        assertEquals(0, ChannelInboundDispatcher.limitAttachments(null).size(), "null 兜底为空列表");
     }
 
     @Test
@@ -125,7 +169,7 @@ class ChannelInboundDispatcherTest {
     @Test
     void 白名单空名单全允许() {
         var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of(), List.of());
-        var m = new InboundMessage("feishu", "oc_1", "p2p", "OU_A", "hi", true, 1L, "om_1", null, null, null);
+        var m = new InboundMessage("feishu", "oc_1", "p2p", "OU_A", "hi", true, 1L, "om_1", null, null);
         assertTrue(ChannelInboundDispatcher.allowed(cfg, m), "空=全允许（2026-12-08 口径）");
     }
 
@@ -133,20 +177,20 @@ class ChannelInboundDispatcherTest {
     void 白名单双命中与拦截() {
         var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of("OU_A"), List.of("oc_1"));
         assertTrue(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_1", "p2p", "ou_A", "hi", true, 1L, "om_1", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "p2p", "ou_A", "hi", true, 1L, "om_1", null, null)),
                 "大小写不敏感双命中");
         assertFalse(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_1", "p2p", "ou_x", "hi", true, 1L, "om_2", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "p2p", "ou_x", "hi", true, 1L, "om_2", null, null)),
                 "sender 不在名单");
         assertFalse(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_9", "p2p", "ou_a", "hi", true, 1L, "om_3", null, null, null)),
+                new InboundMessage("feishu", "oc_9", "p2p", "ou_a", "hi", true, 1L, "om_3", null, null)),
                 "chat 不在名单");
         var groupOn = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of("oc_1"));
         assertFalse(ChannelInboundDispatcher.allowed(groupOn,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", false, 1L, "om_4", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", false, 1L, "om_4", null, null)),
                 "群聊未@拒（开关开也不行）");
         assertFalse(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_1", "p2p", null, "hi", true, 1L, "om_5", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "p2p", null, "hi", true, 1L, "om_5", null, null)),
                 "名单非空时 null sender 不匹配（不 NPE）");
     }
 
@@ -179,30 +223,30 @@ class ChannelInboundDispatcherTest {
     void 群聊mention放行与拦截() {
         var on = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of("oc_1"));
         assertTrue(ChannelInboundDispatcher.allowed(on,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g1", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g1", null, null)),
                 "核心放行：开关开+@+chat命中+sender空名单全允许");
         var off = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of(), List.of("oc_1"));
         var legacy = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, null, List.of(), List.of("oc_1"));
         assertFalse(ChannelInboundDispatcher.allowed(off,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g2", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g2", null, null)),
                 "开关 false 拒");
         assertFalse(ChannelInboundDispatcher.allowed(legacy,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g3", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g3", null, null)),
                 "旧配置缺字段（null）默认关");
         var noChats = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of());
         assertTrue(ChannelInboundDispatcher.allowed(noChats,
-                new InboundMessage("feishu", "oc_9", "group", "ou_a", "hi", true, 1L, "om_g4", null, null, null)),
+                new InboundMessage("feishu", "oc_9", "group", "ou_a", "hi", true, 1L, "om_g4", null, null)),
                 "群聊 chat 空白名单放行（@我仍是门槛，2026-12-10 开放语义）");
         var senderList = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE,
                 List.of("ou_boss"), List.of("oc_1"));
         assertFalse(ChannelInboundDispatcher.allowed(senderList,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g5", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g5", null, null)),
                 "sender 名单非空不匹配拒");
         assertTrue(ChannelInboundDispatcher.allowed(senderList,
-                new InboundMessage("feishu", "oc_1", "group", "ou_boss", "hi", true, 1L, "om_g6", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "group", "ou_boss", "hi", true, 1L, "om_g6", null, null)),
                 "sender×chat 双命中放行");
         assertFalse(ChannelInboundDispatcher.allowed(on,
-                new InboundMessage("feishu", "oc_1", "external", "ou_a", "hi", true, 1L, "om_g7", null, null, null)),
+                new InboundMessage("feishu", "oc_1", "external", "ou_a", "hi", true, 1L, "om_g7", null, null)),
                 "非法 chatType 拒");
     }
 }

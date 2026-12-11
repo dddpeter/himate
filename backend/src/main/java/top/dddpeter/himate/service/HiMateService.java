@@ -744,6 +744,31 @@ public class HiMateService {
         return com.alibaba.fastjson2.JSON.toJSONString(input);
     }
 
+    /** 文档解析工具事件的入参：单文档给 path/fileType，多文档给清单。 */
+    private static Map<String, Object> docToolInput(java.util.List<ChatRequest.Attachment> docs) {
+        if (docs.size() == 1) {
+            ChatRequest.Attachment d = docs.get(0);
+            return Map.of("path", String.valueOf(d.getPath()), "fileType", String.valueOf(d.getType()));
+        }
+        java.util.List<Map<String, Object>> list = new java.util.ArrayList<>();
+        for (ChatRequest.Attachment d : docs) {
+            list.add(Map.of("path", String.valueOf(d.getPath()), "fileType", String.valueOf(d.getType())));
+        }
+        return Map.of("documents", list);
+    }
+
+    /** 多文档解析文本拼接（单份失败即抛出，由调用方降级为可见错误）。 */
+    private String concatParsedDocuments(java.util.List<ChatRequest.Attachment> docs) {
+        StringBuilder sb = new StringBuilder();
+        for (ChatRequest.Attachment d : docs) {
+            if (sb.length() > 0) {
+                sb.append("\n\n");
+            }
+            sb.append(documentTools.parseDocument(d.getPath(), d.getType()));
+        }
+        return sb.toString();
+    }
+
     /** 带透出的媒体生成：start → 执行 → end（输出=资源 URL 或失败文案，耗时如实回填）。 */
     private MediaResult tracedGenerate(MediaTrace trace, String tool, Map<String, Object> input,
             java.util.function.Supplier<MediaResult> action) {
@@ -1241,17 +1266,19 @@ public class HiMateService {
             } else if (intent == Intent.FILE_QA) {
                 // 文档问答流式：解析文档文本注入模板，逐 token 推送；
                 // 解析在 agent 循环之外，过程以 tool_call/tool_result 透出（思考过程 UI 可见，观看端不广播）
+                // 2026-12-11：多文档全部解析拼接（原先只认 request.getFilePath() 单个，
+                // 「一次发多份文档」在流式链路只会解析第一份）
                 String parseToolId = UUID.randomUUID().toString();
                 long parseStart = System.currentTimeMillis();
+                java.util.List<ChatRequest.Attachment> docs = docAttachments(request);
                 try {
                     emitter.send(SseEvent.toolCall(parseToolId, "parseDocument",
-                            toolInput(Map.of("path", String.valueOf(request.getFilePath()),
-                                    "fileType", String.valueOf(request.getFileType())))));
+                            toolInput(docToolInput(docs))));
                 } catch (Exception ignored) {
                 }
                 String docText;
                 try {
-                    docText = documentTools.parseDocument(request.getFilePath(), request.getFileType());
+                    docText = concatParsedDocuments(docs);
                 } catch (Exception e) {
                     log.warn("文档解析失败: {}", e.getMessage());
                     try {
@@ -2636,13 +2663,23 @@ public class HiMateService {
     /** 缓存的分类器对应的推理强度（空=不设置）；配置变更时失效重建。 */
     private volatile String cachedClassifierEffort = "";
 
+    /**
+     * 请求是否携带文档附件（新 attachments 列表口径优先，旧单字段兜底）。
+     * 2026-12-11 飞书多附件：文档问答的意图门槛与解析都必须认列表——
+     * 只认旧 filePath 会让「一次发多份文档」丢掉除第一份外的全部文档。
+     */
+    static boolean hasDocumentAttachment(ChatRequest request) {
+        return !docAttachments(request).isEmpty();
+    }
+
     private Intent classifyIntent(ChatRequest request) {
         // 定时任务 AGENT 型投递直派简单聊天：cron 提示词（如「提醒喝水」「总结昨天」）不该被
         // 关键词表截胡到生图/研究链路——任务语义已经在建任务时由模型自己定过
         if (request.isForceSimpleChat()) {
             return Intent.SIMPLE_CHAT;
         }
-        if (request.getFilePath() != null && !request.getFilePath().isBlank()) {
+        boolean hasLegacyFile = request.getFilePath() != null && !request.getFilePath().isBlank();
+        if (hasLegacyFile || hasDocumentAttachment(request)) {
             intentTelemetry.recordIntent("file_qa");
             log.info("[trace] intent=file_qa reason=带文件路径 sessionId={}", request.getSessionId());
             return Intent.FILE_QA;

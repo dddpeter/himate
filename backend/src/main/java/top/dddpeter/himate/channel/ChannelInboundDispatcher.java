@@ -266,7 +266,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         FeishuChannel.HistoryMessage trigger = missed.get(missed.size() - 1);
         InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
                 trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId(),
-                null, null, null);
+                null, null);
         if (!allowed(inbound)) {
             log.info("渠道补投递被白名单拦截: chat={}", chatId);
             return;
@@ -408,22 +408,61 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 .anyMatch(m -> Boolean.TRUE.equals(m.get("stopped")));
     }
 
-    /** 附件 fileType：图片固定 image（进视觉分支），文件取扩展名（无扩展名 bin，交给解析链路报错）。 */
-    static String attachmentFileType(String msgType, String fileName) {
-        if ("image".equals(msgType)) {
-            return "image";
-        }
-        String ext = extensionOf(fileName);
-        return ext.isEmpty() ? "bin" : ext;
+    /** 单消息附件处理上限（与服务端 HiMateController.MAX_ATTACHMENTS_PER_REQUEST 一致）。 */
+    static final int MAX_ATTACHMENTS_PER_MESSAGE = 8;
+
+    /**
+     * 附件下载门槛（DESIGN-FEISHU-ATTACHMENTS §3.3 D6）：私聊恒下载；群聊仅 @机器人时下载——
+     * 避免大群被动文件刷爆磁盘与 token。只拦附件，不拦文本消息。
+     */
+    static boolean shouldDownloadAttachments(String chatType, boolean mentionMe) {
+        return "p2p".equals(chatType) || mentionMe;
     }
 
-    /** 落盘扩展名：文件名的字母数字扩展（防注入，同 FileStorageService 口径）；图片默认 png，其余 bin。 */
-    static String attachmentExtension(String fileName, String msgType) {
-        String ext = extensionOf(fileName);
-        if (!ext.isEmpty()) {
-            return ext;
+    /**
+     * 附件失败提示文案（按原因分级，DESIGN-FEISHU-ATTACHMENTS §3.2 D8）：
+     * 超限 / 下载失败 / 类型不支持 / 落盘失败给用户不同的可执行提示。
+     */
+    static String attachmentNote(AttachmentDownloadResult result) {
+        if (result == null || result.ok()) {
+            return "";
         }
-        return "image".equals(msgType) ? "png" : "bin";
+        return switch (result.reason()) {
+            case TOO_LARGE -> "（附件超过 25MB 未下载：" + noteName(result.fileName()) + "）";
+            case DOWNLOAD_FAILED -> "（附件下载失败：飞书应用缺少「获取消息中的资源文件」权限，或资源已失效）";
+            case UNSUPPORTED_TYPE -> "（附件类型不支持：" + noteName(result.fileName()) + "）";
+            case SAVE_FAILED -> "（附件保存失败：" + (result.detail() == null ? "未知原因" : result.detail()) + "）";
+            case OK -> "";
+        };
+    }
+
+    /** 提示语里的附件名（无名时给个泛称，不出现 null 字样）。 */
+    private static String noteName(String name) {
+        return name == null || name.isBlank() ? "附件" : name;
+    }
+
+    /** 附件总数上限截断（超限保留前 N 个；省略情况由调用方在正文里说明，不静默丢弃）。 */
+    static List<ChannelAttachment> limitAttachments(List<ChannelAttachment> attachments) {
+        if (attachments == null || attachments.size() <= MAX_ATTACHMENTS_PER_MESSAGE) {
+            return attachments == null ? List.of() : attachments;
+        }
+        return List.copyOf(attachments.subList(0, MAX_ATTACHMENTS_PER_MESSAGE));
+    }
+
+    /** 附件展示名：优先消息里的原名，其次下载响应头回填的名，都没有就用落盘名兜底。 */
+    private static String displayName(ChannelAttachment att, AttachmentDownloadResult res) {
+        if (att != null && att.fileName() != null && !att.fileName().isBlank()) {
+            return att.fileName();
+        }
+        if (res != null && res.fileName() != null && !res.fileName().isBlank()) {
+            return res.fileName();
+        }
+        return att == null ? "附件" : "附件" + (att.index() + 1);
+    }
+
+    /** 嗅探出的 MIME 是否是图片（DESIGN §2.3 D5 的分流依据，不信文件名与 msgType）。 */
+    private static boolean isImageMime(String mime) {
+        return mime != null && mime.startsWith("image/");
     }
 
     /** 纯附件消息（无文字）的默认提问：图片留空（视觉分支自带默认提问），文件请解析。 */
@@ -435,61 +474,76 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         return text.isEmpty() ? note : text + "\n" + note;
     }
 
-    /** 文件名字母数字扩展（防注入口径与 FileStorageService 一致）；无合法扩展名返回空串。 */
-    private static String extensionOf(String fileName) {
-        if (fileName == null) {
-            return "";
-        }
-        String name = fileName.trim();
-        int dot = name.lastIndexOf('.');
-        if (dot < 0 || dot == name.length() - 1) {
-            return "";
-        }
-        String raw = name.substring(dot + 1).toLowerCase().trim();
-        return raw.matches("[a-z0-9]{1,10}") ? raw : "";
-    }
-
     private void dispatch(InboundMessage msg) {
         // 白名单已由 onMessage/catchUpOne 前置判定，此处不必再查。
         // 「正在处理」反馈：用户原消息加 Typing 表情回应（飞书无原生 typing API 的通行模拟方案）
         String typingReactionId = feishuChannel.addTypingReaction(msg.messageId());
         try {
-            // 附件（PLAN-FEISHU-UPGRADE §二.7）：落盘与本地上传同口径，
-            // ChatRequest.filePath/fileType 复用既有视觉/文档链路，HiMateService 零改动
+            // 附件（DESIGN-FEISHU-ATTACHMENTS §三）：一条消息的多个附件全部进模型——
+            // 逐个下载 → MIME 嗅探 → 保留原名落盘 → 组装 ChatRequest.attachments（不新增请求字段）
             String text = msg.text() == null ? "" : msg.text();
-            String storedFile = null;
-            String fileType = null;
-            if (msg.fileKey() != null && !msg.fileKey().isBlank()) {
-                if ("image".equals(msg.msgType()) || "file".equals(msg.msgType())) {
-                    byte[] bytes = feishuChannel.downloadResource(msg.messageId(), msg.fileKey(), msg.msgType());
-                    if (bytes == null) {
-                        text = appendNote(text, "（附件下载失败：可能超过 25MB 或应用无「获取消息中的资源文件」权限）");
-                    } else {
+            List<ChatRequest.Attachment> collected = new ArrayList<>();
+            List<ChannelAttachment> all = msg.attachments() == null ? List.of() : msg.attachments();
+            List<ChannelAttachment> attachments = limitAttachments(all);
+            if (all.size() > attachments.size()) {
+                // 超出上限的部分必须让用户知道，不能静默丢弃
+                text = appendNote(text, "（本次仅处理前 " + MAX_ATTACHMENTS_PER_MESSAGE + " 个附件，其余 "
+                        + (all.size() - attachments.size()) + " 个已省略）");
+            }
+            if (!attachments.isEmpty()) {
+                if (!shouldDownloadAttachments(msg.chatType(), msg.mentionMe())) {
+                    text = appendNote(text, "（群聊中请 @机器人 以发送附件）");
+                } else {
+                    for (ChannelAttachment att : attachments) {
+                        if ("audio".equals(att.msgType()) || "media".equals(att.msgType())) {
+                            // 语音/视频一期不支持（DESIGN §二.2 非目标）：提示语与下载失败明确区分
+                            text = appendNote(text, "（暂不支持语音/视频，请发文字或文件）");
+                            continue;
+                        }
+                        AttachmentDownloadResult res = feishuChannel.downloadResource(
+                                msg.messageId(), att.resourceKey(), att.msgType(), att.fileName());
+                        if (!res.ok()) {
+                            text = appendNote(text, attachmentNote(res));
+                            continue;
+                        }
+                        String mime = AttachmentMime.sniff(res.data());
+                        String ext = AttachmentMime.resolveExtension(att.fileName(), res.data());
+                        if (AttachmentMime.isBlockedExtension(ext)) {
+                            text = appendNote(text, "（附件类型不支持：" + displayName(att, res) + "）");
+                            continue;
+                        }
+                        String name = displayName(att, res);
                         try {
-                            storedFile = storage.store(bytes, attachmentExtension(msg.fileName(), msg.msgType()));
-                            fileType = attachmentFileType(msg.msgType(), msg.fileName());
+                            String stored = storage.storeWithName(res.data(), ext, name);
+                            ChatRequest.Attachment a = new ChatRequest.Attachment();
+                            a.setName(name);
+                            a.setPath(stored);
+                            // 图片分流（DESIGN §2.3 D5）：按嗅探出的 MIME 判图——名为 .jpg 实为 PDF 的
+                            // 伪装文件不能进视觉分支；嗅探不出才回退 msgType
+                            a.setType(isImageMime(mime) || (mime.isEmpty() && "image".equals(att.msgType()))
+                                    ? "image" : ext);
+                            collected.add(a);
                         } catch (Exception e) {
                             log.warn("渠道附件落盘失败: {}", e.getMessage());
-                            text = appendNote(text, "（附件保存失败：" + e.getMessage() + "）");
+                            text = appendNote(text, attachmentNote(
+                                    AttachmentDownloadResult.saveFailed(name, e.getMessage())));
                         }
                     }
-                } else {
-                    // audio/media 一期不下载（PLAN-FEISHU-UPGRADE §二.7）：转写/视频链路没有，直接说明
-                    text = appendNote(text, "（语音/视频暂不支持，请发文字或文件）");
                 }
             }
-            if (text.isBlank() && storedFile == null) {
+            if (text.isBlank() && collected.isEmpty()) {
                 return;
             }
-            if (text.isBlank()) {
-                text = defaultAttachmentPrompt(msg.msgType());
+            boolean hasDocument = collected.stream().anyMatch(a -> !"image".equals(a.getType()));
+            if (text.isBlank() && hasDocument) {
+                text = defaultAttachmentPrompt("file");
             }
             boolean newBinding = bindings.resolve(msg.channelType(), msg.chatId()).isEmpty();
             String sessionId = resolveOrCreate(msg);
             text = withScenePreamble(newBinding, text);
             // 生成中插话（对齐桌面端 send 语义：不打断，注入活跃流，模型下一轮看到）：
             // 仅纯文本入站走插话；带附件/文件仍走完整回合（视觉/文档链路需要工具，插话通道不带）
-            if (isStreamingActive(sessionId) && msg.fileKey() == null) {
+            if (isStreamingActive(sessionId) && attachments.isEmpty()) {
                 boolean injected = hiMateService.interject(sessionId, text, CHANNEL_CLIENT_ID)
                         .getOrDefault("ok", false) == Boolean.TRUE;
                 if (injected) {
@@ -504,9 +558,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             ChatRequest request = new ChatRequest();
             request.setMessage(text);
             request.setSessionId(sessionId);
-            if (storedFile != null) {
-                request.setFilePath(storedFile);
-                request.setFileType(fileType);
+            if (!collected.isEmpty()) {
+                // 多附件列表（DESIGN §2.3 D1）：复用既有 ChatRequest.attachments，不新增请求字段
+                request.setAttachments(collected);
             }
             // 流式卡片路径（PLAN-FEISHU-STREAMING-CARD §3.1）：卡片取代收尾全文回复，
             // 游标推进由 onDone 在封卡后执行；建卡失败/配置关闭 → 同步路径（现状行为）
