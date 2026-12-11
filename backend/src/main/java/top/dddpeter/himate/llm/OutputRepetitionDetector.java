@@ -48,9 +48,10 @@ public final class OutputRepetitionDetector {
     static final int WALL_FLUSH_CHARS = 512;
 
     private final StringBuilder pending = new StringBuilder();
-    /** 已计数完整段的滑窗（FIFO 出窗减计数）。 */
-    private final ArrayDeque<Integer> segWindow = new ArrayDeque<>();
-    private final Map<Integer, Integer> counts = new HashMap<>();
+    /** 已计数完整段的滑窗（FIFO 出窗减计数），窗口里存归一化内容本身。 */
+    private final ArrayDeque<String> segWindow = new ArrayDeque<>();
+    /** 归一化内容 → 计数（用内容本身做键，避免 hashCode 碰撞）。 */
+    private final Map<String, Integer> counts = new HashMap<>();
     private boolean triggered;
 
     /**
@@ -91,22 +92,18 @@ public final class OutputRepetitionDetector {
         if (triggered) {
             return;
         }
-        // 墙状兜底：无段落边界的连续长缓冲，按句末标点逐句切分计数（保留尾部未完句继续累积）
-        if (pending.length() > WALL_FLUSH_CHARS) {
+        // 墙状兜底：无段落边界的连续长缓冲，按句末标点逐个切分计数
+        while (pending.length() > WALL_FLUSH_CHARS && !triggered) {
             int flushEnd = -1;
             Matcher m = SENT_END.matcher(pending);
-            while (m.find()) {
+            if (m.find()) {
                 flushEnd = m.end();
-            }
-            if (flushEnd > 0) {
-                String flushed = pending.substring(0, flushEnd);
+                String sentence = pending.substring(0, flushEnd);
                 pending.delete(0, flushEnd);
-                Matcher sm = SENT_END.matcher(flushed);
-                int prev = 0;
-                while (sm.find() && !triggered) {
-                    countSeg(flushed.substring(prev, sm.end()));
-                    prev = sm.end();
-                }
+                countSeg(sentence);
+            } else {
+                // 没有句末标点，无法切分，退出循环
+                break;
             }
         }
     }
@@ -122,14 +119,14 @@ public final class OutputRepetitionDetector {
         if (norm.length() < MIN_SEG_CHARS) {
             return false;
         }
-        Integer key = norm.hashCode();
-        counts.merge(key, 1, Integer::sum);
-        segWindow.addLast(key);
+        Integer count = counts.getOrDefault(norm, 0) + 1;
+        counts.put(norm, count);
+        segWindow.addLast(norm);
         if (segWindow.size() > KEEP_SEGS) {
-            Integer evicted = segWindow.removeFirst();
+            String evicted = segWindow.removeFirst();
             counts.computeIfPresent(evicted, (k, n) -> n <= 1 ? null : n - 1);
         }
-        if (counts.get(key) >= TRIGGER_COUNT) {
+        if (count >= TRIGGER_COUNT) {
             triggered = true;
             return true;
         }

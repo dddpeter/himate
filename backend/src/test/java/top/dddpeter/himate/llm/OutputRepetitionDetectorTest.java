@@ -124,4 +124,32 @@ class OutputRepetitionDetectorTest {
         }
         return parts.toArray(new String[0]);
     }
+
+    @Test
+    void 墙状兜底过滤过短句子() {
+        // 短句拼接总量超 512 进墙状句切，但每句归一后 < MIN_SEG_CHARS 被过滤，不触发
+        OutputRepetitionDetector d = new OutputRepetitionDetector();
+        String shortUnit = "好的。";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 200; i++) {
+            sb.append(shortUnit);
+        }
+        assertFalse(d.feed(sb.toString()), "过短句子即使重复也不触发");
+        assertFalse(d.triggered());
+    }
+
+    @Test
+    void 墙状兜底混合长短句() {
+        // 长句触发，短句被过滤
+        OutputRepetitionDetector d = new OutputRepetitionDetector();
+        String longUnit = "这是一个长句子，包含足够多的字符来通过最小长度检查，并且应该被计数。";
+        String shortUnit = "好的。";
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < 20; i++) {
+            sb.append(longUnit).append(shortUnit);
+        }
+        // 总量 720 超 512 进墙状句切；长句（归一 33 字符）累计 3 次触发，短句（归一 3 字符）被过滤
+        assertTrue(d.feed(sb.toString()), "长句重复应触发，短句被过滤");
+        assertTrue(d.triggered());
+    }
 }
