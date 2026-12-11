@@ -4,9 +4,12 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.UUID;
 
 /**
@@ -65,6 +68,104 @@ public class FileStorageService {
         String filename = UUID.randomUUID() + ext;
         Files.write(root().resolve(filename), data);
         return filename;
+    }
+
+    /**
+     * 保存字节数据并<b>保留原始文件名</b>（飞书入站附件口径，DESIGN-FEISHU-ATTACHMENTS D3）：
+     * 落盘名 = {@code {unix_ts}_{清洗后原名}}，同名自动加 {@code -2}/{@code -3}。
+     *
+     * <p>文件名清洗：只取最后一段（{@code /}、{@code \} 分割）、剥掉控制字符与
+     * {@code <>:"/\|?*}、去首尾空白、长度截断 180、保留中文——杜绝路径穿越与非法字符。
+     *
+     * <p>扩展名以传入的 {@code extension} 为准（由 MIME 嗅探得出）：与原名自带的扩展名不一致时
+     * <b>替换</b>原扩展名（伪装成 {@code .jpg} 的 PDF 落成 {@code .pdf}），不产生双扩展名。
+     *
+     * @param extension   扩展名（不含点或含点均可）
+     * @param originalName 原始文件名（可为空）
+     * @return 存储根目录下的相对文件名
+     */
+    public String storeWithName(byte[] data, String extension, String originalName) throws IOException {
+        String ext = sanitizeExtension(extension);
+        String base = sanitizeBaseName(originalName);
+        long stamp = System.currentTimeMillis() / 1000L;
+        // 同名判定按「去掉时间戳前缀后的展示名」算：跨秒同名也加 -2/-3（最多 99），
+        // 否则同一秒内的两次同名附件会互相覆盖
+        String variant = uniqueVariant(base, ext);
+        String filename = stamp + "_" + variant + "." + ext;
+        Path target = root().resolve(filename);
+        Files.write(target, data);
+        return filename;
+    }
+
+    /**
+     * 同名变体选择：{@code base} → {@code base-2} → …，直到 99；用尽则抛错。
+     * 判重口径：存储根下已有文件的「去时间戳前缀 + 去扩展名」展示名。
+     */
+    private String uniqueVariant(String base, String ext) throws IOException {
+        Set<String> taken = new HashSet<>();
+        Path root = root();
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+            for (Path p : stream) {
+                String name = p.getFileName().toString();
+                int dot = name.lastIndexOf('.');
+                String stem = dot > 0 ? name.substring(0, dot) : name;
+                taken.add(stem.replaceFirst("^\\d+_", ""));
+            }
+        }
+        String variant = base;
+        for (int i = 2; taken.contains(variant) && i <= 99; i++) {
+            variant = base + "-" + i;
+        }
+        if (taken.contains(variant)) {
+            throw new IOException("同名附件过多（-" + base + "…99 已用尽），无法生成唯一文件名");
+        }
+        return variant;
+    }
+
+    /** 扩展名规范化：字母数字串（1~10 位），非法则回落 bin（防注入，与既有 store 同口径）。 */
+    private static String sanitizeExtension(String extension) {
+        if (extension == null) {
+            return "bin";
+        }
+        String raw = extension.trim().toLowerCase();
+        if (raw.startsWith(".")) {
+            raw = raw.substring(1);
+        }
+        return raw.matches("[a-z0-9]{1,10}") ? raw : "bin";
+    }
+
+    /** 原名清洗：取最后一段 → 剥控制字符与 Windows 非法字符 → trim → 截断 180 → 去原扩展名。 */
+    private static String sanitizeBaseName(String originalName) {
+        if (originalName == null || originalName.isBlank()) {
+            return "upload";
+        }
+        String name = originalName.trim();
+        int slash = Math.max(name.lastIndexOf('/'), name.lastIndexOf('\\'));
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        StringBuilder sb = new StringBuilder(name.length());
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x20 || c == 0x7F || "<>:\"/\\|?*".indexOf(c) >= 0) {
+                continue;
+            }
+            sb.append(c);
+        }
+        name = sb.toString().trim();
+        // 去掉原扩展名：扩展名以嗅探结果为准（伪装文件不能靠原名蒙混）
+        int dot = name.lastIndexOf('.');
+        if (dot > 0) {
+            String tail = name.substring(dot + 1);
+            if (tail.length() <= 10 && tail.matches("[A-Za-z0-9]+")) {
+                name = name.substring(0, dot);
+            }
+        }
+        name = name.trim();
+        if (name.isEmpty()) {
+            return "upload";
+        }
+        return name.length() > 180 ? name.substring(0, 180) : name;
     }
 
     /**

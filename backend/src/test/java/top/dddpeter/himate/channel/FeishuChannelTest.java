@@ -76,20 +76,6 @@ class FeishuChannelTest {
         assertEquals("兜底", FeishuChannel.extractText("{\"post\":{},\"text\":\"兜底\"}"));
     }
 
-    // ==================== extractText：附件字段提取（PLAN-FEISHU-UPGRADE §二.7） ====================
-
-    @Test
-    void 附件key与文件名提取() {
-        assertEquals("img_k", FeishuChannel.extractFileKey("image", "{\"image_key\":\"img_k\"}"));
-        assertEquals("file_k", FeishuChannel.extractFileKey("file", "{\"file_key\":\"file_k\",\"file_name\":\"a.pdf\"}"));
-        assertEquals("file_k", FeishuChannel.extractFileKey("media", "{\"file_key\":\"file_k\"}"));
-        assertNull(FeishuChannel.extractFileKey("text", "{\"text\":\"hi\"}"));
-        assertNull(FeishuChannel.extractFileKey("image", "not-json"));
-        assertEquals("a.pdf", FeishuChannel.extractFileName("file", "{\"file_key\":\"k\",\"file_name\":\"a.pdf\"}"));
-        assertNull(FeishuChannel.extractFileName("image", "{\"image_key\":\"k\"}"));
-        assertNull(FeishuChannel.extractFileName("file", "{\"file_key\":\"k\"}"));
-    }
-
     // ==================== 附件类型判定（PLAN-FEISHU-UPGRADE §二.7） ====================
 
     @Test

@@ -454,8 +454,7 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             }
             long ts = toEpochMs(msg.getCreateTime(), System.currentTimeMillis());
             InboundMessage inbound = new InboundMessage(TYPE, chatId, chatType, sender, text, mentionMe, ts,
-                    msg.getMessageId(), msgType, extractFileKey(msgType, msg.getContent()),
-                    extractFileName(msgType, msg.getContent()));
+                    msg.getMessageId(), msgType, extractAttachments(msgType, msg.getContent(), 0));
             for (ChannelListener l : listeners) {
                 l.onMessage(inbound);
             }
@@ -518,37 +517,72 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     }
 
     /**
-     * 附件资源 key（PLAN-FEISHU-UPGRADE §二.7）：image 取 {@code image_key}，
-     * file/media/audio 取 {@code file_key}；非附件消息返回 null。
+     * 入站附件解析（DESIGN-FEISHU-ATTACHMENTS §3.1）：一条消息可携带多个附件。
+     * image 取 {@code image_key}；file/media/audio 取 {@code file_key} + {@code file_name}；
+     * post 富文本递归收集内嵌 img tag 的 {@code image_key}（内嵌图按图片分流，msgType 记 image）。
+     * 任何解析异常都降级为空列表——附件解析失败不炸消息入站。
+     *
+     * @param baseIndex 消息内附件序号基准（post 内嵌图按出现顺序递增）
      */
-    static String extractFileKey(String msgType, String content) {
-        if (content == null) {
-            return null;
+    static List<ChannelAttachment> extractAttachments(String msgType, String content, int baseIndex) {
+        if (content == null || content.isBlank()) {
+            return List.of();
         }
         try {
             JsonNode node = POST_JSON.readTree(content);
-            String key = switch (msgType == null ? "" : msgType) {
-                case "image" -> node.path("image_key").asText("");
-                case "file", "media", "audio" -> node.path("file_key").asText("");
-                default -> "";
+            return switch (msgType == null ? "" : msgType) {
+                case "image" -> {
+                    String key = node.path("image_key").asText("");
+                    yield key.isEmpty() ? List.of()
+                            : List.of(new ChannelAttachment(key, null, "image", baseIndex));
+                }
+                case "file", "media", "audio" -> {
+                    String key = node.path("file_key").asText("");
+                    if (key.isEmpty()) {
+                        yield List.of();
+                    }
+                    String name = node.path("file_name").asText("").trim();
+                    yield List.of(new ChannelAttachment(key, name.isEmpty() ? null : name, msgType, baseIndex));
+                }
+                case "post" -> extractPostImages(node, baseIndex);
+                default -> List.of();
             };
-            return key.isEmpty() ? null : key;
         } catch (Exception e) {
-            return null;
+            return List.of();
         }
     }
 
-    /** 附件原始文件名（file/media 消息的 {@code file_name}）；无则 null。 */
-    static String extractFileName(String msgType, String content) {
-        if (!"file".equals(msgType) && !"media".equals(msgType) && !"audio".equals(msgType)) {
-            return null;
+    /** post 富文本内嵌图片：遍历 {@code post.*.content} 各语言版本的段落数组，取 img tag 的 image_key。 */
+    private static List<ChannelAttachment> extractPostImages(JsonNode root, int baseIndex) {
+        JsonNode post = root.path("post");
+        if (!post.isObject()) {
+            return List.of();
         }
-        try {
-            JsonNode node = POST_JSON.readTree(content);
-            String name = node.path("file_name").asText("").trim();
-            return name.isEmpty() ? null : name;
-        } catch (Exception e) {
-            return null;
+        List<ChannelAttachment> attachments = new ArrayList<>();
+        post.fields().forEachRemaining(lang ->
+                collectPostImages(lang.getValue().path("content"), attachments, baseIndex));
+        return List.copyOf(attachments);
+    }
+
+    /** content 数组：外层每项一段落，段内每项取 img tag 的 image_key（其余 tag 忽略）。 */
+    private static void collectPostImages(JsonNode paragraphs, List<ChannelAttachment> out, int baseIndex) {
+        if (!paragraphs.isArray()) {
+            return;
+        }
+        for (JsonNode paragraph : paragraphs) {
+            if (!paragraph.isArray()) {
+                continue;
+            }
+            for (JsonNode element : paragraph) {
+                if (!"img".equals(element.path("tag").asText(""))) {
+                    continue;
+                }
+                String key = element.path("image_key").asText("");
+                if (key.isEmpty()) {
+                    continue;
+                }
+                out.add(new ChannelAttachment(key, null, "image", baseIndex + out.size()));
+            }
         }
     }
 
@@ -557,14 +591,17 @@ public class FeishuChannel implements Channel, FeishuCardApi {
 
     /**
      * 下载消息资源（图片/文件）：{@code GET /im/v1/messages/{id}/resources/{key}}。
+     * 失败原因分级（DESIGN-FEISHU-ATTACHMENTS §3.2 D8）：超限与下载失败分开返回，
+     * 调用方给用户不同提示；任何失败都不抛异常（附件失败不阻断该消息的文本入站）。
      *
-     * @return 字节；失败/超 25MB 返回 null（调用方正文降级说明，不炸主链路）
+     * @param fileName 消息里带的原始文件名（image/post 图为 null）
+     * @return 下载结果；失败时 {@code reason} 标明原因
      */
-    byte[] downloadResource(String messageId, String fileKey, String msgType) {
+    AttachmentDownloadResult downloadResource(String messageId, String fileKey, String msgType, String fileName) {
         // fileKey 来自消息 JSON、拼进 URL 路径模板（评审 P2 加固）：字符白名单，越界直接拒绝
         if (fileKey == null || !fileKey.matches("[A-Za-z0-9_\\-]+")) {
             log.warn("飞书附件 fileKey 非法，跳过下载: msg={} key={}", messageId, fileKey);
-            return null;
+            return AttachmentDownloadResult.failed("fileKey 非法");
         }
         try {
             GetMessageResourceReq req = GetMessageResourceReq.newBuilder()
@@ -576,16 +613,40 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             if (!resp.success() || resp.getData() == null) {
                 log.warn("飞书附件下载失败: msg={} key={} code={} msg={}",
                         messageId, fileKey, resp.getCode(), resp.getMsg());
-                return null;
+                return AttachmentDownloadResult.failed(resp.getMsg());
             }
             byte[] bytes = resp.getData().toByteArray();
             if (bytes.length > MAX_ATTACHMENT_BYTES) {
                 log.warn("飞书附件超上限不落盘: msg={} {} bytes", messageId, bytes.length);
-                return null;
+                return AttachmentDownloadResult.tooLarge(fileName);
             }
-            return bytes;
+            return AttachmentDownloadResult.ok(bytes, responseMime(resp), responseFileName(resp, fileName));
         } catch (Exception e) {
             log.warn("飞书附件下载异常: msg={} {}", messageId, e.getMessage());
+            return AttachmentDownloadResult.failed(e.getMessage());
+        }
+    }
+
+    /** 下载响应的 Content-Type：SDK 未给时按未知二进制处理，由下游 MIME 嗅探兜底。 */
+    private static String responseMime(GetMessageResourceResp resp) {
+        try {
+            var raw = resp.getRawResponse();
+            String ct = raw == null ? null : raw.getContentType();
+            return ct == null || ct.isBlank() ? "application/octet-stream" : ct;
+        } catch (Exception e) {
+            return "application/octet-stream";
+        }
+    }
+
+    /** 原始文件名回填：消息内容里没有 file_name（image/post 图）时用下载响应头里的文件名。 */
+    private static String responseFileName(GetMessageResourceResp resp, String fileName) {
+        if (fileName != null && !fileName.isBlank()) {
+            return fileName;
+        }
+        try {
+            String name = resp.getFileName();
+            return name == null || name.isBlank() ? null : name;
+        } catch (Exception e) {
             return null;
         }
     }
