@@ -63,11 +63,11 @@
   color: var(--color-text-secondary);
 }
 
-/* 回到底部浮标：固定在消息区右下（sticky 兜底父容器滚动不裁剪——浮标是 .message-list
-   的尾子节点，sticky 吸在滚动视口下缘内侧），点击恢复粘底跟随 */
-.message-list__back-bottom {
+/* 右下浮标组（sticky 兜底父容器滚动不裁剪——尾子节点 sticky 吸在滚动视口下缘内侧）：
+   back-turn 回到最新进度 / back-bottom 回到底部，DOM 顺序上前者在前，bottom 错开堆叠 */
+.message-list__back-bottom,
+.message-list__back-turn {
   position: sticky;
-  bottom: 12px;
   align-self: flex-end;
   margin-right: 8px;
   width: 34px;
@@ -84,6 +84,16 @@
   transition: color 0.15s ease, border-color 0.15s ease;
 }
 
+.message-list__back-turn {
+  bottom: 54px;
+  margin-bottom: 6px;
+}
+
+.message-list__back-bottom {
+  bottom: 12px;
+}
+
+.message-list__back-turn:hover,
 .message-list__back-bottom:hover {
   color: var(--color-text);
   border-color: var(--color-primary);

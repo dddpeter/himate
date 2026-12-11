@@ -7,17 +7,27 @@ import BarsSpinner from './BarsSpinner'
 import './TurnProcess.css'
 
 /**
- * 回复过程折叠组（时序化气泡）：一轮回复里的思考、工具调用、技能加载按真实发生
- * 顺序交替排列在一个「正在处理/已处理，用时 X」可折叠组里，最终正文独立渲染在组外。
+ * 回复过程时序流（2026-12-11 重设计）：思考/工具/技能按真实发生顺序交替平铺在
+ * 气泡正文里，各块独立折叠——思考不再藏在统一折叠面板里，一眼看到推理脉络。
+ *
+ * 结构：[状态行「正在处理/已处理，用时 X」] → [思考块/工具块/技能块交替] → 最终正文
+ * （最终正文仍独立渲染在组外，MessageItem 负责）。
  *
  * 数据源 message.timeline（useSSE 按事件到达顺序写入，随消息持久化）；旧消息没有
  * timeline 时从 thinking/toolCalls/skillsLoaded 推导，保证历史可渲染。
+ *
+ * 长度治理：块数超过 TAIL_COLLAPSE_LIMIT 时默认只留前 TAIL_KEEP 个 + 「展开其余 N 块」，
+ * 防长任务（百级工具行）把气泡撑爆；点击后全量展开。
  */
+
+/** 触发尾段折叠的块数阈值：超过即把第 TAIL_KEEP 块之后藏进展开按钮 */
+const TAIL_COLLAPSE_LIMIT = 14
+/** 尾段折叠时保留可见的头部块数 */
+const TAIL_KEEP = 8
+
 export default function TurnProcess({ message }: { message: Message }) {
-  // 默认收起（2026-12-10 用户口径）：思考/工具过程默认不展开，「正在处理，用时 X」
-  // 组头始终可见作为活跃信号；用户想看细节时点组头展开。历史消息 isStreaming 落库
-  // 时已清掉，进会话天然全收起，无需额外处理
-  const [open, setOpen] = useState(false)
+  // 状态行 = 总开关：收起时整个块流隐藏（只剩状态行），再点展开（2026-12-11 口准）
+  const [flowOpen, setFlowOpen] = useState(true)
   const streaming = !!message.isStreaming
   // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）。
   // 页面隐藏时停跳：计时展示无人看，Interval 照跑会让长 timeline 气泡每秒全量
@@ -38,8 +48,17 @@ export default function TurnProcess({ message }: { message: Message }) {
   }, [streaming])
 
   const segments = resolveTimeline(message)
-  // 流式中即使还没有任何事件也渲染组头（「正在处理」是唯一的活跃信号）
+  // hooks 顺序安全：tailOpen 必须在条件 return 之前声明（hooks 顺序不能随渲染路径变）
+  const [tailOpen, setTailOpen] = useState(false)
+  // 流式中即使还没有任何事件也渲染状态行（「正在处理」是唯一的活跃信号）
   if (!segments.length && !streaming) return null
+
+  // 长度治理：块多时尾段默认收起（流式追加中动态超限也一样处理）
+  const tailCollapsedByDefault = segments.length > TAIL_COLLAPSE_LIMIT
+  const visible = tailCollapsedByDefault && !tailOpen
+    ? segments.slice(0, TAIL_KEEP)
+    : segments
+  const hiddenCount = segments.length - visible.length
 
   const elapsedText = streaming
     ? formatElapsedShort(Math.max(0, Date.now() - message.timestamp))
@@ -55,34 +74,56 @@ export default function TurnProcess({ message }: { message: Message }) {
 
   return (
     <div className="turn-process">
-      <button type="button" className="turn-process__header" onClick={() => setOpen((v) => !v)}>
+      <button
+        type="button"
+        className="turn-process__header"
+        onClick={() => setFlowOpen((v) => !v)}
+        data-tip={flowOpen ? '收起全部过程块' : '展开过程块'}
+        aria-expanded={flowOpen}
+      >
         {streaming && <span className="turn-process__dot" aria-hidden />}
         <span className="turn-process__state">
           {stateText}
           {elapsedText && `，用时 ${elapsedText}`}
         </span>
         {streaming && <ProgressChips message={message} />}
-        {streaming && !open && (
-          <CurrentTaskLabel message={message} segments={segments} />
-        )}
-        <span className={`turn-process__arrow ${open ? 'open' : ''}`}>▾</span>
+        {streaming && <CurrentTaskLabel message={message} segments={segments} />}
+        <span className={`turn-process__collapse-icon${flowOpen ? '' : ' turn-process__collapse-icon--closed'}`} aria-hidden>⌃</span>
       </button>
 
-      {open && (
-        <div className="turn-process__body">
-          {segments.map((seg, i) => {
-            const live = streaming && i === segments.length - 1
-            if (seg.kind === 'thinking') return <ThinkingRow key={seg.id} seg={seg} live={live} />
-            if (seg.kind === 'skill') return <SkillRow key={seg.id} seg={seg} />
-            return (
-              <ToolRow
-                key={seg.id}
-                seg={seg}
-                toolCall={(message.toolCalls ?? []).find((t) => t.id === seg.id)}
-              />
-            )
-          })}
-        </div>
+      {flowOpen && (
+      <div className="turn-process__flow">
+        {visible.map((seg, i) => {
+          const live = streaming && i === segments.length - 1
+          if (seg.kind === 'thinking') return <ThinkingBlock key={seg.id} seg={seg} live={live} />
+          if (seg.kind === 'skill') return <SkillRow key={seg.id} seg={seg} />
+          return (
+            <ToolRow
+              key={seg.id}
+              seg={seg}
+              toolCall={(message.toolCalls ?? []).find((t) => t.id === seg.id)}
+            />
+          )
+        })}
+        {hiddenCount > 0 && (
+          <button
+            type="button"
+            className="turn-process__more"
+            onClick={() => setTailOpen(true)}
+          >
+            ⋯ 展开其余 {hiddenCount} 块
+          </button>
+        )}
+        {/* 收起全部：长任务 flow 很长时不必滚回顶部点状态行（2026-12-11 反馈） */}
+        <button
+          type="button"
+          className="turn-process__more"
+          data-tip="收起全部过程块"
+          onClick={() => setFlowOpen(false)}
+        >
+          ⌃ 收起
+        </button>
+      </div>
       )}
     </div>
   )
@@ -122,7 +163,7 @@ function resolveTimeline(message: Message): TurnSegment[] {
   return segments
 }
 
-/** 收起时组头上的「当前事项」单行预览：取 timeline 末段摘要，超长省略。
+/** 状态行右侧「当前事项」单行预览：取 timeline 末段摘要，超长省略。
  *  仅流式中渲染（完成后没有"正在处理"的概念）；互补色取主题色色相 +180°。 */
 function CurrentTaskLabel({ message, segments }: { message: Message; segments: TurnSegment[] }) {
   const last = segments[segments.length - 1]
@@ -189,9 +230,10 @@ function ProgressChips({ message }: { message: Message }) {
   )
 }
 
-/** 思考段：折叠行「已思考 · N 字」；live 段（流式末段）自动展开直播、结束后自动收起。 */
-/** 思考段行（memo：流式 delta 只替换末段 seg 引用，历史思考行跳过重渲染） */
-const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment; live: boolean }) {
+/** 思考块（2026-12-11 重设计）：气泡正文里的独立块——主色左边条 + 淡底，头行
+ *  「思考中…/已思考 · N 字」可点折叠；live 段（流式末段）自动展开直播、结束后自动收起。
+ *  memo：流式 delta 只替换末段 seg 引用，历史思考块跳过重渲染。 */
+const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegment; live: boolean }) {
   const [open, setOpen] = useState(live)
   const wasLive = useRef(live)
   useEffect(() => {
@@ -201,8 +243,8 @@ const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment;
   }, [live])
   const text = seg.text ?? ''
   return (
-    <div className="turn-process__row">
-      <button type="button" className="turn-process__row-head" onClick={() => setOpen((v) => !v)}>
+    <div className={`turn-process__think ${live ? 'turn-process__think--live' : ''}`}>
+      <button type="button" className="turn-process__think-head" onClick={() => setOpen((v) => !v)}>
         <span className="turn-process__row-icon" aria-hidden>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             {/* lucide brain：大脑轮廓 + 中缝与两半球 */}
@@ -221,7 +263,7 @@ const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment;
         <span className={`turn-process__row-arrow ${open ? 'open' : ''}`}>▾</span>
       </button>
       {open && (
-        <pre className="turn-process__io turn-process__io--in turn-process__thinking">
+        <pre className="turn-process__thinking">
           {text}
           {live && <span className="turn-process__thinking-cursor"><BarsSpinner size={12} /></span>}
         </pre>
@@ -230,7 +272,7 @@ const ThinkingRow = memo(function ThinkingRow({ seg, live }: { seg: TurnSegment;
   )
 })
 
-/** 工具段：行 = 工具名 + 人话摘要预览 + 状态（执行中/执行失败/耗时）；展开看输入输出/diff/确认卡。
+/** 工具块：行 = 工具名 + 人话摘要预览 + 状态（执行中/执行失败/耗时）；展开看输入输出/diff/确认卡。
  *  memo：流式 delta 只动 timeline 文本/toolCalls 尾部，已完成工具行 tc 引用不变，跳过重渲染——
  *  思考/工具块多时每秒 reconcile 几十行是人眼可感的卡顿源 */
 const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment; toolCall?: ToolCall }) {
@@ -308,7 +350,7 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
   )
 })
 
-/** 技能段：静态一行「已加载技能：xxx」（skill 事件在流首注入，用户指定路径）。 */
+/** 技能块：静态一行「已加载技能：xxx」（skill 事件在流首注入，用户指定路径）。 */
 function SkillRow({ seg }: { seg: TurnSegment }) {
   return (
     <div className="turn-process__row turn-process__row--skill">

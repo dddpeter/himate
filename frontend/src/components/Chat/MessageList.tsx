@@ -277,6 +277,24 @@ export default function MessageList() {
     jumpToBottom()
   }
 
+  /** 回到最新进度：滚到最后一个回复过程状态行（最新回合的 turn-process 头，不一定是底部
+   *  ——下方还有块尾与正文）。长会话往上翻历史后一键回当前进度；同时恢复跟随
+   *  （scrollIntoView 的 scroll 事件用 lastJumpAtRef 静默窗口吃掉，防距底>64 误判离底） */
+  const scrollToLatestTurn = () => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el) return
+    stickToBottom.current = true
+    setShowBackToBottom(false)
+    lastJumpAtRef.current = Date.now()
+    const heads = el.querySelectorAll('.turn-process__header')
+    const target = heads[heads.length - 1]
+    if (target) {
+      target.scrollIntoView({ block: 'start' })
+    } else {
+      jumpToBottom()
+    }
+  }
+
   useEffect(() => {
     const countChanged = messages.length !== lastCount.current
     lastCount.current = messages.length
@@ -356,11 +374,21 @@ export default function MessageList() {
         />
       ))}
       <div ref={bottomRef} />
-      {/* 回到底部浮标：用户上滑离底后出现（流式期间不被自动滚动强拽回去的出口） */}
+      {/* 浮标组：回到最新进度（最后一个状态行）+ 回到底部，用户上滑离底后出现 */}
       {showBackToBottom && (
-        <button type="button" className="message-list__back-bottom" onClick={scrollToBottom} aria-label="回到底部" data-tip="回到底部（恢复自动跟随）">
-          <Icon.Chevron />
-        </button>
+        <>
+          <button type="button" className="message-list__back-turn" onClick={scrollToLatestTurn} aria-label="回到最新进度" data-tip="回到最新进度（最后一个状态行，恢复跟随）">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+              {/* lucide arrow-up-to-line：箭头回到顶线（状态行在最新回合气泡顶部） */}
+              <path d="M5 3h14" />
+              <path d="m18 13-6-6-6 6" />
+              <path d="M12 13v8" />
+            </svg>
+          </button>
+          <button type="button" className="message-list__back-bottom" onClick={scrollToBottom} aria-label="回到底部" data-tip="回到底部（恢复自动跟随）">
+            <Icon.Chevron />
+          </button>
+        </>
       )}
     </div>
   )

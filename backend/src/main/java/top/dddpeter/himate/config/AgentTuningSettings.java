@@ -36,6 +36,8 @@ public class AgentTuningSettings {
     public static final String KEY_DEFAULT_REASONING_EFFORT = "agent.default.reasoning-effort";
     /** 意图分类器推理强度（db 键；空 = 不设置，走模型默认）。分类只需一个意图标签，不需思考链。 */
     public static final String KEY_CLASSIFY_REASONING_EFFORT = "agent.classify.reasoning-effort";
+    /** 输出循环防护开关（db 键）：纯推理打转（单响应内同段重复）触发收尾式中断，默认开。 */
+    public static final String KEY_LOOP_GUARD_ENABLED = "agent.loop-guard.enabled";
 
     private final SessionMetaStore store;
     /** yml/env 首次默认值（profile → temperature）。 */
@@ -44,6 +46,8 @@ public class AgentTuningSettings {
     private final int envChatRoundTrips;
     private final int envResearchRoundTrips;
     private final boolean envAutoResume;
+    /** yml/env 首次默认：输出循环防护（收尾式中断）开关。 */
+    private final boolean envLoopGuard;
 
     /** db 期望值；null = 界面从未设置。volatile：保存线程写、请求线程读。 */
     private volatile Double tempChat;
@@ -54,6 +58,8 @@ public class AgentTuningSettings {
     private volatile Integer chatRoundTrips;
     private volatile Integer researchRoundTrips;
     private volatile Boolean autoResume;
+    /** db 值；null = 未设置，走 env 默认。volatile：设置页写、回合回调线程读。 */
+    private volatile Boolean loopGuard;
 
     public AgentTuningSettings(SessionMetaStore store,
                                @Value("${agent.profiles.chat.temperature:0.5}") double envChat,
@@ -63,7 +69,8 @@ public class AgentTuningSettings {
                                @Value("${agent.research.max-searches:8}") int envMaxSearches,
                                @Value("${agent.tool.chat-round-trips:200}") int envChatRoundTrips,
                                @Value("${agent.tool.research-round-trips:300}") int envResearchRoundTrips,
-                               @Value("${agent.tool.auto-resume:true}") boolean envAutoResume) {
+                               @Value("${agent.tool.auto-resume:true}") boolean envAutoResume,
+                               @Value("${agent.loop-guard.enabled:true}") boolean envLoopGuard) {
         // 构造器初始化 db 现值（启动时读一次；设置页保存经 saveClassifyProfileId 同步内存）
         this.classifyProfileId = normalizeProfileId(store.getConfig(KEY_CLASSIFY_PROFILE_ID));
         this.store = store;
@@ -75,6 +82,7 @@ public class AgentTuningSettings {
         this.envChatRoundTrips = envChatRoundTrips;
         this.envResearchRoundTrips = envResearchRoundTrips;
         this.envAutoResume = envAutoResume;
+        this.envLoopGuard = envLoopGuard;
         this.tempChat = parseDouble(store.getConfig(KEY_TEMP_CHAT), 0.0, 2.0);
         this.tempResearch = parseDouble(store.getConfig(KEY_TEMP_RESEARCH), 0.0, 2.0);
         this.tempDocqa = parseDouble(store.getConfig(KEY_TEMP_DOCQA), 0.0, 2.0);
@@ -85,6 +93,9 @@ public class AgentTuningSettings {
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
+        String rawLoopGuard = store.getConfig(KEY_LOOP_GUARD_ENABLED);
+        this.loopGuard = rawLoopGuard == null || rawLoopGuard.isBlank() ? null
+                : Boolean.parseBoolean(rawLoopGuard.strip());
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
         if (rawEffort == null) {
             // 出厂兜底：db 无记录（全新实例）默认 low；显式清除落空串记录，重启后不会被兜底覆盖
@@ -201,6 +212,22 @@ public class AgentTuningSettings {
 
     public boolean dbAutoResumeSet() {
         return autoResume != null;
+    }
+
+    /** 输出循环防护（收尾式中断）是否开启：默认开。回合开启时读取，改后下一回合生效。 */
+    public boolean loopGuardEnabled() {
+        Boolean v = loopGuard;
+        return v != null ? v : envLoopGuard;
+    }
+
+    public boolean dbLoopGuardSet() {
+        return loopGuard != null;
+    }
+
+    /** 保存输出循环防护开关。先落库后改内存。 */
+    public void saveLoopGuardEnabled(boolean value) {
+        persist(KEY_LOOP_GUARD_ENABLED, String.valueOf(value));
+        loopGuard = value;
     }
 
     /** 意图分类模型档案 id（db 可配；null/空 = default 档案）。volatile：设置页写、分类线程读。 */

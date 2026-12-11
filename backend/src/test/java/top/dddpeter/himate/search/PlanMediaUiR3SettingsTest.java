@@ -129,7 +129,7 @@ class PlanMediaUiR3SettingsTest {
     @Test
     void agent温度与预算_db优先_env兜底() {
         SessionMetaStore meta = new SessionMetaStore(newJdbc());
-        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
+        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false, true);
         // 未设置 → env 默认
         assertEquals(0.5, s.temperatureOf("chat"));
         assertEquals(0.0, s.temperatureOf("classify"));
@@ -146,7 +146,7 @@ class PlanMediaUiR3SettingsTest {
         assertFalse(s.dbTemperatureSet("docqa"));
 
         // 重建后 db 值保留
-        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
+        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false, true);
         assertEquals(0.9, again.temperatureOf("chat"));
         assertEquals(15, again.researchMaxSearchesOrDefault());
 
@@ -160,7 +160,7 @@ class PlanMediaUiR3SettingsTest {
     @Test
     void 研究预算守卫动态读取() {
         SessionMetaStore meta = new SessionMetaStore(newJdbc());
-        AgentTuningSettings tuning = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 2, 15, 25, false);
+        AgentTuningSettings tuning = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 2, 15, 25, false, true);
         dev.langchain4j.web.search.WebSearchEngine stubEngine = req ->
                 new dev.langchain4j.web.search.WebSearchResults(
                         dev.langchain4j.web.search.WebSearchInformationResult.from(1L, null, Map.of("q", "x")),
@@ -181,7 +181,7 @@ class PlanMediaUiR3SettingsTest {
     @Test
     void 轮数预算与自动续跑_db优先_env兜底且校验范围() {
         SessionMetaStore meta = new SessionMetaStore(newJdbc());
-        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
+        AgentTuningSettings s = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false, true);
 
         // env 默认值
         assertEquals(15, s.roundTripsFor("chat"));
@@ -200,7 +200,7 @@ class PlanMediaUiR3SettingsTest {
         assertTrue(s.dbAutoResumeSet());
 
         // 重读：db 优先
-        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
+        AgentTuningSettings again = new AgentTuningSettings(meta, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false, true);
         assertEquals(30, again.roundTripsFor("research"));
         assertEquals(18, again.roundTripsFor("chat"));
         assertTrue(again.autoResumeEnabled());

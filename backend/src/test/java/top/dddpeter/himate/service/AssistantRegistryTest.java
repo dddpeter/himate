@@ -113,7 +113,7 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.memory.HistoryRecallTools.class),
                 mock(AgentRoundTracker.class),
                 new top.dddpeter.himate.config.AgentTuningSettings(
-                        mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false),
+                        mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false, true),
                 turnStore,
                 mock(top.dddpeter.himate.chat.ChatModeService.class),
                 mock(top.dddpeter.himate.db.SessionMetaStore.class),

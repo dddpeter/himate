@@ -722,7 +722,8 @@ public class AssistantRegistry {
      * 插话条目：{@code consumed} 由 transformer 在实际把该条追加进出站请求时置位——
      * 流收尾据此区分「模型已看到」与「最终作答轮注入、没有下一轮、从未到达模型」的插话。
      */
-    private record InterjectionEntry(String text, java.util.concurrent.atomic.AtomicBoolean consumed) {}
+    /** source=false 用户插话（未送达时前端补发）；source=system 系统引导（输出循环防护等，未消费时静默丢弃）。 */
+    private record InterjectionEntry(String text, java.util.concurrent.atomic.AtomicBoolean consumed, boolean system) {}
 
     /** 每会话待注入的插话队列（流收尾清理；transformer 每轮追加到出站请求尾部）。 */
     private final ConcurrentHashMap<String, java.util.Deque<InterjectionEntry>> pendingInterjections =
@@ -746,7 +747,23 @@ public class AssistantRegistry {
             return false;
         }
         pendingInterjections.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
-                .add(new InterjectionEntry(text, new java.util.concurrent.atomic.AtomicBoolean(false)));
+                .add(new InterjectionEntry(text, new java.util.concurrent.atomic.AtomicBoolean(false), false));
+        return true;
+    }
+
+    /**
+     * 挂一条系统引导（输出循环防护）：与用户插话同一注入链路（出站请求尾部追加、不写
+     * ChatMemory、不污染记忆序列），但来源标记为 system——回合已结束而未被消费时
+     * <b>静默丢弃</b>，不进 {@code interjection_undelivered}：引导是守卫发给模型的，
+     * 不是用户输入，绝不能被前端当气泡补发。闸门语义与用户插话一致。
+     */
+    public boolean injectSystemGuidance(String sessionId, String text) {
+        var gate = interjectionGates.get(sessionId);
+        if (gate != null && !gate.get()) {
+            return false;
+        }
+        pendingInterjections.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
+                .add(new InterjectionEntry(text, new java.util.concurrent.atomic.AtomicBoolean(false), true));
         return true;
     }
 
@@ -797,7 +814,8 @@ public class AssistantRegistry {
         }
         var unconsumed = new java.util.ArrayList<String>();
         for (InterjectionEntry e : deque) {
-            if (!e.consumed().get()) {
+            // system 引导（输出循环防护）无下一轮时静默丢弃：不是用户输入，不走未送达补发
+            if (!e.consumed().get() && !e.system()) {
                 unconsumed.add(e.text());
             }
         }

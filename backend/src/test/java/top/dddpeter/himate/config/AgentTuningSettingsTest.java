@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 class AgentTuningSettingsTest {
 
     private AgentTuningSettings newSettings(SessionMetaStore store) {
-        return new AgentTuningSettings(store, 0.5, 0.2, 0.2, 0.0, 8, 200, 300, true);
+        return new AgentTuningSettings(store, 0.5, 0.2, 0.2, 0.0, 8, 200, 300, true, true);
     }
 
     @Test
@@ -87,5 +87,26 @@ class AgentTuningSettingsTest {
         AgentTuningSettings s = newSettings(mock(SessionMetaStore.class));
         s.saveDefaultReasoningEffort("");
         assertEquals("", s.defaultReasoningEffortOrEmpty());
+    }
+
+    @Test
+    void 循环防护默认开且保存生效() {
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        AgentTuningSettings s = newSettings(store);
+        // env 传入 true（helper 末位参数）→ 默认开
+        org.junit.jupiter.api.Assertions.assertTrue(s.loopGuardEnabled());
+        s.saveLoopGuardEnabled(false);
+        org.junit.jupiter.api.Assertions.assertFalse(s.loopGuardEnabled());
+        verify(store).putConfig(AgentTuningSettings.KEY_LOOP_GUARD_ENABLED, "false");
+    }
+
+    @Test
+    void 循环防护db记录优先于env默认() {
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_LOOP_GUARD_ENABLED)).thenReturn("false");
+        // env 默认 true，但 db 有记录 false → db 优先
+        AgentTuningSettings s = newSettings(store);
+        org.junit.jupiter.api.Assertions.assertFalse(s.loopGuardEnabled());
+        org.junit.jupiter.api.Assertions.assertTrue(s.dbLoopGuardSet());
     }
 }

@@ -1,4 +1,4 @@
-/* ===== 回复过程折叠组（时序化气泡）：思考/工具/技能按发生顺序交替 ===== */
+/* ===== 回复过程时序流（2026-12-11 重设计）：思考/工具/技能块交替平铺在气泡正文 ===== */
 
 /* 字号跟随聊天可调字号缩放（--chat-font-size 由 ChatWindow 注入），比正文小一档。
    纯比例不设下限：设置最小 12px 时算出 10.8px 仍可用——比例关系优先，
@@ -11,6 +11,7 @@
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
 }
 
+/* 状态行（一键收起全部入口）：dot + 状态文本 + chips + 当前事项预览，点击折叠所有块 */
 .turn-process__header {
   display: flex;
   align-items: center;
@@ -19,17 +20,32 @@
   padding: 8px 10px;
   color: var(--color-muted);
   font-size: inherit;
-  font-style: italic;
   font-weight: 500;
-  /* button 默认 text-align:center 会经 flex 继承把 flex:1 的当前事项预览
-     （思考中…/执行命令）顶到行中间——左对齐紧跟状态文本（2026-12-10 用户口径） */
   text-align: left;
-  border-bottom: 1px solid transparent;
+  cursor: pointer;
+  transition: background 0.15s;
 }
 
-/* 展开时组头与子行之间补一条分隔线（截图式分组观感） */
+.turn-process__header:hover {
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+
+/* 一键收起图标：右侧弱收起暗示 */
+.turn-process__collapse-icon {
+  margin-left: auto;
+  flex-shrink: 0;
+  color: var(--color-faint);
+  font-size: 0.9em;
+}
+
+/* 有当前事项预览时图标紧跟其后不抢位置 */
+.turn-process__current + .turn-process__collapse-icon {
+  margin-left: 0;
+}
+
+/* 状态行与块流之间补一条分隔线（截图式分组观感） */
 .turn-process__header:not(:last-child) {
-  border-bottom-color: var(--color-border);
+  border-bottom: 1px solid var(--color-border);
 }
 
 .turn-process__dot {
@@ -80,28 +96,51 @@
   color: oklch(from var(--color-primary) calc(l + 0.08) c calc(h + 180));
 }
 
-.turn-process__arrow {
-  margin-left: auto;
-  transition: transform 0.2s;
-  flex-shrink: 0;
-}
-
-.turn-process__arrow.open {
-  transform: rotate(0deg);
-}
-
-.turn-process__arrow:not(.open) {
-  transform: rotate(-90deg);
-}
-
-.turn-process__body {
+/* ===== 块流：思考/工具/技能交替平铺的容器（替代旧二层缩进 body） ===== */
+.turn-process__flow {
   display: flex;
   flex-direction: column;
-  padding: 4px 10px 10px;
-  gap: 2px;
+  padding: 4px 8px 8px;
+  gap: 3px;
 }
 
-/* ===== 子行（思考/工具/技能共用行骨架） ===== */
+/* 展开其余块按钮：低调一行居中 */
+.turn-process__more {
+  font-size: 0.9em;
+  color: var(--color-muted);
+  text-align: center;
+  padding: 5px 0 2px;
+}
+
+.turn-process__more:hover {
+  color: var(--color-primary);
+}
+
+/* ===== 思考块（独立块状设计）：主色左边条 + 淡底，与工具行（虚线行）视觉区分 ===== */
+
+.turn-process__think {
+  border-left: 2px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
+  border-radius: 0 6px 6px 0;
+  background: color-mix(in srgb, var(--color-primary) 5%, transparent);
+}
+
+/* live（流式末段）左边条实色提醒 */
+.turn-process__think--live {
+  border-left-color: var(--color-primary);
+}
+
+.turn-process__think-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 8px;
+  color: var(--color-muted);
+  font-size: inherit;
+  text-align: left;
+}
+
+/* ===== 子行（工具/技能共用行骨架） ===== */
 
 .turn-process__row {
   border-radius: 6px;
@@ -250,7 +289,7 @@
   font-weight: 500;
 }
 
-/* ===== 思考正文（原 tool-trace__thinking 迁入） ===== */
+/* ===== 思考正文（在思考块内）：随内容自动增高不封顶 ===== */
 
 .turn-process__thinking {
   color: var(--color-muted);
@@ -258,9 +297,8 @@
   line-height: 1.6;
   white-space: pre-wrap;
   word-break: break-word;
-  margin: 0 0 6px 13px;
-  padding: 8px 10px;
-  border-left: 1px dashed var(--color-border);
+  margin: 0;
+  padding: 2px 10px 8px;
 }
 
 /* ===== 原始输入/输出（原 tool-trace__io 迁入） ===== */
@@ -288,12 +326,7 @@
   color: var(--color-muted);
 }
 
-/* 思考正文不封顶：随内容自动增高，不出现内部滚动条（工具输入输出仍保留折叠滚动）。
-   复合选择器抬高优先级，压过上面 .turn-process__io 的 280px 封顶 */
-.turn-process__io.turn-process__thinking {
-  max-height: none;
-  overflow-y: visible;
-}
+/* （思考正文已改在思考块内，不封顶规则并入上方主定义） */
 
 .turn-process__io-toggle {
   font-size: inherit;

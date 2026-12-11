@@ -1745,14 +1745,7 @@ public class HiMateService {
         resetInterjectionStateForTurn(sessionId, userMessage);
         // 压缩摘要注入进行中任务：压缩发生时供给器查活跃回合的任务链目标（续跑回合继承的
         // 原始目标，旧数据回退 user_message）——摘要由此带上当前任务目标与进展
-        //（治"摘要只写上一任务"的失忆，doom loop 第三根因；「继续」顶掉目标是时间线图事故根因）
-        registry.setCurrentTaskSupplier(sessionId, () -> {
-            var t = turnStore.findActiveBySession(sessionId);
-            if (t == null) {
-                return null;
-            }
-            return t.taskGoal() == null || t.taskGoal().isBlank() ? t.userMessage() : t.taskGoal();
-        });
+        registry.setCurrentTaskSupplier(sessionId, () -> activeTaskGoalOf(sessionId));
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage, autoResumeSegment, family);
         final RuntimeEntry rtEntry = runtimeStreams.get(sessionId); // 快照：release 时两参 remove 出表
@@ -1825,31 +1818,24 @@ public class HiMateService {
         long streamStart = System.nanoTime();
         // 进行中工具的起点（id → nanoTime），onToolExecuted 时算耗时
         java.util.Map<String, Long> toolStarts = new java.util.concurrent.ConcurrentHashMap<>();
-        roundTracker.register(sessionId, round -> {
-            roundStart[0] = System.nanoTime();
-            try {
-                hub.sendProcess("round", SseEvent.round(round));
-            } catch (Exception ignored) {}
-            notifyObserver(sessionId, o -> o.onRound(round));
-            if (turnId != null) {
-                turnStore.updateRounds(turnId, round);
-            }
-            // 轮数过半/八成提醒（PLAN-CONTEXT-ANCHOR L5）：预算此前对模型完全不可见，
-            // 是「把资料读全」式失控烧预算的成因之一（时间线图事故 81 轮全在 readFile）。
-            // 经顶栏提示让用户看得见水位；模型侧的收敛指令走系统提示词与任务锚点。
-            int maxRounds = tuningSettings.roundTripsFor(family);
-            if (round == Math.max(1, maxRounds / 2) || round == Math.max(1, maxRounds * 4 / 5)) {
-                try {
-                    hub.send(SseEvent.of("notice", java.util.Map.of(
-                            "type", round == maxRounds * 4 / 5 ? "budget_low" : "budget_half",
-                            "round", round, "roundsMax", maxRounds)));
-                } catch (Exception ignored) {}
-            }
-        });
+        roundTracker.register(sessionId, round -> notifyRoundProgress(
+                hub, sessionId, turnId, family, roundStart, round));
+        // 输出循环防护（收尾式中断，2026-12-12）：thinking/content 双通道重复检测，触发后
+        // 只做三件事——停止向用户转发该通道后续内容、正文说明一次、下一轮请求注入换行动
+        // 引导（AssistantRegistry.injectSystemGuidance，无下一轮时静默丢弃）——不抛异常不发
+        // error，流自然 onComplete 收尾，收尾链路零改动。检测与静音状态封装在 OutputLoopGuard。
+        final OutputLoopGuard loopGuard = new OutputLoopGuard(tuningSettings.loopGuardEnabled());
         // 链式注册整体包 try：start() 抛异常时 onError 不会再回调，必须显式收尾（见下方 catch）
         try {
         stream.onPartialResponse(token -> {
                     renewRuntimeStream(sessionId);
+                    OutputLoopGuard.Step step = loopGuard.onContent(token);
+                    if (step != OutputLoopGuard.Step.PASS) {
+                        if (step == OutputLoopGuard.Step.TRIGGERED) {
+                            handleOutputLoopDetected(hub, sessionId, turnId, loopGuard.noticeSent);
+                        }
+                        return; // 输出循环止损：重复内容不再转发/通知
+                    }
                     try {
                         hub.broadcastText(token);
                     } catch (Exception e) {
@@ -1863,6 +1849,13 @@ public class HiMateService {
                 })
                 .onPartialThinking(thinking -> {
                     renewRuntimeStream(sessionId);
+                    OutputLoopGuard.Step step = loopGuard.onThinking(thinking.text());
+                    if (step != OutputLoopGuard.Step.PASS) {
+                        if (step == OutputLoopGuard.Step.TRIGGERED) {
+                            handleOutputLoopDetected(hub, sessionId, turnId, loopGuard.noticeSent);
+                        }
+                        return; // 输出循环止损：重复思考不再转发
+                    }
                     // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
                     // 前端与 <think> 内联拆分并列展示
                     try {
@@ -1893,6 +1886,7 @@ public class HiMateService {
                     } catch (Exception ignored) {}
                 })
                 .onIntermediateResponse(resp -> {
+                    loopGuard.resetResponse(); // 响应边界：新响应独立判定，不复用上一响应历史
                     // 每轮中间响应（工具轮完成、最终作答前）：该轮耗时与 token 小计，
                     // ToolTrace 按轮分组的小计展示用；token 上游未返回时缺省
                     try {
@@ -2092,6 +2086,68 @@ public class HiMateService {
         log.warn("回合因工具重复调用死循环熔断终止: sessionId={} turnId={}", sessionId, turnId);
         hub.send(SseEvent.error(msg, "REPEAT_LOOP_ABORTED", null, null));
         notifyObserverFinal(sessionId, null, "REPEAT_LOOP_ABORTED", msg);
+    }
+
+    /**
+     * 输出循环防护触发（收尾式中断）：正文说明一次 + 下一轮注入换行动引导。
+     * 不抛异常不发 error——触发方（onPartialResponse/onPartialThinking）已停止转发
+     * 后续重复内容，流自然 onComplete 收尾，回合终态正常 COMPLETED；不同于
+     * {@code ToolRepetitionGuard} 的 ToolLoopAbortedError 异常升级，这里是温柔收尾。
+     * 引导挂在 system 通道：无下一轮时经 drainUnconsumedInterjections 静默丢弃，
+     * 绝不进 interjection_undelivered（引导不是用户输入，不能被前端补发）。
+     */
+    private void handleOutputLoopDetected(StreamHub hub, String sessionId, String turnId,
+            java.util.concurrent.atomic.AtomicBoolean noticeSent) {
+        if (noticeSent.compareAndSet(false, true)) {
+            String msg = "\n\n【输出循环保护】检测到模型输出内容在重复，已跳过后续重复内容。"
+                    + "已完成进度已保留，发送「继续」可接着做。\n\n";
+            try {
+                hub.broadcastText(msg);
+            } catch (Exception ignored) {}
+            log.warn("输出循环保护触发: sessionId={} turnId={}", sessionId, turnId);
+        }
+        try {
+            registry.injectSystemGuidance(sessionId,
+                    "【系统提醒·输出循环防护】你刚在重复输出几乎相同的内容，没有产生新信息。"
+                            + "请立即换行动：①换不同工具或参数核实关键事实；②信息已足够则直接基于"
+                            + "已有结果收尾作答；③无法推进就说明卡点后收尾。不要重复相同内容。");
+        } catch (Exception ignored) {}
+    }
+
+    /** 活跃回合的任务链目标（压缩摘要注入用；无活跃回合返回 null）。 */
+    private String activeTaskGoalOf(String sessionId) {
+        var t = turnStore.findActiveBySession(sessionId);
+        if (t == null) {
+            return null;
+        }
+        return t.taskGoal() == null || t.taskGoal().isBlank() ? t.userMessage() : t.taskGoal();
+    }
+
+    /**
+     * 轮次回调（原 streamToken 内联，抽出令其不超 Checkstyle 方法行数上限）：round 事件
+     * 推送 + 预算水位提醒（过半/八成，PLAN-CONTEXT-ANCHOR L5）+ 回合落盘轮数更新。
+     */
+    private void notifyRoundProgress(StreamHub hub, String sessionId, String turnId,
+            String family, long[] roundStart, int round) {
+        roundStart[0] = System.nanoTime();
+        try {
+            hub.sendProcess("round", SseEvent.round(round));
+        } catch (Exception ignored) {}
+        notifyObserver(sessionId, o -> o.onRound(round));
+        if (turnId != null) {
+            turnStore.updateRounds(turnId, round);
+        }
+        // 轮数过半/八成提醒（PLAN-CONTEXT-ANCHOR L5）：预算此前对模型完全不可见，
+        // 是「把资料读全」式失控烧预算的成因之一（时间线图事故 81 轮全在 readFile）。
+        // 经顶栏提示让用户看得见水位；模型侧的收敛指令走系统提示词与任务锚点。
+        int maxRounds = tuningSettings.roundTripsFor(family);
+        if (round == Math.max(1, maxRounds / 2) || round == Math.max(1, maxRounds * 4 / 5)) {
+            try {
+                hub.send(SseEvent.of("notice", java.util.Map.of(
+                        "type", round == maxRounds * 4 / 5 ? "budget_low" : "budget_half",
+                        "round", round, "roundsMax", maxRounds)));
+            } catch (Exception ignored) {}
+        }
     }
 
     /**

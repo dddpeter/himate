@@ -176,6 +176,8 @@ public class RuntimeController {
         m.put("researchRoundTripsSource", tuningSettings.dbRoundTripsSet("research") ? "db" : "default");
         m.put("autoResume", tuningSettings.autoResumeEnabled());
         m.put("autoResumeSource", tuningSettings.dbAutoResumeSet() ? "db" : "default");
+        m.put("loopGuard", tuningSettings.loopGuardEnabled());
+        m.put("loopGuardSource", tuningSettings.dbLoopGuardSet() ? "db" : "default");
         m.put("classifyProfileId", tuningSettings.classifyProfileIdOrDefault());
         m.put("defaultReasoningEffort", tuningSettings.defaultReasoningEffortOrEmpty());
         m.put("classifyReasoningEffort", tuningSettings.classifyReasoningEffortOrEmpty());
@@ -217,6 +219,11 @@ public class RuntimeController {
                 Object v = body.get("autoResume");
                 boolean b = v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
                 tuningSettings.saveAutoResume(b);
+            }
+            if (body.containsKey("loopGuard")) {
+                Object v = body.get("loopGuard");
+                boolean b = v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
+                tuningSettings.saveLoopGuardEnabled(b);
             }
             if (body.containsKey("classifyProfileId")) {
                 // 空串=清除回 default 档案；非空须是存在的档案 id（防手滑存错值，分类请求一直报错）
