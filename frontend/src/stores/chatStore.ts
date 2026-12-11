@@ -11,6 +11,7 @@ import {
   fetchServerSessions,
   fetchSessionMessages,
   generateSessionTitle,
+  getConfig,
   pushSessionMessages,
   pushSessionMessagesBeacon,
   putConfig,
@@ -587,6 +588,13 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
       set({ sessions: merged })
+    }
+    const serverActive = await getConfig('activeSessionId')
+    if (serverActive && serverActive !== get().sessionId && merged.some((s) => s.id === serverActive)) {
+      // 跨浏览器定位到上次活跃会话；若当前停在未发送的草稿上则一并丢弃
+      set({ sessionId: serverActive, messages: loadMessages(serverActive), draft: null })
+      lsSet(SESSIONS_KEY, { list: merged, activeId: serverActive })
+      void hydrateFromServer(serverActive)
     }
   }
   void syncServerSessions()
