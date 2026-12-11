@@ -411,12 +411,12 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
         {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
           && !(message.error && !message.content) && !(message.stopped && !message.content)
           && !(message.retried && !message.content)
-          && !(!isUser && message.isStreaming && !message.content) && (
+          && !(!isUser && message.isStreaming && !message.content?.trim()) && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
               <span className="message-text">{message.content}</span>
-            ) : message.content ? (
+            ) : message.content?.trim() ? (
               /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
               <MarkdownContent text={message.content} className="message-text" />
             ) : (
