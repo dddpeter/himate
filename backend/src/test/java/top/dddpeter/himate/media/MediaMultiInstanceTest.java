@@ -1,5 +1,7 @@
 package top.dddpeter.himate.media;
 
+import static org.mockito.Mockito.mock;
+import top.dddpeter.himate.tools.StoragePathService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -140,7 +142,7 @@ class MediaMultiInstanceTest {
         MediaProviderStore store = new MediaProviderStore(jdbc);
         MediaSettings settings = new MediaSettings(meta, "", true);
         MediaStorageService storage = new MediaStorageService(
-                new FileStorageService(tempDir.resolve("files").toString()));
+                new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.resolve("files").toString())));
         MediaProviderRegistry registry = new MediaProviderRegistry(store,
                 List.of(new StubFactory(MediaCapability.IMAGE)), List.of(), settings, storage,
                 new MediaEnvMigrator(store, meta, new MediaProperties(), k -> null));
@@ -185,7 +187,7 @@ class MediaMultiInstanceTest {
         MediaProviderStore store = new MediaProviderStore(jdbc);
         MediaSettings settings = new MediaSettings(meta, "", true);
         MediaStorageService storage = new MediaStorageService(
-                new FileStorageService(tempDir.resolve("files").toString()));
+                new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.resolve("files").toString())));
         MediaProviderRegistry registry = new MediaProviderRegistry(store,
                 List.of(new StubFactory(MediaCapability.IMAGE)), List.of(), settings, storage,
                 new MediaEnvMigrator(store, meta, new MediaProperties(), k -> null));
@@ -255,7 +257,7 @@ class MediaMultiInstanceTest {
                     "http://localhost:" + port + "/v1/images", "k1", "m", Map.of(),
                     System.currentTimeMillis(), System.currentTimeMillis()));
             var factory = new top.dddpeter.himate.media.provider.SenseNovaImageProviderFactory(
-                    new FileStorageService(tempDir.resolve("files").toString()));
+                    new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.resolve("files").toString())));
             MediaProvider provider = factory.create(store.find("s1").orElseThrow());
 
             MediaResult r = provider.generate(new MediaRequest("测试", MediaCapability.IMAGE, Map.of()));

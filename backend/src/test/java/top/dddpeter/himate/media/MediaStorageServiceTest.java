@@ -1,5 +1,8 @@
 package top.dddpeter.himate.media;
 
+import static org.mockito.Mockito.mock;
+import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.tools.StoragePathService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import top.dddpeter.himate.tools.FileStorageService;
@@ -19,7 +22,7 @@ class MediaStorageServiceTest {
 
     @Test
     void 内网回环地址被拒() {
-        MediaStorageService service = new MediaStorageService(new FileStorageService(tempDir.toString()));
+        MediaStorageService service = new MediaStorageService(new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.toString())));
         assertNull(service.downloadToLocal("http://127.0.0.1:9/secret.png", "png"),
                 "回环地址必须在下载前被拦截");
         assertNull(service.downloadToLocal("http://10.0.0.1/secret.png", "png"),

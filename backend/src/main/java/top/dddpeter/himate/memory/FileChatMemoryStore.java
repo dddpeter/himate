@@ -6,8 +6,8 @@ import dev.langchain4j.data.message.ChatMessageSerializer;
 import dev.langchain4j.store.memory.chat.ChatMemoryStore;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.tools.StoragePathService;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -39,18 +39,30 @@ public class FileChatMemoryStore implements ChatMemoryStore {
     /** 内存缓存上限：超过后淘汰一个旧条目（缓存可重建，不影响落盘数据）。 */
     static final int MAX_CACHE_ENTRIES = 512;
 
-    private final Path memoryDir;
     /** 写缓存：sessionId → 已加载消息（避免每次读取都反序列化）。 */
     private final Map<String, List<ChatMessage>> cache = new ConcurrentHashMap<>();
 
-    public FileChatMemoryStore(@Value("${storage.local-path:/data/files}") String storagePath) {
-        this.memoryDir = Path.of(storagePath, "memory");
+    private final StoragePathService storagePaths;
+
+    public FileChatMemoryStore(StoragePathService storagePaths) {
+        this.storagePaths = storagePaths;
+        log.info("FileChatMemoryStore 初始化: {}", memoryDir());
+    }
+
+    /** 记忆目录（运行时可变：设置页切存储根后跟随新根，2026-12-11）。 */
+    private Path memoryDir() {
+        return storagePaths.root().resolve("memory");
+    }
+
+    /** 写路径上的目录确保（幂等）：切根后首笔写入自动在新根建 memory/。 */
+    private Path ensureMemoryDir() {
+        Path dir = memoryDir();
         try {
-            Files.createDirectories(memoryDir);
+            Files.createDirectories(dir);
         } catch (IOException e) {
             log.warn("记忆目录创建失败，记忆将仅存内存: {}", e.getMessage());
         }
-        log.info("FileChatMemoryStore 初始化: {}", memoryDir);
+        return dir;
     }
 
     @Override
@@ -66,7 +78,7 @@ public class FileChatMemoryStore implements ChatMemoryStore {
         String id = memoryId.toString();
         cache.put(id, messages);
         evictIfNeeded(id);
-        Path file = memoryDir.resolve(safeFileName(id) + ".json");
+        Path file = ensureMemoryDir().resolve(safeFileName(id) + ".json");
         // 临时文件 + 原子替换：磁盘满/中断时原文件保持完整，不会留下半截 JSON。
         // tmp 名带随机后缀：两个写者（幽灵流与新流并发窗口）共享同名 tmp 会互相踩——
         // 一方刚写完另一方再写、或 move 走了对方刚写的半截内容
@@ -92,7 +104,7 @@ public class FileChatMemoryStore implements ChatMemoryStore {
         String id = memoryId.toString();
         cache.remove(id);
         try {
-            Files.deleteIfExists(memoryDir.resolve(safeFileName(id) + ".json"));
+            Files.deleteIfExists(memoryDir().resolve(safeFileName(id) + ".json"));
         } catch (IOException e) {
             log.warn("记忆文件删除失败: {}", e.getMessage());
         }
@@ -100,7 +112,7 @@ public class FileChatMemoryStore implements ChatMemoryStore {
 
     /** 从磁盘加载；解析失败先备份损坏文件，再按空处理（不覆盖唯一副本）。 */
     private List<ChatMessage> loadFromDisk(String id) {
-        Path file = memoryDir.resolve(safeFileName(id) + ".json");
+        Path file = ensureMemoryDir().resolve(safeFileName(id) + ".json");
         if (!Files.exists(file)) {
             return List.of();
         }

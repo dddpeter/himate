@@ -1,5 +1,7 @@
 package top.dddpeter.himate.controller;
 
+import static org.mockito.Mockito.mock;
+import top.dddpeter.himate.tools.StoragePathService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -49,8 +51,8 @@ class MediaControllerTest {
         MediaProviderStore store = new MediaProviderStore(jdbc);
         MediaSettings settings = new MediaSettings(meta, "", true);
         var factory = new top.dddpeter.himate.media.provider.SenseNovaImageProviderFactory(
-                new FileStorageService(tempDir.resolve("files").toString()));
-        MediaStorageService storage = new MediaStorageService(new FileStorageService(tempDir.resolve("files").toString()));
+                new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.resolve("files").toString())));
+        MediaStorageService storage = new MediaStorageService(new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.resolve("files").toString())));
         MediaProviderRegistry registry = new MediaProviderRegistry(store, List.of(factory), List.of(),
                 settings, storage, new MediaEnvMigrator(store, meta, new top.dddpeter.himate.config.MediaProperties(), k -> null));
         return new Ctx(new MediaController(store, registry, settings), store, settings);

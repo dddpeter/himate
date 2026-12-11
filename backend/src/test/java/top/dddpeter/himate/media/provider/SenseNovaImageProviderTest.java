@@ -1,5 +1,8 @@
 package top.dddpeter.himate.media.provider;
 
+import static org.mockito.Mockito.mock;
+import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.tools.StoragePathService;
 import com.sun.net.httpserver.HttpServer;
 import top.dddpeter.himate.media.MediaProviderEntity;
 import top.dddpeter.himate.media.MediaRequest;
@@ -61,7 +64,7 @@ class SenseNovaImageProviderTest {
         MediaProviderEntity entity = new MediaProviderEntity("sensenova", "sensenova", "SenseNova",
                 true, 10, "http://localhost:" + port + "/v1/images", "test-key", "sensenova-u1-fast",
                 Map.of(), 0L, 0L);
-        return new SenseNovaImageProvider(entity, new FileStorageService(tempDir.toString()));
+        return new SenseNovaImageProvider(entity, new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.toString())));
     }
 
     @Test

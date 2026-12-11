@@ -65,7 +65,8 @@ agent:
     max-output-bytes: ${AGENT_SHELL_MAX_OUTPUT:8192}
     history-limit: ${AGENT_SHELL_HISTORY:200}
     blocked-patterns: []                       # 追加自定义黑名单正则
-  # 会话记忆增量折叠：增长门让增量提前折叠（≤0 自动 min(2万, 阈值×0.5)）；窗口压力门见 compact-threshold-tokens
+  # 会话记忆增量折叠：增长门让增量提前折叠（>0 固定门；≤0 自动挂钩窗口：
+  # min(阈值×0.5, 8万封顶, max(2万保底, 阈值×0.08))——1M 窗门约5万，小窗行为不变）；窗口压力门见 compact-threshold-tokens
   memory:
     compact-threshold-tokens: ${AGENT_MEMORY_COMPACT_TOKENS:24000}
     fold:

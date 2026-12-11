@@ -1,5 +1,8 @@
 package top.dddpeter.himate.media;
 
+import static org.mockito.Mockito.mock;
+import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.tools.StoragePathService;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import top.dddpeter.himate.tools.FileStorageService;
@@ -16,8 +19,8 @@ class MediaStorageServiceWiringTest {
     @Test
     void spring容器可实例化mediaStorageService() {
         new ApplicationContextRunner()
-                .withBean(FileStorageService.class, () -> new FileStorageService(
-                        System.getProperty("java.io.tmpdir") + "/media-wiring-test"))
+                .withBean(FileStorageService.class, () -> new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), 
+                        System.getProperty("java.io.tmpdir") + "/media-wiring-test")))
                 .withBean(MediaStorageService.class)
                 .run(context -> {
                     assertThat(context).hasSingleBean(MediaStorageService.class);

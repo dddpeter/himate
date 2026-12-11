@@ -3,7 +3,7 @@ package top.dddpeter.himate.memory;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Value;
+import top.dddpeter.himate.tools.StoragePathService;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -34,16 +34,21 @@ public class SessionMessageStore {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
     private final ObjectMapper objectMapper;
-    private final Path legacyDir;
+    private final StoragePathService storagePaths;
 
-    public SessionMessageStore(@Value("${storage.local-path:/data/files}") String storagePath,
+    public SessionMessageStore(StoragePathService storagePaths,
                                ObjectMapper objectMapper,
                                JdbcTemplate appJdbcTemplate,
                                org.springframework.transaction.PlatformTransactionManager txManager) {
         this.jdbc = appJdbcTemplate;
         this.tx = new TransactionTemplate(txManager);
         this.objectMapper = objectMapper;
-        this.legacyDir = Path.of(storagePath, "sessions");
+        this.storagePaths = storagePaths;
+    }
+
+    /** 旧版 JSON 副本目录（运行时可变：设置页切存储根后跟随新根，2026-12-11）。 */
+    private Path legacyDir() {
+        return storagePaths.root().resolve("sessions");
     }
 
     /** 全量保存某会话的消息列表（事务内先清后插，幂等覆盖）。会话行不存在则拒绝（防已删会话的消息经合并推送"复活"）。 */
@@ -110,7 +115,7 @@ public class SessionMessageStore {
 
     /** 旧 JSON 副本迁移入库（一次性的懒迁移，文件保留不删）。 */
     private void migrateLegacyFile(String sessionId) {
-        Path file = legacyDir.resolve(sessionId + ".json");
+        Path file = legacyDir().resolve(sessionId + ".json");
         if (!Files.isRegularFile(file)) {
             return;
         }
@@ -136,7 +141,7 @@ public class SessionMessageStore {
 
     private void deleteLegacyFile(String sessionId) {
         try {
-            Files.deleteIfExists(legacyDir.resolve(sessionId + ".json"));
+            Files.deleteIfExists(legacyDir().resolve(sessionId + ".json"));
         } catch (IOException e) {
             log.warn("旧会话消息副本清理失败 {}: {}", sessionId, e.getMessage());
         }

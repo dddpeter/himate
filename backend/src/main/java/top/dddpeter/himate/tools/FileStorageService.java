@@ -1,31 +1,37 @@
 package top.dddpeter.himate.tools;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.util.UUID;
 
 /**
  * 文件存储服务（本地磁盘）。
+ *
+ * <p>根目录经 {@link StoragePathService} 运行时可变（设置页热切，2026-12-11）——
+ * 每次读写现场取 {@code root()}，不缓存 Path 成员。
  */
 @Service
 public class FileStorageService {
 
-    private final Path root;
+    private final StoragePathService storagePaths;
 
-    public FileStorageService(@Value("${storage.local-path:/data/files}") String rootPath) {
-        this.root = Paths.get(rootPath);
+    public FileStorageService(StoragePathService storagePaths) {
+        this.storagePaths = storagePaths;
         try {
-            Files.createDirectories(this.root);
+            Files.createDirectories(storagePaths.root());
         } catch (IOException e) {
-            throw new IllegalStateException("无法创建文件存储目录: " + rootPath, e);
+            throw new IllegalStateException("无法创建文件存储目录: " + storagePaths.root(), e);
         }
+    }
+
+    /** 当前存储根（每次现场取，支持运行时切换）。 */
+    private Path root() {
+        return storagePaths.root();
     }
 
     /**
@@ -46,7 +52,7 @@ public class FileStorageService {
             }
         }
         String filename = UUID.randomUUID() + ext;
-        Path target = root.resolve(filename);
+        Path target = root().resolve(filename);
         Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
         return filename;
     }
@@ -57,7 +63,7 @@ public class FileStorageService {
     public String store(byte[] data, String extension) throws IOException {
         String ext = extension.startsWith(".") ? extension : "." + extension;
         String filename = UUID.randomUUID() + ext;
-        Files.write(root.resolve(filename), data);
+        Files.write(root().resolve(filename), data);
         return filename;
     }
 
@@ -65,7 +71,7 @@ public class FileStorageService {
      * 返回文件绝对路径。
      */
     public Path resolve(String filename) {
-        return root.resolve(filename);
+        return root().resolve(filename);
     }
 
     /**
@@ -76,6 +82,6 @@ public class FileStorageService {
     }
 
     public String getRootPath() {
-        return root.toAbsolutePath().toString();
+        return root().toAbsolutePath().toString();
     }
 }

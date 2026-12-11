@@ -40,19 +40,119 @@ public class RuntimeController {
     private final AssistantRegistry registry;
     /** 模型档案目录：意图分类档案 id 保存前校验存在性。 */
     private final top.dddpeter.himate.service.ModelProfileCatalog profileCatalog;
+    /** 存储根目录（2026-12-11 设置页热切）：附件/媒体/记忆/消息副本/files 映射的单一事实源。 */
+    private final top.dddpeter.himate.tools.StoragePathService storagePaths;
+    /** 存储根迁移（后台拷贝 + 切换）。 */
+    private final top.dddpeter.himate.tools.StorageMigrationService storageMigration;
 
     public RuntimeController(RuntimeInfoService runtimeInfo,
                              LogDirSettings logDirSettings,
                              LogbackRelocator logbackRelocator,
                              AgentTuningSettings tuningSettings,
                              AssistantRegistry registry,
-                             top.dddpeter.himate.service.ModelProfileCatalog profileCatalog) {
+                             top.dddpeter.himate.service.ModelProfileCatalog profileCatalog,
+                             top.dddpeter.himate.tools.StoragePathService storagePaths,
+                             top.dddpeter.himate.tools.StorageMigrationService storageMigration) {
         this.runtimeInfo = runtimeInfo;
         this.logDirSettings = logDirSettings;
         this.logbackRelocator = logbackRelocator;
         this.tuningSettings = tuningSettings;
         this.registry = registry;
         this.profileCatalog = profileCatalog;
+        this.storagePaths = storagePaths;
+        this.storageMigration = storageMigration;
+    }
+
+    // ==================== 存储目录（2026-12-11 设置页热切） ====================
+
+    /** 当前存储根 + 定制状态 + 默认值。 */
+    @org.springframework.web.bind.annotation.GetMapping("/runtime/storage-path")
+    public Map<String, Object> storagePath() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("ok", true);
+        out.put("current", storagePaths.root().toString());
+        out.put("fallback", storagePaths.fallbackPath());
+        out.put("customized", storagePaths.customized());
+        out.put("migration", storageMigration.status());
+        return out;
+    }
+
+    /**
+     * 直接切换存储根（仅接受空目录；旧目录有数据时前端引导走 migrate）。
+     * 切换即时生效：附件/记忆/消息副本/files 映射随 {@code root()} 现场取值。
+     */
+    @org.springframework.web.bind.annotation.PutMapping("/runtime/storage-path")
+    public Map<String, Object> setStoragePath(@RequestBody Map<String, Object> body) {
+        String target = String.valueOf(body.getOrDefault("path", "")).trim();
+        try {
+            // 先做空目录校验再切换：非空目录直接拒绝并引导迁移（避免「已切换但报错」的混乱态）
+            Path next = java.nio.file.Paths.get(target.trim()).toAbsolutePath().normalize();
+            if (java.nio.file.Files.exists(next)) {
+                try (var stream = java.nio.file.Files.list(next)) {
+                    if (stream.findAny().isPresent()) {
+                        Map<String, Object> out = new LinkedHashMap<>();
+                        out.put("ok", false);
+                        out.put("error", "目标目录非空（" + next + "）。要把旧目录数据搬过去请使用「迁移并切换」。");
+                        return out;
+                    }
+                }
+            }
+            storagePaths.set(target);
+            log.info("存储根目录切换（设置页）: {}", storagePaths.root());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("current", storagePaths.root().toString());
+            return out;
+        } catch (IllegalArgumentException | java.io.IOException e) {
+            log.warn("存储根目录切换被拒绝: target={} reason={}", target, e.getMessage());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", false);
+            out.put("error", e.getMessage());
+            return out;
+        }
+    }
+
+    /** 恢复默认存储根（yml/env 值；清空 app_config 定制）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/runtime/storage-path/reset")
+    public Map<String, Object> resetStoragePath() {
+        try {
+            Path def = storagePaths.resetToDefault();
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", true);
+            out.put("current", def.toString());
+            return out;
+        } catch (IllegalArgumentException e) {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", false);
+            out.put("error", e.getMessage());
+            return out;
+        }
+    }
+
+    /** 启动迁移：后台把当前根整树拷入目标，完成后自动切换（单飞；RUNNING 中拒绝）。 */
+    @org.springframework.web.bind.annotation.PostMapping("/runtime/storage-path/migrate")
+    public Map<String, Object> migrateStoragePath(@RequestBody Map<String, Object> body) {
+        String target = String.valueOf(body.getOrDefault("path", "")).trim();
+        try {
+            Map<String, Object> started = storageMigration.start(target);
+            Map<String, Object> out = new LinkedHashMap<>(started);
+            out.put("ok", true);
+            return out;
+        } catch (IllegalStateException | IllegalArgumentException e) {
+            log.warn("存储迁移启动被拒绝: target={} reason={}", target, e.getMessage());
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", false);
+            out.put("error", e.getMessage());
+            return out;
+        }
+    }
+
+    /** 迁移进度（设置页轮询）。 */
+    @org.springframework.web.bind.annotation.GetMapping("/runtime/storage-path/migration-status")
+    public Map<String, Object> migrationStatus() {
+        Map<String, Object> out = new LinkedHashMap<>(storageMigration.status());
+        out.put("ok", true);
+        return out;
     }
 
     // ==================== Agent 参数（PLAN-MEDIA-UI R3） ====================

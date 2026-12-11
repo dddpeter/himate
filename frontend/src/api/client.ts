@@ -973,6 +973,84 @@ export async function setLogDir(dir: string): Promise<LogDirResult> {
   }
 }
 
+// ==================== 存储目录（2026-12-11 设置页热切） ====================
+
+export interface StoragePathInfo {
+  ok: boolean
+  /** 当前存储根（附件/媒体/记忆/消息副本/files 映射） */
+  current: string
+  /** yml/env 兜底值（恢复默认的目标） */
+  fallback: string
+  /** 用户是否在设置页定制过 */
+  customized: boolean
+  migration: StorageMigrationStatus
+}
+
+export interface StorageMigrationStatus {
+  state: 'idle' | 'running' | 'done' | 'error'
+  copiedFiles: number
+  from: string | null
+  to: string | null
+  startedAt: number
+  error: string | null
+}
+
+export interface StoragePathResult {
+  ok: boolean
+  current?: string
+  error?: string
+}
+
+/** 读取当前存储目录配置；失败返回 null */
+export async function fetchStoragePath(): Promise<StoragePathInfo | null> {
+  try {
+    const { data } = await http.get<StoragePathInfo>('/runtime/storage-path')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 直接切换存储根（仅接受空目录）；不抛错 */
+export async function setStoragePath(path: string): Promise<StoragePathResult> {
+  try {
+    const { data } = await http.put<StoragePathResult>('/runtime/storage-path', { path })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '切换失败' }
+  }
+}
+
+/** 恢复默认存储根（yml/env 值）；不抛错 */
+export async function resetStoragePath(): Promise<StoragePathResult> {
+  try {
+    const { data } = await http.post<StoragePathResult>('/runtime/storage-path/reset')
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '恢复失败' }
+  }
+}
+
+/** 启动迁移：后台把当前根整树拷入目标后自动切换；不抛错 */
+export async function migrateStoragePath(path: string): Promise<StoragePathResult & { state?: string }> {
+  try {
+    const { data } = await http.post<StoragePathResult & { state?: string }>('/runtime/storage-path/migrate', { path })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '迁移启动失败' }
+  }
+}
+
+/** 迁移进度轮询；失败返回 null */
+export async function fetchMigrationStatus(): Promise<StorageMigrationStatus | null> {
+  try {
+    const { data } = await http.get<StorageMigrationStatus>('/runtime/storage-path/migration-status')
+    return data
+  } catch {
+    return null
+  }
+}
+
 // ==================== 开机自启 ====================
 
 /** 开机自启状态（失败返回 null；supported=false = 非桌面安装版） */
@@ -1321,6 +1399,9 @@ export interface StatsToolMetrics { calls: number; fails: number; avg_ms: number
 
 export interface StatsDashboard {
   rangeDays: string
+  /** 趋势图粒度：day=按天（7/30/全部），hour=按小时（今天=最近 24 小时视图）；
+   *  hour 粒度时 llmTrend/toolTrend 的 day 字段为两位小时串（'00'-'23'）。 */
+  trendGranularity?: 'hour' | 'day'
   fromTs: number
   earliestTs: number | null
   llm: StatsLlmMetrics

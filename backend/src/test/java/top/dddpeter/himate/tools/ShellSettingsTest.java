@@ -86,7 +86,12 @@ class ShellSettingsTest {
     }
 
     private ShellSettings settings(Path cwd) {
-        return new ShellSettings(store(), emptyProjects(), props(false, "confirm", cwd), new MockEnvironment());
+        return new ShellSettings(store(), emptyProjects(), props(false, "confirm", cwd), storagePaths());
+    }
+
+    private top.dddpeter.himate.tools.StoragePathService storagePaths() {
+        return new top.dddpeter.himate.tools.StoragePathService(
+                store(), tempDir.resolve("storage").toString());
     }
 
     @Test
@@ -115,7 +120,7 @@ class ShellSettingsTest {
         assertEquals("true", kv.get(ShellSettings.KEY_ENABLED));
 
         ShellSettings reloaded = new ShellSettings(store(), emptyProjects(),
-                props(false, "confirm", tempDir), new MockEnvironment());
+                props(false, "confirm", tempDir), storagePaths());
         assertTrue(reloaded.enabled(), "重建后应从库里读回 true");
     }
 
@@ -125,7 +130,7 @@ class ShellSettingsTest {
         assertEquals("auto", s.mode());
         s.setMode("off");
         assertEquals("off", new ShellSettings(store(), emptyProjects(),
-                props(false, "auto", tempDir), new MockEnvironment()).mode());
+                props(false, "auto", tempDir), storagePaths()).mode());
         assertThrows(IllegalArgumentException.class, () -> s.setMode("yolo"));
         assertEquals("auto", s.setMode("confirm"), "存量 confirm 入口静默迁移为 auto");
     }
@@ -135,7 +140,7 @@ class ShellSettingsTest {
         // 确认链路下线：库里残留的 confirm 读取时归一为 auto，不留悬空模式
         kv.put(ShellSettings.KEY_MODE, "confirm");
         assertEquals("auto", new ShellSettings(store(), emptyProjects(),
-                props(false, "off", tempDir), new MockEnvironment()).mode());
+                props(false, "off", tempDir), storagePaths()).mode());
     }
 
     @Test
@@ -228,7 +233,7 @@ class ShellSettingsTest {
         Path projectDir = Files.createDirectories(tempDir.resolve("my-project"));
         Path userDir = Files.createDirectories(tempDir.resolve("user-dir"));
         ShellSettings s = new ShellSettings(store(), projectStore(projectDir, "s1"),
-                props(false, "confirm", tempDir), new MockEnvironment());
+                props(false, "confirm", tempDir), storagePaths());
         s.setDirs(List.of(userDir.toString()));
 
         // 用户目录列表不含项目目录，但有效目录含
@@ -245,7 +250,7 @@ class ShellSettingsTest {
     void 项目会话默认cwd取项目目录() throws Exception {
         Path projectDir = Files.createDirectories(tempDir.resolve("proj-cwd"));
         ShellSettings s = new ShellSettings(store(), projectStore(projectDir, "s-proj"),
-                props(false, "confirm", tempDir), new MockEnvironment());
+                props(false, "confirm", tempDir), storagePaths());
         s.setDirs(List.of(tempDir.toRealPath().toString()));
 
         assertEquals(projectDir.toRealPath(), s.resolveCwd(null, "s-proj"),
@@ -265,7 +270,7 @@ class ShellSettingsTest {
         assertEquals("powershell", kv.get(ShellSettings.KEY_SHELL));
 
         ShellSettings reloaded = new ShellSettings(store(), emptyProjects(),
-                props(false, "confirm", tempDir), new MockEnvironment());
+                props(false, "confirm", tempDir), storagePaths());
         assertEquals("powershell", reloaded.shell(), "重建后应从库里读回");
     }
 
@@ -305,7 +310,7 @@ class ShellSettingsTest {
     @Test
     void 项目env覆盖经settings可见() {
         ShellSettings s = new ShellSettings(store(), projectStore(tempDir, "s-env"),
-                props(false, "confirm", tempDir), new MockEnvironment());
+                props(false, "confirm", tempDir), storagePaths());
         assertEquals(Map.of("PROJ_VAR", "v"), s.projectEnvOf("s-env"));
         assertTrue(s.projectEnvOf("s-none").isEmpty(), "未归属项目无 env 覆盖");
         assertTrue(s.projectEnvOf(null).isEmpty());

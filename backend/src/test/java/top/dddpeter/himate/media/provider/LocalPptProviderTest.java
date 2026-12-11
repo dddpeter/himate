@@ -1,5 +1,8 @@
 package top.dddpeter.himate.media.provider;
 
+import static org.mockito.Mockito.mock;
+import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.tools.StoragePathService;
 import top.dddpeter.himate.media.MediaRequest;
 import top.dddpeter.himate.media.MediaResult;
 import top.dddpeter.himate.tools.FileStorageService;
@@ -37,7 +40,7 @@ class LocalPptProviderTest {
 
     /** 构造被测 provider：默认档案返回 stub 模型（大纲生成走 resolveChatModel → 默认档案）。 */
     private LocalPptProvider providerReturning(String reply) {
-        FileStorageService storage = new FileStorageService(tempDir.toString());
+        FileStorageService storage = new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), tempDir.toString()));
         top.dddpeter.himate.config.AiConfig aiConfig = org.mockito.Mockito.mock(top.dddpeter.himate.config.AiConfig.class);
         org.mockito.Mockito.when(aiConfig.defaultProfile()).thenReturn(new top.dddpeter.himate.model.ModelProfile());
         top.dddpeter.himate.config.ModelFactory modelFactory = org.mockito.Mockito.mock(top.dddpeter.himate.config.ModelFactory.class);

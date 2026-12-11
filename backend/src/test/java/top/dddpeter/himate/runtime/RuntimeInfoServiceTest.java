@@ -46,7 +46,7 @@ class RuntimeInfoServiceTest {
 
         Path storage = Files.createDirectories(tempDir.resolve("files"));
         Files.writeString(storage.resolve("a.txt"), "hello");
-        FileStorageService fileStorage = new FileStorageService(storage.toString());
+        FileStorageService fileStorage = new FileStorageService(new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), storage.toString()));
 
         ShellSettings shell = mock(ShellSettings.class);
         when(shell.enabled()).thenReturn(true);

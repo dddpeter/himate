@@ -82,7 +82,7 @@ export default function SettingsMemoryTab() {
   const [cfgError, setCfgError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<Record<string, string | null>>({})
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({})
-  /** 折叠摘要模型：'' = 跟随会话主模型；profiles 供下拉选择。 */
+  /** 折叠摘要模型：'' = 跟随会话主模型；profiles 供下拉选择（仅启用档案，停用档案接摘要必败）。 */
   const [summaryProfileId, setSummaryProfileId] = useState('')
   const [summaryProfiles, setSummaryProfiles] = useState<{ id: string; name: string; model?: string }[]>([])
   const [summaryBusy, setSummaryBusy] = useState(false)
@@ -124,7 +124,12 @@ export default function SettingsMemoryTab() {
     void getConfig(SUMMARY_PROFILE_KEY).then((v) => setSummaryProfileId(v ?? ''))
     void fetchModelProfiles().then((r) => {
       if (r?.profiles?.length) {
-        setSummaryProfiles(r.profiles.map((p) => ({ id: p.id, name: p.name, model: p.model })))
+        // 只列启用档案：停用档案的供应商/key 可能已不可用，选它摘要必败（后端 resolver 同口径过滤）
+        setSummaryProfiles(
+          r.profiles
+            .filter((p) => p.enabled !== false)
+            .map((p) => ({ id: p.id, name: p.name, model: p.model })),
+        )
       }
     })
   }, [loadFile])

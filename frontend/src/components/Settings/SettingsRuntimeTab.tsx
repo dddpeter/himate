@@ -3,14 +3,20 @@ import {
   fetchAgentTuning,
   fetchAutoStartStatus,
   fetchDependencyHealth,
+  fetchMigrationStatus,
   fetchModelProfiles,
   fetchNetworkStatus,
   fetchRuntimeInfo,
+  fetchStoragePath,
+  migrateStoragePath,
   putAgentTuning,
+  resetStoragePath,
   setAutoStartEnabled,
   setLogDir,
   setNetworkMode,
+  setStoragePath,
   type DependencyComponent,
+  type StoragePathInfo,
 } from '../../api/client'
 import type { AgentTuningDto, AutoStartStatus, NetworkStatus, PathEntry, RuntimeInfo } from '../../types'
 
@@ -24,6 +30,142 @@ const DEP_LABELS: Record<string, string> = {
 
 function loadDismissed(): string[] {
   try { return JSON.parse(localStorage.getItem('himate.dep.dismissed') || '[]') } catch { return [] }
+}
+
+/**
+ * 存储目录卡片（2026-12-11 设置页热切）：附件/媒体/会话记忆/消息副本/files 映射的根目录。
+ * 切换即时生效；旧目录有数据时走「迁移并切换」（后台拷贝+进度轮询）。
+ */
+function StoragePathCard() {
+  const [info, setInfo] = useState<StoragePathInfo | null>(null)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [msg, setMsg] = useState<string | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    const s = await fetchStoragePath()
+    if (s) setInfo(s)
+  }, [])
+
+  useEffect(() => { void load() }, [load])
+
+  // 迁移中每秒轮询进度
+  useEffect(() => {
+    if (info?.migration.state !== 'running') return
+    const timer = setInterval(async () => {
+      const s = await fetchMigrationStatus()
+      if (s) {
+        setInfo((prev) => (prev ? { ...prev, migration: s } : prev))
+        if (s.state === 'done') {
+          setMsg(`迁移完成（${s.copiedFiles} 个文件），已切换到 ${s.to}`)
+          void load()
+        } else if (s.state === 'error') {
+          setError(`迁移失败：${s.error ?? '未知错误'}`)
+          void load()
+        }
+      }
+    }, 1000)
+    return () => clearInterval(timer)
+  }, [info?.migration.state, load])
+
+  const act = async (fn: () => Promise<{ ok: boolean; error?: string; current?: string }>, okMsg: (r: { current?: string }) => string) => {
+    setBusy(true)
+    setMsg(null)
+    setError(null)
+    const r = await fn()
+    setBusy(false)
+    if (r.ok) {
+      setMsg(okMsg(r))
+      await load()
+    } else {
+      setError(r.error || '操作失败')
+    }
+  }
+
+  const switching = busy || info?.migration.state === 'running'
+
+  return (
+    <div className="settings-memory__card">
+      <div className="settings-memory__head">
+        <span className="settings-memory__title">存储目录</span>
+        <span className="settings-memory__meta">
+          {info ? `${info.current}${info.customized ? ' · 界面已设置' : ' · 默认'}` : '不可用'}
+        </span>
+      </div>
+      {info ? (
+        <>
+          <p className="settings-runtime__line">
+            附件、生成的媒体、会话记忆与消息副本都存放在该目录；切换即时生效（无需重启）。
+          </p>
+          <div className="settings-runtime__row">
+            <span className="settings-runtime__label">新目录</span>
+            <div className="settings-runtime__value">
+              <input
+                className="settings-input"
+                style={{ width: '100%', fontFamily: 'var(--font-mono, monospace)' }}
+                placeholder="绝对路径，如 D:\\data\\himate-files"
+                value={draft}
+                onChange={(e) => setDraft(e.target.value)}
+                disabled={switching}
+              />
+            </div>
+          </div>
+          <div className="settings-shell__switch-row" style={{ gap: '0.5em' }}>
+            <button
+              type="button"
+              className="settings-btn"
+              disabled={switching || !draft.trim()}
+              onClick={() => void act(
+                () => setStoragePath(draft.trim()),
+                (r) => `已切换到 ${r.current ?? draft}（新写入落新目录）`,
+              )}
+            >
+              切换（空目录）
+            </button>
+            <button
+              type="button"
+              className="settings-btn"
+              disabled={switching || !draft.trim()}
+              onClick={() => void act(
+                () => migrateStoragePath(draft.trim()),
+                () => '迁移已启动',
+              )}
+            >
+              迁移并切换
+            </button>
+            <button
+              type="button"
+              className="settings-btn"
+              disabled={switching || !info.customized}
+              onClick={() => void act(
+                () => resetStoragePath(),
+                (r) => `已恢复默认：${r.current ?? ''}`,
+              )}
+            >
+              恢复默认
+            </button>
+          </div>
+          <p className="settings-hint">
+            「切换（空目录）」要求新目录为空；旧目录已有数据（记忆/附件）请用「迁移并切换」。
+            迁移期间请避免上传附件、生成媒体；Shell 默认工作目录与允许目录会跟随新根自动调整。
+          </p>
+          {info.migration.state === 'running' && (
+            <p className="settings-runtime__line" aria-label="迁移进行中">
+              正在迁移到 {info.migration.to} · 已拷贝 {info.migration.copiedFiles} 个文件…
+            </p>
+          )}
+          {info.migration.state === 'error' && (
+            <p className="settings-error">上次迁移失败：{info.migration.error}</p>
+          )}
+          {msg && <p className="settings-ok">{msg}</p>}
+          {error && <p className="settings-error">{error}</p>}
+        </>
+      ) : (
+        <p className="settings-hint">当前后端版本不支持存储目录配置</p>
+      )}
+    </div>
+  )
 }
 
 /** 依赖健康卡片（易用性）：深度自检结果可视 + DOWN 项给修复指引 + 「不再提醒」 */
@@ -356,6 +498,8 @@ export default function SettingsRuntimeTab() {
       </div>
 
       <DependencyHealthCard />
+
+      <StoragePathCard />
 
       <div className="settings-memory__card">
         <div className="settings-memory__head">

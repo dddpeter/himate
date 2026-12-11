@@ -4,7 +4,6 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.db.ProjectStore;
 import top.dddpeter.himate.db.SessionMetaStore;
@@ -52,7 +51,12 @@ public class ShellSettings {
     private final SessionMetaStore store;
     private final ProjectStore projectStore;
     private final ObjectMapper json = new ObjectMapper();
-    private final Path defaultCwd;
+    private final StoragePathService storagePaths;
+    /** 用户显式配置的 agent.shell.cwd（非空时优先于存储根，定型）；空 = 跟随存储根动态取。 */
+    private final Path explicitDefaultCwd;
+    private final Path userHomeDir;
+    /** 用户是否显式设置过允许目录（KEY_DIRS 落库=显式收紧）：收紧后不再自动并入存储根。 */
+    private final boolean dirsExplicit;
 
     private volatile boolean enabled;
     private volatile String mode;
@@ -60,16 +64,22 @@ public class ShellSettings {
     private volatile String shell;
 
     public ShellSettings(SessionMetaStore store, ProjectStore projectStore,
-                         ShellProperties properties, Environment env) {
+                         ShellProperties properties, StoragePathService storagePaths) {
         this.store = store;
         this.projectStore = projectStore;
+        this.storagePaths = storagePaths;
         this.enabled = Boolean.parseBoolean(readStored(KEY_ENABLED, String.valueOf(properties.isAllowed())));
         this.mode = normalizeMode(readStored(KEY_MODE, properties.getMode()));
         this.shell = normalizeShell(readStored(KEY_SHELL, properties.getShell()));
-        this.defaultCwd = resolveDefaultCwd(properties, env);
+        // 显式配置的 agent.shell.cwd 定型（用户明确指定，不随存储根热切漂移）；
+        // 未配置时 defaultCwd() 动态读存储根（热切跟随，2026-12-11）
+        Path resolved = resolveExplicitDefaultCwd(properties);
+        this.explicitDefaultCwd = resolved;
+        this.userHomeDir = realPath(Path.of(System.getProperty("user.home")));
+        this.dirsExplicit = readStored(KEY_DIRS, null) != null;
         this.dirs = loadDirs(properties);
         log.info("本地命令设置: enabled={} mode={} dirs={} cwd={}",
-                enabled, mode, dirs, defaultCwd);
+                enabled, mode, dirs, defaultCwd());
     }
 
     // ==================== 总闸 ====================
@@ -151,8 +161,12 @@ public class ShellSettings {
     }
 
     /**
-     * 有效允许目录 = 用户配置 ∪ 项目工作目录（读时推导，项目目录不存在时跳过）。
-     * {@link ShellTools}/{@link FileTools} 的路径校验统一走这里。
+     * 有效允许目录 = 用户配置 ∪ 项目工作目录（读时推导，项目目录不存在时跳过）；
+     * 用户<b>未显式收紧</b>允许目录时（首次初始化口径），自动并入当前存储根（动态，
+     * 2026-12-11 热切：切根后 Shell/File 工具对新目录放行）。用户显式收紧（setDirs
+     * 落库）后不再自动并入——尊重「移除默认目录 = 拒绝默认 cwd」的既有收紧语义。
+     * 威胁模型不变：自动并入的目录来自用户设置页的显式配置，ShellGuard 命令黑名单
+     * 不因此放宽。
      */
     public List<Path> effectiveDirs() {
         LinkedHashSet<Path> merged = new LinkedHashSet<>(dirs);
@@ -161,12 +175,27 @@ public class ShellSettings {
         } catch (Exception e) {
             log.warn("项目目录并入允许目录失败（按用户配置放行）: {}", e.getMessage());
         }
+        if (!dirsExplicit) {
+            try {
+                merged.add(realPath(storagePaths.root()));
+            } catch (Exception e) {
+                log.warn("存储根并入允许目录失败（跳过）: {}", e.getMessage());
+            }
+        }
         return List.copyOf(merged);
     }
 
-    /** 默认工作目录（未指定 cwd 时使用，不区分会话）。 */
+    /** 默认工作目录（未指定 cwd 时使用，不区分会话）：显式配置优先，否则跟随存储根动态取。 */
     public Path defaultCwd() {
-        return defaultCwd;
+        if (explicitDefaultCwd != null) {
+            return explicitDefaultCwd;
+        }
+        Path root = storagePaths.root();
+        try {
+            return realPath(root);
+        } catch (Exception e) {
+            return root;
+        }
     }
 
     /**
@@ -174,7 +203,7 @@ public class ShellSettings {
      */
     public Path defaultCwd(String sessionId) {
         Path projectDir = projectDirOf(sessionId);
-        return projectDir != null ? projectDir : defaultCwd;
+        return projectDir != null ? projectDir : defaultCwd();
     }
 
     /**
@@ -311,7 +340,7 @@ public class ShellSettings {
         if (result.isEmpty()) {
             // 首次初始化：默认目录 + 默认工作目录，保证开箱即可执行
             result.addAll(defaultDirs());
-            Path defaultReal = realPath(defaultCwd);
+            Path defaultReal = defaultCwd();
             if (result.stream().noneMatch(defaultReal::startsWith)) {
                 result.add(defaultReal);
             }
@@ -373,21 +402,20 @@ public class ShellSettings {
         }
     }
 
-    private static Path resolveDefaultCwd(ShellProperties properties, Environment env) {
+    /** 仅解析用户显式配置的 agent.shell.cwd；未配置返回 null（运行时动态读存储根）。 */
+    private Path resolveExplicitDefaultCwd(ShellProperties properties) {
         String raw = properties.getCwd();
         if (raw == null || raw.isBlank()) {
-            raw = env.getProperty("storage.local-path", "");
+            return null;
         }
-        if (raw != null && !raw.isBlank()) {
-            Path p = expand(raw);
-            try {
-                Files.createDirectories(p);
-                return realPath(p);
-            } catch (Exception e) {
-                log.warn("默认工作目录创建失败，回退用户目录: {}", e.getMessage());
-            }
+        Path p = expand(raw);
+        try {
+            Files.createDirectories(p);
+            return realPath(p);
+        } catch (Exception e) {
+            log.warn("显式默认工作目录创建失败，回退存储根: {}", e.getMessage());
+            return null;
         }
-        return realPath(Path.of(System.getProperty("user.home")));
     }
 
     private void persistDirs() {

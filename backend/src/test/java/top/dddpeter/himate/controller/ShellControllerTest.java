@@ -72,8 +72,14 @@ class ShellControllerTest {
         return jdbc;
     }
 
+    private top.dddpeter.himate.tools.StoragePathService storagePaths() {
+        return new top.dddpeter.himate.tools.StoragePathService(
+                org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                tempDir.resolve("storage").toString());
+    }
+
     private ShellController controller(ShellProperties p) throws Exception {
-        ShellSettings settings = new ShellSettings(memoryStore(), emptyProjects(), p, new MockEnvironment());
+        ShellSettings settings = new ShellSettings(memoryStore(), emptyProjects(), p, storagePaths());
         ShellTools tools = new ShellTools(p, new ShellGuard(p), new ShellConfirmService(null), settings,
                 new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
                 new top.dddpeter.himate.service.StopSignalRegistry());
@@ -109,7 +115,7 @@ class ShellControllerTest {
         assertEquals("cmd", resp.get("shell"));
         assertEquals("cmd", kv.get(ShellSettings.KEY_SHELL), "应落库");
         assertEquals("cmd", new ShellSettings(memoryStore(), emptyProjects(), p,
-                new MockEnvironment()).shell(), "重建可读回");
+                storagePaths()).shell(), "重建可读回");
     }
 
     @Test

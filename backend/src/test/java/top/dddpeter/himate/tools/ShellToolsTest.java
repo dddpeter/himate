@@ -76,8 +76,15 @@ class ShellToolsTest {
         };
     }
 
+
+    private top.dddpeter.himate.tools.StoragePathService storagePaths() {
+        return new top.dddpeter.himate.tools.StoragePathService(
+                org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                tempDir.resolve("storage").toString());
+    }
+
     private ShellSettings settings(ShellProperties p) {
-        return new ShellSettings(memoryStore(), emptyProjects(), p, new MockEnvironment());
+        return new ShellSettings(memoryStore(), emptyProjects(), p, storagePaths());
     }
 
     private ShellTools tools(ShellProperties p) throws Exception {

@@ -58,7 +58,7 @@ class FileToolsTest {
             @Override public java.util.List<Path> existingDirs() { return java.util.List.of(); }
             @Override public ProjectStore.Project projectOfSession(String sessionId) { return null; }
         };
-        settings = new ShellSettings(store, emptyProjects, props, new MockEnvironment());
+        settings = new ShellSettings(store, emptyProjects, props, new top.dddpeter.himate.tools.StoragePathService(org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), inside.toString()));
         settings.setDirs(List.of(inside.toString()));
         confirm = new ShellConfirmService(null);
         tools = new FileTools(settings, confirm, props, null, new top.dddpeter.himate.service.StopSignalRegistry());
