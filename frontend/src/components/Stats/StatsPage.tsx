@@ -21,8 +21,9 @@ import './StatsPage.css'
  * 用量统计页面（PLAN-USAGE-STATS）：LLM token 与工具调用两维度的账本视图。
  *
  * <p>数据源：{@code /api/v1/himate/stats/dashboard}（一次拉齐指标/趋势/排行/最近明细），
- * 明细表走分页端点。设计口径——账本式排版：指标行竖线分隔、数字 tabular-nums、
- * 色彩全部来自全站主题变量（十套主题自适应），图表为手写 SVG/DOM（项目零图表依赖）。
+ * 明细表走分页端点。设计口径——指标为独立背景色卡片阵，各分区统一卡片容器
+ * （2026-12-11 反馈），数字 tabular-nums、色彩全部来自全站主题变量（十套主题自适应），
+ * 图表为手写 SVG/DOM（项目零图表依赖）。
  *
  * <p>由 ChatWindow 按 uiStore.view === 'stats' 渲染（hash #/stats）。
  */
@@ -69,18 +70,32 @@ function fmtPct(part: number, whole: number): string {
 /**
  * 按所选范围补齐日期槽位（评估 §4）：近 7/30 天 X 轴固定渲染完整日期序列，
  * 无数据的天补零行画 0 高度空柱——不再「范围 7 天只有 1 根孤零零的柱」。
- * 「今天」单槽无意义（趋势图走小时粒度，由 fillHourSlots 补）、「全部」跨月无法枚举，均原样返回。
+ * 「全部」跨度不足 15 天时同样补足到最近 15 天（终点=今天，缺的天补 0；
+ * 跨度够 15 天则按真实跨度原样渲染）。
+ * 「今天」单槽无意义（趋势图走小时粒度，由 fillHourSlots 补），原样返回。
  */
 function fillDaySlots<T extends { day: string }>(days: T[], range: string, zero: () => Omit<T, 'day'>): T[] {
-  if (range !== '1' && range !== '7' && range !== '30') return days
-  const n = Number(range)
-  if (days.length >= n) return days
+  if (range === '1') return days
   const byDay = new Map(days.map((d) => [d.day, d]))
   const out: T[] = []
-  for (let i = n - 1; i >= 0; i--) {
-    const day = dayjs().subtract(i, 'day').format('YYYY-MM-DD')
-    const hit = byDay.get(day)
-    out.push(hit ?? ({ ...(zero() as T), day }))
+  if (range === '7' || range === '30') {
+    const n = Number(range)
+    if (days.length >= n) return days
+    for (let i = n - 1; i >= 0; i--) {
+      const day = dayjs().subtract(i, 'day').format('YYYY-MM-DD')
+      out.push(byDay.get(day) ?? ({ ...(zero() as T), day }))
+    }
+    return out
+  }
+  // 「全部」：起点 = min(最早数据日, 今天-14 天)，终点 = 今天，不足 15 天也补满 15 天
+  if (days.length >= 15) return days
+  const today = dayjs()
+  const floor = today.subtract(14, 'day')
+  const first = days.length ? dayjs(days[0].day) : null
+  const start = first && first.isValid() && first.isBefore(floor) ? first : floor
+  for (let d = start; !d.isAfter(today, 'day'); d = d.add(1, 'day')) {
+    const day = d.format('YYYY-MM-DD')
+    out.push(byDay.get(day) ?? ({ ...(zero() as T), day }))
   }
   return out
 }
@@ -605,7 +620,8 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
   onToggleSidebar: () => void
   sidebarToggleLabel: string
 }) {
-  const [range, setRange] = useState('7')
+  // 默认「今天」（2026-12-11 反馈：最常用视角放最前）
+  const [range, setRange] = useState('1')
   const [dash, setDash] = useState<StatsDashboard | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -673,8 +689,8 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
             </div>
           ) : (
             <div className="stats-body">
-              {/* 指标行：LLM 组 + 工具组，账本行样式 */}
-              <div className="stats-section stats-section--wide stats-metrics" style={{ padding: 0 }}>
+              {/* 指标卡片阵：LLM 组 + 工具组，每张指标独立卡片 */}
+              <div className="stats-section--wide stats-metrics">
                 <div className="stats-metric">
                   <span className="stats-metric__value">{fmtInt(llm?.calls)}<small>次</small></span>
                   <span className="stats-metric__label">模型调用</span>

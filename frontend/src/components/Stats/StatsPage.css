@@ -1,7 +1,7 @@
 /* ============================================================
- * 用量统计页（PLAN-USAGE-STATS）——账本式排版：
- * 数字 tabular-nums 密排，指标行竖线分隔（不做等宽卡片阵），
- * 色彩全部来自全站 CSS 变量（十套主题自适应）。
+ * 用量统计页（PLAN-USAGE-STATS）：
+ * 指标独立背景色卡片阵，各分区统一卡片容器（2026-12-11 反馈），
+ * 数字 tabular-nums，色彩全部来自全站 CSS 变量（十套主题自适应）。
  * ============================================================ */
 
 .stats-page {
@@ -65,25 +65,24 @@
   color: #fff;
 }
 
-/* ==================== 指标行（账本行，竖线分隔） ==================== */
+/* ==================== 指标卡片阵（每张指标独立带背景色卡片） ==================== */
 
 .stats-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  padding: var(--space-4) var(--space-5) var(--space-2);
-  flex-shrink: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: var(--space-3);
 }
 
 .stats-metric {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 2px var(--space-5);
-  border-left: 1px solid var(--color-border-light);
-  min-width: 96px;
+  gap: 3px;
+  padding: var(--space-3) var(--space-4);
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius);
 }
-
-.stats-metric:first-child { border-left: none; padding-left: 0; }
 
 .stats-metric__value {
   font-size: 26px;
@@ -124,7 +123,13 @@
   align-content: start;
 }
 
-.stats-section { min-width: 0; }
+.stats-section {
+  min-width: 0;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius);
+  padding: var(--space-4) var(--space-5);
+}
 
 .stats-section--wide { grid-column: 1 / -1; }
 
@@ -133,6 +138,13 @@
   font-size: var(--text-sm);
   font-weight: 600;
   color: var(--color-text-secondary);
+}
+
+/* 卡片内的空态不再套虚线框（外层已是卡片，双层边框凌乱） */
+.stats-section .stats-empty {
+  border: none;
+  background: transparent;
+  padding: var(--space-5) var(--space-4);
 }
 
 /* 图例 */
@@ -156,29 +168,20 @@
 
 /* ==================== token 天趋势（SVG 迷你柱 × 2，独立量程） ==================== */
 
-.stats-trend-wrap {
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  padding: var(--space-4);
-}
+.stats-trend-wrap { min-width: 0; }
 
 .stats-trend__svg { display: block; width: 100%; }
 
-/* 输入/输出两张小图并排（评估 §3）：各自独立量程，窄屏折行 */
+/* 输入/输出两张小图并排（评估 §3）：外层 section 已是卡片，内层不再套框 */
 .stats-trend-pair {
   display: flex;
-  gap: var(--space-4);
+  gap: var(--space-5);
   align-items: stretch;
 }
 
 .stats-trend-card {
   flex: 1;
   min-width: 0;
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius);
-  background: var(--color-surface);
-  padding: var(--space-3) var(--space-4) var(--space-4);
 }
 
 .stats-trend-card__title {
@@ -461,8 +464,8 @@
 
 @media (max-width: 900px) {
   .stats-body { grid-template-columns: 1fr; }
-  .stats-metric { padding: 2px var(--space-3); min-width: 72px; }
   .stats-metric__value { font-size: 22px; }
+  .stats-trend-pair { flex-direction: column; }
 }
 
 @media (prefers-reduced-motion: reduce) {
