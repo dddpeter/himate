@@ -30,7 +30,9 @@ import java.util.function.UnaryOperator;
  * （BC growth-gate：小步折叠，单次摘要输入天然有界）；② 窗口压力——估算 token
  * （{@link ChatMessageText#tokenEstimate}，CJK 感知——汉字按 1/字，其余 4 字符 1 token）超
  * 有效阈值或条数超线。有效阈值动态挂钩当前档案的 contextWindow（窗口 ×
- * {@link #COMPACT_CONTEXT_RATIO}），未配窗口时回退构造兜底值——用户切换模型立即生效。框架
+ * {@link #COMPACT_CONTEXT_RATIO}），未配窗口时回退构造兜底值——用户切换模型立即生效。自动增长门
+ * 同样挂钩窗口（详见 {@link #effectiveGateTokens()}）：大窗口按比例放大、小窗口仍由阈值×0.5
+ * 兜底——大窗模型不再被写死的 2 万门每 2 万 tok 折一次。框架
  * 每次调模型前都会 add（工具结果、新用户消息），所以折叠一定赶在下一次模型请求之前完成。
  * 摘要失败则保留原窗口并指数退避（60s 起步封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点；
  * 增量不足时跳过（防「摘要摘要」空转）。摘要调用优先流式（GLM 等网关同步大输入必超时），
@@ -62,6 +64,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final int PER_MESSAGE_OVERHEAD = 8;
     /** 单块摘要输入字符预算（超出分块，防摘要请求自身爆窗）。30K 字符流式 ~10-20s 级回完，120s 总限下 6 块从容。 */
     static final int SUMMARY_INPUT_CHARS = 30_000;
+    /**
+     * 单次折叠摘要的字数上限：与增长门联动——门 5 万 tok（大窗按比例放大后）时旧上限 3000 字
+     * 保留率只有 6%，摘要丢细节直接导致模型重复调查；8000 字 → 保留率 16%，中等增量
+     * （增量/4 口径）不受影响。下限 400 不变。轻量摘要模型输出 3 万+ tok 时 8000 字安全。
+     */
+    static final int SUMMARY_MAX_CHARS = 8_000;
     /** 单次压缩最多做几块摘要：首块（含上一轮摘要）+ 最近的若干块；中间的块只归档不进摘要。 */
     static final int MAX_SUMMARY_CHUNKS = 6;
     /**
@@ -122,8 +130,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final String SUMMARY_HEAD = "【历史对话摘要】以下是本会话较早对话的浓缩，作为背景知识使用";
     /** 折叠块消息头标记：窗口头部折叠块的识别前缀（块状态从消息列表本身推导，零持久化、零迁移）。 */
     static final String FOLD_BLOCK_HEAD = "【折叠摘要 #";
-    /** 增长门自动值（配置 ≤0 时）：未折叠增量达到该 token 数才触发折叠（BC growth-gate）。 */
+    /** 增长门自动值的保底门（token）：小窗口下自动门至少该值（再小折得太碎），同时被阈值×0.5 约束。 */
     static final int FOLD_GATE_AUTO_TOKENS = 20_000;
+    /**
+     * 自动增长门的窗口比例：阈值（窗口×0.6）超过 2 万保底门后按该比例放大。1M 窗 → 阈值 62.9 万 →
+     * 门约 5 万 tok；256K 及以下窗口仍是 2 万门，行为与旧版一致。
+     */
+    static final double FOLD_GATE_WINDOW_RATIO = 0.08;
+    /**
+     * 自动增长门绝对封顶（token）：无论窗口多大，单次折叠增量不超该值——摘要分块预算
+     * {@link #MAX_SUMMARY_CHUNKS}×{@link #SUMMARY_INPUT_CHARS} 约 18 万字符（≈6-8 万 tok），
+     * 超出的块只归档不进摘要，摘要覆盖不全等于变相失忆。
+     */
+    static final int FOLD_GATE_MAX_TOKENS = 80_000;
 
     private static final String FOLD_PROMPT = """
             请把以下 AI 助手对话记录浓缩为一段简洁摘要（折叠块），供后续对话作为背景知识使用。
@@ -707,12 +726,20 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 手动压缩触发结果：COMPACTED=已完成压缩；NOTHING_TO_COMPACT=无可压缩内容；BUSY=已有压缩进行中；FAILED=压缩失败（详情见日志与 COMPACT_FAIL 检查点）。 */
     public enum CompactOutcome { COMPACTED, NOTHING_TO_COMPACT, BUSY, FAILED }
 
-    /** 增长门生效值（token）：配置 ≤0 时自动取 min({@link #FOLD_GATE_AUTO_TOKENS}, 有效阈值×0.5)。 */
+    /**
+     * 增长门生效值（token）：配置 >0 时用固定值；否则自动挂钩有效阈值——
+     * {@code min(阈值×0.5, 8万封顶, max(2万保底, 阈值×0.08))}。阈值小（32K 窗/兜底 2.4 万）时
+     * 阈值×0.5 先命中，行为与旧版完全一致；阈值大（512K/1M 窗）时按窗口比例放大到 2.5 万-5 万，
+     * 大窗模型不再每 2 万 tok 就折叠一次（折叠过频导致摘要丢细节 → 模型重复调查）；
+     * 超大窗口（>1.6M）由 8 万绝对封顶守住单次摘要块预算。
+     */
     private double effectiveGateTokens() {
         if (foldGateTokens > 0) {
             return foldGateTokens;
         }
-        return Math.min(FOLD_GATE_AUTO_TOKENS, effectiveThresholdTokens() * 0.5);
+        double threshold = effectiveThresholdTokens();
+        return Math.min(Math.min(threshold * 0.5, FOLD_GATE_MAX_TOKENS),
+                Math.max(FOLD_GATE_AUTO_TOKENS, threshold * FOLD_GATE_WINDOW_RATIO));
     }
 
     /** 未折叠增量（token）：[最后一块之后, 保留区起点) 的估算体量。 */
@@ -1049,8 +1076,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // summaryTimeoutMs 就「摘要块 1/N 失败」全盘报废（实测 166 条×5 块，第 1 块 120s
         // 超时 → 退避 60s 重试 → 循环失败）。并行后墙钟 ≈ 最慢单块；池大小覆盖
         // MAX_SUMMARY_CHUNKS，多会话并发压缩超队列时退化为调用线程内联执行。
-        // 输出上限自适应增量体量（BC 实测保留率 ~1/8 ×2 余量），替换旧写死的 600 字
-        int charLimit = Math.max(400, Math.min(3000, incrementTok / 4));
+        // 输出上限自适应增量体量（BC 实测保留率 ~1/8 ×2 余量），替换旧写死的 600 字；
+        // 上限 8000 与增长门 5 万联动（保留率 16%），旧 3000 在大增量下只剩 6%（丢细节 → 重复调查）
+        int charLimit = Math.max(400, Math.min(SUMMARY_MAX_CHARS, incrementTok / 4));
         record ChunkJob(int index, List<ChatMessage> chunk, String task) {}
         List<ChunkJob> jobs = new ArrayList<>();
         for (int i = 0; i < total; i++) {

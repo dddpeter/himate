@@ -138,6 +138,11 @@ class AutoCompactingChatMemoryTest {
         return f.events().stream().map(AutoCompactingChatMemory.CompactionEvent::phase).toList();
     }
 
+    /** 手写构造记忆（不走 fixture 工厂）时的进度事件版。 */
+    private static List<String> phases(List<AutoCompactingChatMemory.CompactionEvent> events) {
+        return events.stream().map(AutoCompactingChatMemory.CompactionEvent::phase).toList();
+    }
+
     @Test
     void compactsOldMessagesIntoSummaryAndKeepsRecent() {
         List<ChatMessage> seed = bigHistory(6); // system + 12 条
@@ -706,7 +711,7 @@ class AutoCompactingChatMemoryTest {
     @Test
     void 窗口远小于模型窗口时不压缩_阈值挂钩contextWindow() {
         // bigHistory(2) ≈ 1.6 万 tok：低于窗口阈值（10 万×0.6=6 万），也低于自动增长门
-        // （min(2万， 6万×0.5)=2万）——窗口远低于模型窗口时不该有任何驱逐动作；
+        // （min(6万×0.5=3万, 8万封顶, max(2万, 6万×0.08=4800))=2 万）——窗口远低于模型窗口时不该有任何驱逐动作；
         // 若兜底阈值 1 生效则必触发，故本用例同时验证阈值挂钩 contextWindow 而非兜底值
         List<ChatMessage> seed = bigHistory(2);
         var profile = new top.dddpeter.himate.model.ModelProfile();
@@ -718,6 +723,115 @@ class AutoCompactingChatMemoryTest {
         assertEquals(0, f.streaming().prompts.size(), "窗口 < contextWindow×0.6 且增量 < 增长门不应触发折叠");
         assertEquals(seed.size() + 1, f.memory().messages().size(), "窗口不动");
         assertTrue(phases(f).isEmpty());
+    }
+
+    @Test
+    void 大窗口增长门按窗口比例放大_1M窗增量4万4不折_超5万才折() {
+        // 1M 窗 → 阈值 62.9 万 → 自动门 min(31.4万, 8万封顶, max(2万, 62.9万×0.08≈5万)) ≈ 5 万。
+        // 旧公式（写死 2 万门）下 4.4 万增量必折——大窗模型不再每 2 万 tok 折一次。
+        // 保留区吃最近 8 条：rounds=9 时增量 = 18+1-8 = 11 条 ≈ 4.4 万 tok
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setContextWindow(1_048_576L);
+        Fixture f = fixture(profile, "摘要", bigHistory(9), newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("新问题"));
+        assertTrue(phases(f).isEmpty(), "增量 4.4 万 < 门 5 万不应折叠");
+
+        // rounds=11：增量 = 22+1-8 = 15 条 ≈ 6 万 tok ≥ 门 → 折叠
+        Fixture f2 = fixture(profile, "摘要", bigHistory(11), newStore(newDb(true)), 1);
+        f2.memory().add(UserMessage.from("新问题"));
+        assertEquals(List.of("compacting", "compacted"), phases(f2), "增量 6 万 ≥ 门 5 万应折叠");
+    }
+
+    @Test
+    void 小窗口增长门保底2万不变_100K窗增量2万8即折() {
+        // 100K 窗 → 阈值 6 万 → 自动门 max(2万保底, 6万×0.08=4800)=2 万：窗口比例不能把小窗门压得过小。
+        // rounds=7：增量 = 14+1-8 = 7 条 ≈ 2.8 万 tok ≥ 保底门 → 折叠（旧公式同折，行为不变）
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setContextWindow(100_000L);
+        Fixture f = fixture(profile, "摘要", bigHistory(7), newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertEquals(List.of("compacting", "compacted"), phases(f), "增量 2.8 万 ≥ 保底门 2 万应折叠");
+    }
+
+    @Test
+    void 超大窗口增长门8万封顶_4M窗增量7万6不折_超8万才折() {
+        // 4M 窗 → 阈值 251 万 → 自动门 min(125.8万, 8万封顶, max(2万, 201万)) = 8 万：
+        // 门不能随窗口无限放大——单次摘要块预算（MAX_SUMMARY_CHUNKS×SUMMARY_INPUT_CHARS ≈ 18 万字符）兕不住。
+        // rounds=13：增量 = 26+1-8 = 19 条 ≈ 7.6 万 tok；rounds=14：增量 21 条 ≈ 8.4 万 tok
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setContextWindow(4_194_304L);
+        Fixture f = fixture(profile, "摘要", bigHistory(13), newStore(newDb(true)), 1);
+        f.memory().add(UserMessage.from("新问题"));
+        assertTrue(phases(f).isEmpty(), "增量 7.6 万 < 封顶门 8 万不应折叠");
+
+        Fixture f2 = fixture(profile, "摘要", bigHistory(14), newStore(newDb(true)), 1);
+        f2.memory().add(UserMessage.from("新问题"));
+        assertEquals(List.of("compacting", "compacted"), phases(f2), "增量 8.4 万 ≥ 封顶门 8 万应折叠");
+    }
+
+    @Test
+    void 摘要档案解析失败回退会话主模型压缩照常() {
+        // 设置页配置了摘要档案 id，但档案已被删除/停用（resolver 返回 null）→ 回退会话主模型，压缩不致失败
+        List<ChatMessage> seed = bigHistory(6);
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        profile.setContextWindow(10_000L); // 阈值 6000，增长门 3000 → 必触发
+        FakeSummaryModel model = new FakeSummaryModel("主模型摘要。");
+        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
+                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> new FakeStreamingModel("s"));
+        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 1, newStore(newDb(true)), events::add);
+        m.setSummaryProfile(() -> "gone-profile", pid -> null);
+        m.bindStore(new InMemoryStore(seed));
+
+        m.add(UserMessage.from("新问题"));
+
+        assertEquals(List.of("compacting", "compacted"), phases(events), "回退主模型后压缩照常");
+        assertTrue(model.prompts.size() >= 1, "摘要应走会话主模型");
+    }
+
+    @Test
+    void 摘要优先走专用档案而非会话主模型() {
+        // 配置的摘要档案解析成功 → 摘要走专用档案，会话主模型不被占用（治回合卡顿）
+        List<ChatMessage> seed = bigHistory(6);
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        profile.setContextWindow(10_000L);
+        FakeSummaryModel mainModel = new FakeSummaryModel("主模型摘要。");
+        FakeSummaryModel summaryModel = new FakeSummaryModel("专用档案摘要。");
+        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
+                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> mainModel, p -> new FakeStreamingModel("s"));
+        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 1, newStore(newDb(true)), events::add);
+        var summaryProfile = new top.dddpeter.himate.model.ModelProfile();
+        summaryProfile.setStreaming(false);
+        m.setSummaryProfile(() -> "summary-profile",
+                pid -> new AutoCompactingChatMemory.ModelProfileRef(summaryProfile, p -> summaryModel, null));
+        m.bindStore(new InMemoryStore(seed));
+
+        m.add(UserMessage.from("新问题"));
+
+        assertEquals(List.of("compacting", "compacted"), phases(events));
+        assertTrue(summaryModel.prompts.size() >= 1, "摘要应走专用档案");
+        assertEquals(0, mainModel.prompts.size(), "会话主模型不应被摘要调用");
+    }
+
+    @Test
+    void 大增量摘要字数上限8000_与增长门联动() {
+        // 1M 窗（门 5 万）+ 增量 6 万 tok：旧上限 3000 字保留率仅 6%，8000 上限 → 16%
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        profile.setContextWindow(1_048_576L);
+        Fixture f = fixture(profile, "摘要", bigHistory(11), newStore(newDb(true)), 1);
+
+        f.memory().add(UserMessage.from("新问题"));
+
+        assertEquals(List.of("compacting", "compacted"), phases(f));
+        assertTrue(f.model().prompts.stream().anyMatch(p ->
+                        p.contains("不超过 " + AutoCompactingChatMemory.SUMMARY_MAX_CHARS + " 字")),
+                "摘要指令应放宽到 8000 字");
     }
 
     @Test

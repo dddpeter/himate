@@ -977,7 +977,8 @@ public class AssistantRegistry {
                     },
                     pid -> {
                         top.dddpeter.himate.model.ModelProfile p = profileCatalog.findById(pid);
-                        if (p == null) {
+                        // 停用档案不接摘要：供应商/key 可能已不可用，用了必败且不会回退——返回 null 走主模型
+                        if (p == null || !p.enabledOrDefault()) {
                             return null;
                         }
                         return new AutoCompactingChatMemory.ModelProfileRef(
