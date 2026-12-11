@@ -1428,8 +1428,9 @@ public class HiMateService {
         }
     }
 
-    /** 压缩进度 → SSE notice 载荷（type=compacting/compacted/compaction_failed/degraded，前端顶栏提示）。 */
-    private static Map<String, Object> compactionPayload(
+    /** 压缩进度 → SSE notice 载荷（type=compacting/compacted/compaction_failed/degraded，前端顶栏提示）。
+     *  包内可见供单测；增量/窗口/增长门/原因随事件透传，前端把「为什么压缩」讲完整（口径见 CompactionEvent 注释）。 */
+    static Map<String, Object> compactionPayload(
             top.dddpeter.himate.memory.AutoCompactingChatMemory.CompactionEvent event) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("type", event.phase());
@@ -1438,6 +1439,10 @@ public class HiMateService {
         data.put("keptCount", event.keptCount());
         data.put("estTokensAfter", event.estTokensAfter());
         data.put("checkpointSeq", event.checkpointSeq());
+        data.put("incrementTokens", event.incrementTokens());
+        data.put("contextWindow", event.contextWindow());
+        data.put("gateTokens", event.gateTokens());
+        data.put("reason", event.reason());
         return data;
     }
 

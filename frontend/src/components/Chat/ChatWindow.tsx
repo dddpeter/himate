@@ -8,6 +8,7 @@ import InputArea from './InputArea'
 import ConfirmPanel from './ConfirmPanel'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
+import { compactionScopeText } from '../../utils/compaction'
 
 import SettingsDrawer from '../Settings/SettingsDrawer'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
@@ -202,11 +203,14 @@ export default function ChatWindow() {
   if (compaction && !compactionStale) {
     if (compaction.type === 'compacting') {
       statusText = '正在压缩上下文…'
-      statusTitle = '对话记录已超过阈值，正在浓缩成摘要（原文会归档，之后可以回查）'
+      // 触发口径带进悬浮提示：讲清楚「为什么压缩」（增量/门/窗口），避免把总量误当触发线
+      const scope = compactionScopeText(compaction)
+      statusTitle = `${scope ? `${scope}；` : ''}正在浓缩成摘要（原文会归档，之后可以回查）`
     } else if (compaction.type === 'compacted' && !busy) {
       statusText = '上下文已压缩'
+      const scope = compactionScopeText(compaction)
       statusTitle = compaction.estTokens != null && compaction.estTokensAfter != null
-        ? `${fmtTokens(compaction.estTokens)} → ${fmtTokens(compaction.estTokensAfter)} tokens，原文已归档为检查点 #${compaction.checkpointSeq ?? '?'}`
+        ? `${scope ? `${scope}：` : ''}${fmtTokens(compaction.estTokens)} → ${fmtTokens(compaction.estTokensAfter)} tokens，原文已归档为检查点 #${compaction.checkpointSeq ?? '?'}`
         : '原文已归档，之后可以回查'
     } else if (compaction.type === 'compaction_failed' && !busy) {
       statusText = '上下文压缩失败'

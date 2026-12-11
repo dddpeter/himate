@@ -323,6 +323,10 @@ export function useSSE() {
               keptCount: payload.keptCount,
               estTokensAfter: payload.estTokensAfter,
               checkpointSeq: payload.checkpointSeq,
+              incrementTokens: payload.incrementTokens,
+              contextWindow: payload.contextWindow,
+              gateTokens: payload.gateTokens,
+              reason: payload.reason,
               round: payload.round,
               roundsMax: payload.roundsMax,
             })

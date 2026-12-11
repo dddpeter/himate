@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import type { CompactionNotice } from '../../types'
+import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
@@ -34,11 +35,13 @@ function DraftOwnerPicker() {
  *  顶栏状态字太小看不见（用户实证），横幅放消息流顶部；compacting 挂到收到终态或 TTL，
  *  终态（已压缩/失败）8s 自动淡出，失败态高亮可关闭。 */
 export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
+  // 触发口径（增量/增长门/窗口/原因）——把「为什么压缩」讲完整，避免把总量误当触发线
+  const scope = compactionScopeText(notice)
   if (notice.type === 'compacting') {
     return (
-      <div className="compaction-banner compaction-banner--running" data-tip="对话记录超过模型窗口阈值，正在把较早内容浓缩成摘要；原文已归档可回查">
+      <div className="compaction-banner compaction-banner--running" data-tip="触发看未折叠增量对增长门（小步折叠让每次摘要输入有界），不是总量逼近窗口；原文已归档可回查">
         <span className="compaction-banner__dot" aria-hidden />
-        正在压缩上下文（{notice.messageCount ?? '?'} 条 ≈ {fmtTokensShort(notice.estTokens)} tokens）…摘要完成后消息列表不变，原文可随时回查
+        正在压缩上下文（{scope ? `${scope}；` : ''}{notice.messageCount ?? '?'} 条 ≈ {fmtTokensShort(notice.estTokens)} tokens）…摘要完成后消息列表不变，原文可随时回查
       </div>
     )
   }
@@ -52,17 +55,11 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
   if (notice.type === 'compacted') {
     return (
       <div className="compaction-banner compaction-banner--done" data-tip="较早对话已浓缩为摘要，原文归档为检查点，可用回查功能检索">
-        ✅ 上下文已压缩（{fmtTokensShort(notice.estTokens)} → {fmtTokensShort(notice.estTokensAfter)} tokens，原文归档为检查点 #{notice.checkpointSeq ?? '?'})
+        ✅ 上下文已压缩（{scope ? `${scope}：` : ''}{fmtTokensShort(notice.estTokens)} → {fmtTokensShort(notice.estTokensAfter)} tokens，原文归档为检查点 #{notice.checkpointSeq ?? '?'})
       </div>
     )
   }
   return null
-}
-
-/** 短 token 展示（横幅用）：79824 → 79.8k */
-function fmtTokensShort(n?: number): string {
-  if (n == null) return '?'
-  return n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n)
 }
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。

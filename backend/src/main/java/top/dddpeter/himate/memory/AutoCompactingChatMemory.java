@@ -155,9 +155,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
             【对话记录】
             %s""";
 
-    /** 压缩进度事件（编排层转成 SSE notice）：phase ∈ compacting / compacted / compaction_failed。 */
+    /** 压缩进度事件（编排层转成 SSE notice）：phase ∈ compacting / compacted / compaction_failed / degraded。
+     *  展示口径字段——前端把「为什么压缩」讲完整，避免把总量误当触发线：
+     *  incrementTokens=本次折叠的未折叠增量（degraded/failed 为 0）；contextWindow=档案窗口 token（0=未配）；
+     *  gateTokens=增长门生效值（0=不适用）；reason=触发原因 growth-gate/token-line/count-line/manual（其余 null）。
+     *  注意 estTokens 是折叠前「全上下文」估算：触发看的是增量对增长门，不是总量对窗口，两者别混。 */
     public record CompactionEvent(String phase, int messageCount, int estTokens,
-                                  int keptCount, int estTokensAfter, int checkpointSeq) {}
+                                  int keptCount, int estTokensAfter, int checkpointSeq,
+                                  int incrementTokens, long contextWindow, long gateTokens, String reason) {}
 
     /** 压缩进度监听（可为 null）。 */
     @FunctionalInterface
@@ -247,6 +252,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
     private static final long THRESHOLD_TTL_MS = 5_000;
     private volatile double cachedThreshold = -1;
     private volatile double cachedCeiling = -1;
+    /** 档案窗口 token 原值（0=未配置；与阈值/降级线同源缓存，压缩事件的窗口占比展示用）。 */
+    private volatile long cachedWindow = 0;
     private volatile long thresholdResolvedAt = 0;
     private volatile dev.langchain4j.store.memory.chat.ChatMemoryStore store;
 
@@ -365,8 +372,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         if (degradeSeq > 0) {
             log.info("占位降级完成: id={} {} 条工具输出已归档为检查点 #{}（窗口约 {} → {} tok）",
                     memoryId, degradePicked.size(), degradeSeq, estimateTokens(cur), estimateTokens(next));
+            refreshWindowCache();
             notify(new CompactionEvent("degraded", cur.size(), estimateTokens(cur),
-                    next.size(), estimateTokens(next), degradeSeq));
+                    next.size(), estimateTokens(next), degradeSeq, 0, cachedWindow, 0, null));
         }
         // 归档在 CAS 成功后执行：并发 add 各自重算裁剪时，只有写入成功的这份归档（重复归档
         // 会让检查点出现同批原文的两份，recallHistory 检索出重复段落）
@@ -663,9 +671,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
         if (window == null || window <= 0) {
             cachedThreshold = compactThresholdTokens;
             cachedCeiling = Double.POSITIVE_INFINITY;
+            cachedWindow = 0;
         } else {
             cachedThreshold = window * COMPACT_CONTEXT_RATIO;
             cachedCeiling = window * DEGRADE_CEILING_RATIO;
+            cachedWindow = window;
         }
         thresholdResolvedAt = now;
     }
@@ -767,8 +777,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         if (System.currentTimeMillis() < noCompactBeforeAt || !compacting.compareAndSet(false, true)) {
             return;
         }
+        String reason = overGate ? "growth-gate" : overTokens ? "token-line" : "count-line";
         try {
-            doFold(current, false);
+            doFold(current, false, reason);
         } catch (CompactionStoppedException stopped) {
             // 叫停让路：不计失败退避、不写 COMPACT_FAIL 检查点（与真失败区分，避免退避拖累后续压缩）
             log.info("会话已叫停，折叠让路中止（不重试不退避）: id={}", memoryId);
@@ -793,7 +804,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
             if (current.size() <= KEEP_RECENT / 2) {
                 return CompactOutcome.NOTHING_TO_COMPACT;
             }
-            return doFold(current, true) ? CompactOutcome.COMPACTED : CompactOutcome.NOTHING_TO_COMPACT;
+            return doFold(current, true, "manual") ? CompactOutcome.COMPACTED : CompactOutcome.NOTHING_TO_COMPACT;
         } catch (CompactionStoppedException stopped) {
             // 手动压缩恰逢会话叫停：不算失败（无退避/无检查点），用户重按即可
             log.info("手动压缩遇会话叫停，让路中止: id={}", memoryId);
@@ -814,7 +825,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         log.warn("记忆压缩失败（保留原窗口，{} 秒后重试）: id={} error={}",
                 backoff / 1000, memoryId, e.getMessage());
         recordCompactionFailure(current, e);
-        notify(new CompactionEvent("compaction_failed", current.size(), estimateTokens(current), 0, 0, 0));
+        refreshWindowCache();
+        notify(new CompactionEvent("compaction_failed", current.size(), estimateTokens(current),
+                0, 0, 0, 0, cachedWindow, 0, null));
     }
 
     /**
@@ -841,9 +854,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 追加到块序列尾部；被折叠原文整段归档 KIND_COMPACT 检查点。窗口恒含 user 消息由
      * keepFromFor 的当前回合钳制保证（保留区起点 ≤ 最后一条 UserMessage）。写回保留区从快照
      * 边界起取：折叠期间新增的消息全部留在保留区，一条不丢。manual=true（手动触发）绕过增长门。
-     * 返回是否真的折叠了。
+     * 返回是否真的折叠了。reason=触发原因（growth-gate/token-line/count-line/manual），随进度事件透传前端展示。
      */
-    private boolean doFold(List<ChatMessage> current, boolean manual) {
+    private boolean doFold(List<ChatMessage> current, boolean manual, String reason) {
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
         int oldFrom = hasSystem ? 1 : 0;
         int blockEnd = lastFoldBlockIndex(current, oldFrom) + 1;   // 块序列尾部
@@ -861,7 +874,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
         log.info("开始折叠会话记忆: id={} 总 {} 条 ≈{} tok（增量 {} 条 ≈{} tok，增长门 {} tok）",
                 memoryId, current.size(), estBefore, keepFrom - blockEnd, increment, (long) effectiveGateTokens());
-        notify(new CompactionEvent("compacting", current.size(), estBefore, 0, 0, 0));
+        refreshWindowCache();
+        notify(new CompactionEvent("compacting", current.size(), estBefore, 0, 0, 0,
+                increment, cachedWindow, (long) effectiveGateTokens(), reason));
 
         List<ChatMessage> incrementMessages = new ArrayList<>(current.subList(blockEnd, keepFrom));
         String summary = summarize(incrementMessages, currentTaskText(), increment);
@@ -895,7 +910,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 memoryId, latest.size(), next.size(), estBefore, estimateTokens(next), increment, summary.length());
         log.info("折叠原文已归档为检查点 #{}: id={}", checkpointSeq, memoryId);
         notify(new CompactionEvent("compacted", latest.size(), estBefore,
-                next.size(), estimateTokens(next), checkpointSeq));
+                next.size(), estimateTokens(next), checkpointSeq, increment, cachedWindow,
+                (long) effectiveGateTokens(), reason));
         return true;
     }
 
