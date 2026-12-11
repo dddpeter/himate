@@ -6,7 +6,6 @@ import { copyText } from '../../utils/clipboard'
 import MarkdownContent from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
-import BarsSpinner from './BarsSpinner'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -288,12 +287,6 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             {isUser ? '你' : 'HiMate'}
           </span>
           <Timestamp ts={message.timestamp} />
-          {/* 流式中：三竖条脉冲指示器挂 meta 行尾部 */}
-          {!isUser && !message.content && message.isStreaming && (
-            <span className="message-item__typing" aria-label="正在思考">
-              <BarsSpinner size={14} />
-            </span>
-          )}
           {isUser && message.interjected && (
             <span className="message-item__meta-end">
               <span
@@ -413,10 +406,12 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
-        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息；停止且无正文同理，时间线组头已带「已停止」；重试后清错且无正文同理，挂「已重试」徽标即可） */}
+        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息；停止且无正文同理，时间线组头已带「已停止」；重试后清错且无正文同理，挂「已重试」徽标即可；
+            流式中无正文也不渲染壳——过程组已有状态行+占位 spinner/过程块，空壳只会像 bug（2026-12-11 实测 kimi-bridge 工具回合全程空壳，用户圈出） */}
         {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
           && !(message.error && !message.content) && !(message.stopped && !message.content)
-          && !(message.retried && !message.content) && (
+          && !(message.retried && !message.content)
+          && !(!isUser && message.isStreaming && !message.content) && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
@@ -424,13 +419,8 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             ) : message.content ? (
               /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
               <MarkdownContent text={message.content} className="message-text" />
-            ) : message.isStreaming && message.type === 'text' ? (
-              /* 流式中尚无内容：三竖条脉冲占位放气泡内（1.05em，CSS 强制）；此前九宫格已换 BarsSpinner（用户指定 2026-12-11） */
-              <span className="message-typing" aria-label="正在思考">
-                <BarsSpinner size={16} />
-              </span>
             ) : (
-              /* 已结束但内容为空时显示占位（覆盖历史空消息；停止场景已在外层排除）；
+              /* 已结束但内容为空时显示占位（覆盖历史空消息；停止/流式场景已在外层排除）；
                * 清错重试后的气泡（retried 且无正文）不显占位——过程都在，正文缺失是本次失败的语义 */
               <div className="message-text">
                 {!message.isStreaming && !message.error && !message.retried && EMPTY_REPLY}

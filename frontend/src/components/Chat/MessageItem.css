@@ -623,34 +623,7 @@
 
 /* 输入中占位：九宫格方块脉冲（SVG 几何动画：x/y/width/height 走 CSS，SVG2 geometry properties）
    颜色走 currentColor = AI 三角色（--color-triad-b），暗/亮主题均可见；原 SVG 默认黑 fill 在暗底不可见 */
-/* ---- meta 行内流式指示器：三竖条脉冲（BarsSpinner），色随 AI 三角色（--color-triad-b） ---- */
-.message-item__typing {
-  display: inline-flex;
-  padding: 0 2px;
-  color: var(--color-triad-b);
-  opacity: 0.85;
-}
-
-.message-item__typing svg {
-  display: block;
-}
-
-.message-typing {
-  display: inline-flex;
-  padding: 3px 0;
-  color: var(--color-triad-b);
-}
-
-.message-typing svg {
-  display: block;
-  /* 气泡内占位 spinner 尺寸：1.05em（CSS 覆盖 svg 的 width/height 属性） */
-  width: 1.05em;
-  height: 1.05em;
-}
-
-.message-typing rect {
-  fill: currentColor;
-}
+/* （meta 行与气泡内的流式占位已撤：过程组的 flow 占位是唯一活跃 spinner，2026-12-11） */
 
 .spinner_zWVm { animation: spinner-shrink 1.2s linear infinite, spinner-pos-1 1.2s linear infinite; }
 .spinner_gfyD { animation: spinner-shrink 1.2s linear infinite, spinner-pos-2 1.2s linear infinite; animation-delay: 0.1s; }
@@ -678,9 +651,7 @@
 @keyframes spinner-pos-9 { 0%, 50% { x: 15.66px; y: 15.66px; } 25% { x: 18.66px; y: 18.66px; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .message-typing rect {
-    animation: none;
-  }
+  .bars-spinner rect { animation: none; }
 }
 
 /* ---- PPT 下载卡片：暗色 chip 卡 ---- */
