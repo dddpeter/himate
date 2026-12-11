@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
-import { health, fetchAppVersion, compactSession, type ProjectDto } from '../../api/client'
+import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.css'
@@ -606,6 +606,8 @@ const PROJECTS_SECTION_ID = '__projects_section__'
 const RECENT_VISIBLE = 5
 /** 分组「更早会话」折叠区在折叠集合中的键（前缀避免与项目 id/哨兵 id 撞车） */
 const olderKeyOf = (groupId: string) => `older:${groupId}`
+/** 「更早会话」展开态的 app_config 持久化键（存 JSON 数组：各分组的 older:* 键） */
+const OLDER_EXPANDED_KEY = 'sidebar.olderExpanded'
 function readCollapsedProjects(): Set<string> {
   try {
     const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY)
@@ -632,9 +634,35 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const [confirmArchiveProject, setConfirmArchiveProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
-  /** 程序自动展开的「更早会话」区（内存态，不写 localStorage）：选中旧会话时临时展开保证可见，
-   *  刷新后回到持久化折叠态（用户要求：折叠了就保持收起，不因自动展开被落盘）。 */
+  /** 更早会话展开态（持久化）：展开/收起刷新后保持一致；获取不到持久化值时默认收起 */
   const [autoExpandedOlder, setAutoExpandedOlder] = useState<Set<string>>(() => new Set())
+  /** 挂载期读回完成前，persist effect 不写回，避免把后端旧值清空 */
+  const olderLoadedRef = useRef(false)
+
+  // 组件挂载时从后端读取更早会话展开态持久化值
+  useEffect(() => {
+    let mounted = true
+    void (async () => {
+      const raw = await getConfig(OLDER_EXPANDED_KEY)
+      if (!mounted) return
+      if (raw) {
+        try {
+          const keys = JSON.parse(raw) as string[]
+          setAutoExpandedOlder(new Set(keys.filter((k) => typeof k === 'string')))
+        } catch {
+          // 解析失败保持默认空集（收起）
+        }
+      }
+      olderLoadedRef.current = true
+    })()
+    return () => { mounted = false }
+  }, [])
+
+  // 更早会话展开态变化时持久化到后端（读回完成前不写，防首帧空集盖掉旧值）
+  useEffect(() => {
+    if (!olderLoadedRef.current) return
+    void putConfig(OLDER_EXPANDED_KEY, JSON.stringify([...autoExpandedOlder]))
+  }, [autoExpandedOlder])
   /** 会话标题搜索词（空 = 非搜索态；宽栏与 rail 浮层共用，输入即时过滤） */
   const [search, setSearch] = useState('')
   /** 打开中的会话行溢出操作菜单：会话 id + 视口锚点（fixed 定位，同移动菜单通道） */
@@ -865,10 +893,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     + (autoKey ? autoKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 11) : 0)
     + search.length
 
-  /** 「更早会话」区是否处于收起视图：默认收起（2026-12-11 口径：刷新后必须自动收起，
-   *  恢复会话在折叠区也不例外）；仅本次会话内「用户点击折叠头展开」或「点击 older 会话
-   *  临时展开」时可见——展开态纯内存不落盘，不再依赖 collapsedProjects 持久化
-   *  （旧实现无持久键时默认展开，正是“桌面端刷新后依然自动展开”的根因） */
+  /** 「更早会话」区是否处于收起视图：展开态落盘（app_config：sidebar.olderExpanded），
+   *  刷新后保持上次展开/收起；从未落过盘时默认收起。
+   *  变更仅来自「用户点击折叠头」或「点击 older 会话临时展开」，不再依赖 collapsedProjects */
   const olderViewCollapsed = (groupId: string) => {
     const key = olderKeyOf(groupId)
     return !autoExpandedOlder.has(key)
@@ -885,9 +912,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         data-tip={collapsed ? `展开更早的 ${count} 条会话` : '折叠更早会话'}
         aria-expanded={!collapsed}
         onClick={() => {
-          // 内存态 toggle：展开/收起都不落盘——刷新后一律回到收起默认态（口径）。
-          // 不再写 collapsedProjects：older:* 键与项目分区折叠彻底解耦，
-          // 也免去旧语义“临时展开下点击只清临时态”的双态叠加复杂度
+          // 展开/收起落盘（app_config：sidebar.olderExpanded）——刷新后保持上次的展开态；
+          // 与项目分区折叠彻底解耦，也免去旧语义"临时展开下点击只清临时态"的双态叠加复杂度
           setAutoExpandedOlder((prev) => {
             const next = new Set(prev)
             if (next.has(key)) {
@@ -935,10 +961,11 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
 
   // 选中会话落在某组「更早」折叠区时自动展开：切到旧会话必须立刻可见，否则选中高亮
   // 消失（SessionIndicator 折叠清除逻辑）会让人以为会话丢了。
-  // 口径（2026-12-12 二次修订）：只有「本组件用户点击」切到折叠区内会话才临时展开
-  // （不落盘）；刷新恢复/服务端恢复 sessionId/跨窗口同步等一切非点击变化一律不动
-  // 折叠态——桌面版实测：sessions 同步初始化后 activeId 仍会经服务端水合再变一次，
-  // 「首帧快照」挡不住，必须验「点击来源」才行（用户拍板：折叠区刷新后必须保持收起）。
+  // 口径（2026-12-12 二次修订）：只有「本组件用户点击」切到折叠区内会话才撑开，
+  // 刷新恢复/服务端恢复 sessionId/跨窗口同步等一切非点击变化一律不动折叠态——
+  // 桌面版实测：sessions 同步初始化后 activeId 仍会经服务端水合再变一次，
+  // 「首帧快照」挡不住，必须验「点击来源」才行。撑开后会随 autoExpandedOlder 落盘，
+  // 刷新后仍保持该组展开（与手动点折叠头展开同一持久化通道）。
   const userNavTargetRef = useRef<string | null>(null)
   useEffect(() => {
     if (!sessionId || searchActive) return
@@ -951,11 +978,11 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     const list = inProject ? (byProject.get(groupId) ?? []) : ungrouped
     const olderKey = olderKeyOf(groupId)
     if (list.findIndex((s) => s.id === sessionId) >= RECENT_VISIBLE) {
-      // 仅视图层展开（不写 localStorage）：默认态已收起，点击来源直切 older 会话时临时撑开；
-      // 用户点折叠头收起后本 effect 不会重跑（autoExpandedOlder 不在依赖里），收起保持
+      // 用户点击来源直切 older 会话时撑开该组；用户点折叠头收起后本 effect 不会重跑
+      // （autoExpandedOlder 不在依赖里），收起态保持
       setAutoExpandedOlder((prev) => (prev.has(olderKey) ? prev : new Set(prev).add(olderKey)))
     } else {
-      // 当前会话不在该组 older 区：清掉同组残留的临时展开，视图回到持久化折叠态
+      // 当前会话不在该组 older 区：清掉同组残留的展开，视图回到该组的持久化折叠态
       setAutoExpandedOlder((prev) => {
         if (!prev.has(olderKey)) return prev
         const next = new Set(prev)
