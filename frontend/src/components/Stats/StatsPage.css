@@ -125,6 +125,8 @@
 
 .stats-section {
   min-width: 0;
+  display: flex;
+  flex-direction: column;
   background: var(--color-surface);
   border: 1px solid var(--color-border-light);
   border-radius: var(--radius);
@@ -168,21 +170,40 @@
 
 /* ==================== token 天趋势（SVG 迷你柱 × 2，独立量程） ==================== */
 
-.stats-trend-wrap { min-width: 0; }
+.stats-trend-wrap {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+/* 图表实测区：ResizeObserver 量这里的高度，svg 跟随填满 */
+.stats-trend-area {
+  flex: 1;
+  min-height: 0;
+}
 
 .stats-trend__svg { display: block; width: 100%; }
 
-/* 输入/输出两张小图并排（评估 §3）：外层 section 已是卡片，内层不再套框 */
+/* 输入/输出两张小图并排（评估 §3）：外层 section 已是卡片，内层不再套框；
+   flex:1 链路让图表填满等高卡片（同行图表高度一致） */
 .stats-trend-pair {
   display: flex;
   gap: var(--space-5);
   align-items: stretch;
+  flex: 1;
+  min-height: 0;
 }
 
 .stats-trend-card {
   flex: 1;
   min-width: 0;
+  display: flex;
+  flex-direction: column;
 }
+
+.stats-trend-card__title { flex-shrink: 0; }
 
 .stats-trend-card__title {
   margin: 0 0 var(--space-2);

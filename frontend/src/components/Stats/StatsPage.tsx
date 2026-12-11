@@ -143,21 +143,26 @@ function MiniTrendChart({ days, kind, granularity }: {
   kind: 'in' | 'out'
   granularity: 'day' | 'hour'
 }) {
-  const wrapRef = useRef<HTMLDivElement>(null)
+  const areaRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(320)
+  // 高度跟随卡片实际可用空间：同行卡片等高后图表填满剩余高度（2026-12-11 反馈）
+  const [svgH, setSvgH] = useState(170)
 
   useEffect(() => {
-    const el = wrapRef.current
+    const el = areaRef.current
     if (!el) return
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width
+      const h = entries[0]?.contentRect.height
       if (w && w > 0) setWidth(w)
+      // floor 防 svg 超出容器 1px 回灌 ResizeObserver
+      if (h && h >= 100) setSvgH(Math.floor(h))
     })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
 
-  const height = 170
+  const height = svgH
   const padL = 42
   const padR = 8
   const padT = 10
@@ -224,18 +229,14 @@ function MiniTrendChart({ days, kind, granularity }: {
   })
 
   return (
-    <div className="stats-trend-wrap" ref={wrapRef}>
-      <svg className="stats-trend__svg" width={width} height={height}
-        role="img" aria-label={kind === 'in' ? '每日输入 token 柱状图' : '每日输出 token 柱状图'}>
-        {gridLines}
-        {bars}
-      </svg>
-      {kind === 'in' && (
-        <div className="stats-legend">
-          <span><span className="stats-legend__swatch" style={{ background: C_IN }} />输入</span>
-          <span><span className="stats-legend__swatch" style={{ background: C_CACHED }} />其中缓存命中</span>
-        </div>
-      )}
+    <div className="stats-trend-wrap">
+      <div className="stats-trend-area" ref={areaRef}>
+        <svg className="stats-trend__svg" width={width} height={height}
+          role="img" aria-label={kind === 'in' ? '每日输入 token 柱状图' : '每日输出 token 柱状图'}>
+          {gridLines}
+          {bars}
+        </svg>
+      </div>
     </div>
   )
 }
@@ -247,21 +248,25 @@ function MiniTrendChart({ days, kind, granularity }: {
  * 与 token 趋势同构但更简：单指标、无缓存子段。
  */
 function ToolTrendChart({ days, granularity }: { days: StatsToolDayRow[]; granularity: 'day' | 'hour' }) {
-  const wrapRef = useRef<HTMLDivElement>(null)
+  const areaRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(400)
+  // 同上：高度跟随卡片实际可用空间（与同排右侧表格卡片等高）
+  const [svgH, setSvgH] = useState(190)
 
   useEffect(() => {
-    const el = wrapRef.current
+    const el = areaRef.current
     if (!el) return
     const ro = new ResizeObserver((entries) => {
       const w = entries[0]?.contentRect.width
+      const h = entries[0]?.contentRect.height
       if (w && w > 0) setWidth(w)
+      if (h && h >= 100) setSvgH(Math.floor(h))
     })
     ro.observe(el)
     return () => ro.disconnect()
   }, [])
 
-  const height = 190
+  const height = svgH
   const padL = 46
   const padR = 8
   const padT = 10
@@ -316,11 +321,13 @@ function ToolTrendChart({ days, granularity }: { days: StatsToolDayRow[]; granul
   })
 
   return (
-    <div className="stats-trend-wrap" ref={wrapRef}>
-      <svg className="stats-trend__svg" width={width} height={height} role="img" aria-label="每日工具调用堆叠柱状图">
-        {gridLines}
-        {bars}
-      </svg>
+    <div className="stats-trend-wrap">
+      <div className="stats-trend-area" ref={areaRef}>
+        <svg className="stats-trend__svg" width={width} height={height} role="img" aria-label="每日工具调用堆叠柱状图">
+          {gridLines}
+          {bars}
+        </svg>
+      </div>
       <div className="stats-legend">
         <span><span className="stats-legend__swatch" style={{ background: C_OUT }} />成功</span>
         <span><span className="stats-legend__swatch" style={{ background: 'var(--color-error)' }} />失败</span>
@@ -743,16 +750,23 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
                 {(dash.llmTrend?.length ?? 0) === 0
                   ? <div className="stats-empty"><p>所选范围内没有模型调用</p></div>
                   : (
-                    <div className="stats-trend-pair">
-                      <div className="stats-trend-card">
-                        <h3 className="stats-trend-card__title">输入 tokens</h3>
-                        <MiniTrendChart granularity={granularity} days={fillSlots(dash.llmTrend, () => ({ in_tokens: 0, out_tokens: 0, cached_tokens: 0, calls: 0 }))} kind="in" />
+                    <>
+                      <div className="stats-trend-pair">
+                        <div className="stats-trend-card">
+                          <h3 className="stats-trend-card__title">输入 tokens</h3>
+                          <MiniTrendChart granularity={granularity} days={fillSlots(dash.llmTrend, () => ({ in_tokens: 0, out_tokens: 0, cached_tokens: 0, calls: 0 }))} kind="in" />
+                        </div>
+                        <div className="stats-trend-card">
+                          <h3 className="stats-trend-card__title">输出 tokens</h3>
+                          <MiniTrendChart granularity={granularity} days={fillSlots(dash.llmTrend, () => ({ in_tokens: 0, out_tokens: 0, cached_tokens: 0, calls: 0 }))} kind="out" />
+                        </div>
                       </div>
-                      <div className="stats-trend-card">
-                        <h3 className="stats-trend-card__title">输出 tokens</h3>
-                        <MiniTrendChart granularity={granularity} days={fillSlots(dash.llmTrend, () => ({ in_tokens: 0, out_tokens: 0, cached_tokens: 0, calls: 0 }))} kind="out" />
+                      {/* 图例提到组级：两张小图结构完全一致，等高不被单侧图例破坏 */}
+                      <div className="stats-legend">
+                        <span><span className="stats-legend__swatch" style={{ background: C_IN }} />输入</span>
+                        <span><span className="stats-legend__swatch" style={{ background: C_CACHED }} />其中缓存命中</span>
                       </div>
-                    </div>
+                    </>
                   )}
               </div>
 
