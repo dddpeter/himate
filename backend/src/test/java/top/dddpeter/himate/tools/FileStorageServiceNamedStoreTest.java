@@ -40,6 +40,16 @@ class FileStorageServiceNamedStoreTest {
     }
 
     @Test
+    void 返回值解析为存储根下的真实文件() throws Exception {
+        FileStorageService fs = newService();
+        String name = fs.storeWithName("%PDF".getBytes(StandardCharsets.US_ASCII), "pdf", "报告.pdf");
+        Path resolved = fs.resolve(name).toAbsolutePath().normalize();
+        Path root = Path.of(fs.getRootPath()).toAbsolutePath().normalize();
+        assertTrue(resolved.startsWith(root), "落盘文件必须落在存储根内: " + resolved);
+        assertTrue(Files.isRegularFile(resolved), "落盘文件应真实存在");
+    }
+
+    @Test
     void 路径分隔符被清洗绝不写到根目录之外() throws Exception {
         FileStorageService fs = newService();
         String name = fs.storeWithName("x".getBytes(StandardCharsets.US_ASCII), "pdf", "../../etc/passwd");

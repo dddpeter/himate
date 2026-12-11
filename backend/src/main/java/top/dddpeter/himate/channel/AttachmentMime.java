@@ -19,6 +19,19 @@ public final class AttachmentMime {
     private static final Set<String> BLOCKED_EXTENSIONS = Set.of(
             "exe", "dll", "bat", "cmd", "ps1", "sh", "com", "scr", "msi", "jar");
 
+    /** 可执行载荷的 MIME 黑名单（内容嗅探命中即拒收，与文件名无关）。 */
+    private static final Set<String> BLOCKED_MIMES = Set.of(
+            "application/x-msdownload",
+            "application/x-dosexec",
+            "application/vnd.microsoft.portable-executable",
+            "application/x-msdos-program",
+            "application/x-executable",
+            "application/x-elf",
+            "application/x-sh",
+            "application/x-shellscript",
+            "text/x-shellscript",
+            "text/x-sh");
+
     /** MIME → 扩展名映射（嗅探命中后据此定扩展名）。 */
     private static final Map<String, String> MIME_TO_EXT = Map.ofEntries(
             Map.entry("image/png", "png"),
@@ -100,6 +113,13 @@ public final class AttachmentMime {
         if (startsWith(data, 0x1F, 0x8B)) {
             return "application/gzip";
         }
+        // 可执行载荷：PE（Windows）与 ELF（Linux）——命中即被 isBlockedFile 拒收
+        if (startsWith(data, 'M', 'Z')) {
+            return "application/x-msdownload";
+        }
+        if (startsWith(data, 0x7F, 'E', 'L', 'F')) {
+            return "application/x-executable";
+        }
         return "";
     }
 
@@ -147,6 +167,19 @@ public final class AttachmentMime {
             e = e.substring(1);
         }
         return BLOCKED_EXTENSIONS.contains(e);
+    }
+
+    /**
+     * 该附件是否属于<b>必须拒收</b>的类型（可执行文件与脚本，DESIGN §3.4 白名单口径）。
+     *
+     * <p>两条判据：①原始文件名的扩展名在黑名单；②内容嗅探出的 MIME 是可执行载荷。
+     * ②不可省——文件名可以随便改，只有 magic bytes 骗不过去。
+     *
+     * <p>注意：不能拿 {@link #resolveExtension} 的结果来判黑名单——它内部已把黑名单扩展名
+     * 过滤成 {@code bin}，事后查永远查不中（这是本方法存在的原因）。
+     */
+    public static boolean isBlockedFile(String fileName, byte[] data) {
+        return isBlockedExtension(extensionFromName(fileName)) || BLOCKED_MIMES.contains(sniff(data));
     }
 
     /** MIME → 扩展名；未知 MIME 返回空串。 */
@@ -227,19 +260,18 @@ public final class AttachmentMime {
         if (len == 0 || data.length < len) {
             return false;
         }
-        outer:
-        for (int i = 0; i <= data.length - len; i++) {
+        int last = data.length - len;
+        for (int i = 0; i <= last; i++) {
             if (data[i] != target[0]) {
                 continue;
             }
-            for (int j = 1; j < len; j++) {
-                if (data[i + j] != target[j]) {
-                    // 失配则跳过已比对的不确定前缀（简单跳跃，够用且避免最坏情况 O(n*m)）
-                    i += j - 1;
-                    continue outer;
-                }
+            int j = 1;
+            while (j < len && data[i + j] == target[j]) {
+                j++;
             }
-            return true;
+            if (j == len) {
+                return true;
+            }
         }
         return false;
     }

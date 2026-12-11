@@ -5,9 +5,12 @@ import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.Set;
 import java.util.UUID;
@@ -72,54 +75,70 @@ public class FileStorageService {
 
     /**
      * 保存字节数据并<b>保留原始文件名</b>（飞书入站附件口径，DESIGN-FEISHU-ATTACHMENTS D3）：
-     * 落盘名 = {@code {unix_ts}_{清洗后原名}}，同名自动加 {@code -2}/{@code -3}。
+     * 落盘名 = {@code {unix_ts}_{清洗后主体}.{extension}}，同名自动加 {@code -2}/{@code -3}。
      *
-     * <p>文件名清洗：只取最后一段（{@code /}、{@code \} 分割）、剥掉控制字符与
-     * {@code <>:"/\|?*}、去首尾空白、长度截断 180、保留中文——杜绝路径穿越与非法字符。
+     * <p>原名清洗（防路径穿越与注入）：只取最后一段（{@code /}、{@code \} 分割）、
+     * 剥掉控制字符与 {@code <>:"/\|?*}、去首尾空白与首尾点号、长度截断 180、保留中文；
+     * 清洗后为空则主体回落 {@code upload}。
      *
-     * <p>扩展名以传入的 {@code extension} 为准（由 MIME 嗅探得出）：与原名自带的扩展名不一致时
-     * <b>替换</b>原扩展名（伪装成 {@code .jpg} 的 PDF 落成 {@code .pdf}），不产生双扩展名。
+     * <p>扩展名口径：<b>以传入的 {@code extension} 为准</b>（由 MIME 嗅探得出），
+     * 原名自带的扩展名被<b>替换</b>而非叠加——伪装成 {@code .jpg} 的 PDF 落成
+     * {@code .pdf}，不产生 {@code photo.jpg.pdf} 这种双扩展名。
      *
-     * @param extension   扩展名（不含点或含点均可）
-     * @param originalName 原始文件名（可为空）
+     * @param data         文件内容
+     * @param extension    扩展名（不含点或含点均可；非法则回落 {@code bin}）
+     * @param originalName 原始文件名（可为空；含路径时只取最后一段）
      * @return 存储根目录下的相对文件名
+     * @throws IOException 同名变体用尽（超过 99）时抛出
      */
     public String storeWithName(byte[] data, String extension, String originalName) throws IOException {
         String ext = sanitizeExtension(extension);
         String base = sanitizeBaseName(originalName);
         long stamp = System.currentTimeMillis() / 1000L;
-        // 同名判定按「去掉时间戳前缀后的展示名」算：跨秒同名也加 -2/-3（最多 99），
-        // 否则同一秒内的两次同名附件会互相覆盖
-        String variant = uniqueVariant(base, ext);
-        String filename = stamp + "_" + variant + "." + ext;
-        Path target = root().resolve(filename);
-        Files.write(target, data);
-        return filename;
+        Set<String> taken = takenDisplayNames();
+        for (int i = 1; i <= 99; i++) {
+            String variant = i == 1 ? base : base + "-" + i;
+            String key = variant + "." + ext;
+            if (taken.contains(key)) {
+                // 展示名已被占用（跨秒同名也算）→ 换下一个变体
+                continue;
+            }
+            String filename = stamp + "_" + variant + "." + ext;
+            try {
+                Files.write(root().resolve(filename), data,
+                        StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+                return filename;
+            } catch (FileAlreadyExistsException e) {
+                // 同秒并发写入撞名：记下并换下一个变体
+                taken.add(key);
+            }
+        }
+        throw new IOException("同名附件过多（" + base + "…-99 已用尽），无法生成唯一文件名");
     }
 
     /**
-     * 同名变体选择：{@code base} → {@code base-2} → …，直到 99；用尽则抛错。
-     * 判重口径：存储根下已有文件的「去时间戳前缀 + 去扩展名」展示名。
+     * 存储根下由本方法落盘的文件展示名（去掉 {@code {unix_ts}_} 前缀，含扩展名）。
+     *
+     * <p>判重按「展示名」而非完整路径：时间戳只精确到秒，跨秒同名附件若都叫
+     * {@code 报告.pdf}，用户看到的是两个同名文件，分不清谁是谁。
      */
-    private String uniqueVariant(String base, String ext) throws IOException {
+    private Set<String> takenDisplayNames() throws IOException {
         Set<String> taken = new HashSet<>();
-        Path root = root();
-        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root)) {
+        try (DirectoryStream<Path> stream = Files.newDirectoryStream(root())) {
             for (Path p : stream) {
                 String name = p.getFileName().toString();
-                int dot = name.lastIndexOf('.');
-                String stem = dot > 0 ? name.substring(0, dot) : name;
-                taken.add(stem.replaceFirst("^\\d+_", ""));
+                // 只认本方法自己的命名（{unix_ts}_{主体}.{扩展名}），不与既有 UUID 命名互相干扰
+                int us = name.indexOf('_');
+                if (us > 0 && name.substring(0, us).chars().allMatch(Character::isDigit)) {
+                    // 用 substring 去掉前缀（不用 replaceFirst：展示名里的 $ 会被当成组引用）
+                    taken.add(name.substring(us + 1));
+                }
             }
+        } catch (NoSuchFileException e) {
+            // 存储根被外部删除：视作无同名文件
+            return taken;
         }
-        String variant = base;
-        for (int i = 2; taken.contains(variant) && i <= 99; i++) {
-            variant = base + "-" + i;
-        }
-        if (taken.contains(variant)) {
-            throw new IOException("同名附件过多（-" + base + "…99 已用尽），无法生成唯一文件名");
-        }
-        return variant;
+        return taken;
     }
 
     /** 扩展名规范化：字母数字串（1~10 位），非法则回落 bin（防注入，与既有 store 同口径）。 */
@@ -134,7 +153,7 @@ public class FileStorageService {
         return raw.matches("[a-z0-9]{1,10}") ? raw : "bin";
     }
 
-    /** 原名清洗：取最后一段 → 剥控制字符与 Windows 非法字符 → trim → 截断 180 → 去原扩展名。 */
+    /** 原名清洗：取最后一段 → 剥控制字符与 Windows 非法字符 → trim → 去原扩展名 → 截断 180。 */
     private static String sanitizeBaseName(String originalName) {
         if (originalName == null || originalName.isBlank()) {
             return "upload";
@@ -153,19 +172,65 @@ public class FileStorageService {
             sb.append(c);
         }
         name = sb.toString().trim();
-        // 去掉原扩展名：扩展名以嗅探结果为准（伪装文件不能靠原名蒙混）
+        // 去掉原扩展名：最终扩展名一律以传入的 extension 为准（替换而非叠加）
         int dot = name.lastIndexOf('.');
-        if (dot > 0) {
-            String tail = name.substring(dot + 1);
-            if (tail.length() <= 10 && tail.matches("[A-Za-z0-9]+")) {
-                name = name.substring(0, dot);
-            }
+        if (dot > 0 && name.substring(dot + 1).matches("[A-Za-z0-9]+")) {
+            name = name.substring(0, dot);
         }
-        name = name.trim();
+        name = trimEdges(name);
         if (name.isEmpty()) {
             return "upload";
         }
-        return name.length() > 180 ? name.substring(0, 180) : name;
+        return truncate(name);
+    }
+
+    /**
+     * 长度截断 180：字符数与 UTF-8 字节数双口径。
+     *
+     * <p>字节口径是必须的——Linux ext4 单个文件名上限 255 字节，180 个中文字符占 540 字节，
+     * 只按字符截断会直接落盘失败。
+     */
+    private static String truncate(String name) {
+        String cut = name.length() > 180 ? name.substring(0, 180) : name;
+        int bytes = 0;
+        int chars = 0;
+        while (chars < cut.length()) {
+            int cp = cut.codePointAt(chars);
+            int size = utf8Length(cp);
+            if (bytes + size > 180) {
+                break;
+            }
+            bytes += size;
+            chars += Character.charCount(cp);
+        }
+        return cut.substring(0, chars);
+    }
+
+    /** 单个码点的 UTF-8 字节数（不分配临时字符串）。 */
+    private static int utf8Length(int cp) {
+        if (cp < 0x80) {
+            return 1;
+        }
+        if (cp < 0x800) {
+            return 2;
+        }
+        if (cp < 0x10000) {
+            return 3;
+        }
+        return 4;
+    }
+
+    /** 去掉首尾的空白与点号（防 ".." 之类的残留与隐藏文件怪名）。 */
+    private static String trimEdges(String name) {
+        int start = 0;
+        int end = name.length();
+        while (start < end && (name.charAt(start) == '.' || name.charAt(start) == ' ')) {
+            start++;
+        }
+        while (end > start && (name.charAt(end - 1) == '.' || name.charAt(end - 1) == ' ')) {
+            end--;
+        }
+        return name.substring(start, end);
     }
 
     /**

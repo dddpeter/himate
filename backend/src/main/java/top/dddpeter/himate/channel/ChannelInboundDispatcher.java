@@ -507,11 +507,13 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                             continue;
                         }
                         String mime = AttachmentMime.sniff(res.data());
-                        String ext = AttachmentMime.resolveExtension(att.fileName(), res.data());
-                        if (AttachmentMime.isBlockedExtension(ext)) {
+                        // 可执行文件/脚本一律拒收（DESIGN §3.4）：判据是原始文件名扩展名 + 内容嗅探，
+                        // 不能查 resolveExtension 的结果——它已把黑名单扩展名过滤成 bin，事后查不中
+                        if (AttachmentMime.isBlockedFile(att.fileName(), res.data())) {
                             text = appendNote(text, "（附件类型不支持：" + displayName(att, res) + "）");
                             continue;
                         }
+                        String ext = AttachmentMime.resolveExtension(att.fileName(), res.data());
                         String name = displayName(att, res);
                         try {
                             String stored = storage.storeWithName(res.data(), ext, name);
