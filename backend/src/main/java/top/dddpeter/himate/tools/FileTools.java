@@ -118,7 +118,7 @@ public class FileTools {
     /**
      * 会话内已读记录：最近读取时刻 + 读取时的文件 mtime + 已读行区间。
      * fileMtime 用于重读时判定「文件是否变过」（对比当前 mtime，精确不受时间戳粒度影响）；
-     * 区间空 = 经写路径标记（防盲写用），重复读取提示对它不生效。
+     * 区间空 = 经写路径标记（防盲写用）；重复读取提示已移除（参考 agentscope：read 无去重）。
      */
     record ReadMark(long at, java.nio.file.attribute.FileTime fileMtime, List<long[]> ranges) {}
 
@@ -221,13 +221,8 @@ public class FileTools {
             // 默认分段：整文件灌给模型会撑上下文触发压缩，压缩又把刚读的吃掉，模型再读——死循环温床
             int count = maxLines == null ? DEFAULT_READ_LINES : Math.max(1, maxLines);
             int to = Math.min(lines.size(), from - 1 + count);
-            // 重复读取硬拦截（升级自提示级 repeatHint）：请求区间已全部读过且文件未变化 → 不再返回
-            // 内容。事故实证：一个回合内同批文件反复重读烧掉 120+ 轮预算（「readFile 效率太低」）。
-            // 内容仍在上下文（或被压缩归档可 recallHistory 找回）；要新内容请换未读区间或用 grep 定位。
-            String blocked = repeatBlock(memoryId, file, from, Math.max(from, to));
-            if (blocked != null) {
-                return blocked;
-            }
+            // 2026-12-11 参考 agentscope：read 无去重拦截，每次返回真实内容——压缩收走原文后
+            // 重读必须能拿到内容，否则模型拿 grep 片段拼 old_text 匹配失败，死循环无法改代码。
 
             StringBuilder sb = new StringBuilder();
             sb.append("【").append(file).append("｜共 ").append(lines.size()).append(" 行");
@@ -235,11 +230,6 @@ public class FileTools {
                 sb.append("｜显示第 ").append(from).append("–").append(Math.max(from, to)).append(" 行");
             }
             sb.append("】\n");
-            // 重复读取提醒放头部（放尾部容易被长输出淹没）：本会话已读过且文件未变时才提示
-            String repeat = repeatHint(memoryId, file);
-            if (repeat != null) {
-                sb.append(repeat).append('\n');
-            }
             int width = String.valueOf(lines.size()).length();
             int shown = 0;
             boolean clippedLongLine = false;
@@ -274,8 +264,8 @@ public class FileTools {
                 sb.append("…【还有 ").append(lines.size() - to).append(" 行未显示，请用 start_line=")
                         .append(to + 1).append(" 继续读取】\n");
             }
-            // 记录"读过"（供重复读取提示）：只记实际展示区间——评审 R2 实证，记请求区间会让
-            // 预算截断后按 start_line 提示续读的请求被 repeatBlock 误拦（续读死路）
+            // 记录"读过"（供 edit/write 防盲写门槛）：只记实际展示区间——评审 R2 实证，记请求
+            // 区间会让预算截断后按 start_line 提示续读的起点错位（静默跳行）
             markRead(memoryId, file, from, Math.max(from, from - 1 + shown));
             log.debug("readFile: {} lines={}", file, shown);
             return sb.toString();
@@ -934,92 +924,6 @@ public class FileTools {
         ConcurrentHashMap<Path, ReadMark> set = sid == null ? null : readBefore.get(sid);
         ReadMark mark = set == null ? null : set.get(file);
         return mark != null && System.currentTimeMillis() - mark.at() <= READ_MARK_TTL_MS;
-    }
-
-    /**
-     * 重复读取提示（PLAN-CONTEXT-ANCHOR L5）：本会话此前读过该文件、且文件此后未变化时，
-     * 提醒模型上下文里已有内容。事故实证：一个回合内同批文件反复重读烧掉 120+ 轮预算，
-     * 把 128K 上下文灌爆。提示级不阻断——模型确需重看时忽略即可。
-     */
-    private String repeatHint(Object memoryId, Path file) {
-        String sid = sessionIdOf(memoryId);
-        ConcurrentHashMap<Path, ReadMark> set = sid == null ? null : readBefore.get(sid);
-        ReadMark mark = set == null ? null : set.get(file);
-        if (mark == null || mark.ranges().isEmpty()
-                || System.currentTimeMillis() - mark.at() > READ_MARK_TTL_MS) {
-            return null;
-        }
-        try {
-            // 与「读取时刻的 mtime」完整精度比较：ext4 纳秒/NTFS 100ns 级粒度远细于毫秒，
-            // 同毫秒内连续写入也能判定出变化（截断到毫秒会在虚拟线程压进同一毫秒时误拦）
-            if (!Files.getLastModifiedTime(file).equals(mark.fileMtime())) {
-                return null;   // 读取后文件被改过：上下文里的旧内容不可信，不提示
-            }
-        } catch (Exception e) {
-            return null;
-        }
-        List<long[]> rs = mark.ranges();
-        String rangesText;
-        if (rs.size() > 3) {
-            rangesText = rs.size() + " 段内容";
-        } else {
-            StringBuilder sb = new StringBuilder();
-            for (int i = 0; i < rs.size(); i++) {
-                if (i > 0) {
-                    sb.append('、');
-                }
-                long[] r = rs.get(i);
-                if (r[1] >= Integer.MAX_VALUE / 2) {
-                    sb.append("全文");
-                } else {
-                    sb.append("第 ").append(r[0]).append('–').append(r[1]).append(" 行");
-                }
-            }
-            rangesText = sb.toString();
-        }
-        return "⚠ 重复读取提醒：本会话此前已读取过该文件" + rangesText
-                + "，原文仍在上下文中且文件未变化。如无新变化请勿重复读取；确需重看请忽略本提示。";
-    }
-
-    /**
-     * 重复读取硬拦截：请求区间 [from,to] 被本会话已读区间完全覆盖、且文件此后未变化时返回
-     * 拦截文案（内容不重复返回）；否则返回 null 放行。区间空（写路径标记）不拦。
-     * 读取后文件被改过（mtime 与读取时刻不等）时上下文里的旧内容不可信，放行。
-     */
-    private String repeatBlock(Object memoryId, Path file, int from, int to) {
-        String sid = sessionIdOf(memoryId);
-        ConcurrentHashMap<Path, ReadMark> set = sid == null ? null : readBefore.get(sid);
-        ReadMark mark = set == null ? null : set.get(file);
-        if (mark == null || mark.ranges().isEmpty()
-                || System.currentTimeMillis() - mark.at() > READ_MARK_TTL_MS) {
-            return null;
-        }
-        try {
-            if (!Files.getLastModifiedTime(file).equals(mark.fileMtime())) {
-                return null;
-            }
-        } catch (Exception e) {
-            return null;
-        }
-        // 已读区间合并后判定覆盖（区间至多 16 段，直接线性扫描）
-        List<long[]> sorted = new ArrayList<>(mark.ranges());
-        sorted.sort(java.util.Comparator.comparingLong(r -> r[0]));
-        int reached = from;
-        for (long[] r : sorted) {
-            if (r[0] > reached) {
-                break;
-            }
-            reached = Math.max(reached, (int) Math.min(r[1], Integer.MAX_VALUE / 2 - 1));
-            if (reached >= to) {
-                break;
-            }
-        }
-        if (reached < to) {
-            return null;   // 只覆盖了部分：放行补读缺口（repeatHint 仍会提示）
-        }
-        return "⛔ 重复读取拦截：该文件第 " + from + "–" + to + " 行本会话已完整读取且内容未变化，"
-                + "原文仍在上下文中（若已被压缩归档，用 recallHistory 检索）。请直接使用已有内容；"
-                + "要定位具体片段用 grep（可带 context_lines）；确有新区间要读再用 start_line。";
     }
 
     /**

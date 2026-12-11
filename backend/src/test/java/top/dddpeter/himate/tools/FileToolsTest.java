@@ -206,23 +206,22 @@ class FileToolsTest {
     }
 
     @Test
-    void 重复读取同文件时头部提示已读区间() throws Exception {
-        // PLAN-CONTEXT-ANCHOR L5：事故实证一个回合内同批文件反复重读烧掉 120+ 轮预算——
-        // 已读区间完整覆盖时升级为硬拦截（不重复返回内容）；部分覆盖仍有头部提示
+    void 重复读取同文件直接返回内容() throws Exception {
+        // 2026-12-11 口径（参考 agentscope）：read 无去重拦截——压缩收走原文后重读必须能
+        // 拿到真实内容，否则模型拿 grep 片段拼 old_text 匹配失败，死循环无法改代码
         Path f = file("repeat.txt", "a\nb\nc\n");
         String first = tools.readFile(f.toString(), null, null, "s-reread");
-        assertFalse(first.contains("重复读取提醒"), "首次读取不应提示: " + first);
+        assertFalse(first.contains("重复读取提醒"), "不应再有软提醒: " + first);
 
         String second = tools.readFile(f.toString(), null, null, "s-reread");
-        assertTrue(second.contains("重复读取拦截"), "同区间重读应硬拦截: " + second);
-        assertTrue(second.contains("第 1–3 行"), "拦截应带此前区间: " + second);
-        assertFalse(second.contains("\nb\n"), "拦截时不得重复返回内容: " + second);
+        assertTrue(second.contains("b"), "重读应再次返回内容: " + second);
+        assertFalse(second.contains("重复读取拦截"), "不应再有硬拦截: " + second);
     }
 
     @Test
-    void 预算截断后按提示续读不被拦截() throws Exception {
-        // 评审 R2：markRead 此前记录请求区间而非实际展示区间——预算截断后按工具自己的
-        // start_line 提示续读会被 repeatBlock 硬拦截（文件 ≤4000 行时 100% 触发）
+    void 预算截断后按提示续读返回未展示内容() throws Exception {
+        // 评审 R2：markRead 必须记录实际展示区间——预算截断后按工具自己的 start_line
+        // 提示续读才能拿到未展示内容（沿用请求区间会在续读起点上静默跳行）
         StringBuilder sb = new StringBuilder();
         for (int i = 1; i <= 10; i++) {
             sb.append("MARKER-").append(i).append("-").append("x".repeat(20_000)).append('\n');
@@ -869,35 +868,33 @@ class FileToolsTest {
     }
 
     @Test
-    void 重复读取被硬拦截且换区间放行() throws Exception {
+    void 重复读取换区间与文件变化均直接返回() throws Exception {
         Path f = file("rep.txt", "l1\nl2\nl3\nl4\n");
         // 先只读前 2 行
         String first = tools.readFile(f.toString(), 1, 2, "s");
         assertTrue(first.contains("l2"), first);
 
-        // 同区间二次读：拦截，不返回内容
+        // 同区间重读：直接返回内容（无拦截）
         String second = tools.readFile(f.toString(), 1, 2, "s");
-        assertTrue(second.contains("重复读取拦截"), second);
-        assertFalse(second.contains("l2"), "拦截时不得再返回内容: " + second);
+        assertTrue(second.contains("l2"), "重读应返回内容: " + second);
 
-        // 新区间：放行
+        // 新区间：照常返回
         String tail = tools.readFile(f.toString(), 3, 2, "s");
         assertTrue(tail.contains("l3"), tail);
 
-        // 文件变化：放行（旧内容不可信）
+        // 文件变化：照常返回新内容
         Files.writeString(f, "changed\n");
         String changed = tools.readFile(f.toString(), 1, 2, "s");
         assertTrue(changed.contains("changed"), changed);
     }
 
     @Test
-    void 读过其他区间后原区间重读仍拦() throws Exception {
+    void 读过其他区间后原区间重读仍返回内容() throws Exception {
         Path f = file("rep2.txt", "a\nb\nc\nd\ne\n");
         assertTrue(tools.readFile(f.toString(), 1, 2, "s").contains("a"));
         assertTrue(tools.readFile(f.toString(), 4, 2, "s").contains("d"));
-        String again = tools.readFile(f.toString(), 1, 2, "s");
-        assertTrue(again.contains("重复读取拦截"), again);
-        // 跨已读区间的补缺口读（3 行）放行
+        assertTrue(tools.readFile(f.toString(), 1, 2, "s").contains("a"), "重读应返回内容");
+        // 跨已读区间的补缺口读照常返回
         assertTrue(tools.readFile(f.toString(), 3, 1, "s").contains("c"));
     }
 
