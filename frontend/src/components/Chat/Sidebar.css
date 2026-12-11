@@ -1140,6 +1140,9 @@
 .sidebar__flyout-rename {
   flex: 1;
   min-width: 0;
+  /* 防御性上限：给行尾操作按钮留位（按钮 26px + gap 2px + margin 4px）。
+     当前 flex-basis:0 + 按钮 flex-shrink:0 下不会真被挤压，纯兜底 */
+  max-width: calc(100% - 40px);
   margin-right: 4px;
 }
 

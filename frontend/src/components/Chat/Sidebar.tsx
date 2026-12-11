@@ -612,6 +612,25 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [actionsMenu, setActionsMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
   const [moveMenu, setMoveMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
+  // 菜单开着时列表一滚就关掉：锚点是点击瞬间的视口坐标快照，滚动后菜单悬空，
+  // 还会让人误认菜单属于当前行（rail 浮层尤其明显——那里行高只 28px，滚动几像素就错行）。
+  // 捕获阶段监听覆盖所有滚动容器（宽栏列表、rail 浮层、页面本身）；
+  // 菜单自身的滚动（项目多时菜单内滚动）不算，否则会关掉正在用的菜单。
+  useEffect(() => {
+    if (!actionsMenu && !moveMenu) return
+    const onScroll = (e: Event) => {
+      const t = e.target as HTMLElement | null
+      if (!t?.closest) return
+      // 菜单自身的滚动（项目多时菜单内滚动）不算，否则会关掉正在用的菜单
+      if (t.closest('.sidebar__move-menu')) return
+      // 只处理侧栏内的滚动：主聊天区滚动不影响菜单锚点，不该打断
+      if (!t.closest('.sidebar') && !t.closest('.sidebar__flyout')) return
+      setActionsMenu(null)
+      setMoveMenu(null)
+    }
+    window.addEventListener('scroll', onScroll, true)
+    return () => window.removeEventListener('scroll', onScroll, true)
+  }, [actionsMenu, moveMenu])
   /** 行内重命名中的会话：id + 当前输入值（Enter/失焦提交，Esc 取消） */
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null)
   const [dialogOpen, setDialogOpen] = useState(false)
@@ -792,7 +811,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const handleMovePick = useCallback((id: string, projectId: string | null) => { assignSession(id, projectId); setMoveMenu(null) }, [assignSession])
 
   /** 归档项目：点一次直接归档（归档不删，其下会话入口随项目隐藏，可恢复） */
-  const handleArchiveProject = (id: string) => void archiveProject(id)
+  const handleArchiveProject = archiveProject
 
   const toggleProjectCollapse = (id: string) => {
     setCollapsedProjects((prev) => {
