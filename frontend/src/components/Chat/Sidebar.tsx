@@ -632,6 +632,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const [confirmArchiveProject, setConfirmArchiveProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
+  /** 程序自动展开的「更早会话」区（内存态，不写 localStorage）：选中旧会话时临时展开保证可见，
+   *  刷新后回到持久化折叠态（用户要求：折叠了就保持收起，不因自动展开被落盘）。 */
+  const [autoExpandedOlder, setAutoExpandedOlder] = useState<Set<string>>(() => new Set())
   /** 会话标题搜索词（空 = 非搜索态；宽栏与 rail 浮层共用，输入即时过滤） */
   const [search, setSearch] = useState('')
   /** 打开中的会话行溢出操作菜单：会话 id + 视口锚点（fixed 定位，同移动菜单通道） */
@@ -742,7 +745,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     if (!list) return
     list.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(sessionId)}"]`)
       ?.scrollIntoView({ block: 'nearest' })
-  }, [sessionId, collapsedProjects])
+  }, [sessionId, collapsedProjects, autoExpandedOlder])
 
   // 服务健康轮询（30s；失败也反映真实状态而非硬编码"在线"）
   useEffect(() => {
@@ -849,21 +852,40 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
    *  折叠状态用成员拼串（仅 size/length 会在成员互换时碰撞出相同版本号）；
    *  搜索词变化改变平铺结果行集合，同样计入 */
   const collapseKey = [...collapsedProjects].sort().join(',')
+  // 自动展开同样改变 DOM 行集合（older 区行从隐藏变可见），计入代数让 SessionIndicator 重定位
+  const autoKey = [...autoExpandedOlder].sort().join(',')
   const sidebarContentVersion = sessions.length + projects.length + archivedSessions.length + collapseKey.length
     + (collapseKey ? collapseKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7) : 0)
+    + autoKey.length
+    + (autoKey ? autoKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 11) : 0)
     + search.length
+
+  /** 「更早会话」区是否处于收起视图：持久化折叠 且 不在本次程序自动展开名单里 */
+  const olderViewCollapsed = (groupId: string) => {
+    const key = olderKeyOf(groupId)
+    return collapsedProjects.has(key) && !autoExpandedOlder.has(key)
+  }
 
   /** 「更早会话」折叠区头（分组尾部）：与分区头同交互，缩进一档 */
   const renderOlderBar = (groupId: string, count: number) => {
     const key = olderKeyOf(groupId)
-    const collapsed = collapsedProjects.has(key)
+    const collapsed = olderViewCollapsed(groupId)
     return (
       <button
         type="button"
         className="sidebar__older-bar"
         data-tip={collapsed ? `展开更早的 ${count} 条会话` : '折叠更早会话'}
         aria-expanded={!collapsed}
-        onClick={() => toggleProjectCollapse(key)}
+        onClick={() => {
+          toggleProjectCollapse(key)
+          // 用户显式点击回到纯持久化语义：清掉程序自动展开的临时态，避免残留
+          setAutoExpandedOlder((prev) => {
+            if (!prev.has(key)) return prev
+            const next = new Set(prev)
+            next.delete(key)
+            return next
+          })
+        }}
       >
         <span className={`sidebar__project-chevron ${collapsed ? '' : 'sidebar__project-chevron--open'}`}>
           <Icon.Chevron />
@@ -883,7 +905,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       <>
         {recent.map(renderSession)}
         {older.length > 0 && renderOlderBar(groupId, older.length)}
-        {older.length > 0 && !collapsedProjects.has(olderKeyOf(groupId)) && older.map(renderSession)}
+        {older.length > 0 && !olderViewCollapsed(groupId) && older.map(renderSession)}
       </>
     )
   }
@@ -900,9 +922,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const matchedArchived = searchActive ? archivedSessions.filter(matchesQuery) : []
 
   // 选中会话落在某组「更早」折叠区时自动展开：切到旧会话必须立刻可见，否则选中高亮
-  // 消失（SessionIndicator 折叠清除逻辑）会让人以为会话丢了
+  // 消失（SessionIndicator 折叠清除逻辑）会让人以为会话丢了。
+  // 口径（2026-12-11 用户拍板）：仅「主动切换」到折叠区内会话才临时展开（不落盘，
+  // 刷新后回到持久化折叠态）；页面刷新恢复的初始会话不展开——用户要折叠区保持收起。
+  // ref 去重：同一 sessionId 只处理一次（sessions 异步加载完的重跑不重复触发，
+  // 也借此区分「刷新恢复」——首跑记录后不再变；「用户点击切换」——sessionId 变化）
+  const lastAutoExpandSessionRef = useRef<string | null>(null)
   useEffect(() => {
     if (!sessionId || searchActive) return
+    if (lastAutoExpandSessionRef.current === sessionId) return
+    lastAutoExpandSessionRef.current = sessionId
     const meta = sessions.find((s) => s.id === sessionId && !s.archived)
     if (!meta) return
     const inProject = !!meta.projectId && projects.some((p) => p.id === meta.projectId)
@@ -910,7 +939,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     const list = inProject ? (byProject.get(groupId) ?? []) : ungrouped
     const olderKey = olderKeyOf(groupId)
     if (list.findIndex((s) => s.id === sessionId) >= RECENT_VISIBLE && collapsedProjects.has(olderKey)) {
-      toggleProjectCollapse(olderKey)
+      // 仅视图层展开（不写 localStorage）：刷新后回到持久化折叠态；用户点击折叠条时清除本临时态
+      setAutoExpandedOlder((prev) => (prev.has(olderKey) ? prev : new Set(prev).add(olderKey)))
+    } else {
+      // 当前会话不在该组 older 区：清掉同组残留的临时展开，视图回到持久化折叠态
+      setAutoExpandedOlder((prev) => {
+        if (!prev.has(olderKey)) return prev
+        const next = new Set(prev)
+        next.delete(olderKey)
+        return next
+      })
     }
     // byProject/ungrouped 由 sessions/projects 派生，effect 重跑成本可忽略
     // eslint-disable-next-line react-hooks/exhaustive-deps
