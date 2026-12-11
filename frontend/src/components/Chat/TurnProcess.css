@@ -275,6 +275,30 @@
   gap: 6px;
 }
 
+/* 解说行：模型在工具调用之间的旁白——比思考块更轻，细虚线左边条 + 正文色。
+ * 与思考块（主色左边条/淡底）和工具行（实心行）三者视觉上可区分。 */
+.turn-process__narration {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 4px 4px 8px;
+  border-left: 1px dashed color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+  color: var(--color-text);
+  line-height: 1.55;
+}
+
+.turn-process__narration-icon {
+  flex: 0 0 13px;
+  margin-top: 2px;
+  color: var(--color-muted);
+}
+
+.turn-process__narration-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* 技能段：静态行（无折叠） */
 .turn-process__row--skill {
   color: var(--color-muted);

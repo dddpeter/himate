@@ -97,6 +97,10 @@ export function useSSE() {
     let watching = false
     // 累积的原始文本（含 think 标签），每次事件全量重拆出思考与正文
     let raw = ''
+    // 已归入时间线旁白段的正文游标（字符数）。工具调用到达时把 [游标, 正文末尾)
+    // 切成一个 text 段——这段正文正是模型在两次工具之间的解说词，天然按工具边界分块。
+    // 最终回答留在正文气泡（没有后续 tool_call 触发切分），不进时间线。
+    let narrationCursor = 0
     // 原生思考流（thinking SSE 事件，推理模型 reasoning 通道）：与 <think> 内联拆分并列展示
     let nativeThinking = ''
     // 已喂给时间线的 <think> 内联思考文本（splitThink 前缀稳定，长度差即本次增量）
@@ -105,6 +109,19 @@ export function useSSE() {
     let errored = false
     let hasMedia = false
     let hasScene = false
+    /** 把工具调用前累积的正文切成旁白段插进时间线（最终回答不调用，留在正文气泡）。 */
+    const flushNarration = () => {
+      if (!ids.assistantId) return
+      const { content } = splitThink(raw, false)
+      const delta = content.slice(narrationCursor).trim()
+      narrationCursor = content.length
+      if (!delta) return
+      appendTimelineSegment(ids.assistantId, {
+        kind: 'text',
+        id: `${ids.assistantId}-narr-${narrationCursor}`,
+        text: delta,
+      }, sid)
+    }
     const applySplit = (final: boolean) => {
       if (!ids.assistantId) return
       const { thinking, content } = splitThink(raw, final)
@@ -158,6 +175,9 @@ export function useSSE() {
             status: 'running',
             round: typeof payload.round === 'number' ? payload.round : undefined,
           }, sid)
+          // 工具调用前先落旁白段：模型在两次工具之间说的话按这个边界天然分块，
+          // 时间线上就呈现「解说 → 工具 → 解说 → 工具」的真实时序（截图口径）
+          flushNarration()
           // 时间线按时序记录工具段（与思考/技能交替渲染的关键）
           if (ids.assistantId) {
             appendTimelineSegment(ids.assistantId, {

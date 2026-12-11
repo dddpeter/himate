@@ -123,15 +123,16 @@ export interface CompactionNotice {
 }
 
 /**
- * 回复过程时间线段（按 SSE 事件到达顺序追加，思考/工具/技能交替）。
+ * 回复过程时间线段（按 SSE 事件到达顺序追加，思考/解说/工具/技能按真实时序交替）。
  * tool 段的 id = toolCall.id，渲染时回查 message.toolCalls 取详情；
- * 最终正文不在时间线里（固定渲染在折叠组下方）。
+ * text 段 = 模型在两次工具调用之间输出的旁白（useSSE 在下一个 tool_call 到达时按
+ * 正文游标切出），只进时间线不覆盖最终回答——正文气泡仍保留全文，最终回答也不进时间线。
  */
 export interface TurnSegment {
-  kind: 'thinking' | 'tool' | 'skill'
-  /** thinking/skill 段自身 id；tool 段为 toolCall id */
+  kind: 'thinking' | 'text' | 'tool' | 'skill'
+  /** thinking/text/skill 段自身 id；tool 段为 toolCall id */
   id: string
-  /** thinking 段累积文本 */
+  /** thinking 段累积文本 / text 段本次旁白原文 */
   text?: string
   /** tool 段冗余工具名 / skill 段技能名（渲染免回查） */
   name?: string

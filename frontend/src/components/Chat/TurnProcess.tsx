@@ -7,11 +7,14 @@ import BarsSpinner from './BarsSpinner'
 import './TurnProcess.css'
 
 /**
- * 回复过程时序流（2026-12-11 重设计）：思考/工具/技能按真实发生顺序交替平铺在
+ * 回复过程时序流（2026-12-11 重设计）：思考/解说/工具/技能按真实发生顺序交替平铺在
  * 气泡正文里，各块独立折叠——思考不再藏在统一折叠面板里，一眼看到推理脉络。
  *
- * 结构：[状态行「正在处理/已处理，用时 X」] → [思考块/工具块/技能块交替] → 最终正文
- * （最终正文仍独立渲染在组外，MessageItem 负责）。
+ * 解说段（kind='text'）来自模型在两次工具调用之间输出的正文：useSSE 在下一个
+ * tool_call 到达时按正文游标切出，落进时间线；最终回答不切，仍独立渲染在组外
+ * （MessageItem 负责）。正文气泡保留全文，解说段在时间线里另有一份，便于对照时序。
+ *
+ * 结构：[状态行「正在处理/已处理，用时 X」] → [思考块/解说行/工具块/技能块交替] → 最终正文
  *
  * 数据源 message.timeline（useSSE 按事件到达顺序写入，随消息持久化）；旧消息没有
  * timeline 时从 thinking/toolCalls/skillsLoaded 推导，保证历史可渲染。
@@ -96,6 +99,7 @@ export default function TurnProcess({ message }: { message: Message }) {
         {visible.map((seg, i) => {
           const live = streaming && i === segments.length - 1
           if (seg.kind === 'thinking') return <ThinkingBlock key={seg.id} seg={seg} live={live} />
+          if (seg.kind === 'text') return <NarrationRow key={seg.id} seg={seg} />
           if (seg.kind === 'skill') return <SkillRow key={seg.id} seg={seg} />
           return (
             <ToolRow
@@ -175,6 +179,8 @@ function CurrentTaskLabel({ message, segments }: { message: Message; segments: T
       text = '思考中…'
     } else if (last.kind === 'skill') {
       text = `加载技能：${last.name}`
+    } else if (last.kind === 'text') {
+      text = last.text?.trim().slice(0, 60) ?? null
     } else {
       // 工具段：优先 running 中的工具摘要，未落库 toolCalls 时退回工具名
       const tc = (message.toolCalls ?? []).find((t) => t.id === last.id)
@@ -348,6 +354,24 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
           )}
         </div>
       )}
+    </div>
+  )
+})
+
+/** 解说行：模型在工具调用之间的中文旁白（如「先读一下 X 确认字段」）。
+ *  不折叠、不截断——它就是一句话的进度说明，藏起来就失去「边做边说」的意义；
+ *  超长由 CSS 收口。memo：流式追加其他段时已落定的解说行跳过重渲染。 */
+const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
+  const text = (seg.text ?? '').trim()
+  if (!text) return null
+  return (
+    <div className="turn-process__narration" data-tip="模型在工具调用之间的解说">
+      <span className="turn-process__narration-icon" aria-hidden>
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+        </svg>
+      </span>
+      <span className="turn-process__narration-text">{text}</span>
     </div>
   )
 })
