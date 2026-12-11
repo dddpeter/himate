@@ -1,6 +1,6 @@
 [package]
 name = "himate-desktop"
-version = "0.1.0"
+version = "0.2.54"
 edition = "2021"
 description = "HiMate 桌面壳：Spring Boot 后端作为 sidecar 的 Tauri 外壳（PLAN-DESKTOP）"
 
