@@ -135,7 +135,7 @@ grep "restored desktop.env" "$REPO/desktop/deploy-result.txt" >/dev/null || die 
 echo "安装 ✓ exe_version=$VERSION"
 
 # 启动 + 三重验证
-powershell -NoProfile -Command "Start-Process 'D:\apps\himate\himate.exe'" >/dev/null
+powershell -NoProfile -Command "Start-Process 'D:\apps\himate\himate.exe'" >/dev/null  || true # 启动命令偶发非零（杀进程后的锁窗口）；Started 行断言是权威验证
 echo "应用已启动，等待 Started 行（最长 60s）…"
 LOG="$(cygpath -u "${USERPROFILE:-$HOME}")/.himate/logs/desktop-sidecar.log"
 MARK=$(date +%s)
