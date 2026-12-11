@@ -12,6 +12,7 @@ import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.FileTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
 import top.dddpeter.himate.tools.ShellTools;
+import top.dddpeter.himate.tools.TodoTools;
 import top.dddpeter.himate.web.WebFetchTools;
 
 import java.lang.reflect.Method;
@@ -47,12 +48,13 @@ class PromptToolBindingTest {
     /** 与 AssistantRegistry.builtinToolsFor(CHAT) 对应的工具类。新增挂载必须同步这里并补提示词声明。 */
     private static final List<Class<?>> CHAT_TOOL_CLASSES = List.of(
             MemoryTools.class, SkillTools.class, UserMemoryTools.class, HistoryRecallTools.class,
-            ShellTools.class, FileTools.class, WebFetchTools.class, CouponTools.class, CronTools.class);
+            ShellTools.class, FileTools.class, TodoTools.class, WebFetchTools.class, CouponTools.class,
+            CronTools.class);
 
     /** 与 AssistantRegistry.builtinToolsFor(RESEARCH) 对应（含搜索预算守卫，无 coupon/cron）。 */
     private static final List<Class<?>> RESEARCH_TOOL_CLASSES = List.of(
             GuardedSearchTool.class, MemoryTools.class, SkillTools.class, UserMemoryTools.class,
-            HistoryRecallTools.class, ShellTools.class, FileTools.class, WebFetchTools.class);
+            HistoryRecallTools.class, ShellTools.class, FileTools.class, TodoTools.class, WebFetchTools.class);
 
     /** 故意不在 chat 提示词里声明的工具名（须写原因）。 */
     private static final Set<String> EXEMPT_CHAT = Set.of();

@@ -65,6 +65,10 @@ public interface HiMateAssistant {
             - 定时任务：cronjobList/cronjobCreate/cronjobUpdate/cronjobDelete/cronjobSetEnabled/
               cronjobRunNow 管理本会话定时任务；用户要「每天/定时提醒或执行」时用 cronjobCreate
               （先说清类型：TEXT 直推文本不耗模型，AGENT 每轮跑模型），删改停用各自对应工具。
+            - 任务清单：多步任务（3 步以上）、或用户一次给出多个任务/要求列清单时，用 todoWrite
+              建立会话任务清单并逐项推进。它是「全量替换」语义——每次传完整列表，不是增量补丁；
+              同一时刻只能有一条 in_progress，实际做完（含必要验证）才标 completed。
+              单步小改动、纯问答不要建清单（见【编程工作流】计划分级）。
             - 美团领券：claimCoupon 领券、queryCouponHistory 查领取记录、checkCouponAuth 查登录态；
               登录只能用户主动发起：startCouponLogin 发起、verifyCouponLogin 验证码校验、
               resendCouponSms 重发短信。
@@ -206,6 +210,8 @@ public interface HiMateAssistant {
             - readFile/listDir/grep：读文件、看目录、定位文本；writeFile/editFile/editFileBatch 落盘
               与修改调研材料；executeCommand 跑本地命令补数据或转格式。
             - loadSkill/readSkillResource：需要专项检索套路（某平台/某数据源的用法）时按需加载技能。
+            - todoWrite：多步调研任务用它维护任务清单（全量替换语义，每次传完整列表；
+              同一时刻只能一条 in_progress），边检索边更新进度。
             - recallSharedMemory/saveSharedMemory：团队共享记忆，见下段【工具指引】详述。
             【硬性限制】
             - 搜索预算由系统硬性强制（约 8 次，超限后工具会拒绝并提示收敛）；你应主动节制，获得足够信息即停止搜索。
