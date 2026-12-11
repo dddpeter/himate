@@ -11,6 +11,12 @@ import top.dddpeter.himate.service.StopSignalRegistry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Map;
@@ -138,6 +144,8 @@ public class ShellTools {
     public String executeCommand(@P("要执行的完整 shell 命令") String command,
                                  @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
                                  @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
+                                 @P(value = "输出解码编码，可省略：auto（默认，按字节自动检测 UTF-8/GBK）、UTF-8、GBK 等 charset 名；"
+                                         + "命令输出中文乱码时可指定 GBK", required = false) String charsetName,
                                  @ToolMemoryId Object memoryId) {
         // 停止检查（真停止）：shell 是最长任务工具，入口与进程等待两处都拦
         StopCheck.throwIfStopped(memoryId);
@@ -186,21 +194,26 @@ public class ShellTools {
             StopCheck.throwIfStopped(sessionId);
             history.append(command, mode, -1, 0, true, "危险命令经用户确认执行：" + verdict.reason());
         }
-        return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId), sessionId);
+        return run(command, timeoutSeconds, mode, workDir, settings.projectEnvOf(sessionId), sessionId, charsetName);
+    }
+
+    /** 四参重载（非工具面）：无会话上下文。 */
+    public String executeCommand(String command, Integer timeoutSeconds, String cwd, Object memoryId) {
+        return executeCommand(command, timeoutSeconds, cwd, null, memoryId);
     }
 
     /** 三参重载（非工具面）：不指定工作目录与会话（用全局默认目录）。 */
     public String executeCommand(String command, Integer timeoutSeconds, String cwd) {
-        return executeCommand(command, timeoutSeconds, cwd, null);
+        return executeCommand(command, timeoutSeconds, cwd, null, null);
     }
 
     /** 两参重载（非工具面）：不指定工作目录与会话（用全局默认目录）。 */
     public String executeCommand(String command, Integer timeoutSeconds) {
-        return executeCommand(command, timeoutSeconds, null, null);
+        return executeCommand(command, timeoutSeconds, null, null, null);
     }
 
     private String run(String command, Integer timeoutSeconds, String mode, Path workDir,
-                       Map<String, String> extraEnv, String stopSessionId) {
+                       Map<String, String> extraEnv, String stopSessionId, String charsetName) {
         int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
                 timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
         long started = System.currentTimeMillis();
@@ -231,24 +244,35 @@ public class ShellTools {
             StopCheck.throwIfStopped(stopSessionId);
             Capped out = awaitCapped(outFuture);
             Capped err = awaitCapped(errFuture);
+            // 输出解码（吸收自 agentscope coding/ShellCommandTool 的 charset 支持）：显式指定优先，
+            // 否则按字节自动检测——中文 Windows 的 cmd/PowerShell 输出为 ANSI(GBK)，硬编码 UTF-8 会乱码；
+            // stderr 沿用 stdout 的检测结果（同一进程同一编码）
+            Charset explicitCharset = resolveCharset(charsetName);
+            Charset usedCharset = explicitCharset != null
+                    ? explicitCharset : detectCharset(out.bytes());
+            String outText = new String(out.bytes(), usedCharset);
+            String errText = new String(err.bytes(), usedCharset);
+            String encodingLabel = explicitCharset != null
+                    ? explicitCharset.name() : usedCharset.name() + " (auto)";
             long duration = System.currentTimeMillis() - started;
 
             String summary = finished
                     ? "exit=" + process.exitValue() + " duration=" + duration + "ms"
                     : "超时（>" + limit + "s）已强杀";
             history.append(command, mode, finished ? process.exitValue() : -1, duration,
-                    out.truncated || err.truncated, summary + " | " + out.text);
+                    out.truncated || err.truncated, summary + " | " + outText);
 
             StringBuilder sb = new StringBuilder();
             sb.append(finished ? "exitCode: " + process.exitValue() : "执行超时（>" + limit + "s）已被强制终止");
             sb.append("\ndurationMs: ").append(duration);
             sb.append("\nshell: ").append(shell.display());
+            sb.append("\nencoding: ").append(encodingLabel);
             sb.append("\ncwd: ").append(workDir);
             if (out.truncated || err.truncated) {
                 sb.append("\n注意：输出超过 ").append(properties.getMaxOutputBytes()).append(" 字节，已截断");
             }
-            sb.append("\n--- stdout ---\n").append(out.text.isBlank() ? "(空)" : out.text);
-            sb.append("\n--- stderr ---\n").append(err.text.isBlank() ? "(空)" : err.text);
+            sb.append("\n--- stdout ---\n").append(outText.isBlank() ? "(空)" : outText);
+            sb.append("\n--- stderr ---\n").append(errText.isBlank() ? "(空)" : errText);
             return sb.toString();
         } catch (top.dddpeter.himate.service.UserStoppedException stop) {
             // 评审 P1-3：停止自杀必须继续上翻——广捕 catch 会把它降级成普通错误文本，
@@ -275,7 +299,7 @@ public class ShellTools {
         try {
             return future.get(5, TimeUnit.SECONDS);
         } catch (Exception e) {
-            return new Capped("", false);
+            return new Capped(new byte[0], false);
         }
     }
 
@@ -302,7 +326,8 @@ public class ShellTools {
         process.destroyForcibly();
     }
 
-    /** 读取最多 cap 字节；超出部分继续读掉（防止子进程因管道满而阻塞）并标记截断。 */
+    /** 读取最多 cap 字节；超出部分继续读掉（防止子进程因管道满而阻塞）并标记截断。
+     * 解码在读取完成后统一做（编码可能要自动检测，见 {@link #detectCharset}）。 */
     static Capped readCapped(InputStream in, int cap) {
         try (in) {
             ByteArrayOutputStream buf = new ByteArrayOutputStream(Math.min(cap, 64 * 1024));
@@ -318,13 +343,73 @@ public class ShellTools {
                     truncated = true;
                 }
             }
-            return new Capped(buf.toString(StandardCharsets.UTF_8), truncated);
+            return new Capped(buf.toByteArray(), truncated);
         } catch (Exception e) {
-            return new Capped("", false);
+            return new Capped(new byte[0], false);
         }
     }
 
-    record Capped(String text, boolean truncated) {
+    record Capped(byte[] bytes, boolean truncated) {
+    }
+
+    // ==================== 输出编码（吸收自 agentscope coding/ShellCommandTool） ====================
+
+    /** 解析编码配置/参数：auto 或空白 → null（自动检测）；非法名回退自动检测并告警。 */
+    private Charset resolveCharset(String charsetName) {
+        String effective = (charsetName == null || charsetName.isBlank())
+                ? properties.getEncoding() : charsetName;
+        if (effective == null || effective.isBlank() || "auto".equalsIgnoreCase(effective.trim())) {
+            return null;
+        }
+        try {
+            return Charset.forName(effective.trim());
+        } catch (Exception e) {
+            log.warn("无效的输出编码 '{}'，回退自动检测", effective);
+            return null;
+        }
+    }
+
+    private static final Charset GBK_CHARSET = Charset.forName("GBK");
+
+    /**
+     * 自动检测输出编码：UTF-8 严格解码零误差即 UTF-8（含纯 ASCII）；否则与 GBK 各打分取更优。
+     * 中文 Windows 的 cmd/PowerShell 默认输出 ANSI(GBK)，Git Bash 恒为 UTF-8；
+     * 纯 ASCII 两种编码下相同，恒判 UTF-8。
+     */
+    static Charset detectCharset(byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return StandardCharsets.UTF_8;
+        }
+        long utf8 = decodeScore(bytes, StandardCharsets.UTF_8);
+        if (utf8 == 0) {
+            return StandardCharsets.UTF_8;
+        }
+        long gbk = decodeScore(bytes, GBK_CHARSET);
+        return gbk < utf8 ? GBK_CHARSET : StandardCharsets.UTF_8;
+    }
+
+    /**
+     * 解码质量分（越小越好）：UTF-8 对合法序列几乎不出错，GBK 中文序列绝大多数不是合法 UTF-8，
+     * 「严格解码失败」即强信号；GBK 覆盖广、光靠失败判不出来，异常控制字符罚分补上区分度。
+     */
+    private static long decodeScore(byte[] bytes, Charset cs) {
+        CharsetDecoder decoder = cs.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        CharBuffer cb;
+        try {
+            cb = decoder.decode(ByteBuffer.wrap(bytes));
+        } catch (CharacterCodingException e) {
+            return Long.MAX_VALUE / 2;
+        }
+        long penalty = 0;
+        for (int i = 0; i < cb.length(); i++) {
+            char c = cb.get(i);
+            if (c < 0x20 && c != '\t' && c != '\n' && c != '\r') {
+                penalty++;
+            }
+        }
+        return penalty;
     }
 
     /** 平台 shell（经 {@link ShellLocator}）：Windows 按配置选 auto（bash→PowerShell→cmd 探测）/关键字/自定义路径，其他平台恒用 sh。 */

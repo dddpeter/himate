@@ -401,7 +401,7 @@ class ShellToolsTest {
         String big = "x".repeat(5000);
         ShellTools.Capped capped = ShellTools.readCapped(
                 new ByteArrayInputStream(big.getBytes(StandardCharsets.UTF_8)), 1024);
-        assertEquals(1024, capped.text().length());
+        assertEquals(1024, capped.bytes().length);
         assertTrue(capped.truncated());
     }
 
@@ -409,7 +409,7 @@ class ShellToolsTest {
     void 未超上限不标记截断() {
         ShellTools.Capped capped = ShellTools.readCapped(
                 new ByteArrayInputStream("short".getBytes(StandardCharsets.UTF_8)), 1024);
-        assertEquals("short", capped.text());
+        assertEquals("short", new String(capped.bytes(), StandardCharsets.UTF_8));
         assertFalse(capped.truncated());
     }
 

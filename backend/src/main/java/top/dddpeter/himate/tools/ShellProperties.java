@@ -32,6 +32,8 @@ public class ShellProperties {
     private int maxOutputBytes = 8192;
     /** 额外黑名单正则（在内置规则之外追加）。 */
     private List<String> blockedPatterns = new ArrayList<>();
+    /** 输出解码编码：auto（默认，按字节自动检测 UTF-8/GBK，吸收自 agentscope coding 包）/ UTF-8 / GBK 等 charset 名。 */
+    private String encoding = "auto";
     /** shell 历史环形上限。 */
     private int historyLimit = 200;
 
@@ -97,6 +99,14 @@ public class ShellProperties {
 
     public void setBlockedPatterns(List<String> blockedPatterns) {
         this.blockedPatterns = blockedPatterns;
+    }
+
+    public String getEncoding() {
+        return encoding;
+    }
+
+    public void setEncoding(String encoding) {
+        this.encoding = encoding;
     }
 
     public int getHistoryLimit() {
