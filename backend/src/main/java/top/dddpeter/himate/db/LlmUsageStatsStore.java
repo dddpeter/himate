@@ -190,6 +190,26 @@ public class LlmUsageStatsStore {
                 FROM tool_call_stats WHERE ts >= ? GROUP BY day ORDER BY day""", "工具天趋势", fromTs);
     }
 
+    /** LLM token 按小时趋势（「今天」范围 = 最近 24 小时视图，评估 2026-12-11）：hour 为两位 00-23。 */
+    public List<Map<String, Object>> llmTrendByHour(long fromTs) {
+        return groupRows("""
+                SELECT strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS day,
+                       COALESCE(SUM(input_tokens), 0)  AS in_tokens,
+                       COALESCE(SUM(output_tokens), 0) AS out_tokens,
+                       COALESCE(SUM(cached_tokens), 0) AS cached_tokens,
+                       COUNT(*) AS calls
+                FROM llm_call_stats WHERE ts >= ? GROUP BY day ORDER BY day""", "LLM 小时趋势", fromTs);
+    }
+
+    /** 工具调用按小时趋势（与 llmTrendByHour 同口径）。 */
+    public List<Map<String, Object>> toolTrendByHour(long fromTs) {
+        return groupRows("""
+                SELECT strftime('%H', ts / 1000, 'unixepoch', 'localtime') AS day,
+                       COUNT(*) AS calls,
+                       COALESCE(SUM(CASE WHEN success = 0 THEN 1 ELSE 0 END), 0) AS fails
+                FROM tool_call_stats WHERE ts >= ? GROUP BY day ORDER BY day""", "工具小时趋势", fromTs);
+    }
+
     /** 按模型聚合（排行主数据）：调用数、token 三项、平均耗时、失败数。 */
     public List<Map<String, Object>> llmByModel(long fromTs, int limit) {
         return groupRows("""

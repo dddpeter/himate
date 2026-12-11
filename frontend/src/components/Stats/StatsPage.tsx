@@ -66,6 +66,42 @@ function fmtPct(part: number, whole: number): string {
   return `${Math.round((part / whole) * 100)}%`
 }
 
+/**
+ * 按所选范围补齐日期槽位（评估 §4）：近 7/30 天 X 轴固定渲染完整日期序列，
+ * 无数据的天补零行画 0 高度空柱——不再「范围 7 天只有 1 根孤零零的柱」。
+ * 「今天」单槽无意义（趋势图走小时粒度，由 fillHourSlots 补）、「全部」跨月无法枚举，均原样返回。
+ */
+function fillDaySlots<T extends { day: string }>(days: T[], range: string, zero: () => Omit<T, 'day'>): T[] {
+  if (range !== '1' && range !== '7' && range !== '30') return days
+  const n = Number(range)
+  if (days.length >= n) return days
+  const byDay = new Map(days.map((d) => [d.day, d]))
+  const out: T[] = []
+  for (let i = n - 1; i >= 0; i--) {
+    const day = dayjs().subtract(i, 'day').format('YYYY-MM-DD')
+    const hit = byDay.get(day)
+    out.push(hit ?? ({ ...(zero() as T), day }))
+  }
+  return out
+}
+
+/** 最近 24 小时的 24 个小时槽（'00'-'23'）：「今天」范围趋势图按小时渲染，空槽补零行。 */
+function fillHourSlots<T extends { day: string }>(days: T[], zero: () => Omit<T, 'day'>): T[] {
+  const byHour = new Map(days.map((d) => [d.day, d]))
+  const out: T[] = []
+  for (let i = 23; i >= 0; i--) {
+    const hour = dayjs().subtract(i, 'hour').format('HH')
+    const hit = byHour.get(hour)
+    out.push(hit ?? ({ ...(zero() as T), day: hour }))
+  }
+  return out
+}
+
+/** 槽位标签：天粒度 MM-DD；小时粒度 'HH:00'（24 槽隔 3 小时标一个，挤不下全标）。 */
+function slotLabel(slot: string, granularity: 'day' | 'hour'): string {
+  return granularity === 'hour' ? `${slot}:00` : dayjs(slot).format('MM-DD')
+}
+
 /** 思考强度档位展示名（null=模型默认）。 */
 function effortLabel(effort: string | null): string {
   if (!effort || !effort.trim()) return '模型默认'
@@ -78,15 +114,22 @@ function shortModel(model: string | null): string {
   return model && model.trim() ? model : '(未知)'
 }
 
-// ==================== token 天趋势（SVG 堆叠柱） ====================
+// ==================== token 天趋势（SVG 迷你柱 × 2，独立量程） ====================
 
 /**
- * 每日 token 堆叠柱：output（蓝）在下、input（琥珀）在上；
- * input 段底部的 cached（绿）子段表示「其中缓存命中」——总高度 = in+out，不重复计。
+ * 每日 token 迷你柱（评估 §3）：输入与输出拆成两张小图各画各的量程——原堆叠单图里
+ * 输入 10.8万 vs 输出 302（1:360），输出段被压成不可见的细条。输入图叠缓存命中子段
+ * （缓存是输入的子集，量纲相同，堆叠语义成立，保持琥珀/绿语义色）；输出图单序列独享
+ * 全高，柱色按槽循环多色盘（评估 2026-12-11 多色体系）。
+ * granularity=hour 时 day 字段为两位小时串（'00'-'23'），「今天」范围渲染最近 24 小时。
  */
-function TokenTrendChart({ days }: { days: StatsDayRow[] }) {
+function MiniTrendChart({ days, kind, granularity }: {
+  days: StatsDayRow[]
+  kind: 'in' | 'out'
+  granularity: 'day' | 'hour'
+}) {
   const wrapRef = useRef<HTMLDivElement>(null)
-  const [width, setWidth] = useState(640)
+  const [width, setWidth] = useState(320)
 
   useEffect(() => {
     const el = wrapRef.current
@@ -99,20 +142,27 @@ function TokenTrendChart({ days }: { days: StatsDayRow[] }) {
     return () => ro.disconnect()
   }, [])
 
-  const height = 190
-  const padL = 46
+  const height = 170
+  const padL = 42
   const padR = 8
   const padT = 10
   const padB = 26
   const innerW = Math.max(40, width - padL - padR)
   const innerH = height - padT - padB
 
-  const totals = days.map((d) => (Number(d.in_tokens) || 0) + (Number(d.out_tokens) || 0))
-  const max = Math.max(1, ...totals)
+  const values = days.map((d) => {
+    const input = Number(d.in_tokens) || 0
+    const out = Number(d.out_tokens) || 0
+    return kind === 'in' ? Math.max(input, Number(d.cached_tokens) || 0) : out
+  })
+  const max = Math.max(1, ...values)
   const slot = innerW / Math.max(1, days.length)
-  const barW = Math.max(3, Math.min(slot * 0.62, 26))
-  // y 轴刻度（3 档），数值取整到可读档位
+  const barW = Math.max(2, Math.min(slot * 0.62, 22))
   const steps = [0, max / 2, max]
+  // 槽位标签密度：天粒度首尾+长范围抽样；小时粒度 24 槽每 3 小时标一个
+  const labelOn = granularity === 'hour'
+    ? (i: number) => i % 3 === 0
+    : (i: number) => i === 0 || i === days.length - 1 || (days.length > 14 && i % Math.ceil(days.length / 10) === 0)
 
   const gridLines = steps.map((v, i) => {
     const y = padT + innerH - (v / max) * innerH
@@ -128,30 +178,30 @@ function TokenTrendChart({ days }: { days: StatsDayRow[] }) {
 
   const bars = days.map((d, i) => {
     const x = padL + i * slot + (slot - barW) / 2
-    const out = Number(d.out_tokens) || 0
     const input = Number(d.in_tokens) || 0
     const cached = Math.min(Number(d.cached_tokens) || 0, input)
-    const hOut = (out / max) * innerH
-    const hIn = (input / max) * innerH
-    const hCached = (cached / max) * innerH
-    const yOut = padT + innerH - hOut
-    const yIn = yOut - hIn
-    const total = out + input
-    const label = i === 0 || i === days.length - 1 || (days.length > 14 && i % Math.ceil(days.length / 10) === 0)
-      ? dayjs(d.day).format('MM-DD')
-      : ''
+    const out = Number(d.out_tokens) || 0
+    const hMain = ((kind === 'in' ? input : out) / max) * innerH
+    const hCached = ((kind === 'in' ? cached : 0) / max) * innerH
+    const mainColor = kind === 'in' ? C_IN : STACK_COLORS[i % STACK_COLORS.length]
+    const total = input + out
+    const timeLabel = granularity === 'hour' ? `${d.day}:00` : d.day
+    const slotText = labelOn(i) ? slotLabel(d.day, granularity) : ''
     return (
-      <g key={d.day}>
-        <title>{`${d.day}\n输入 ${fmtInt(input)}（含缓存命中 ${fmtInt(cached)}）\n输出 ${fmtInt(out)}\n调用 ${d.calls} 次`}</title>
-        {hOut > 0 && <rect x={x} y={yOut} width={barW} height={hOut} fill={C_OUT} rx={1.5} />}
-        {hIn - hCached > 0 && <rect x={x} y={yIn} width={barW} height={hIn - hCached} fill={C_IN} rx={1.5} />}
-        {hCached > 0 && <rect x={x} y={yOut} width={barW} height={hCached} fill={C_CACHED} rx={1.5} />}
+      <g key={`${granularity}-${d.day}`}>
+        <title>{`${timeLabel}\n输入 ${fmtInt(input)}（含缓存命中 ${fmtInt(cached)}）\n输出 ${fmtInt(out)}\n调用 ${d.calls} 次`}</title>
+        {hMain - hCached > 0 && (
+          <rect x={x} y={padT + innerH - hMain} width={barW} height={hMain - hCached} fill={mainColor} rx={1.5} />
+        )}
+        {hCached > 0 && (
+          <rect x={x} y={padT + innerH - hCached} width={barW} height={hCached} fill={C_CACHED} rx={1.5} />
+        )}
         {total === 0 && (
           <rect x={x} y={padT + innerH - 2} width={barW} height={2} fill="var(--color-border)" rx={1} />
         )}
-        {label && (
+        {slotText && (
           <text x={x + barW / 2} y={height - 8} textAnchor="middle" fontSize={10} fill="var(--color-faint)">
-            {label}
+            {slotText}
           </text>
         )}
       </g>
@@ -160,15 +210,17 @@ function TokenTrendChart({ days }: { days: StatsDayRow[] }) {
 
   return (
     <div className="stats-trend-wrap" ref={wrapRef}>
-      <svg className="stats-trend__svg" width={width} height={height} role="img" aria-label="每日 token 用量堆叠柱状图">
+      <svg className="stats-trend__svg" width={width} height={height}
+        role="img" aria-label={kind === 'in' ? '每日输入 token 柱状图' : '每日输出 token 柱状图'}>
         {gridLines}
         {bars}
       </svg>
-      <div className="stats-legend">
-        <span><span className="stats-legend__swatch" style={{ background: C_IN }} />输入</span>
-        <span><span className="stats-legend__swatch" style={{ background: C_OUT }} />输出</span>
-        <span><span className="stats-legend__swatch" style={{ background: C_CACHED }} />输入中的缓存命中</span>
-      </div>
+      {kind === 'in' && (
+        <div className="stats-legend">
+          <span><span className="stats-legend__swatch" style={{ background: C_IN }} />输入</span>
+          <span><span className="stats-legend__swatch" style={{ background: C_CACHED }} />其中缓存命中</span>
+        </div>
+      )}
     </div>
   )
 }
@@ -179,7 +231,7 @@ function TokenTrendChart({ days }: { days: StatsDayRow[] }) {
  * 每日工具调用堆叠柱：成功（主题蓝）在下、失败（红）在上，总高度 = 总调用数。
  * 与 token 趋势同构但更简：单指标、无缓存子段。
  */
-function ToolTrendChart({ days }: { days: StatsToolDayRow[] }) {
+function ToolTrendChart({ days, granularity }: { days: StatsToolDayRow[]; granularity: 'day' | 'hour' }) {
   const wrapRef = useRef<HTMLDivElement>(null)
   const [width, setWidth] = useState(400)
 
@@ -227,12 +279,13 @@ function ToolTrendChart({ days }: { days: StatsToolDayRow[] }) {
     const hCalls = (calls / max) * innerH
     const hFails = (fails / max) * innerH
     const yCalls = padT + innerH - hCalls
-    const label = i === 0 || i === days.length - 1 || (days.length > 14 && i % Math.ceil(days.length / 10) === 0)
-      ? dayjs(d.day).format('MM-DD')
+    const label = (granularity === 'hour' ? i % 3 === 0
+      : i === 0 || i === days.length - 1 || (days.length > 14 && i % Math.ceil(days.length / 10) === 0))
+      ? slotLabel(d.day, granularity)
       : ''
     return (
-      <g key={d.day}>
-        <title>{`${d.day}\n调用 ${d.calls} 次${fails > 0 ? `（失败 ${fails}）` : ''}`}</title>
+      <g key={`${granularity}-${d.day}`}>
+        <title>{`${granularity === 'hour' ? `${d.day}:00` : d.day}\n调用 ${d.calls} 次${fails > 0 ? `（失败 ${fails}）` : ''}`}</title>
         {hCalls - hFails > 0 && <rect x={x} y={yCalls} width={barW} height={hCalls - hFails} fill={C_OUT} rx={1.5} />}
         {hFails > 0 && <rect x={x} y={padT + innerH - hFails} width={barW} height={hFails} fill="var(--color-error)" rx={1.5} />}
         {calls === 0 && (
@@ -570,6 +623,9 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
 
   const llm = dash?.llm
   const tool = dash?.tool
+  const granularity = dash?.trendGranularity ?? 'day'
+  const fillSlots = <T extends { day: string }>(days: T[], zero: () => Omit<T, 'day'>): T[] =>
+    granularity === 'hour' ? fillHourSlots(days, zero) : fillDaySlots(days, range, zero)
   const cacheHit = llm && Number(llm.in_tokens) > 0 ? fmtPct(Number(llm.cached_tokens), Number(llm.in_tokens)) : '—'
   const thinkShare = llm ? fmtPct(Number(llm.thinking_on), Number(llm.calls)) : '—'
   const toolFail = tool ? fmtPct(Number(tool.fails), Number(tool.calls)) : '—'
@@ -664,12 +720,24 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
                 </div>
               </div>
 
-              {/* 每日 token 趋势（宽栏） */}
+              {/* 每日 token 趋势（宽栏）：输入/输出拆两张小图各画各的量程（评估 §3），
+                  日期槽位按范围补齐（评估 §4） */}
               <div className="stats-section stats-section--wide">
                 <h2 className="stats-section__title">每日 token 用量</h2>
                 {(dash.llmTrend?.length ?? 0) === 0
                   ? <div className="stats-empty"><p>所选范围内没有模型调用</p></div>
-                  : <TokenTrendChart days={dash.llmTrend} />}
+                  : (
+                    <div className="stats-trend-pair">
+                      <div className="stats-trend-card">
+                        <h3 className="stats-trend-card__title">输入 tokens</h3>
+                        <MiniTrendChart granularity={granularity} days={fillSlots(dash.llmTrend, () => ({ in_tokens: 0, out_tokens: 0, cached_tokens: 0, calls: 0 }))} kind="in" />
+                      </div>
+                      <div className="stats-trend-card">
+                        <h3 className="stats-trend-card__title">输出 tokens</h3>
+                        <MiniTrendChart granularity={granularity} days={fillSlots(dash.llmTrend, () => ({ in_tokens: 0, out_tokens: 0, cached_tokens: 0, calls: 0 }))} kind="out" />
+                      </div>
+                    </div>
+                  )}
               </div>
 
               {/* 模型排行 */}
@@ -697,12 +765,12 @@ export default function StatsPage({ onToggleSidebar, sidebarToggleLabel }: {
                 <ServerSplit rows={dash.toolByServer ?? []} />
               </div>
 
-              {/* 工具趋势 + 工具排行 */}
+              {/* 工具趋势 + 工具排行（日期槽位同口径补齐，评估 §4） */}
               <div className="stats-section">
                 <h2 className="stats-section__title">每日工具调用</h2>
                 {(dash.toolTrend?.length ?? 0) === 0
                   ? <div className="stats-empty"><p>所选范围内没有工具调用</p></div>
-                  : <ToolTrendChart days={dash.toolTrend} />}
+                  : <ToolTrendChart granularity={granularity} days={fillSlots(dash.toolTrend, () => ({ calls: 0, fails: 0 }))} />}
               </div>
 
               <div className="stats-section">

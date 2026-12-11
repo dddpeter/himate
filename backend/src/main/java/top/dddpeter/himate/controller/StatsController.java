@@ -41,16 +41,19 @@ public class StatsController {
     @GetMapping("/stats/dashboard")
     public Map<String, Object> dashboard(@RequestParam(name = "days", defaultValue = "7") String days) {
         long from = fromTsOf(days);
+        // 「今天」= 最近 24 小时：趋势图降粒度为按小时（评估 2026-12-11），其余区块口径不变
+        boolean hourly = "1".equals(days == null ? "" : days.strip());
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("rangeDays", days);
+        out.put("trendGranularity", hourly ? "hour" : "day");
         out.put("fromTs", from);
         out.put("earliestTs", store.earliestTs());
         out.put("llm", store.llmMetrics(from));
         out.put("tool", store.toolMetrics(from));
         out.put("llmP95Ms", store.llmP95Ms(from));
         out.put("toolP95Ms", store.toolP95Ms(from));
-        out.put("llmTrend", store.llmTrendByDay(from));
-        out.put("toolTrend", store.toolTrendByDay(from));
+        out.put("llmTrend", hourly ? store.llmTrendByHour(from) : store.llmTrendByDay(from));
+        out.put("toolTrend", hourly ? store.toolTrendByHour(from) : store.toolTrendByDay(from));
         out.put("byModel", store.llmByModel(from, 8));
         out.put("byProvider", store.llmByProvider(from));
         out.put("effortSplit", store.effortSplit(from));

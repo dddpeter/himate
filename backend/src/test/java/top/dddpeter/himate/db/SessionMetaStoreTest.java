@@ -43,7 +43,10 @@ class SessionMetaStoreTest {
         DbConfig.initSchema(jdbc);
         txManager = new DataSourceTransactionManager(ds);
         return new top.dddpeter.himate.memory.SessionMessageStore(
-                tempDir.toString(), new com.fasterxml.jackson.databind.ObjectMapper(), jdbc, txManager);
+                new top.dddpeter.himate.tools.StoragePathService(
+                        org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                        tempDir.resolve("storage").toString()),
+                new com.fasterxml.jackson.databind.ObjectMapper(), jdbc, txManager);
     }
 
     @Test
@@ -159,7 +162,7 @@ class SessionMetaStoreTest {
 
     @Test
     void 旧JSON副本懒迁移入库() throws Exception {
-        Path legacyDir = tempDir.resolve("sessions");
+        Path legacyDir = tempDir.resolve("storage/sessions");
         Files.createDirectories(legacyDir);
         Files.writeString(legacyDir.resolve("legacy-s.json"),
                 "[{\"id\":\"m1\",\"role\":\"user\",\"content\":\"历史\",\"timestamp\":5}]");
