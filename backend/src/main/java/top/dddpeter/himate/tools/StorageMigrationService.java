@@ -5,6 +5,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import jakarta.annotation.PreDestroy;
+import top.dddpeter.himate.logging.LogDirSettings;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,8 +27,11 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>安全边界：
  * <ul>
  *   <li>拷贝<b>不覆盖</b>已存在文件——迁移窗口内的新写入（新根侧）不会被旧数据盖掉；</li>
- *   <li>目标不得位于旧根内部（防递归自拷）；目标已存在且非空 → 拒绝（引导先清空）；</li>
- *   <li>迁移窗口内避免上传附件/生成媒体（copy 后切换，窗口内的旧根新写入不会跟迁）——UI 提示；</li>
+ *   <li>目标不得位于旧根内部（防递归自拷）；目标已存在且非空 → 拒绝（引导先清空）；
+ *       系统目录拒绝（对齐日志目录口径，{@link LogDirSettings#assertNotSystemDir}）；</li>
+ *   <li>拷贝完成后做第二遍增量补拷（mtime > startedAt），消除「拷贝期间写入旧根 →
+ *       指针切到新根后文件留在旧根」的丢失窗口（2026-12-11 评审 P1）；</li>
+ *   <li>迁移窗口内避免上传附件/生成媒体（copy 后切换，残余窗口=第二遍扫描期间的毫秒级新写入）——UI 提示；</li>
  *   <li>单飞：RUNNING 中拒绝再次 start；失败置 ERROR 可重试（已拷文件因不覆盖天然幂等）。</li>
  * </ul>
  */
@@ -69,6 +73,9 @@ public class StorageMigrationService {
             throw new IllegalArgumentException("目标路径不能为空");
         }
         Path target = Paths.get(rawTarget.trim()).toAbsolutePath().normalize();
+        // 系统目录拒绝（C:\Windows、Program Files 等）：迁移整树拷贝几十万小文件进系统目录
+        // 既脏写也可能卡死扫描——对齐日志目录先例（2026-12-11 评审 P3-3）
+        LogDirSettings.assertNotSystemDir(target);
         Path old = storagePaths.root();
         if (target.equals(old)) {
             throw new IllegalArgumentException("与当前存储目录相同");
@@ -100,19 +107,28 @@ public class StorageMigrationService {
         to = target;
         startedAt = System.currentTimeMillis();
         Path src = old;
-        worker.submit(() -> {
-            try {
-                log.info("存储迁移开始: {} → {}", src, target);
-                copyTree(src, target);
-                storagePaths.set(target.toString());
-                state = State.DONE;
-                log.info("存储迁移完成（{} 个文件）: {}", copiedFiles.get(), target);
-            } catch (Exception e) {
-                error = String.valueOf(e.getMessage());
-                state = State.ERROR;
-                log.warn("存储迁移失败: {}", e.getMessage(), e);
-            }
-        });
+        try {
+            worker.submit(() -> {
+                try {
+                    log.info("存储迁移开始: {} → {}", src, target);
+                    copyTree(src, target);
+                    catchUpTree(src, target);
+                    storagePaths.set(target.toString());
+                    state = State.DONE;
+                    log.info("存储迁移完成（{} 个文件）: {}", copiedFiles.get(), target);
+                } catch (Exception e) {
+                    error = String.valueOf(e.getMessage());
+                    state = State.ERROR;
+                    log.warn("存储迁移失败: {}", e.getMessage(), e);
+                }
+            });
+        } catch (RuntimeException e) {
+            // submit 被拒（如应用关闭中）回滚状态机，避免 state 卡 RUNNING 锁死单飞无法重试
+            // （2026-12-11 评审 P3-2：RUNNING 必须只在任务确实接管后才生效）
+            state = State.IDLE;
+            error = "迁移任务提交失败: " + e.getMessage();
+            throw new IllegalStateException(error, e);
+        }
         return status();
     }
 
@@ -128,8 +144,8 @@ public class StorageMigrationService {
         return out;
     }
 
-    /** 递归拷贝：不覆盖已存在文件（迁移窗口内新根侧的新写入优先）。 */
-    private void copyTree(Path src, Path dst) throws IOException {
+    /** 递归拷贝：不覆盖已存在文件。包内可见供测试覆盖注入失败。 */
+    void copyTree(Path src, Path dst) throws IOException {
         Files.walkFileTree(src, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
@@ -142,6 +158,29 @@ public class StorageMigrationService {
                 Path targetFile = dst.resolve(src.relativize(file).toString());
                 if (!Files.exists(targetFile)) {
                     Files.copy(file, targetFile, StandardCopyOption.COPY_ATTRIBUTES);
+                    copiedFiles.incrementAndGet();
+                }
+                return FileVisitResult.CONTINUE;
+            }
+        });
+    }
+
+    /**
+     * 第二遍增量补拷（2026-12-11 评审 P1）：第一遍 copyTree 走完后，把窗口期写入/修改旧根
+     * 的文件（mtime > startedAt）补拷到新根，消除「拷贝之后才落盘 → 指针切到新根后文件
+     * 永久留在旧根」的丢失窗口。迁移期间 set() 未调用、所有组件仍写旧根——新根侧无新写入，
+     * 覆盖拷安全（也顺带把「第一遍拷旧版、之后又被改」的文件覆盖为最新）。残余窗口=本遍
+     * 扫描期间的新写入，全树增量扫描毫秒级完成，可忽略。
+     */
+    private void catchUpTree(Path src, Path dst) throws IOException {
+        Files.walkFileTree(src, new SimpleFileVisitor<>() {
+            @Override
+            public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                if (attrs.lastModifiedTime().toMillis() > startedAt) {
+                    Path targetFile = dst.resolve(src.relativize(file).toString());
+                    Files.createDirectories(targetFile.getParent());
+                    Files.copy(file, targetFile, StandardCopyOption.COPY_ATTRIBUTES,
+                            StandardCopyOption.REPLACE_EXISTING);
                     copiedFiles.incrementAndGet();
                 }
                 return FileVisitResult.CONTINUE;

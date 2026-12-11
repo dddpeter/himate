@@ -96,8 +96,10 @@ public class LogDirSettings {
      *
      * <p>允许范围：用户目录、应用数据目录、其他数据盘路径；拒绝盘符根、
      * Windows/Program Files/ProgramData 与类 Unix 系统目录。
+     *
+     * <p>public 供存储根迁移等同类写入面复用（2026-12-11 评审 P3-3）。
      */
-    static void assertNotSystemDir(Path dir) {
+    public static void assertNotSystemDir(Path dir) {
         Path target = dir.toAbsolutePath().normalize();
         for (Path blocked : systemDirs()) {
             if (target.startsWith(blocked)) {

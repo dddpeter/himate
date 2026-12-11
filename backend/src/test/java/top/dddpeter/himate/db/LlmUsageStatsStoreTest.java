@@ -6,6 +6,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 
 import java.nio.file.Path;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Map;
 
@@ -34,6 +36,56 @@ class LlmUsageStatsStoreTest {
 
     private static long asLong(Object v) {
         return v instanceof Number n ? n.longValue() : 0L;
+    }
+
+    @Test
+    void 小时趋势按localtime分槽_跨天边界与0点23点归槽正确() {
+        // 直接插固定 ts 行（record* 内部取 now，无法造历史时刻）：
+        // 昨天 23:10（< fromTs 应过滤）、今天 00:05（槽 00）、01:05（槽 01）、23:30/23:40（槽 23）
+        var ds = new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("hour.db").toAbsolutePath());
+        var jdbc = new JdbcTemplate(ds);
+        DbConfig.initSchema(jdbc);
+        LlmUsageStatsStore store = new LlmUsageStatsStore(jdbc);
+
+        // localtime 口径：ts 构造与 SQLite strftime('localtime') 同用 JVM 时区，跨时区可重入
+        ZoneId zone = ZoneId.systemDefault();
+        long today0000 = LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli();
+        long yesterday2310 = today0000 - 50 * 60_000L;
+        long today0005 = today0000 + 5 * 60_000L;
+        long today0105 = today0000 + 65 * 60_000L;
+        long today2330 = today0000 + 23 * 3_600_000L + 30 * 60_000L;
+        long today2340 = today2330 + 10 * 60_000L;
+
+        jdbc.update("INSERT INTO llm_call_stats(ts, provider, model, input_tokens, output_tokens, success) "
+                + "VALUES (?,?,?,?,?,1)", yesterday2310, "智谱", "glm-5", 111, 11);
+        jdbc.update("INSERT INTO llm_call_stats(ts, provider, model, input_tokens, output_tokens, success) "
+                + "VALUES (?,?,?,?,?,1)", today0005, "智谱", "glm-5", 200, 20);
+        jdbc.update("INSERT INTO llm_call_stats(ts, provider, model, input_tokens, output_tokens, success) "
+                + "VALUES (?,?,?,?,?,1)", today0105, "智谱", "glm-5", 300, 30);
+        jdbc.update("INSERT INTO llm_call_stats(ts, provider, model, input_tokens, output_tokens, success) "
+                + "VALUES (?,?,?,?,?,1)", today2330, "智谱", "glm-5", 400, 40);
+
+        List<Map<String, Object>> trend = store.llmTrendByHour(today0000);
+        assertEquals(3, trend.size(), "昨天 23 点行应被 fromTs 过滤，剩 00/01/23 三槽");
+        assertEquals("00", trend.get(0).get("day"));
+        assertEquals(200, asLong(trend.get(0).get("in_tokens")));
+        assertEquals("01", trend.get(1).get("day"));
+        assertEquals("23", trend.get(2).get("day"), "23 点边界应归槽 23");
+        assertEquals(400, asLong(trend.get(2).get("in_tokens")));
+
+        jdbc.update("INSERT INTO tool_call_stats(ts, tool_name, success) VALUES (?,?,1)", yesterday2310, "shell");
+        jdbc.update("INSERT INTO tool_call_stats(ts, tool_name, success) VALUES (?,?,1)", today0005, "shell");
+        jdbc.update("INSERT INTO tool_call_stats(ts, tool_name, success) VALUES (?,?,1)", today2330, "shell");
+        jdbc.update("INSERT INTO tool_call_stats(ts, tool_name, success) VALUES (?,?,0)", today2340, "shell");
+
+        List<Map<String, Object>> toolTrend = store.toolTrendByHour(today0000);
+        assertEquals(2, toolTrend.size(), "工具侧同口径：昨天行过滤，剩 00/23");
+        assertEquals("00", toolTrend.get(0).get("day"));
+        assertEquals(1, asLong(toolTrend.get(0).get("calls")));
+        assertEquals("23", toolTrend.get(1).get("day"));
+        assertEquals(2, asLong(toolTrend.get(1).get("calls")));
+        assertEquals(1, asLong(toolTrend.get(1).get("fails")));
     }
 
     @Test

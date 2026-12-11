@@ -9,6 +9,7 @@ import org.springframework.web.servlet.resource.ResourceResolverChain;
 import top.dddpeter.himate.tools.StoragePathService;
 
 import jakarta.servlet.http.HttpServletRequest;
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -51,10 +52,20 @@ public class WebMvcConfig implements WebMvcConfigurer {
             }
             Path root = storagePaths.root();
             Path target = root.resolve(requestPath).normalize();
-            if (!target.startsWith(root) || !target.toFile().isFile()) {
+            if (!target.toFile().isFile()) {
                 return null; // 越界或非文件 → 404
             }
-            return new FileSystemResource(target.toFile());
+            // 真实路径比对：存储根内可能被放入指向外部的符号链接（如经 shell 工具创建），
+            // 词法 normalize 防不住，必须 toRealPath 后再比对（对齐 FileTools.realOf，2026-12-11 评审 P2-1）
+            try {
+                Path realTarget = target.toRealPath();
+                if (!realTarget.startsWith(root.toRealPath())) {
+                    return null; // 链接解析后越界 → 404
+                }
+                return new FileSystemResource(realTarget.toFile());
+            } catch (IOException e) {
+                return null; // 链接解析失败（悬空等）→ 404
+            }
         }
 
         @Override

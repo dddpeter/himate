@@ -4,8 +4,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import top.dddpeter.himate.db.SessionMetaStore;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -100,4 +102,87 @@ class StorageMigrationServiceTest {
             Thread.sleep(50);
         }
     }
-}
+
+    @Test
+    void 迁移失败置ERROR且可重试() throws Exception {
+        Path old = tmp.resolve("old");
+        Files.createDirectories(old);
+        Files.writeString(old.resolve("a.txt"), "a");
+        StoragePathService paths = newService(old);
+        AtomicBoolean fail = new AtomicBoolean(true);
+        StorageMigrationService migration = new StorageMigrationService(paths) {
+            @Override
+            void copyTree(Path src, Path dst) throws IOException {
+                if (fail.get()) {
+                    throw new IOException("注入拷贝失败");
+                }
+                super.copyTree(src, dst);
+            }
+        };
+        Path target = tmp.resolve("new");
+
+        migration.start(target.toString());
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!"error".equals(migration.status().get("state")) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("error", migration.status().get("state"), "拷贝失败应置 ERROR");
+        assertTrue(String.valueOf(migration.status().get("error")).contains("注入拷贝失败"), "失败原因应可查");
+        assertEquals(old, paths.root(), "失败不得切根");
+
+        // ERROR 后可重试：同一目标、注入解除后应走完 copy → catchUp → set
+        fail.set(false);
+        var retried = migration.start(target.toString());
+        assertEquals("running", retried.get("state"));
+        deadline = System.currentTimeMillis() + 5000;
+        while (!"done".equals(migration.status().get("state")) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("done", migration.status().get("state"), "重试应成功");
+        assertEquals(target, paths.root(), "重试成功后切根");
+        assertTrue(Files.exists(target.resolve("a.txt")), "重试后文件应完整拷入");
+    }
+
+    @Test
+    void 系统目录目标拒绝() throws Exception {
+        Path old = tmp.resolve("old");
+        Files.createDirectories(old);
+        StorageMigrationService migration = new StorageMigrationService(newService(old));
+        boolean windows = System.getProperty("os.name", "").toLowerCase().contains("win");
+        String systemDir = windows
+                ? Path.of(System.getProperty("user.home")).getRoot().resolve("Windows").resolve("himate-mig").toString()
+                : "/etc/himate-mig";
+        assertThrows(IllegalArgumentException.class, () -> migration.start(systemDir),
+                "系统目录必须拒绝（对齐日志目录口径）");
+    }
+
+    @Test
+    void 迁移窗口内旧根新写入会被补拷_不留在旧根() throws Exception {
+        Path old = tmp.resolve("old");
+        Files.createDirectories(old);
+        Files.writeString(old.resolve("early.txt"), "v1");
+        StoragePathService paths = newService(old);
+        StorageMigrationService migration = new StorageMigrationService(paths) {
+            @Override
+            void copyTree(Path src, Path dst) throws IOException {
+                super.copyTree(src, dst);
+                // 模拟「第一遍拷贝之后才落盘」的旧根新写入（mtime 必然 > startedAt）
+                try {
+                    Files.writeString(src.resolve("late.txt"), "v2");
+                } catch (java.io.IOException ignored) {
+                    // 极少数 FS 时机问题不阻塞断言
+                }
+            }
+        };
+        Path target = tmp.resolve("new");
+        migration.start(target.toString());
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!"done".equals(migration.status().get("state")) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("done", migration.status().get("state"));
+        assertTrue(Files.exists(target.resolve("late.txt")), "窗口期写入应由第二遍增量补拷带走");
+        assertEquals("v2", Files.readString(target.resolve("late.txt")));
+        assertTrue(Files.exists(target.resolve("early.txt")));
+    }
+} 
