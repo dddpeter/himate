@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
-import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
+import { health, fetchAppVersion, compactSession, type ProjectDto } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.css'
@@ -606,9 +606,6 @@ const PROJECTS_SECTION_ID = '__projects_section__'
 const RECENT_VISIBLE = 5
 /** 分组「更早会话」折叠区在折叠集合中的键（前缀避免与项目 id/哨兵 id 撞车） */
 const olderKeyOf = (groupId: string) => `older:${groupId}`
-/** 更早会话展开态的持久化键（存储为 JSON 数组） */
-const OLDER_EXPANDED_KEY = 'sidebar.olderExpanded'
-
 function readCollapsedProjects(): Set<string> {
   try {
     const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY)
