@@ -2,7 +2,10 @@ package top.dddpeter.himate.runtime;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
+
+import top.dddpeter.himate.auth.AgentTokenService;
 
 import java.io.InputStream;
 import java.nio.charset.Charset;
@@ -79,6 +82,20 @@ public class SubprocessEnv {
 
     private final boolean windows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
 
+    /** agent 回环凭证供给（Spring 注入；null = 测试直构，不注入凭证变量）。 */
+    private final AgentTokenService agentToken;
+
+    /** Spring 装配入口：存在两个构造器时必须显式标注，否则启动失败。 */
+    @Autowired
+    public SubprocessEnv(AgentTokenService agentToken) {
+        this.agentToken = agentToken;
+    }
+
+    /** 测试直构：无凭证注入，行为与旧版完全一致。 */
+    public SubprocessEnv() {
+        this.agentToken = null;
+    }
+
     private volatile Map<String, String> cache;
     private volatile long cacheAt;
 
@@ -101,11 +118,28 @@ public class SubprocessEnv {
         }
     }
 
-    /** shell 命令子进程环境：完整用户环境 − 凭证名变量 + 显式覆盖（覆盖不过滤）。 */
+    /** shell 命令子进程环境：完整用户环境 − 凭证名变量 + agent 回环凭证 + 显式覆盖（覆盖不过滤）。 */
     public Map<String, String> forShell(Map<String, String> overrides) {
         Map<String, String> env = filterCredentials(mergedUserEnv());
+        appendAgentCredentials(env);
         applyOverrides(env, overrides);
         return env;
+    }
+
+    /**
+     * agent 回环凭证注入（PLAN-AUTH 补充通道）：agent 用 curl 调本实例 API 时
+     * 无浏览器登录态，靠 {@code X-Agent-Token} 头 + 实例凭证通过 AuthFilter。
+     * 变量在凭证过滤之后写入（名字含 TOKEN，过滤名单会误伤）；显式 overrides 仍可覆盖。
+     */
+    private void appendAgentCredentials(Map<String, String> env) {
+        if (agentToken == null) {
+            return;
+        }
+        env.put(AgentTokenService.ENV_TOKEN, agentToken.token());
+        String baseUrl = agentToken.baseUrl();
+        if (!baseUrl.isEmpty()) {
+            env.put(AgentTokenService.ENV_BASE_URL, baseUrl);
+        }
     }
 
     /**

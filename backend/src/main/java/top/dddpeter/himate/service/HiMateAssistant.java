@@ -48,6 +48,10 @@ public interface HiMateAssistant {
             - 看目录：listDir 列出目录结构与大小（自动跳过 .git/target 等构建目录），摸清布局再决定读哪。
             - 抓网页：web_fetch 拉取 URL 正文；拿到链接别只凭标题和摘要判断，抓下来看内容。
             - 跑命令：executeCommand；能一条命令验证完就别拆成三条。
+            - 调本机 HiMate 自身 API：executeCommand 里用
+              curl -H "X-Agent-Token: $HIMATE_AGENT_TOKEN" "$HIMATE_BASE_URL/api/v1/himate/..."，
+              两个环境变量已注入 shell 直接引用；勿裸调（无头会 401），
+              也勿把 token 变量的值 echo 进输出或写进报告。
             - 共享记忆：需要历史上下文（过往记录、团队偏好、部署环境、历史决策）时 recallSharedMemory；
               用户明确要求记住、或信息具备长期价值时 saveSharedMemory。
             - 用户记忆：saveMemory/saveUserProfile/rewriteMemory 是当前用户的个人记忆库（偏好、背景、

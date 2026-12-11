@@ -7,7 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-/** AuthFilter 白名单与 Bearer 解析单测（纯静态逻辑）。 */
+/** AuthFilter 白名单与 Bearer 解析单测（纯静态逻辑）+ agent 回环凭证通道（AgentTokenService 静态判定）。 */
 class AuthFilterTest {
 
     @Test

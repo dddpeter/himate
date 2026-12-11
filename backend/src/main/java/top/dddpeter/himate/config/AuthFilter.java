@@ -6,6 +6,7 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
+import top.dddpeter.himate.auth.AgentTokenService;
 import top.dddpeter.himate.auth.AuthService;
 
 import jakarta.servlet.Filter;
@@ -35,6 +36,10 @@ import java.nio.charset.StandardCharsets;
  * ⑤ /api/health（免认证存活探测：外部监控约定路径，只回显 status=UP 无敏感数据，
  *    LocalOnlyFilter 仍先行；深度自检 /api/v1/himate/health/deep 不在豁免之列）。
  * SSE 流式端点为 POST + fetch，标准 header 鉴权可用，不在豁免之列。
+ *
+ * <p>补充通道：agent 经 shell 工具 HTTP 自调本实例时无法携带浏览器登录态，
+ * 凭 {@link AgentTokenService}（X-Agent-Token + 仅回环来源）放行——
+ * 与登录态解耦，不受 JWT 过期/改密影响；局域网来源带凭证也拒。
  */
 @Component
 @Order(2)
@@ -50,9 +55,11 @@ public class AuthFilter implements Filter {
     static final String HEALTH_PATH = "/api/health";
 
     private final AuthService authService;
+    private final AgentTokenService agentToken;
 
-    public AuthFilter(AuthService authService) {
+    public AuthFilter(AuthService authService, AgentTokenService agentToken) {
         this.authService = authService;
+        this.agentToken = agentToken;
     }
 
     @Override
@@ -71,7 +78,9 @@ public class AuthFilter implements Filter {
             chain.doFilter(request, response);
             return;
         }
-        boolean authenticated = authService.verifyToken(token);
+        boolean authenticated = authService.verifyToken(token)
+                || agentToken.matches(RequestSource.remoteOf(req),
+                        req.getHeader(AgentTokenService.TOKEN_HEADER));
         req.setAttribute(RequestSource.ATTR_AUTHENTICATED, authenticated);
         if (!authenticated) {
             log.info("拒绝未认证请求: remote={} uri={}", RequestSource.remoteOf(req), uri);

@@ -2,6 +2,8 @@ package top.dddpeter.himate.runtime;
 
 import org.junit.jupiter.api.Test;
 
+import top.dddpeter.himate.auth.AgentTokenService;
+
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -118,6 +120,31 @@ class SubprocessEnvTest {
         Map<String, String> env = new SubprocessEnv().forShell(Map.of("MY_API_KEY", "explicit"));
         assertEquals("explicit", env.get("MY_API_KEY"), "显式覆盖是用户意图，不参与凭证过滤");
         assertTrue(env.keySet().stream().anyMatch(k -> k.equalsIgnoreCase("PATH")), "PATH 必须保留");
+    }
+
+    @Test
+    void forShell_注入agent回环凭证_无凭证供给时不注入() {
+        // Spring 装配：有 AgentTokenService 时注入凭证；端口未初始化时只注凭证不注 base URL
+        AgentTokenService service = new AgentTokenService();
+        Map<String, String> env = new SubprocessEnv(service).forShell(Map.of());
+        assertEquals(service.token(), env.get(AgentTokenService.ENV_TOKEN), "凭证本体必须注入（curl -H 拼装用）");
+        assertFalse(env.containsKey(AgentTokenService.ENV_BASE_URL), "端口未知时不得注入空/残缺 base URL");
+
+        // 测试直构（无 service）：不注入，行为同旧版
+        assertFalse(new SubprocessEnv().forShell(Map.of()).containsKey(AgentTokenService.ENV_TOKEN),
+                "无凭证供给时不得出现残留变量");
+    }
+
+    @Test
+    void forShell_注入的凭证不被凭证名过滤误伤且显式覆盖最高优先() {
+        AgentTokenService service = new AgentTokenService();
+        SubprocessEnv envFactory = new SubprocessEnv(service);
+        // 变量名含 TOKEN，若先过滤后误加会丢——注入必须发生在过滤之后
+        Map<String, String> env = envFactory.forShell(Map.of());
+        assertEquals(service.token(), env.get(AgentTokenService.ENV_TOKEN));
+        // 用户显式传同名变量（mock/隔离场景）可覆盖注入值
+        Map<String, String> overridden = envFactory.forShell(Map.of(AgentTokenService.ENV_TOKEN, "mock"));
+        assertEquals("mock", overridden.get(AgentTokenService.ENV_TOKEN), "显式 overrides 最高优先");
     }
 
     // ==================== MCP stdio 出口 ====================
