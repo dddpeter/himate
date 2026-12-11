@@ -3,6 +3,8 @@ package top.dddpeter.himate.config;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import top.dddpeter.himate.auth.AgentTokenService;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,5 +45,28 @@ class AuthFilterTest {
         assertEquals(null, AuthFilter.bearerOf(""));
         assertEquals(null, AuthFilter.bearerOf("Basic dXNlcjpwYXNz"), "非 Bearer 不解析");
         assertEquals(null, AuthFilter.bearerOf("Bearer   "), "空 token 视为无");
+    }
+
+    @Test
+    @DisplayName("X-Agent-Token 回环凭证: 回环源+匹配放行, 非回环源拒绝")
+    void agentToken() {
+        AgentTokenService agentTokenService = new AgentTokenService();
+        String validToken = agentTokenService.token(); // 获取实例的真实 token
+
+        // 回环源 + 有效 token -> 放行
+        assertTrue(agentTokenService.matches("127.0.0.1", validToken));
+        assertTrue(agentTokenService.matches("::1", validToken));
+        assertTrue(agentTokenService.matches("0:0:0:0:0:0:0:1", validToken));
+
+        // 非回环地址 -> 拒绝
+        assertFalse(agentTokenService.matches("192.168.1.1", validToken));
+        assertFalse(agentTokenService.matches("10.0.0.1", validToken));
+
+        // token 不匹配 -> 拒绝
+        assertFalse(agentTokenService.matches("127.0.0.1", "b".repeat(64)));
+
+        // null/空 token -> 拒绝
+        assertFalse(agentTokenService.matches("127.0.0.1", null));
+        assertFalse(agentTokenService.matches("127.0.0.1", ""));
     }
 }
