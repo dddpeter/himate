@@ -143,7 +143,7 @@ OK_STARTED=""
 for i in $(seq 1 60); do
   sleep 1
   # 只认本轮启动之后的 Started（防读到上轮旧日志）
-  LINE=$(tail -5 "$LOG" 2>/dev/null | grep "Started HiMateApplication" | tail -1 || true)
+  LINE=$(tail -40 "$LOG" 2>/dev/null | grep "Started HiMateApplication" | tail -1 || true)
   if [ -n "$LINE" ]; then
     TS=$(echo "$LINE" | grep -oE '^[0-9]{2}:[0-9]{2}:[0-9]{2}' | awk -F: '{print $1*3600+$2*60+$3}')
     TODAY=$(( $(date +%H) * 3600 + 10#$(date +%M) * 60 + 10#$(date +%S) ))
