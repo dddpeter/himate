@@ -149,6 +149,18 @@ public class DbConfig {
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_session"
                 + " ON memory_checkpoints(session_id, seq)");
+        // 会话任务清单（todo_write，吸收自 agentscope-java builtin/TodoTools 的全量替换语义）：
+        // 每会话一份有序清单，seq 为 1..n 展示顺序，全量替换时重排；priority 可空
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS todos (
+                    session_id TEXT NOT NULL,
+                    seq        INTEGER NOT NULL,                -- 会话内顺序 1..n
+                    content    TEXT NOT NULL,
+                    status     TEXT NOT NULL DEFAULT 'pending', -- pending / in_progress / completed
+                    priority   TEXT,                            -- high / medium / low（可空）
+                    updated_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (session_id, seq)
+                )""");
         // Agent 回合持久化：一次流式回复的生命周期（含未完成工具调用与审批记录，JSON 列）。
         // 日志性质——写失败不影响对话；status 见 AgentTurnStore 常量（RUNNING/AWAITING_APPROVAL/COMPLETED/FAILED/INTERRUPTED）
         jdbc.execute("""

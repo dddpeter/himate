@@ -27,6 +27,7 @@ import top.dddpeter.himate.skills.SkillRegistry;
 import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
 import top.dddpeter.himate.tools.FileTools;
+import top.dddpeter.himate.tools.TodoTools;
 import top.dddpeter.himate.tools.ShellTools;
 import top.dddpeter.himate.web.WebFetchTools;
 
@@ -117,6 +118,7 @@ public class AssistantRegistry {
     private final SkillTools skillTools;
     private final ShellTools shellTools;
     private final FileTools fileTools;
+    private final TodoTools todoTools;
     private final WebFetchTools webFetchTools;
     private final CouponTools couponTools;
     private final top.dddpeter.himate.cron.CronTools cronTools;
@@ -194,6 +196,7 @@ public class AssistantRegistry {
                              SkillTools skillTools,
                              ShellTools shellTools,
                              FileTools fileTools,
+                             TodoTools todoTools,
                              WebFetchTools webFetchTools,
                              CouponTools couponTools,
                              top.dddpeter.himate.cron.CronTools cronTools,
@@ -221,6 +224,7 @@ public class AssistantRegistry {
         this.skillTools = skillTools;
         this.shellTools = shellTools;
         this.fileTools = fileTools;
+        this.todoTools = todoTools;
         this.webFetchTools = webFetchTools;
         this.couponTools = couponTools;
         this.cronTools = cronTools;
@@ -881,6 +885,7 @@ public class AssistantRegistry {
                 tools.add(historyRecallTools);
                 tools.add(shellTools);
                 tools.add(fileTools);
+                tools.add(todoTools);
                 tools.add(webFetchTools);
                 tools.add(couponTools);
                 tools.add(cronTools);
@@ -893,6 +898,7 @@ public class AssistantRegistry {
                 tools.add(historyRecallTools);
                 tools.add(shellTools);
                 tools.add(fileTools);
+                tools.add(todoTools);
                 tools.add(webFetchTools);
             }
             case DOCQA -> {
