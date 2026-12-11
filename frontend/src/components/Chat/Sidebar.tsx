@@ -610,7 +610,8 @@ const olderKeyOf = (groupId: string) => `older:${groupId}`
 function readCollapsedProjects(): Set<string> {
   try {
     const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY)
-    return new Set(raw ? (JSON.parse(raw) as string[]) : [])
+    // older:* 键已解耦为纯内存默认收起态（刷新后必须自动收起），历史落盘数据一律丢弃
+    return new Set(raw ? (JSON.parse(raw) as string[]).filter((k) => !k.startsWith('older:')) : [])
   } catch {
     return new Set()
   }
@@ -865,10 +866,13 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     + (autoKey ? autoKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 11) : 0)
     + search.length
 
-  /** 「更早会话」区是否处于收起视图：持久化折叠 且 不在本次程序自动展开名单里 */
+  /** 「更早会话」区是否处于收起视图：默认收起（2026-12-11 口径：刷新后必须自动收起，
+   *  恢复会话在折叠区也不例外）；仅本次会话内「用户点击折叠头展开」或「点击 older 会话
+   *  临时展开」时可见——展开态纯内存不落盘，不再依赖 collapsedProjects 持久化
+   *  （旧实现无持久键时默认展开，正是“桌面端刷新后依然自动展开”的根因） */
   const olderViewCollapsed = (groupId: string) => {
     const key = olderKeyOf(groupId)
-    return collapsedProjects.has(key) && !autoExpandedOlder.has(key)
+    return !autoExpandedOlder.has(key)
   }
 
   /** 「更早会话」折叠区头（分组尾部）：与分区头同交互，缩进一档 */
@@ -882,16 +886,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         data-tip={collapsed ? `展开更早的 ${count} 条会话` : '折叠更早会话'}
         aria-expanded={!collapsed}
         onClick={() => {
-          if (!autoExpandedOlder.has(key)) {
-            toggleProjectCollapse(key)
-          }
-          // 临时展开态下点击 = 用户要收起：只清临时态回到持久化折叠视图，不走 toggle——
-          // 临时展开只在落盘「收起」前提下存在，toggle 会移除持久键（变展开持久态），
-          // 用户得点两次才收得动（2026-12-12 实测修复）；常规态 toggle 后同样清残留临时态
+          // 内存态 toggle：展开/收起都不落盘——刷新后一律回到收起默认态（口径）。
+          // 不再写 collapsedProjects：older:* 键与项目分区折叠彻底解耦，
+          // 也免去旧语义“临时展开下点击只清临时态”的双态叠加复杂度
           setAutoExpandedOlder((prev) => {
-            if (!prev.has(key)) return prev
             const next = new Set(prev)
-            next.delete(key)
+            if (next.has(key)) {
+              next.delete(key)
+            } else {
+              next.add(key)
+            }
             return next
           })
         }}
@@ -947,8 +951,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     const groupId = inProject ? meta.projectId! : UNGROUPED_ID
     const list = inProject ? (byProject.get(groupId) ?? []) : ungrouped
     const olderKey = olderKeyOf(groupId)
-    if (list.findIndex((s) => s.id === sessionId) >= RECENT_VISIBLE && collapsedProjects.has(olderKey)) {
-      // 仅视图层展开（不写 localStorage）：刷新后回到持久化折叠态；用户点击折叠条时清除本临时态
+    if (list.findIndex((s) => s.id === sessionId) >= RECENT_VISIBLE) {
+      // 仅视图层展开（不写 localStorage）：默认态已收起，点击来源直切 older 会话时临时撑开；
+      // 用户点折叠头收起后本 effect 不会重跑（autoExpandedOlder 不在依赖里），收起保持
       setAutoExpandedOlder((prev) => (prev.has(olderKey) ? prev : new Set(prev).add(olderKey)))
     } else {
       // 当前会话不在该组 older 区：清掉同组残留的临时展开，视图回到持久化折叠态
@@ -961,7 +966,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     }
     // byProject/ungrouped 由 sessions/projects 派生，effect 重跑成本可忽略
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, sessions, projects, collapsedProjects, searchActive])
+  }, [sessionId, sessions, projects, searchActive])
 
   /** 「项目」分区自身是否折叠（一级）：只控制项目条目这一层的显隐，
    *  不动各项目内部的会话展开状态——它们由 collapsedProjects 里各自的 id 独立记忆 */
