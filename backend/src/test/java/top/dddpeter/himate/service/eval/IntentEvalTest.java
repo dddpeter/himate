@@ -38,6 +38,8 @@ class IntentEvalTest {
             new Case("chat-2", "帮我写一首关于春天的诗", Map.of("fenced", "```json\n{\"intent\":\"chat\",\"imagePrompt\":\"\"}\n```"), "SIMPLE_CHAT", false),
             new Case("chat-3", "把这段话翻译成英文：今天天气不错", Map.of("chatty", "分类结果：{\"intent\":\"chat\",\"imagePrompt\":\"\"} 请查收"), "SIMPLE_CHAT", false),
             new Case("chat-4", "什么是量子纠缠？", Map.of("trailingComma", "{\"intent\":\"chat\",\"imagePrompt\":\"\",}"), "SIMPLE_CHAT", false),
+            // 2026-12-11 事故原句：否定语境必须判 chat（曾被判 ppt，连生三份无关演示文稿）
+            new Case("chat-5", "不要生成ppt，这是个思考文档，我想查问题", Map.of("clean", "{\"intent\":\"chat\",\"imagePrompt\":\"\",\"pptTopic\":\"\"}"), "SIMPLE_CHAT", false),
             // ---- research ----
             new Case("res-1", "调研一下 2026 年多模态大模型的发展", Map.of("clean", "{\"intent\":\"research\",\"imagePrompt\":\"\"}"), "RESEARCH", false),
             new Case("res-2", "帮我查一下 SearXNG 和 Google 的区别", Map.of("fenced", "```json\n{\"intent\":\"research\",\"imagePrompt\":\"\"}\n```"), "RESEARCH", false),
@@ -57,7 +59,11 @@ class IntentEvalTest {
             new Case("ppt-1", "做一份关于AI趋势的ppt", Map.of("clean", "{\"intent\":\"ppt\",\"imagePrompt\":\"\"}"), "MEDIA_GENERATION", false),
             new Case("ppt-2", "生成一份演示文稿", Map.of("chatty", "{\"intent\":\"ppt\",\"imagePrompt\":\"\"} 已完成分类"), "MEDIA_GENERATION", false),
             new Case("ppt-3", "做个汇报材料的幻灯片", Map.of("fenced", "```json\n{\"intent\":\"ppt\",\"imagePrompt\":\"\"}\n```"), "MEDIA_GENERATION", false),
-            new Case("ppt-4", "帮我出一份 deck", Map.of("trailingComma", "{\"intent\":\"ppt\",\"imagePrompt\":\"\",}"), "MEDIA_GENERATION", false)
+            new Case("ppt-4", "帮我出一份 deck", Map.of("trailingComma", "{\"intent\":\"ppt\",\"imagePrompt\":\"\",}"), "MEDIA_GENERATION", false),
+            // 无 ppt 字样的语义请求：关键词表覆盖不到，只能靠语义判定（2026-12-11 语义化改造）
+            new Case("ppt-5", "把刚才讨论的整理成十页、周一给客户讲的汇报",
+                    Map.of("clean", "{\"intent\":\"ppt\",\"imagePrompt\":\"\",\"pptTopic\":\"面向客户的方案汇报\"}"),
+                    "MEDIA_GENERATION", false)
     );
 
     private final top.dddpeter.himate.service.LlmOutputParser parser =
@@ -97,7 +103,7 @@ class IntentEvalTest {
         }
         assertTrue(failures.isEmpty(),
                 "解析/路由失败 " + failures.size() + " 条:\n" + String.join("\n", failures));
-        assertEquals(20, total, "标注集样本数应为 20");
+        assertEquals(22, total, "标注集样本数应为 22");
     }
 
     @Test
@@ -121,9 +127,24 @@ class IntentEvalTest {
         assertTrue(failures.isEmpty(), "imagePrompt 校验失败:\n" + String.join("\n", failures));
     }
 
+    /** pptTopic 字段契约：仅 ppt 意图时取用，且空串/缺失统一归一为 null（handleMedia 走兜底提炼）。 */
     @Test
-    void 防御层_垃圾输出统一降级为PARSE_FAIL() {
-        assertNull(parser.parseLlmJson("这不是 JSON，模型抽风了"));
+    void 路由层_pptTopic契约() {
+        JSONObject withTopic = parser.parseLlmJson(
+                "{\"intent\":\"ppt\",\"imagePrompt\":\"\",\"pptTopic\":\"AI 趋势概览\"}");
+        assertEquals("AI 趋势概览", top.dddpeter.himate.service.LlmOutputParser.validString(withTopic, "pptTopic", 60));
+
+        JSONObject emptyTopic = parser.parseLlmJson("{\"intent\":\"ppt\",\"imagePrompt\":\"\",\"pptTopic\":\"\"}");
+        assertNull(top.dddpeter.himate.service.LlmOutputParser.validString(emptyTopic, "pptTopic", 60),
+                "空主题视为缺失，由 handleMedia 回退到 extractPptTopic");
+
+        JSONObject missingField = parser.parseLlmJson("{\"intent\":\"ppt\",\"imagePrompt\":\"\"}");
+        assertNull(top.dddpeter.himate.service.LlmOutputParser.validString(missingField, "pptTopic", 60),
+                "老格式输出也不能炸");
+    }
+
+    @Test
+    void 防御层_垃圾输出统一降级为PARSE_FAIL() {        assertNull(parser.parseLlmJson("这不是 JSON，模型抽风了"));
         assertNull(parser.parseLlmJson(""));
         assertNull(parser.parseLlmJson(null));
         assertNull(parser.parseLlmJson("{\"intent\":}"));  // 残缺 JSON

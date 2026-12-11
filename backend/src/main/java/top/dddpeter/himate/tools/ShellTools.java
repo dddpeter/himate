@@ -291,6 +291,22 @@ public class ShellTools {
             }
             sb.append("\n--- stdout ---\n").append(outText.isBlank() ? "(空)" : outText);
             sb.append("\n--- stderr ---\n").append(errText.isBlank() ? "(空)" : errText);
+            // 静默失败归因（2026-12-11 死循环实证）：退出码 0 但两路输出全空，模型会当成
+            // 「命令成功但没输出」而反复换包装重发（同一 mvn test 换了 20+ 种写法，单轮 48 次
+            // 工具调用）。真实原因多是 shell 语法不匹配——Windows 风格 cd/powershell 包装在
+            // bash 下不生效。把可能性直接讲明，避免模型把外壳差异误当「换路」。
+            if (finished && process.exitValue() == 0 && outText.isBlank() && errText.isBlank()) {
+                sb.append("\n\n【空输出提示】退出码 0 但 stdout/stderr 均为空——多数是命令没有真正执行，"
+                        + "而不是「执行成功且无输出」。当前 shell 是 ").append(shell.display())
+                        .append("：Windows 风格路径（cd D:\\...）与 powershell -Command 包装在这里常不生效；"
+                                + "请改用当前 shell 的语法（如 cd /d/... && 命令）或换工具核实，"
+                                + "不要换引号/包装样式原样重发。");
+            } else if (!finished) {
+                // 超时同样要讲清楚：换包装/换引号重试同一条慢命令大概率仍超时，得缩范围或提超时
+                sb.append("\n\n【超时提示】命令超时被强杀，已产生的结果可能不完整。换引号或换包装"
+                        + "重试同一条命令通常仍会超时：请先缩小执行范围（如只跑失败用例）、"
+                        + "提高 timeoutSeconds，或改用更轻量的验证方式。");
+            }
             return sb.toString();
         } catch (top.dddpeter.himate.service.UserStoppedException stop) {
             // 评审 P1-3：停止自杀必须继续上翻——广捕 catch 会把它降级成普通错误文本，

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -334,5 +335,121 @@ class ToolRepetitionGuardTest {
                 () -> assertTrue(blocked.isError(), "两次同结果后第 3 次预判重放拦截"),
                 () -> assertFalse(later.isError(), "超窗视为新一轮意图，放行"),
                 () -> assertEquals(3, executions.get()));
+    }
+
+    // ==================== 2026-12-11 三轮失效修复 ====================
+
+    /** 构造 executeCommand 的 JSON 参数（命令里含反斜杠，手拼转义易错，统一走序列化）。 */
+    private static String cmdRequest(String command) {
+        return com.alibaba.fastjson2.JSON.toJSONString(java.util.Map.of("command", command));
+    }
+
+    private static final String DIR = "D:\\code\\himate\\backend";
+    private static final String CORE = "mvn test -Dtest=DocumentToolsTest "
+            + "-DargLine=-Djava.io.tmpdir=D:/code/himate/backend/target";
+
+    @Test
+    void 命令主体归一_只抹外壳差异保留参数差异() {
+        String plain = ToolRepetitionGuard.normalizeCommand("cd " + DIR + " && " + CORE);
+        String quoted = ToolRepetitionGuard.normalizeCommand("cd \"" + DIR + "\" && " + CORE);
+        String ps = ToolRepetitionGuard.normalizeCommand("powershell -Command \"cd '" + DIR + "'; " + CORE + "\"");
+        String psPipe = ToolRepetitionGuard.normalizeCommand(
+                "powershell -Command \"cd '" + DIR + "'; " + CORE
+                        + " 2>&1 | Out-File -FilePath 'x.log' -Encoding utf8\"");
+        String withQ = ToolRepetitionGuard.normalizeCommand(CORE + " -q");
+
+        assertAll(
+                () -> assertEquals(plain, quoted, "cd 引号差异归一"),
+                () -> assertEquals(plain, ps, "powershell 外壳归一"),
+                () -> assertEquals(plain, psPipe, "2>&1 与 Out-File 管道归一"),
+                () -> assertNotEquals(plain, withQ, "命令主体的参数差异必须保留——换参数是真换路"));
+    }
+
+    @Test
+    void 换shell包装不改签名_微变体重放同拦() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("").build(), executions));
+        String sess = "sess-1";
+        // 事故样本（会话 1796989600269-5t7sc2）：同一条 mvn test 的四种外壳，旧签名各不相同 → 各自 count=1 永不达标
+        String[] variants = {
+                cmdRequest("cd " + DIR + " && " + CORE),
+                cmdRequest("cd \"" + DIR + "\" && " + CORE),
+                cmdRequest("powershell -Command \"cd '" + DIR + "'; " + CORE + "\""),
+                cmdRequest("powershell -Command \"cd '" + DIR + "'; " + CORE + " 2>&1 | Out-File -FilePath 'x.log'\""),
+        };
+        guard.executeWithContext(req("executeCommand", variants[0]), context(sess));
+        guard.executeWithContext(req("executeCommand", variants[1]), context(sess));
+        ToolExecutionResult third = guard.executeWithContext(req("executeCommand", variants[2]), context(sess));
+        ToolExecutionResult fourth = guard.executeWithContext(req("executeCommand", variants[3]), context(sess));
+
+        assertAll(
+                () -> assertEquals(2, executions.get(), "第 3 种外壳起不得再真实执行"),
+                () -> assertTrue(third.isError(), "第 3 种外壳应拦截"),
+                () -> assertTrue(third.resultText().contains("实质相同"), "拦截文案点明「换包装也算同一条命令」"),
+                () -> assertTrue(fourth.isError(), "继续换外壳继续拦"));
+    }
+
+    @Test
+    void 交错重放不清零_窗口内按签名累计() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("").build(), executions));
+        String sess = "sess-1";
+        // 事故模式：测试 → 读报告 → 测试 → 读报告（A B A B），旧实现每次换签名把对方计数清零
+        ToolExecutionRequest test = req("executeCommand", cmdRequest("cd " + DIR + " && " + CORE));
+        ToolExecutionRequest read = req("executeCommand", cmdRequest("cat target/surefire-reports/X.txt"));
+
+        guard.executeWithContext(test, context(sess));
+        guard.executeWithContext(read, context(sess));
+        guard.executeWithContext(test, context(sess));
+        guard.executeWithContext(read, context(sess));
+        ToolExecutionResult blocked = guard.executeWithContext(test, context(sess));
+
+        assertAll(
+                () -> assertTrue(blocked.isError(), "交错重放不得重置计数"),
+                () -> assertEquals(4, executions.get(), "A1 A2 B1 B2 真实执行，A 第 3 次被拦"));
+    }
+
+    @Test
+    void 耗时字段不同的同结果仍算重放() {
+        AtomicInteger executions = new AtomicInteger();
+        // executeCommand 返回里 durationMs 每次都变：不剥掉的话结果指纹永远不同，熔断形同虚设
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest req, Object mem) {
+                return "";
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest req, InvocationContext ctx) {
+                int n = executions.incrementAndGet();
+                return ToolExecutionResult.builder().resultText("exitCode: 0\ndurationMs: " + (120 + n * 37)
+                        + "\nshell: bash\n--- stdout ---\n(空)").build();
+            }
+        });
+        ToolExecutionRequest request = req("executeCommand", cmdRequest("echo hi"));
+        String sess = "sess-1";
+
+        guard.executeWithContext(request, context(sess));
+        guard.executeWithContext(request, context(sess));
+        ToolExecutionResult third = guard.executeWithContext(request, context(sess));
+
+        assertAll(
+                () -> assertTrue(third.isError(), "耗时不同但结果实质相同 → 判重放"),
+                () -> assertEquals(2, executions.get()));
+    }
+
+    @Test
+    void 指纹剥掉耗时与时间戳() {
+        String a = "exitCode: 0\ndurationMs: 120\n[2026-12-11 21:18:06.111] ok";
+        String b = "exitCode: 0\ndurationMs: 999\n[2026-12-12 08:00:01.222] ok";
+        String fail = "exitCode: 1\ndurationMs: 120";
+        assertAll(
+                () -> assertEquals(ToolRepetitionGuard.fingerprint(a), ToolRepetitionGuard.fingerprint(b),
+                        "耗时/时间戳差异不得影响指纹"),
+                () -> assertNotEquals(ToolRepetitionGuard.fingerprint(a), ToolRepetitionGuard.fingerprint(fail),
+                        "退出码不同是不同结果"),
+                () -> assertEquals("", ToolRepetitionGuard.fingerprint(null)));
     }
 }

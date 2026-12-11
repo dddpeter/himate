@@ -7,8 +7,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -115,5 +117,111 @@ class IntentRoutingGuardTest {
     void 空历史返回空块() {
         assertEquals("", HiMateService.recentConversationBlock(null, null, 4, 300, 1200));
         assertEquals("", HiMateService.recentConversationBlock(List.of(), null, 4, 300, 1200));
+    }
+
+    // ==================== 媒体意图排除（2026-12-11 PPT 误触发事故） ====================
+
+    private static final List<String> PPT = List.of("ppt", "幻灯片", "演示文稿", "汇报材料");
+
+    @Test
+    void 否定语境整体排除_用户越拒绝越生成的事故回归() {
+        assertAll(
+                () -> assertTrue(HiMateService.isNegatedMediaRequest("不要生成ppt ，这是个思考文档，我想查问题", PPT),
+                        "事故原句：一路生成三份无关 PPT"),
+                () -> assertTrue(HiMateService.isNegatedMediaRequest("不要生成幻灯片，这是个思考文档", PPT)),
+                () -> assertTrue(HiMateService.isNegatedMediaRequest("不用做演示文稿了", PPT)),
+                () -> assertTrue(HiMateService.isNegatedMediaRequest("别给我整汇报材料", PPT)),
+                () -> assertFalse(HiMateService.isNegatedMediaRequest("帮我做一份AI趋势的ppt", PPT),
+                        "正常请求不排除"),
+                () -> assertFalse(HiMateService.isNegatedMediaRequest("不要画图，做个ppt", PPT),
+                        "否定词在上一分句，作用不到 ppt——仍应生成"),
+                () -> assertFalse(HiMateService.isNegatedMediaRequest("查一下 parseTextFile 为什么失败", PPT),
+                        "无关键词命中"),
+                () -> assertFalse(HiMateService.isNegatedMediaRequest("", PPT)));
+    }
+
+    @Test
+    void 否定作用域不跨分句() {
+        assertAll(
+                () -> assertTrue(HiMateService.isNegatedMediaRequest("不要ppt\n我想查问题", PPT)),
+                () -> assertTrue(HiMateService.isNegatedMediaRequest("不需要幻灯片", PPT)),
+                () -> assertFalse(HiMateService.isNegatedMediaRequest("不需要。幻灯片先放着", PPT),
+                        "句号隔开的「不需要」作用不到下一句的幻灯片"),
+                () -> assertFalse(HiMateService.isNegatedMediaRequest("不要拖了，赶紧出幻灯片", PPT),
+                        "「不要拖」是否定拖沓，不是否定幻灯片"));
+    }
+
+    @Test
+    void 代码块内的媒体字样不算生成意图() {
+        String msg = "测试失败是因为 `parseTextFile` 没处理 text 类型。\n"
+                + "```java\n@Tool(\"解析指定路径的文档（PDF/Word/PPT），返回纯文本\")\npublic String parseDocument()\n```\n"
+                + "请帮我定位根因";
+        String prose = HiMateService.stripCodeContent(msg);
+        assertAll(
+                () -> assertFalse(prose.toLowerCase().contains("ppt"), "围栏代码里的 PPT 字样必须剥掉"),
+                () -> assertFalse(prose.contains("parseTextFile"), "行内代码同样剥掉"),
+                () -> assertFalse(prose.contains("@Tool"), "代码正文不进判定"),
+                () -> assertTrue(prose.contains("请帮我定位根因"), "自然语言正文保留"));
+    }
+
+    @Test
+    void 未闭合围栏按其后全是代码处理() {
+        String streaming = "看这段：\n```java\nString s = \"幻灯片\";";
+        String prose = HiMateService.stripCodeContent(streaming);
+        assertFalse(prose.contains("幻灯片"), "流式中间态的未闭合围栏也要剥——否则半截代码又触发媒体链路");
+        assertTrue(prose.contains("看这段"));
+    }
+
+    // ==================== 媒体子类型分流（语义判定优先，2026-12-11 二次改造） ====================
+
+    @Test
+    void 语义判定的子类型优先于关键词() {
+        // 语义模型判 ppt、消息里却没有「ppt」字样：旧实现会在 handleMedia 里按关键词
+        // 二次分流，三种都不命中 → 回「请明确你要生成的媒体类型」，判定白费
+        assertEquals(HiMateService.MediaKind.PPT,
+                HiMateService.resolveMediaKind("把刚才讨论的整理成十页、周一给客户讲的汇报", HiMateService.MediaKind.PPT, false),
+                "语义判定为 ppt 时必须优先采纳");
+        assertEquals(HiMateService.MediaKind.TTS,
+                HiMateService.resolveMediaKind("把上面那段念一遍", HiMateService.MediaKind.TTS, false));
+    }
+
+    @Test
+    void 无语义判定时关键词兜底() {
+        assertAll(
+                () -> assertEquals(HiMateService.MediaKind.IMAGE,
+                        HiMateService.resolveMediaKind("画一张日落海滩", null, false)),
+                () -> assertEquals(HiMateService.MediaKind.TTS,
+                        HiMateService.resolveMediaKind("帮我配音", null, false)),
+                () -> assertEquals(HiMateService.MediaKind.PPT,
+                        HiMateService.resolveMediaKind("做一份关于 AI 趋势的 ppt", null, false)),
+                () -> assertNull(HiMateService.resolveMediaKind("帮我看看这段代码为什么报错", null, false),
+                        "纯技术排查不该归到任何媒体子类型"),
+                () -> assertNull(HiMateService.resolveMediaKind("不要生成 ppt", null, false),
+                        "否定语境不兜底成 ppt"),
+                () -> assertEquals(HiMateService.MediaKind.IMAGE,
+                        HiMateService.resolveMediaKind("再来一张", null, true),
+                        "刚生过图时的短句延续走 image"));
+    }
+
+    @Test
+    void 语义判定不被生图粘滞上下文劫持() {
+        // 会话刚生过图，用户明确要 PPT：语义判定优先，不能被 image 上下文抢走
+        assertEquals(HiMateService.MediaKind.PPT,
+                HiMateService.resolveMediaKind("帮我把这份材料做成汇报", HiMateService.MediaKind.PPT, true));
+    }
+
+    @Test
+    void 分类器不可用时关键词才兜底() {
+        assertAll(
+                () -> assertEquals(HiMateService.MediaKind.PPT,
+                        HiMateService.fallbackMediaKind("帮我做一份关于 AI 趋势的 PPT"),
+                        "分类器挂掉时明确请求不能落进纯聊天"),
+                () -> assertNull(HiMateService.fallbackMediaKind("不要生成 ppt"),
+                        "否定语境不兜底"),
+                () -> assertNull(HiMateService.fallbackMediaKind("`ppt` 这个方法怎么实现的"),
+                        "行内代码里的字样不兜底"),
+                () -> assertNull(HiMateService.fallbackMediaKind("帮我查一下 parseTextFile 为什么失败")),
+                () -> assertNull(HiMateService.fallbackMediaKind("ppt ".repeat(2000)),
+                        "超长文本不兜底（粘贴的分析素材）"));
     }
 }

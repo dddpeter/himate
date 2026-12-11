@@ -381,8 +381,18 @@ public class HiMateService {
 
     /** 只读档（ask/plan）下生图请求的统一降级回复。 */
     private ChatResponse mediaDeniedInReadOnly(String sessionId) {
+        // 只读档拦截不会进 handleMedia，语义判定的待办就地丢弃——否则残留的「这轮要 ppt」
+        // 会串到下一轮的媒体请求上（prompt/主题缓存同源问题）
+        discardPendingMedia(sessionId);
         return ChatResponse.text("当前会话处于「" + chatModeService.modeOf(sessionId)
-                + "」模式（只答不干），不生成图片。把输入区的对话模式切回「自由执行」后再试。", sessionId);
+                + "」模式（只答不干），不生成媒体内容。把输入区的对话模式切回「自由执行」后再试。", sessionId);
+    }
+
+    /** 丢弃语义判定的媒体待办（未进入 handleMedia 的路径：只读档拦截、叫停等）。 */
+    private void discardPendingMedia(String sessionId) {
+        pendingMediaKinds.remove(sessionId);
+        pendingPptTopics.remove(sessionId);
+        pendingImagePrompts.remove(sessionId);
     }
 
     public ChatResponse chat(ChatRequest request) {
@@ -792,11 +802,41 @@ public class HiMateService {
         return containsAny(text, PROMPT_CLARIFY_KEYS) || text.contains("？") || text.contains("?");
     }
 
+    /** 媒体子类型：判定由语义分类器给出（见 {@link IntentClassifier}），规则关键词只作兜底。 */
+    enum MediaKind { IMAGE, TTS, PPT }
+
+    /**
+     * 媒体子类型分流（包内可见供单测）：语义判定结果优先，无判定时按关键词兜底。
+     *
+     * <p>为什么必须显式传：旧实现 handleMedia 内部只按关键词二次分流，LLM 判成 ppt 但
+     * 消息里没有「ppt」字样的请求（「把这份材料整理成十分钟能讲完的东西」）会掉进
+     * 「请明确你要生成的媒体类型」——语义判定白判了，用户还得再猜一遍系统口径。
+     */
+    static MediaKind resolveMediaKind(String msg, MediaKind announced, boolean hasImageContext) {
+        if (announced != null) {
+            return announced;
+        }
+        String prose = stripCodeContent(msg);
+        if (hasImageContext || containsAny(prose, IMAGE_KEYS)) {
+            return MediaKind.IMAGE;
+        }
+        if (containsAny(prose, SPEECH_KEYS)) {
+            return MediaKind.TTS;
+        }
+        if (containsAny(prose, PPT_KEYS) && !isNegatedMediaRequest(prose, PPT_KEYS)) {
+            return MediaKind.PPT;
+        }
+        return null;
+    }
+
     private ChatResponse handleMedia(ChatRequest request, String sessionId, MediaTrace trace) {
         String msg = request.getMessage();
         String desc = msg == null ? "" : msg;
-        if (containsAny(msg, IMAGE_KEYS) || imageSticky.containsKey(sessionId)
-                || pendingImagePrompts.containsKey(sessionId)) {
+        // 语义判定（分类器给的子类型）优先，关键词兜底；null=三种都不是
+        MediaKind announced = pendingMediaKinds.remove(sessionId);
+        MediaKind kind = resolveMediaKind(msg, announced,
+                imageSticky.containsKey(sessionId) || pendingImagePrompts.containsKey(sessionId));
+        if (kind == MediaKind.IMAGE) {
             // 读取即过期清理（原 containsKey 命中过期条目后会走"粘滞拼接"分支，把新描述
             // 拼到 5 分钟前的旧 prompt 上生成错图）——过期口径统一收敛到 recentImageSticky
             ImageSticky sticky = recentImageSticky(sessionId);
@@ -831,30 +871,45 @@ public class HiMateService {
             }
             return mediaResponse(sessionId, r, "已为你生成图片", "图片生成失败");
         }
-        if (containsAny(msg, SPEECH_KEYS)) {
+        if (kind == MediaKind.TTS) {
             return mediaResponse(sessionId, tracedGenerate(trace, "textToSpeech",
                     Map.of("text", desc, "voiceType", "female"),
                     () -> mediaTools.generateSpeechFile(desc, "female")), "已为你生成语音", "语音生成失败");
         }
-        if (containsAny(msg, PPT_KEYS)) {
-            // 主题提炼：原话当主题会把指令尾巴写进标题（「帮我做份 AI 趋势的 PPT」→
-            // 标题含"帮我做份"）；提取失败/空输出降级原话（保底能生成）
-            long topicStart = System.currentTimeMillis();
-            trace.start("extractTopic", toolInput(Map.of("request", desc)));
-            String topic;
-            try {
-                topic = getClassifier().extractPptTopic(desc);
-                topic = topic == null ? "" : topic.trim();
-                if (topic.startsWith("```")) {
+        if (kind == MediaKind.PPT) {
+            // 否定否决（零成本最后一道）：语义分类器也可能被「不要生成ppt」带偏，
+            // 走到这里再拦一次——明确拒绝远好于生成一份没人要的演示文稿（2026-12-11 事故回归）
+            if (isNegatedMediaRequest(stripCodeContent(desc), PPT_KEYS)) {
+                log.info("[trace] media=ppt 否定语境拒生成 sessionId={}", sessionId);
+                return ChatResponse.text("好的，这次不做 PPT。需要我帮你查或分析什么，直接说。", sessionId);
+            }
+            // 主题来源优先级：分类器判定时顺带产出的主题 > 单独提炼 > 原话。
+            // 分类器看过【最近对话】上下文，提炼质量最高，且省一次 LLM 调用
+            String classifiedTopic = pendingPptTopics.remove(sessionId);
+            String adoptedTopic;
+            if (classifiedTopic != null && !classifiedTopic.isBlank()) {
+                adoptedTopic = classifiedTopic.trim();
+                log.info("[trace] media=ppt topicFromClassifier=true topicLen={}", adoptedTopic.length());
+            } else {
+                // 兜底提炼：原话当主题会把指令尾巴写进标题（「帮我做份 AI 趋势的 PPT」→
+                // 标题含"帮我做份"）；提取失败/空输出降级原话（保底能生成）
+                long topicStart = System.currentTimeMillis();
+                trace.start("extractTopic", toolInput(Map.of("request", desc)));
+                String topic;
+                try {
+                    topic = getClassifier().extractPptTopic(desc);
+                    topic = topic == null ? "" : topic.trim();
+                    if (topic.startsWith("```")) {
+                        topic = "";
+                    }
+                } catch (Exception e) {
+                    log.warn("PPT 主题提取失败，使用原始描述: {}", e.getMessage());
                     topic = "";
                 }
-            } catch (Exception e) {
-                log.warn("PPT 主题提取失败，使用原始描述: {}", e.getMessage());
-                topic = "";
+                adoptedTopic = topic.isBlank() ? desc : topic;
+                trace.end("extractTopic", adoptedTopic, System.currentTimeMillis() - topicStart);
+                log.info("[trace] media=ppt topicFromClassifier=false topicLen={}", adoptedTopic.length());
             }
-            String adoptedTopic = topic.isBlank() ? desc : topic;
-            trace.end("extractTopic", adoptedTopic, System.currentTimeMillis() - topicStart);
-            log.info("[trace] media=ppt topicExtracted={} topicLen={}", adoptedTopic != desc, adoptedTopic.length());
             final String topicForGen = adoptedTopic;
             return mediaResponse(sessionId, tracedGenerate(trace, "generatePpt",
                     Map.of("topic", adoptedTopic),
@@ -2365,6 +2420,94 @@ public class HiMateService {
             "ppt", "演示文稿", "幻灯片", "做演示", "汇报材料", "slides", "deck", "powerpoint");
 
     /**
+     * 否定词：媒体关键词<b>全部</b>处于否定语境时视为「拒绝生成」，不走媒体链路。
+     * 事故（2026-12-11 会话 1796996188217-bzvjg8）：用户连发三句「不要生成ppt」
+     * 「不要生成幻灯片」，系统连着生成了三份 PPT——containsAny 只看子串，把「不要生成」
+     * 也当成了生成意图，用户越拒绝系统越起劲。单字「别」不放（「特别」「级别」会误伤）。
+     */
+    private static final List<String> MEDIA_NEGATION_KEYS = List.of(
+            "不要", "不用", "不需要", "不必", "无需", "别做", "别生成", "别给我", "别搞", "别弄",
+            "别整", "不是", "没让", "停止", "取消", "而非");
+
+    /** 否定词回看窗口：关键词前多少字符内出现否定词即算被否定（「不要生成ppt」窗口=4）。 */
+    private static final int NEGATION_LOOKBACK_CHARS = 10;
+
+    /**
+     * 超长文本不判媒体意图：粘贴这么长的内容几乎都是要分析/排查的素材（代码、日志、推理过程），
+     * 不是「立刻生成图片」。事故（2026-12-11 同一会话）：32KB 的排查推理文本里带了
+     * `PDF/Word/PPT` 这类文档工具描述字样，被规则直接判成 PPT 生成。
+     * PPT 现已完全交由语义分类器判定（见 classifyIntent），本护栏只作用于 image/tts 规则快路。
+     */
+    static final int LONG_TEXT_MEDIA_GUARD_CHARS = 4000;
+
+    /** 媒体关键词是否<b>全部</b>被否定（包内可见供单测）。任一命中处未被否定即不算——
+     *  「不要画图，做个 ppt」里 ppt 未被否定（否定词在上一分句），仍应生成。 */
+    static boolean isNegatedMediaRequest(String msg, List<String> keys) {
+        if (msg == null || msg.isBlank()) {
+            return false;
+        }
+        String lower = msg.toLowerCase(java.util.Locale.ROOT);
+        boolean anyHit = false;
+        for (String key : keys) {
+            String kw = key.toLowerCase(java.util.Locale.ROOT);
+            int at = lower.indexOf(kw);
+            while (at >= 0) {
+                anyHit = true;
+                if (!negatedAt(lower, at)) {
+                    return false;
+                }
+                at = lower.indexOf(kw, at + kw.length());
+            }
+        }
+        return anyHit;
+    }
+
+    /** 关键词前一个分句里是否有否定词：否定必须与关键词同处一个短句才算数，
+     *  否则「不要画图，做个 ppt」会被上一分句的「不要」误伤成拒绝。 */
+    private static boolean negatedAt(String lower, int at) {
+        int from = Math.max(0, at - NEGATION_LOOKBACK_CHARS);
+        for (int i = at - 1; i >= from; i--) {
+            if (isClauseSeparator(lower.charAt(i))) {
+                from = i + 1;
+                break;
+            }
+        }
+        return from < at && containsRaw(lower.substring(from, at), MEDIA_NEGATION_KEYS);
+    }
+
+    /** 分句分隔符：否定作用域不跨越逗号、句号、分号、感叹号、问号与换行。 */
+    private static boolean isClauseSeparator(char c) {
+        return c == '，' || c == ',' || c == '。' || c == '.' || c == '；' || c == ';'
+                || c == '！' || c == '!' || c == '？' || c == '?' || c == '\n';
+    }
+
+    /**
+     * 剥掉代码内容后再判媒体关键词（包内可见供单测）：围栏代码块与行内代码里出现的
+     * 「PPT/幻灯片/svg」是<b>讨论素材</b>而非生成指令——排查类消息常整段贴代码，
+     * 里面一句 @Tool("…PDF/Word/PPT…") 就能把整轮路由带进媒体链路。
+     * 未闭合围栏按「其后全是代码」处理（流式输入的中间态常见）。
+     */
+    static String stripCodeContent(String msg) {
+        if (msg == null) {
+            return "";
+        }
+        String s = msg.replaceAll("(?s)```.*?```", " ");
+        s = s.replaceAll("(?s)```.*$", " ");
+        s = s.replaceAll("`[^`\\n]{1,400}`", " ");
+        return s;
+    }
+
+    /** 原文是否含任一关键词（子串口径，不做词边界——否定词表都是中文短语，不存在英文贴边问题）。 */
+    private static boolean containsRaw(String text, List<String> keys) {
+        for (String k : keys) {
+            if (text.contains(k)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 领券意图关键词（PLAN-MEITUAN-COUPON）：放在 RESEARCH 之前命中——
      * 「查一下领券记录」应走券查询而不是调研。目标链路是 chat（CouponTools 承接），
      * 规则词适度宽松的代价只是遥测口径，不会改变行为。
@@ -2412,6 +2555,19 @@ public class HiMateService {
 
     /** LLM 分类出的完整生图描述（sessionId → 融合上下文的 prompt），handleMedia 消费后移除。 */
     private final ConcurrentHashMap<String, String> pendingImagePrompts = new ConcurrentHashMap<>();
+
+    /**
+     * LLM 分类出的媒体子类型（sessionId → kind），handleMedia 消费后移除。
+     *
+     * <p>语义判定与执行必须同源：分类器判成 ppt/tts，handleMedia 却再按关键词分流，
+     * 就会出现「判了 ppt、消息里没 ppt 字样 → 掉进『请明确媒体类型』」的自相矛盾。
+     * 超时未消费的条目不会泄漏——只有 MEDIA_GENERATION 意图才会走到 handleMedia，
+     * 而该意图必然进 handleMedia；会话删除时一并清理。
+     */
+    private final ConcurrentHashMap<String, MediaKind> pendingMediaKinds = new ConcurrentHashMap<>();
+
+    /** LLM 分类器判 ppt 时顺带产出的演示主题（sessionId → topic），handleMedia 消费后移除。 */
+    private final ConcurrentHashMap<String, String> pendingPptTopics = new ConcurrentHashMap<>();
 
     /** 被叫停的无 hub 回合（媒体生成）：结果弃用标记，媒体分支开跑前/完成后消费；deleteSession 一并清理。 */
     private final ConcurrentHashMap<String, Boolean> stoppedTurns = new ConcurrentHashMap<>();
@@ -2521,13 +2677,50 @@ public class HiMateService {
             log.info("[trace] intent=chat reason=文件操作排除 sessionId={}", request.getSessionId());
             return Intent.SIMPLE_CHAT;
         }
-        if (containsAny(msg, IMAGE_KEYS) || containsAny(msg, SPEECH_KEYS) || containsAny(msg, PPT_KEYS)) {
+        // 媒体关键词判定用「剥代码后的正文」：围栏块/行内代码里的图、svg 字样是讨论素材，
+        // 不是生成指令（排查类消息整段贴代码，一句 @Tool("…PDF/Word/PPT…") 就能带偏整轮路由）。
+        // 两道排除（2026-12-11 事故回归）：
+        // ①超长文本（> LONG_TEXT_MEDIA_GUARD_CHARS）是粘贴来的分析素材，不可能是生成指令；
+        // ②关键词全部处于否定语境（「不要画图」）——旧实现只看子串，用户越拒绝系统越生成。
+        //
+        // PPT<b>不走</b>这里的规则短路（2026-12-11 二次改造）：PPT 请求的表达方式太多
+        // （「做个汇报」「出一份给客户的方案」「整理成十分钟能讲完的东西」），关键词表
+        // 永远覆盖不全，而误命中的代价是生成一份没人要的演示文稿。判定权交给语义分类器
+        // （IntentClassifier 的 ppt 分支），规则只在 handleMedia 里留一道零成本否决。
+        String prose = stripCodeContent(msg);
+        if (msg.length() <= LONG_TEXT_MEDIA_GUARD_CHARS
+                && (containsAny(prose, IMAGE_KEYS) || containsAny(prose, SPEECH_KEYS))) {
+            if (isNegatedMediaRequest(prose, IMAGE_KEYS) || isNegatedMediaRequest(prose, SPEECH_KEYS)) {
+                intentTelemetry.recordIntent("chat(否定语境)");
+                log.info("[trace] intent=chat reason=否定语境 sessionId={}", request.getSessionId());
+                return Intent.SIMPLE_CHAT;
+            }
             intentTelemetry.recordIntent("media(规则)");
             log.info("[trace] intent=media reason=规则关键词 sessionId={}", request.getSessionId());
             return Intent.MEDIA_GENERATION;
         }
-        // 无明确意图：交给 LLM 理解自然语言（常"换个蓝色""帮我把刚才那张改改"）；失败降级短句粘滞
+        // 无明确意图：交给 LLM 理解自然语言（常"换个蓝色""帮我把刚才那张改改"，以及全部 PPT 请求）；
+        // 失败降级短句粘滞
         return classifyByLlm(request, msg);
+    }
+
+    /**
+     * 分类器不可用时的规则兜底（包内可见供单测）：语义判定是主路径，但分类器调用失败/输出
+     * 解析失败时，不能让一句明确的「做一份 AI 趋势的 ppt」落进聊天链路——主 agent 没有
+     * 演示生成工具，用户会得到一段热情的文字而不是文件。
+     *
+     * <p>只在降级分支使用：正常路径绝不因关键词判 ppt（那是 2026-12-11 连生三份无关 PPT 的根源）。
+     * 超长文本与否定语境同样排除。
+     */
+    static MediaKind fallbackMediaKind(String msg) {
+        String prose = stripCodeContent(msg);
+        if (prose.isBlank() || prose.length() > LONG_TEXT_MEDIA_GUARD_CHARS) {
+            return null;
+        }
+        if (containsAny(prose, PPT_KEYS) && !isNegatedMediaRequest(prose, PPT_KEYS)) {
+            return MediaKind.PPT;
+        }
+        return null;
     }
 
     /** 意图遥测快照（供 metrics 端点）。 */
@@ -2550,6 +2743,13 @@ public class HiMateService {
             if (j == null) {
                 log.warn("LLM 意图分类输出无法解析，降级短句粘滞: {}", out);
                 intentTelemetry.recordParseFail();
+                // 规则兜底先于粘滞：分类器挂了但用户明确要 PPT 时，别被上一张图的粘滞抢走
+                MediaKind fb = fallbackMediaKind(msg);
+                if (fb != null) {
+                    pendingMediaKinds.put(sessionId, fb);
+                    intentTelemetry.recordIntent(fb.name().toLowerCase(java.util.Locale.ROOT) + "(规则兜底)");
+                    return Intent.MEDIA_GENERATION;
+                }
                 return stickToRecentImage(sessionId, msg)
                         ? Intent.MEDIA_GENERATION : Intent.SIMPLE_CHAT;
             }
@@ -2570,11 +2770,24 @@ public class HiMateService {
                     if (p != null) {
                         pendingImagePrompts.put(sessionId, p);
                     }
+                    pendingMediaKinds.put(sessionId, MediaKind.IMAGE);
                     intentTelemetry.recordIntent("image");
                     return Intent.MEDIA_GENERATION;
                 }
-                case "tts", "ppt" -> {
-                    intentTelemetry.recordIntent(intent);
+                case "tts" -> {
+                    pendingMediaKinds.put(sessionId, MediaKind.TTS);
+                    intentTelemetry.recordIntent("tts");
+                    return Intent.MEDIA_GENERATION;
+                }
+                case "ppt" -> {
+                    // 语义判 ppt 时顺带取主题：分类器已看过【最近对话】，提炼质量高于事后
+                    // 单轮 extractPptTopic，也省一次调用；空则 handleMedia 走兜底提炼
+                    String t = LlmOutputParser.validString(j, "pptTopic", 60);
+                    if (t != null && !t.isBlank()) {
+                        pendingPptTopics.put(sessionId, t);
+                    }
+                    pendingMediaKinds.put(sessionId, MediaKind.PPT);
+                    intentTelemetry.recordIntent("ppt");
                     return Intent.MEDIA_GENERATION;
                 }
                 case "research" -> {
@@ -2595,6 +2808,13 @@ public class HiMateService {
             intentTelemetry.recordLlmLatency(System.currentTimeMillis() - start);
             intentTelemetry.recordCallFail();
             log.warn("LLM 意图分类失败，降级短句粘滞: {}", e.getMessage());
+            // 同上：分类器不可用时先认明确关键词，避免「做份 PPT」退化成纯文字回答
+            MediaKind fb = fallbackMediaKind(msg);
+            if (fb != null) {
+                pendingMediaKinds.put(sessionId, fb);
+                intentTelemetry.recordIntent(fb.name().toLowerCase(java.util.Locale.ROOT) + "(规则兜底)");
+                return Intent.MEDIA_GENERATION;
+            }
             if (stickToRecentImage(sessionId, msg)) {
                 return Intent.MEDIA_GENERATION;
             }
@@ -2712,6 +2932,8 @@ public class HiMateService {
         sessionMetaStore.deleteSession(sessionId);
         imageSticky.remove(sessionId);
         pendingImagePrompts.remove(sessionId);
+        pendingMediaKinds.remove(sessionId);
+        pendingPptTopics.remove(sessionId);
         stoppedTurns.remove(sessionId);
         stopSignals.clear(sessionId);
         noHubTurnKinds.remove(sessionId);
