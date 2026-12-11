@@ -473,8 +473,8 @@ class FileToolsTest {
 
     @Test
     void 敏感文件名判定() {
-        for (String name : List.of(".env", ".env.local", "id_rsa", "server.pem", "package.json",
-                "run.bat", "deploy.sh", "app.exe", "api-keys.json", "credentials.txt", "gradlew",
+        for (String name : List.of(".env", ".env.local", "id_rsa", "server.pem", "secrets.yaml",
+                "api-keys.json", "credentials.txt", ".npmrc", "git-credentials",
                 // 大小写变体：Windows 文件系统大小写不敏感，.ENV 实际命中的就是 .env
                 ".ENV", ".Env.local")) {
             assertTrue(FileTools.isSensitiveName(name), "应判定为敏感: " + name);
@@ -482,11 +482,14 @@ class FileToolsTest {
         }
         // 尾随空格/点变体：Windows 落盘时会剥掉，实际文件就是 evil.bat
         // （Windows 的 Path.of 直接拒绝这类名字，所以只能打 String 口）
-        for (String name : List.of("evil.bat ", "evil.bat.", ".env ", "script.sh. .")) {
+        for (String name : List.of("server.pem. ", "id_rsa.", ".env ", "git-credentials. .")) {
             assertTrue(FileTools.isSensitiveName(name), "尾随空格/点变体应判定为敏感: [" + name + "]");
         }
         for (String name : List.of("README.md", "Main.java", "notes.txt", "app.tsx", "data.csv",
-                "settings.yaml", "package-notes.md")) {
+                "settings.yaml", "package-notes.md",
+                // 2026-12-11 放宽：构建清单与脚本不再算敏感（日常高频修改对象，改坏 git 可回滚）
+                "pom.xml", "build.gradle.kts", "go.mod", "cargo.toml", "package.json",
+                "package-lock.json", "run.bat", "deploy.sh", "app.exe", "app.jar", "gradlew")) {
             assertFalse(FileTools.isSensitiveName(name), "不应判定为敏感: " + name);
             assertFalse(FileTools.isSensitive(Path.of(name)), "不应判定为敏感: " + name);
         }
@@ -514,7 +517,7 @@ class FileToolsTest {
 
     @Test
     void 覆盖敏感文件要确认_用户允许则写入() throws Exception {
-        Path f = file("package.json", "{\"name\":\"a\"}");
+        Path f = file("api-keys.json", "{\"k\":\"a\"}");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
         tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
@@ -525,8 +528,8 @@ class FileToolsTest {
         String id = notified.get(0);
         assertNotNull(confirm.get(id), "界面拿到 id 时请求必须已登记");
         assertEquals("write_file", confirm.get(id).kind());
-        assertTrue(confirm.get(id).description().contains("package.json"));
-        assertEquals("{\"name\":\"a\"}", read(f), "确认前不能落盘");
+        assertTrue(confirm.get(id).description().contains("api-keys.json"));
+        assertEquals("{\"k\":\"a\"}", read(f), "确认前不能落盘");
 
         assertTrue(confirm.settle(id, true));
         assertTrue(fut.get(5, TimeUnit.SECONDS).contains("已覆盖"));
@@ -535,7 +538,7 @@ class FileToolsTest {
 
     @Test
     void 覆盖敏感文件要确认_用户拒绝则保持原样() throws Exception {
-        Path f = file("package.json", "{\"name\":\"a\"}");
+        Path f = file("api-keys.json", "{\"k\":\"a\"}");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
         tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
@@ -547,12 +550,12 @@ class FileToolsTest {
         String out = fut.get(5, TimeUnit.SECONDS);
         assertTrue(out.contains("未允许"), out);
         assertFalse(out.contains("已覆盖"));
-        assertEquals("{\"name\":\"a\"}", read(f));
+        assertEquals("{\"k\":\"a\"}", read(f));
     }
 
     @Test
     void 修改敏感文件同样要确认() throws Exception {
-        Path f = file("deploy.sh", "#!/bin/sh\necho v1\n");
+        Path f = file("credentials.txt", "echo v1\n");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
         tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
@@ -563,7 +566,7 @@ class FileToolsTest {
         confirm.settle(notified.get(0), true);
 
         assertTrue(fut.get(5, TimeUnit.SECONDS).contains("已修改"));
-        assertEquals("#!/bin/sh\necho v2\n", read(f));
+        assertEquals("echo v2\n", read(f));
     }
 
     @Test
@@ -583,7 +586,7 @@ class FileToolsTest {
 
     @Test
     void 确认超时自动拒绝() throws Exception {
-        Path f = file("run.bat", "@echo off");
+        Path f = file("secrets.yaml", "token: abc");
         tools.readFile(f.toString(), null, null, "s");
         props.setConfirmTimeoutSeconds(1);
         List<String> notified = new ArrayList<>();
@@ -593,14 +596,14 @@ class FileToolsTest {
         String out = writeAsync(f.toString(), "format c:", "s").get(10, TimeUnit.SECONDS);
         assertTrue(out.contains("未允许"), out);
         assertTrue(System.currentTimeMillis() - start >= 900, "应等到超时");
-        assertEquals("@echo off", read(f));
+        assertEquals("token: abc", read(f));
     }
 
     @Test
     void 敏感文件确认通过后同会话同文件免重复确认() throws Exception {
         // A（2026-12-11 去死环化）：确认反复弹卡+超时拒绝是死循环温床；
         // 用户允许一次后，同会话同文件后续操作直接放行
-        Path f = file("package.json", "{\"name\":\"a\"}");
+        Path f = file("api-keys.json", "{\"k\":\"a\"}");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
         tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
@@ -621,8 +624,8 @@ class FileToolsTest {
 
     @Test
     void 会话级放行不影响其他文件() throws Exception {
-        Path f1 = file("a.sh", "echo a\n");
-        Path f2 = file("b.sh", "echo b\n");
+        Path f1 = file("a.key", "echo a\n");
+        Path f2 = file("b.key", "echo b\n");
         tools.readFile(f1.toString(), null, null, "s");
         tools.readFile(f2.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
@@ -643,7 +646,7 @@ class FileToolsTest {
 
     @Test
     void 本轮全部放行通行证下确认直接过() throws Exception {
-        Path f = file("deploy.sh", "echo v1\n");
+        Path f = file("id_rsa", "echo v1\n");
         tools.readFile(f.toString(), null, null, "s");
         List<String> notified = new ArrayList<>();
         tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
@@ -670,13 +673,13 @@ class FileToolsTest {
 
     @Test
     void 待确认列表带描述与类别() throws Exception {
-        Path f = file("run.bat", "x");
+        Path f = file("api-keys.json", "x");
         tools.readFile(f.toString(), null, null, "s");
         CompletableFuture<String> fut = writeAsync(f.toString(), "y", "s");
         waitFor(() -> !confirm.pending().isEmpty());
         Map<String, Object> p = confirm.pending().get(0);
         assertEquals("write_file", p.get("kind"));
-        assertTrue(p.get("description").toString().contains("run.bat"));
+        assertTrue(p.get("description").toString().contains("api-keys.json"));
         confirm.settle(p.get("id").toString(), false);
         fut.get(5, TimeUnit.SECONDS);
     }
@@ -749,8 +752,8 @@ class FileToolsTest {
 
     @Test
     void 确认通知按会话持有_互不覆盖也不被别的会话摘除() throws Exception {
-        Path fa = file("a-deploy.sh", "echo a\n");
-        Path fb = file("b-deploy.sh", "echo b\n");
+        Path fa = file("a-credentials.txt", "echo a\n");
+        Path fb = file("b-credentials.txt", "echo b\n");
         tools.readFile(fa.toString(), null, null, "a");
         tools.readFile(fb.toString(), null, null, "b");
         List<String> gotA = new ArrayList<>();

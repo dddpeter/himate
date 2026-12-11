@@ -42,7 +42,8 @@ import java.util.stream.Stream;
  *   <li>路径必须落在 {@link ShellSettings} 的允许目录内（与本地命令共用一套目录，不另设配置）。
  *       存在的文件按真实路径校验；新建文件按父目录的真实路径校验，符号链接绕不过去。</li>
  *   <li>总闸与模式沿用本地命令的 {@code off / auto}：off 时五个工具都不可用。</li>
- *   <li>只有<b>危险写入</b>才弹确认：修改已存在的敏感文件（密钥、构建清单、可执行脚本等）。
+ *   <li>只有<b>危险写入</b>才弹确认：修改已存在的敏感文件（密钥/凭证类，2026-12-11 起
+ *       构建清单与脚本不再算敏感——日常高频修改对象，改坏 git 可回滚）。
  *       其余写入自动通过；读类工具从不弹确认。</li>
  *   <li>覆盖已有文件前必须先读过它（按会话记录），防止模型凭想象盲写。</li>
  * </ul>
@@ -87,6 +88,10 @@ public class FileTools {
     /**
      * 敏感文件判定：命中文件名（不区分大小写）即视为敏感。修改<b>已存在</b>的这类文件需要确认。
      * 只看路径不看内容——新建一个叫 {@code .env} 的文件也要确认。
+     *
+     * <p>口径（2026-12-11 放宽）：只拦<b>凭证/密钥类</b>——改了直接造成安全损失、git 也追不回泄露。
+     * 构建清单（pom.xml/package.json 等）与脚本（.sh/.bat 等）不再算敏感：它们是 agent 日常
+     * 高频修改对象，每改必确认就是死循环摩擦源；改坏的损失 git 可回滚，脚本执行另有 shell 确认门兜底。
      */
     static final List<Pattern> SENSITIVE = List.of(
             // .env / .ENV.local / .Env.production——Windows 文件系统大小写不敏感，不忽略大小写等于没防
@@ -97,15 +102,7 @@ public class FileTools {
             Pattern.compile(".*\\.(pem|key|p12|pfx|jks|keystore|crt|cer)$", Pattern.CASE_INSENSITIVE),
             Pattern.compile("^\\.?(npmrc|pypirc|netrc|gitconfig|git-credentials|dockerconfigjson|hgignore)$",
                     Pattern.CASE_INSENSITIVE),
-            Pattern.compile("^config$", Pattern.CASE_INSENSITIVE),                   // ssh config / 工具配置，名字太泛，宁可多问
-            Pattern.compile("^(pom\\.xml|build\\.gradle(\\.kts)?|settings\\.gradle(\\.kts)?"
-                    + "|package\\.json|package-lock\\.json|pnpm-lock\\.yaml|yarn\\.lock|go\\.mod|go\\.sum|"
-                    + "cargo\\.toml|cargo\\.lock|requirements.*\\.txt|poetry\\.lock|"
-                    + "pyproject\\.toml|gemfile(\\.lock)?|composer\\.(json|lock))$",
-                    Pattern.CASE_INSENSITIVE),
-            Pattern.compile(".*(\\.bat|\\.cmd|\\.ps1|\\.sh|\\.bash|\\.zsh|\\.exe|\\.dll|\\.so|\\.dylib|\\.msi|\\.jar)$",
-                    Pattern.CASE_INSENSITIVE),
-            Pattern.compile("^(gradlew|mvnw|mvnw\\.cmd)$", Pattern.CASE_INSENSITIVE)); // 无后缀的包装脚本
+            Pattern.compile("^config$", Pattern.CASE_INSENSITIVE));                   // ssh config / 工具配置，名字太泛，宁可多问
 
     /** 本会话已读过的文件（按会话隔离，防止模型没看过内容就覆盖）。 */
     private final ConcurrentHashMap<String, ConcurrentHashMap<Path, ReadMark>> readBefore = new ConcurrentHashMap<>();
