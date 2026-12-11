@@ -93,12 +93,6 @@ export default function TurnProcess({ message }: { message: Message }) {
 
       {flowOpen && (
       <div className="turn-process__flow">
-        {/* 无任何块且正文未到：flow 区渲染 BarsSpinner 占位（1.05em），不再留空框（用户指定 2026-12-11） */}
-        {!visible.length && streaming && !message.content?.trim() && (
-          <div className="turn-process__flow-empty" aria-label="正在思考">
-            <BarsSpinner size={16} />
-          </div>
-        )}
         {visible.map((seg, i) => {
           const live = streaming && i === segments.length - 1
           if (seg.kind === 'thinking') return <ThinkingBlock key={seg.id} seg={seg} live={live} />

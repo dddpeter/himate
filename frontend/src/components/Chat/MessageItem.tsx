@@ -6,6 +6,7 @@ import { copyText } from '../../utils/clipboard'
 import MarkdownContent from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
+import NineSpinner from './NineSpinner'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -406,12 +407,12 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
-        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错且无正文时不渲染空气泡壳——错误块自带全部信息；停止且无正文同理，时间线组头已带「已停止」；重试后清错且无正文同理，挂「已重试」徽标即可；
-            流式中无正文也不渲染壳——过程组已有状态行+占位 spinner/过程块，空壳只会像 bug（2026-12-11 实测 kimi-bridge 工具回合全程空壳，用户圈出） */}
+        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错/停止/重试后无正文不渲染壳——语义由错误块/组头徽标承载；
+            流式中 text 型无可见正文（含工具后先吐 \n\n 的瞬态）保留壳 + NineSpinner 占位（用户指定 2026-12-11）；file/ppt 无正文仍不渲染壳（内容走附件/场景卡区） */}
         {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
           && !(message.error && !message.content) && !(message.stopped && !message.content)
           && !(message.retried && !message.content)
-          && !(!isUser && message.isStreaming && !message.content?.trim()) && (
+          && (!(!isUser && message.isStreaming && !message.content?.trim()) || message.type === 'text') && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
@@ -419,6 +420,11 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             ) : message.content?.trim() ? (
               /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
               <MarkdownContent text={message.content} className="message-text" />
+            ) : message.isStreaming && message.type === 'text' ? (
+              /* 流式中尚无可见正文：九宫格占位，正文到达即替换（\n\n 瞬态靠 trim 判定拦住，不闪空泡；用户指定 2026-12-11） */
+              <span className="message-typing" aria-label="正在思考">
+                <NineSpinner />
+              </span>
             ) : (
               /* 已结束但内容为空时显示占位（覆盖历史空消息；停止/流式场景已在外层排除）；
                * 清错重试后的气泡（retried 且无正文）不显占位——过程都在，正文缺失是本次失败的语义 */
