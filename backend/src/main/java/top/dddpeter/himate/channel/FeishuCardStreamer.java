@@ -26,9 +26,16 @@ import java.util.concurrent.atomic.AtomicInteger;
  * seq 全局递增保证时间线按发生序归并；终态折叠末轮思考并回收仍在执行的工具。
  *
  * <p>线程纪律（仓库铁律）：回调线程（TokenStream 回调 / dispatch / cancelStream 调用方）只在
- * {@code synchronized(lock)} 内做状态更新 + 构建 JSON + submit，<b>绝不发网络</b>；全部 CardKit
- * 调用在 per-streamer 单线程虚拟线程 executor 上严格 FIFO 执行，seq 在执行时刻分配
+ * {@code synchronized(lock)} 内做状态更新 + submit，<b>绝不发网络</b>；全部 CardKit 调用在
+ * per-streamer 单线程虚拟线程 executor 上严格 FIFO 执行，seq 在执行时刻分配
  * （单线程执行序==分配序，严格递增；比 picoclaw 的入队分配少一个乱序窗口）。
+ *
+ * <p><b>面板刷新合并</b>（2026-12-11「飞书思考/工具比 Web 慢」根因）：思考流<b>每 token</b>
+ * 回调一次 onThinking，若每 token 都排一次整卡写，单线程队列被塞满 + 每次整卡 JSON 往返
+ * 数百毫秒，积压越滚越大——工具/正文事件全排在几千个过期刷新后面，肉眼就是「思考慢、
+ * 工具迟迟不出现」。现在改为：调用方只判定「要不要刷」（思考 800ms 节流 + 高价值事件穿透），
+ * 同一时刻最多一个刷新在排队，<b>快照延到 executor 线程执行时再取</b>，排队期间的新状态
+ * 自然并入，不丢最新内容也不占队列。
  *
  * <p>不变量（评审红线）：卡片失败绝不失败 LLM 回合（一切发送异常吞掉记日志，onFinal 永不抛）；
  * 封卡必达三兜底；流式期全卡必带 streaming_config；空卡取消走撤回 + 兜底文案。
@@ -62,6 +69,9 @@ class FeishuCardStreamer implements StreamCardObserver {
     private final Object lock = new Object();
     /** seq 在执行时刻分配（executor 单线程 FIFO：执行序==分配序，严格递增不乱序）。 */
     private final AtomicInteger seqCounter = new AtomicInteger();
+    /** 面板刷新排队标记：全卡写只允许一个在排队（思考流每 token 都会请求刷新）。 */
+    private final java.util.concurrent.atomic.AtomicBoolean panelScheduled =
+            new java.util.concurrent.atomic.AtomicBoolean(false);
 
     // —— 以下状态由 lock 保护 ——
     private final String cardId;
@@ -193,6 +203,7 @@ class FeishuCardStreamer implements StreamCardObserver {
 
     @Override
     public void onThinking(String text) {
+        boolean resumedFromTool;
         synchronized (lock) {
             if (done) {
                 return;
@@ -201,6 +212,8 @@ class FeishuCardStreamer implements StreamCardObserver {
                 curThinkingStart = System.nanoTime();
             }
             curThinking.append(text);
+            // 工具反馈已回喂 → 模型刚恢复输出：低频状态变化（「等待模型继续」行消失），穿透节流
+            resumedFromTool = waitingModel;
             waitingModel = false; // 模型在思考，不在等待
             boolean phaseChanged = !PHASE_THINKING.equals(phase);
             if (phaseChanged) {
@@ -209,7 +222,8 @@ class FeishuCardStreamer implements StreamCardObserver {
             }
             panelDirty = true;
         }
-        flushPanel(true);
+        // 思考是高频道（每 token 一次）：走 800ms 节流；首个思考（phase 变化）与工具恢复由高价值路径穿透
+        flushPanel(resumedFromTool);
     }
 
     @Override
@@ -595,19 +609,23 @@ class FeishuCardStreamer implements StreamCardObserver {
         flushPanel(true);
     }
 
-    private void flushPanel(boolean phaseForced) {
-        final String card;
-        final String json;
+    /**
+     * 面板刷新调度（调用方线程只判定「要不要刷」；JSON 构建与网络都在 executor）。
+     *
+     * @param highValue 低频高价值事件（工具边界/轮次/折叠/插话/确认）：穿透节流立即上卡；
+     *                  思考流传 false 走 {@link #PANEL_FLUSH_MS} 节流
+     */
+    private void flushPanel(boolean highValue) {
         synchronized (lock) {
             if (done || cardId == null) {
                 return;
             }
-            boolean phaseChanged = phaseForced || !Objects.equals(phase, renderedPhase);
+            boolean phaseChanged = !Objects.equals(phase, renderedPhase);
             long now = System.currentTimeMillis();
             if (!panelDirty && !phaseChanged) {
                 return;
             }
-            if (!phaseChanged && now - panelSentAt < PANEL_FLUSH_MS) {
+            if (!highValue && !phaseChanged && now - panelSentAt < PANEL_FLUSH_MS) {
                 return;
             }
             if (!hasPanelContentLocked() && !phaseChanged && !streamingLost) {
@@ -616,19 +634,34 @@ class FeishuCardStreamer implements StreamCardObserver {
             panelSentAt = now;
             panelDirty = false;
             renderedPhase = phase;
+        }
+        if (!panelScheduled.compareAndSet(false, true)) {
+            return; // 已有刷新在排队：它执行时取最新快照，本次状态不丢
+        }
+        if (!submit(this::runPanelUpdate)) {
+            panelScheduled.set(false);
+        }
+    }
+
+    /** executor 线程：取最新快照（排队期间并入的新状态）→ 整卡写。 */
+    private void runPanelUpdate() {
+        panelScheduled.set(false); // 先放开：本次网络期间的新事件可再排一次
+        final String card;
+        final String json;
+        synchronized (lock) {
+            if (done || cardId == null) {
+                return;
+            }
             card = cardId;
             json = FeishuCardJson.refreshCard(phase, FeishuCardJson.panelHeader(roundCount,
                     doneTools.size() + pendingTools.size(),
                     System.currentTimeMillis() - startAt),
                     panelStateLocked(), FeishuCardJson.sanitizeImages(fullText.toString()), streamingLost);
         }
-        final String payload = json;
-        submit(() -> {
-            FeishuCardApi.ApiResult r = api.updateCard(card, payload, nextSeq());
-            if (!r.ok() && r.code() != ALREADY_SEALED_CODE) {
-                log.warn("面板刷新失败（answer 流不受影响）: code={} msg={}", r.code(), r.msg());
-            }
-        });
+        FeishuCardApi.ApiResult r = api.updateCard(card, json, nextSeq());
+        if (!r.ok() && r.code() != ALREADY_SEALED_CODE) {
+            log.warn("面板刷新失败（answer 流不受影响）: code={} msg={}", r.code(), r.msg());
+        }
     }
 
     // ==================== 状态快照（锁内） ====================
@@ -685,12 +718,14 @@ class FeishuCardStreamer implements StreamCardObserver {
 
     // ==================== 基础设施 ====================
 
-    /** 提交到单线程 executor；拒绝（已 shutdown）时仅丢弃（中间更新自愈，终态路径另有同步兜底）。 */
-    private void submit(Runnable task) {
+    /** 提交到单线程 executor；拒绝（已 shutdown）时返回 false（中间更新自愈，终态路径另有同步兜底）。 */
+    private boolean submit(Runnable task) {
         try {
             sendExecutor.execute(task);
+            return true;
         } catch (Exception e) {
             log.warn("卡片任务提交失败（丢弃）: {}", e.getMessage());
+            return false;
         }
     }
 

@@ -288,6 +288,93 @@ class FeishuCardStreamerTest {
         assertTrue(thinking.a().contains("▸ 第 1 轮推理"), thinking.a());
     }
 
+    // ==================== 面板刷新合并（高频道不塞队列） ====================
+
+    /** 排队式 executor：任务只入队不执行（验证「回调线程不发网络」与合并/快照时点）。 */
+    private static class QueuedExecutor extends AbstractExecutorService {
+        final Queue<Runnable> tasks = new ConcurrentLinkedQueue<>();
+
+        @Override
+        public void execute(Runnable command) {
+            tasks.add(command);
+        }
+
+        int drain() {
+            int n = 0;
+            Runnable r;
+            while ((r = tasks.poll()) != null) {
+                r.run();
+                n++;
+            }
+            return n;
+        }
+
+        @Override
+        public void shutdown() {
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            return List.of();
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return false;
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return false;
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) {
+            return true;
+        }
+    }
+
+    @Test
+    void 思考高频事件只保留一次整卡刷新() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        for (int i = 0; i < 50; i++) {
+            s.onThinking("思考片段" + i + "。");
+        }
+        assertEquals(1, api.byOp("updateCard").size(),
+                "50 个思考 token 只有首个（phase 变化）上卡，其余被 800ms 节流——否则整卡写会塞满队列");
+    }
+
+    @Test
+    void 工具边界穿透思考节流立即上卡() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        for (int i = 0; i < 30; i++) {
+            s.onThinking("推理" + i);
+        }
+        assertEquals(1, api.byOp("updateCard").size());
+        s.onToolCall("id1", "readFile", "p", 1);
+        assertEquals(2, api.byOp("updateCard").size(), "工具开始是低频高价值变化，穿透节流立即上卡");
+        assertTrue(api.lastOp("updateCard").a().contains("⏳ `readFile`（运行中）"));
+    }
+
+    @Test
+    void 排队期间的状态并入执行时快照不丢最新() {
+        FakeCardApi api = new FakeCardApi();
+        QueuedExecutor exec = new QueuedExecutor();
+        FeishuCardStreamer s = new FeishuCardStreamer(api, "oc_chat", "om_trigger", "card_1", "om_1",
+                () -> {
+                }, exec);
+        s.onToolCall("id1", "readFile", "p", 1);
+        s.onToolResult("id1", "readFile", "ok", 120L);
+        s.onToolCall("id2", "shell", "cmd", 1);
+        assertEquals(0, api.byOp("updateCard").size(), "回调线程只入队，不发网络");
+        assertEquals(1, exec.drain(), "三个事件合并成一次刷新");
+        FakeCardApi.Call only = api.lastOp("updateCard");
+        assertTrue(only.a().contains("✓ `readFile`（120ms）"), "执行时快照包含排队期间完成的工具: " + only.a());
+        assertTrue(only.a().contains("⏳ `shell`（运行中）"), only.a());
+    }
+
     // ==================== 封卡三兜底 ====================
 
     @Test
