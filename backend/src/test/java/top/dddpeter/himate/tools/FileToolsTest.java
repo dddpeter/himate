@@ -597,6 +597,67 @@ class FileToolsTest {
     }
 
     @Test
+    void 敏感文件确认通过后同会话同文件免重复确认() throws Exception {
+        // A（2026-12-11 去死环化）：确认反复弹卡+超时拒绝是死循环温床；
+        // 用户允许一次后，同会话同文件后续操作直接放行
+        Path f = file("package.json", "{\"name\":\"a\"}");
+        tools.readFile(f.toString(), null, null, "s");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
+
+        // 第一次：弹卡→允许
+        CompletableFuture<String> fut1 = writeAsync(f.toString(), "{\"name\":\"b\"}", "s");
+        waitFor(() -> !notified.isEmpty());
+        confirm.settle(notified.get(0), true);
+        assertTrue(fut1.get(5, TimeUnit.SECONDS).contains("已覆盖"));
+
+        // 第二次同文件：不再弹卡，直接写入
+        notified.clear();
+        String out2 = tools.writeFile(f.toString(), "{\"name\":\"c\"}", "s");
+        assertTrue(out2.contains("已覆盖"), out2);
+        assertTrue(notified.isEmpty(), "同会话同文件第二次不应再弹确认");
+        assertEquals("{\"name\":\"c\"}", read(f));
+    }
+
+    @Test
+    void 会话级放行不影响其他文件() throws Exception {
+        Path f1 = file("a.sh", "echo a\n");
+        Path f2 = file("b.sh", "echo b\n");
+        tools.readFile(f1.toString(), null, null, "s");
+        tools.readFile(f2.toString(), null, null, "s");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
+
+        CompletableFuture<String> fut1 = editAsync(f1.toString(), "echo a", "echo a1", "s");
+        waitFor(() -> !notified.isEmpty());
+        confirm.settle(notified.get(0), true);
+        assertTrue(fut1.get(5, TimeUnit.SECONDS).contains("已修改"));
+
+        // 另一个文件仍需确认（放行键按路径隔离）
+        notified.clear();
+        CompletableFuture<String> fut2 = editAsync(f2.toString(), "echo b", "echo b1", "s");
+        waitFor(() -> !notified.isEmpty());
+        confirm.settle(notified.get(0), false);
+        assertTrue(fut2.get(5, TimeUnit.SECONDS).contains("未允许"));
+    }
+
+    @Test
+    void 本轮全部放行通行证下确认直接过() throws Exception {
+        Path f = file("deploy.sh", "echo v1\n");
+        tools.readFile(f.toString(), null, null, "s");
+        List<String> notified = new ArrayList<>();
+        tools.setConfirmNotifier("s", (id, desc, kind) -> notified.add(id));
+
+        // 用户点过「本轮全部放行」后：后续确认不推卡直接放行
+        confirm.grantRound("s");
+        notified.clear();
+        String out = tools.writeFile(f.toString(), "echo v2\n", "s");
+        assertTrue(out.contains("已覆盖"), out);
+        assertTrue(notified.isEmpty(), "通行证生效时不应再推确认卡");
+        assertEquals("echo v2\n", read(f));
+    }
+
+    @Test
     void 没有监听器时确认仍可在设置页完成() throws Exception {
         Path f = file("config", "old");
         tools.readFile(f.toString(), null, null, "s");

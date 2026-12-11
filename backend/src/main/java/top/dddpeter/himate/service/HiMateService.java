@@ -329,6 +329,7 @@ public class HiMateService {
         registry.setCurrentTaskSupplier(sessionId, null);
         registry.setFileConfirmNotifier(sessionId, null);
         registry.setShellConfirmNotifier(sessionId, null);
+        confirmService.clearRoundGrant(sessionId);
         registry.setStopCheck(sessionId, null);
         notifyObserverFinal(sessionId, null, "INTERRUPTED", "LEASE_EXPIRED");
     }
@@ -1387,6 +1388,8 @@ public class HiMateService {
                             event.messageCount(), event.estTokens()));
                 });
         // 危险文件写入/危险命令的确认卡：工具登记确认后经此把 id 推给聊天窗口（多窗口经 hub 同步看到）
+        // 新回合开始先清上一回合可能残留的「本轮全部放行」通行证（异常路径没走收尾时兜底）
+        confirmService.clearRoundGrant(sessionId);
         registry.setFileConfirmNotifier(sessionId,
                 (confirmId, description, kind) -> {
                     hub.send(SseEvent.confirmRequired(confirmId, description, kind));
@@ -1656,6 +1659,7 @@ public class HiMateService {
                 registry.setCurrentTaskSupplier(sessionId, null);
                 registry.setFileConfirmNotifier(sessionId, null);
                 registry.setShellConfirmNotifier(sessionId, null);
+                confirmService.clearRoundGrant(sessionId);
                 registry.setStopCheck(sessionId, null);
                 notifyObserverFinal(sessionId, null, "INTERRUPTED", null);
             }, STOP_GRACE_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
@@ -1788,6 +1792,7 @@ public class HiMateService {
                     registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
+                    confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);
                 },
                 (status, error) -> {

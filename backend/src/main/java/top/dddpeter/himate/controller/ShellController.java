@@ -156,16 +156,21 @@ public class ShellController {
         }
     }
 
-    /** 确认回执：放行/拒绝敏感文件写入等待确认项（FileTools 登记）。 */
+    /** 确认回执：放行/拒绝敏感文件写入等待确认项（FileTools 登记）。
+     *  body.allowRound=true 且 approve=true 时额外发放「本轮全部放行」通行证：
+     *  该会话本回合后续确认不再弹卡，已挂起的待确认项一并放行。 */
     @PostMapping("/tools/shell/{confirmId}")
     public Map<String, Object> settle(@PathVariable String confirmId, @RequestBody Map<String, Object> body) {
         boolean approve = body != null && Boolean.parseBoolean(String.valueOf(body.get("approve")));
-        boolean done = confirmService.settle(confirmId, approve);
+        boolean allowRound = body != null && Boolean.parseBoolean(String.valueOf(body.get("allowRound")));
+        boolean done = approve && allowRound
+                ? confirmService.settleWithRound(confirmId)
+                : confirmService.settle(confirmId, approve);
         if (!done) {
             return Map.of("ok", false, "error", "确认项不存在或已结束");
         }
-        log.info("确认回执: id={} approve={}", confirmId, approve);
-        return Map.of("ok", true, "approve", approve);
+        log.info("确认回执: id={} approve={} allowRound={}", confirmId, approve, allowRound);
+        return Map.of("ok", true, "approve", approve, "allowRound", allowRound);
     }
 
     /** 执行历史（倒序，默认 20 条）。 */

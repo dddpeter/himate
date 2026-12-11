@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -19,9 +20,18 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>工作方式：工具线程发起 {@link #await(String, long)} 并阻塞；管理界面「本地工具」标签页
  * 轮询 {@link #pending()} 看到指令后用 {@link #settle(String, boolean)} 放行或拒绝。
- * 超时（默认 60s，可配 {@code AGENT_SHELL_CONFIRM_TIMEOUT}）自动拒绝，避免永久挂住对话线程。
+ * 超时（默认 120s，可配 {@code AGENT_SHELL_CONFIRM_TIMEOUT}）自动拒绝，避免永久挂住对话线程。
  *
  * <p>状态机：pending → approved / rejected / expired。每次确认只对一条命令生效（一次性）。
+ *
+ * <p><b>免重复确认（2026-12-11，去死环化）</b>：确认反复超时拒绝对 agent 是死循环温床
+ * （改 pom.xml/脚本这类高频敏感操作每轮弹卡烧 60s+）。两级放行记忆，均只在本进程内存：
+ * <ul>
+ * <li><b>会话级放行集</b>：确认项带 grantKey（如 {@code write_file:D:/x/package.json}）时，
+ * 用户放行一次即记录，同会话同类同路径后续确认直接放行（删会话时清理）；</li>
+ * <li><b>回合通行证</b>：用户点「本轮全部放行」后，本回合该会话所有确认自动放行
+ * （已挂起的 pending 一并放行，新确认不再推卡），回合结束清理——新回合重新弹卡。</li>
+ * </ul>
  *
  * <p><b>审批落盘（审计性质）</b>：调用方带 sessionId 时，审批记录写入活跃回合
  * （{@code agent_turns.approvals_json}），回合状态随之 AWAITING_APPROVAL ↔ RUNNING 流转。
@@ -43,6 +53,8 @@ public class ShellConfirmService {
         private final String kind;
         /** 发起确认的会话（审批落盘用）；null = 同步路径等无会话上下文，不落盘。 */
         private final String sessionId;
+        /** 会话级放行键（如 {@code write_file:路径}）；null = 不参与会话级免重复确认。 */
+        private final String grantKey;
         private final long createdAt;
         private final CountDownLatch latch = new CountDownLatch(1);
         private volatile Boolean approved; // true=放行 false=拒绝 null=待定
@@ -50,12 +62,13 @@ public class ShellConfirmService {
         /** 确认截止时刻（epoch ms，0=未登记）；{@link #pending()} 据此暴露剩余秒数。 */
         private volatile long deadlineAt;
 
-        Pending(String id, String command, String description, String kind, String sessionId) {
+        Pending(String id, String command, String description, String kind, String sessionId, String grantKey) {
             this.id = id;
             this.command = command;
             this.description = description == null || description.isBlank() ? command : description;
             this.kind = kind == null || kind.isBlank() ? "shell" : kind;
             this.sessionId = sessionId;
+            this.grantKey = grantKey;
             this.createdAt = System.currentTimeMillis();
         }
 
@@ -79,6 +92,10 @@ public class ShellConfirmService {
             return sessionId;
         }
 
+        public String grantKey() {
+            return grantKey;
+        }
+
         public long createdAt() {
             return createdAt;
         }
@@ -97,6 +114,10 @@ public class ShellConfirmService {
 
     private final AtomicInteger seq = new AtomicInteger();
     private final Map<String, Pending> pending = new ConcurrentHashMap<>();
+    /** 会话级放行集：sessionId → 已放行的 grantKey 集合（删会话时清理）。 */
+    private final Map<String, Set<String>> sessionGrants = new ConcurrentHashMap<>();
+    /** 回合通行证：sessionId → 放行时刻（回合结束清理，新回合重新弹卡）。 */
+    private final Map<String, Long> roundGrants = new ConcurrentHashMap<>();
     /** 回合持久化（null = 不落盘：纯内存模式的单测/特殊装配）。 */
     private final AgentTurnStore turnStore;
 
@@ -115,13 +136,16 @@ public class ShellConfirmService {
         return request(null, command, description, kind);
     }
 
-    /**
-     * 登记一条待确认操作（带会话上下文）。返回的 id 用于 {@link #await} 阻塞等待，
-     * 以及界面回执 {@link #settle}。有活跃回合时同步写审批记录并置 AWAITING_APPROVAL。
-     */
+    /** 登记一条待确认操作（带会话上下文）。返回的 id 用于 {@link #await} 阻塞等待，
+     * 以及界面回执 {@link #settle}。有活跃回合时同步写审批记录并置 AWAITING_APPROVAL。 */
     public String request(String sessionId, String command, String description, String kind) {
+        return request(sessionId, command, description, kind, null);
+    }
+
+    /** 同上，另带会话级放行键：本次放行后同会话同键的后续确认免重复弹卡。 */
+    public String request(String sessionId, String command, String description, String kind, String grantKey) {
         String id = "sh-" + System.currentTimeMillis() + "-" + seq.incrementAndGet();
-        Pending p = new Pending(id, command, description, kind, sessionId);
+        Pending p = new Pending(id, command, description, kind, sessionId, grantKey);
         // 先入表再通知：界面拿到 id 时一定能查到，不会出现「确认项不存在」
         pending.put(id, p);
         log.info("本地操作待确认: id={} kind={} description={}", id, p.kind(), p.description());
@@ -173,7 +197,64 @@ public class ShellConfirmService {
         p.latch.countDown();
         log.info("本地命令确认回执: id={} approve={}", id, approve);
         persistSettle(p, approve ? AgentTurnStore.APPROVAL_APPROVED : AgentTurnStore.APPROVAL_REJECTED);
+        // A：放行且带会话级放行键 → 记入放行集，同会话同键后续确认免重复弹卡
+        if (approve && p.grantKey() != null && p.sessionId() != null) {
+            sessionGrants.computeIfAbsent(p.sessionId(), k -> ConcurrentHashMap.newKeySet()).add(p.grantKey());
+        }
         return true;
+    }
+
+    /** 会话级放行集里是否已有该键。 */
+    public boolean hasGrant(String sessionId, String grantKey) {
+        Set<String> keys = sessionId == null || grantKey == null ? null : sessionGrants.get(sessionId);
+        return keys != null && keys.contains(grantKey);
+    }
+
+    /** 本回合内该会话是否已拿到「全部放行」通行证。 */
+    public boolean roundAllowAll(String sessionId) {
+        return sessionId != null && roundGrants.containsKey(sessionId);
+    }
+
+    /** 回合结束/停止时清理通行证：新回合重新弹卡（会话级放行集不受影响）。 */
+    public void clearRoundGrant(String sessionId) {
+        if (sessionId != null) {
+            roundGrants.remove(sessionId);
+        }
+    }
+
+    /**
+     * 「本轮全部放行」：发通行证 + 把该会话当前挂着的所有 pending 一并放行
+     * （它们已在线程里 await，不显式回执会各自等到超时被拒）。返回放行条数。
+     */
+    public int grantRound(String sessionId) {
+        if (sessionId == null) {
+            return 0;
+        }
+        roundGrants.put(sessionId, System.currentTimeMillis());
+        int n = 0;
+        for (Pending p : pending.values()) {
+            if (sessionId.equals(p.sessionId()) && p.approved == null && !p.expired) {
+                p.approved = true;
+                p.latch.countDown();
+                persistSettle(p, AgentTurnStore.APPROVAL_APPROVED);
+                n++;
+            }
+        }
+        log.info("本轮全部放行: session={} settled={}", sessionId, n);
+        return n;
+    }
+
+    /** 界面「本轮全部放行」回执：按确认 id 发放通行证（sessionId 取自该确认项）。 */
+    public boolean settleWithRound(String id) {
+        Pending p = pending.get(id);
+        if (p == null || p.expired) {
+            return false;
+        }
+        if (p.sessionId() == null) {
+            return settle(id, true); // 无会话上下文：退化为单条放行
+        }
+        grantRound(p.sessionId()); // 含本条在内的同会话 pending 一并放行
+        return !p.expired;
     }
 
     /** 当前待确认列表（界面轮询用）。 */
@@ -229,6 +310,16 @@ public class ShellConfirmService {
             p.latch.countDown();
         });
         pending.clear();
+        // 回合级通行证随停止一并作废；会话级放行集跨回合保留，删会话时才清
+        roundGrants.clear();
+    }
+
+    /** 删除会话时的放行记忆清理（会话级放行集 + 回合通行证）。 */
+    public void clearSession(String sessionId) {
+        if (sessionId != null) {
+            sessionGrants.remove(sessionId);
+            roundGrants.remove(sessionId);
+        }
     }
 
     // ==================== 审批落盘（静默降级） ====================

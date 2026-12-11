@@ -181,6 +181,18 @@ public class ShellTools {
                 return "命令已被安全策略拒绝：" + verdict.reason() + "。请换一种不涉及破坏性操作的方案。";
             }
             String description = "危险命令（命中：" + verdict.reason() + "）：" + command;
+            // B（2026-12-11 去死环化）：用户点过「本轮全部放行」→ 本回合后续危险命令自动放行
+            //（不推卡，仍走 request+settle 落盘审计；运行前照常过停止检查）
+            if (confirmService.roundAllowAll(sessionId)) {
+                String autoId = confirmService.request(sessionId, command, description, "shell");
+                confirmService.settle(autoId, true);
+                log.info("危险命令自动放行（本轮全部放行通行证）: session={} reason={}", sessionId, verdict.reason());
+                StopCheck.throwIfStopped(sessionId);
+                history.append(command, mode, -1, 0, true,
+                        "危险命令经「本轮全部放行」通行证执行：" + verdict.reason());
+                return run(command, timeoutSeconds, mode, workDir,
+                        settings.projectEnvOf(sessionId), sessionId, charsetName);
+            }
             String id = confirmService.request(sessionId, command, description, "shell");
             notifyConfirm(sessionId, id, description, "shell");
             log.info("危险命令等待确认: id={} session={} reason={}", id, sessionId, verdict.reason());
@@ -188,7 +200,8 @@ public class ShellTools {
             if (!approved) {
                 history.append(command, mode, -1, 0, false, "危险命令未确认（拒绝或超时）：" + verdict.reason());
                 return "该命令命中危险规则（" + verdict.reason() + "），用户未确认执行（拒绝或超时）。"
-                        + "不要原样重试，换一种不涉及破坏性操作的方案或询问用户。";
+                        + "不要原样重试，本轮内也不要再发起同一命令；"
+                        + "换一种不涉及破坏性操作的方案或向用户说明并等待指示。";
             }
             // 停止后的幽灵确认卡被批准：信号仍在（未被新回合清除）时不执行，避免旧流里跑命令
             StopCheck.throwIfStopped(sessionId);

@@ -94,10 +94,10 @@ export default function ConfirmPanel() {
     ? (selected.description.startsWith('/') ? '写入文件' : '执行命令')
     : selected.description.startsWith('/') ? '写入文件' : '敏感操作'
 
-  const settle = async (approve: boolean) => {
+  const settle = async (approve: boolean, allowRound = false) => {
     setBusyId(selected.confirmId)
     setError(null)
-    const res = await settleShellConfirm(selected.confirmId, approve)
+    const res = await settleShellConfirm(selected.confirmId, approve, allowRound)
     setBusyId(null)
     if (!res.ok) {
       // 确认项多半已超时自动拒绝/被别处回执：短暂提示后收卡
@@ -107,12 +107,14 @@ export default function ConfirmPanel() {
       return
     }
     // 回执成功：立即出卡（结果由后续工具轨迹呈现）；
+    // 「本轮全部放行」= 本会话队列整体出队，已挂起的其他确认项也由服务端一并放行
+    const clearedIds = allowRound ? queue.map((c) => c.confirmId) : [selected.confirmId]
+    syncSessionConfirms(sessionId, allowRound ? [] : queue.filter((c) => c.confirmId !== selected.confirmId))
     // 同步把工具行 confirm 置 settled，徽标从「等待确认」回到「执行中」
-    removeSessionConfirm(sessionId, selected.confirmId)
     const { messages, updateToolCall } = useChatStore.getState()
     for (const m of messages) {
       for (const t of m.toolCalls ?? []) {
-        if (t.confirm?.confirmId === selected.confirmId) {
+        if (t.confirm?.confirmId && clearedIds.includes(t.confirm.confirmId)) {
           updateToolCall(m.id, t.id, { confirm: { ...t.confirm, settled: true } }, sessionId)
         }
       }
@@ -163,6 +165,15 @@ export default function ConfirmPanel() {
             onClick={() => settle(true)}
           >
             {busy ? '提交中…' : '允许'}
+          </button>
+          <button
+            type="button"
+            className="confirm-panel__btn confirm-panel__btn--allow-all"
+            disabled={busy || expired}
+            title="本回合内该会话的所有确认请求不再弹卡，直接放行（新回合恢复弹卡）"
+            onClick={() => settle(true, true)}
+          >
+            本轮全部放行
           </button>
           <button
             type="button"

@@ -844,10 +844,10 @@ export async function setShellDirs(dirs: string[]): Promise<ShellResult> {
   }
 }
 
-/** 确认/拒绝待执行的命令；不抛错 */
-export async function settleShellConfirm(confirmId: string, approve: boolean): Promise<ShellResult> {
+/** 确认/拒绝待执行的命令；不抛错。allowRound=true 且 approve=true 时额外发放「本轮全部放行」通行证。 */
+export async function settleShellConfirm(confirmId: string, approve: boolean, allowRound = false): Promise<ShellResult> {
   try {
-    const { data } = await http.post<ShellResult>(`/tools/shell/${encodeURIComponent(confirmId)}`, { approve })
+    const { data } = await http.post<ShellResult>(`/tools/shell/${encodeURIComponent(confirmId)}`, { approve, allowRound })
     return data
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '回执失败' }

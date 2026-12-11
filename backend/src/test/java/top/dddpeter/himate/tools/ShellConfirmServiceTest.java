@@ -175,4 +175,50 @@ class ShellConfirmServiceTest {
         service.settle(service.request("ls"), false);
         assertNull(store.findActiveBySession("s-none"));
     }
+
+    // ==================== 免重复确认（2026-12-11 去死环化） ====================
+
+    @Test
+    void 带放行键的确认通过后记入会话级放行集() {
+        ShellConfirmService service = new ShellConfirmService(null);
+        String id = service.request("s", "pkg", "覆盖敏感文件：pkg", "write_file", "write_file:pkg");
+        assertFalse(service.hasGrant("s", "write_file:pkg"));
+        service.settle(id, true);
+        assertTrue(service.hasGrant("s", "write_file:pkg"), "放行后应记入会话级放行集");
+        // 拒绝或无键不记
+        String id2 = service.request("s", "x", "覆盖敏感文件：x", "write_file", "write_file:x");
+        service.settle(id2, false);
+        assertFalse(service.hasGrant("s", "write_file:x"));
+        String id3 = service.request("s", "y", "覆盖敏感文件：y", "write_file");
+        service.settle(id3, true);
+        assertFalse(service.hasGrant("s", "write_file:y"), "无放行键的确认不记入");
+    }
+
+    @Test
+    void 放行集按会话隔离且删会话清理() {
+        ShellConfirmService service = new ShellConfirmService(null);
+        String id = service.request("s1", "c", "d", "write_file", "k1");
+        service.settle(id, true);
+        assertTrue(service.hasGrant("s1", "k1"));
+        assertFalse(service.hasGrant("s2", "k1"), "其他会话不共享放行集");
+        service.clearSession("s1");
+        assertFalse(service.hasGrant("s1", "k1"), "删会话后放行记忆清理");
+    }
+
+    @Test
+    void grantRound发通行证并放行已挂起项() throws Exception {
+        ShellConfirmService service = new ShellConfirmService(null);
+        String a = service.request("s", "cmd-a", "危险命令：cmd-a", "shell");
+        CompletableFuture<Boolean> waiter = CompletableFuture.supplyAsync(() -> service.await(a, 5));
+        Thread.sleep(100); // 等 await 进入阻塞
+        assertFalse(service.roundAllowAll("s"));
+
+        int settled = service.grantRound("s");
+        assertEquals(1, settled, "已挂起的 pending 应被一并放行");
+        assertTrue(service.roundAllowAll("s"));
+        assertTrue(waiter.get(5, java.util.concurrent.TimeUnit.SECONDS), "挂起线程应被放行叫醒");
+
+        service.clearRoundGrant("s");
+        assertFalse(service.roundAllowAll("s"), "回合结束清理通行证");
+    }
 }

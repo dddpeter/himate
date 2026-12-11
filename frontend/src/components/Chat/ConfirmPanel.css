@@ -143,6 +143,17 @@
   background: color-mix(in srgb, var(--color-success) 22%, transparent);
 }
 
+/* 本轮全部放行：比单条允许高一级的授权，用警示橙黄区分 */
+.confirm-panel__btn--allow-all {
+  background: var(--color-warning-soft);
+  border-color: color-mix(in srgb, var(--color-warning) 40%, transparent);
+  color: var(--color-warning);
+}
+
+.confirm-panel__btn--allow-all:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-warning) 22%, transparent);
+}
+
 .confirm-panel__btn--deny {
   background: var(--color-error-soft);
   border-color: color-mix(in srgb, var(--color-error) 35%, transparent);

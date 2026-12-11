@@ -173,11 +173,12 @@ public class FileTools {
         }
     }
 
-    /** 删会话时清理该会话的已读记录。 */
+    /** 删会话时清理该会话的已读记录与确认放行记忆。 */
     public void clearSession(String sessionId) {
         if (sessionId != null) {
             readBefore.remove(sessionId);
             notifiers.remove(sessionId);
+            confirmService.clearSession(sessionId);
         }
     }
 
@@ -548,7 +549,7 @@ public class FileTools {
             }
             // 敏感文件不管新建还是覆盖都要确认：新建一个 .env 同样可能埋下隐患
             String denied = confirmIfDangerous(memoryId, isSensitive(file),
-                    (exists ? "覆盖敏感文件：" : "新建敏感文件：") + file, "write_file");
+                    (exists ? "覆盖敏感文件：" : "新建敏感文件：") + file, "write_file", "write_file:" + file);
             if (denied != null) {
                 return denied;
             }
@@ -609,7 +610,8 @@ public class FileTools {
             if (!hasRead(memoryId, file)) {
                 return "修改前必须先用 read_file 读过这个文件：" + file;
             }
-            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file");
+            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file",
+                    "edit_file:" + file);
             if (denied != null) {
                 return denied;
             }
@@ -679,7 +681,8 @@ public class FileTools {
             if (!hasRead(memoryId, file)) {
                 return "修改前必须先用 read_file 读过这个文件：" + file;
             }
-            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file");
+            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file",
+                    "edit_file:" + file);
             if (denied != null) {
                 return denied;
             }
@@ -862,13 +865,27 @@ public class FileTools {
      * 危险写入 → 登记确认并阻塞等待回执。返回 null 表示放行，否则是给模型看的拒绝说明。
      * 登记先于通知：界面拿到 id 时请求一定已入表。
      */
-    private String confirmIfDangerous(Object memoryId, boolean dangerous, String description, String kind) {
+    private String confirmIfDangerous(Object memoryId, boolean dangerous, String description, String kind,
+                                       String grantKey) {
         if (!dangerous) {
             return null;
         }
-        // 先取会话再登记：审批随活跃回合落盘（审计）；登记先于通知，界面拿到 id 时已入表
         String sid = sessionIdOf(memoryId);
-        String id = confirmService.request(sid, description, description, kind);
+        // A（2026-12-11 去死环化）：同会话同键确认过一次即免重复弹卡——改 pom.xml/脚本这类
+        // 高频敏感操作每轮弹卡+超时拒绝是死循环温床（拒绝后模型下轮重试又弹又超时）
+        if (grantKey != null && confirmService.hasGrant(sid, grantKey)) {
+            log.debug("敏感操作免重复确认（会话级放行）: session={} key={}", sid, grantKey);
+            return null;
+        }
+        // B：用户点过「本轮全部放行」→ 本回合后续确认自动放行（不推卡，仍落盘审计）
+        if (confirmService.roundAllowAll(sid)) {
+            String autoId = confirmService.request(sid, description, description, kind, grantKey);
+            confirmService.settle(autoId, true);
+            log.info("敏感操作自动放行（本轮全部放行通行证）: session={} kind={} desc={}", sid, kind, description);
+            return null;
+        }
+        // 先取会话再登记：审批随活跃回合落盘（审计）；登记先于通知，界面拿到 id 时已入表
+        String id = confirmService.request(sid, description, description, kind, grantKey);
         ConfirmNotifier n = sid == null ? null : notifiers.get(sid);
         if (n != null) {
             try {
@@ -879,7 +896,8 @@ public class FileTools {
         }
         boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
         if (!approved) {
-            return "用户未允许这次操作（" + description + "）。不要换别的方式达成同一件事，请向用户说明后等待指示。";
+            return "用户未允许这次操作（" + description + "）。不要换别的方式达成同一件事，本轮内也不要重试此操作；"
+                    + "请向用户说明情况并等待指示。";
         }
         return null;
     }
