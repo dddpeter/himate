@@ -545,8 +545,10 @@ public class FileTools {
                         + file;
             }
             // 敏感文件不管新建还是覆盖都要确认：新建一个 .env 同样可能埋下隐患
+            // 归一化 grantKey：使用绝对路径 + 标准化，避免大小写/相对路径不一致导致重复弹卡
+            String grantKey = "write_file:" + file.toAbsolutePath().normalize().toString();
             String denied = confirmIfDangerous(memoryId, isSensitive(file),
-                    (exists ? "覆盖敏感文件：" : "新建敏感文件：") + file, "write_file", "write_file:" + file);
+                    (exists ? "覆盖敏感文件：" : "新建敏感文件：") + file, "write_file", grantKey);
             if (denied != null) {
                 return denied;
             }
@@ -607,8 +609,9 @@ public class FileTools {
             if (!hasRead(memoryId, file)) {
                 return "修改前必须先用 read_file 读过这个文件：" + file;
             }
-            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file",
-                    "edit_file:" + file);
+            // 归一化 grantKey：使用绝对路径 + 标准化，避免大小写/相对路径不一致导致重复弹卡
+            String grantKey = "edit_file:" + file.toAbsolutePath().normalize().toString();
+            String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file", grantKey);
             if (denied != null) {
                 return denied;
             }

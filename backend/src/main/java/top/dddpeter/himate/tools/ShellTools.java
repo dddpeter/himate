@@ -181,6 +181,9 @@ public class ShellTools {
                 return "命令已被安全策略拒绝：" + verdict.reason() + "。请换一种不涉及破坏性操作的方案。";
             }
             String description = "危险命令（命中：" + verdict.reason() + "）：" + command;
+            // 归一化 grantKey：标准化命令字符串，避免别名/空格差异导致重复弹卡
+            String normalizedCommand = command.trim().replaceAll("\\s+", " ");
+            String grantKey = "shell:" + normalizedCommand;
             // B（2026-12-11 去死环化）：用户点过「本轮全部放行」→ 本回合后续危险命令自动放行
             //（不推卡，仍走 request+settle 落盘审计；运行前照常过停止检查）
             if (confirmService.roundAllowAll(sessionId)) {
@@ -193,7 +196,9 @@ public class ShellTools {
                 return run(command, timeoutSeconds, mode, workDir,
                         settings.projectEnvOf(sessionId), sessionId, charsetName);
             }
-            String id = confirmService.request(sessionId, command, description, "shell");
+            // 使用归一化 grantKey 进行会话级免重复确认
+            String id = confirmService.request(sessionId, command, description, "shell", grantKey);
+            notifyConfirm(sessionId, id, description, "shell");
             notifyConfirm(sessionId, id, description, "shell");
             log.info("危险命令等待确认: id={} session={} reason={}", id, sessionId, verdict.reason());
             boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());

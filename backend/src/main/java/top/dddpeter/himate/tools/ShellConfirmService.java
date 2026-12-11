@@ -232,7 +232,9 @@ public class ShellConfirmService {
         }
         roundGrants.put(sessionId, System.currentTimeMillis());
         int n = 0;
-        for (Pending p : pending.values()) {
+        // 快照遍历，避免并发修改 pending 导致遗漏
+        List<Pending> snapshot = new ArrayList<>(pending.values());
+        for (Pending p : snapshot) {
             if (sessionId.equals(p.sessionId()) && p.approved == null && !p.expired) {
                 p.approved = true;
                 p.latch.countDown();
