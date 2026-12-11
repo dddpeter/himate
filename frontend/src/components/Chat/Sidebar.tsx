@@ -602,6 +602,10 @@ const ARCHIVED_ID = '__archived__'
 const ARCHIVED_PROJECTS_ID = '__archived_projects__'
 /** 顶层「项目」分区折叠态（一级）：与各项目自己的折叠态互不影响 */
 const PROJECTS_SECTION_ID = '__projects_section__'
+/** 每个分组（项目/未分组）直接显示的最近会话数：其余进「更早会话」折叠区 */
+const RECENT_VISIBLE = 5
+/** 分组「更早会话」折叠区在折叠集合中的键（前缀避免与项目 id/哨兵 id 撞车） */
+const olderKeyOf = (groupId: string) => `older:${groupId}`
 
 function readCollapsedProjects(): Set<string> {
   try {
@@ -628,6 +632,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const [confirmArchiveProject, setConfirmArchiveProject] = useState<string | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
+  /** 会话标题搜索词（空 = 非搜索态；宽栏与 rail 浮层共用，输入即时过滤） */
+  const [search, setSearch] = useState('')
   /** 打开中的会话行溢出操作菜单：会话 id + 视口锚点（fixed 定位，同移动菜单通道） */
   const [actionsMenu, setActionsMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
@@ -840,14 +846,75 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   }
   /** 列表内容代数（SessionIndicator 重定位触发器）：会话数/项目数/归档数/折叠状态
    *  任何一项变化都意味着 DOM 行集合变了；只取「变了」事实，避免对象引用做依赖过度触发。
-   *  折叠状态用成员拼串（仅 size/length 会在成员互换时碰撞出相同版本号） */
+   *  折叠状态用成员拼串（仅 size/length 会在成员互换时碰撞出相同版本号）；
+   *  搜索词变化改变平铺结果行集合，同样计入 */
   const collapseKey = [...collapsedProjects].sort().join(',')
   const sidebarContentVersion = sessions.length + projects.length + archivedSessions.length + collapseKey.length
     + (collapseKey ? collapseKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7) : 0)
+    + search.length
+
+  /** 「更早会话」折叠区头（分组尾部）：与分区头同交互，缩进一档 */
+  const renderOlderBar = (groupId: string, count: number) => {
+    const key = olderKeyOf(groupId)
+    const collapsed = collapsedProjects.has(key)
+    return (
+      <button
+        type="button"
+        className="sidebar__older-bar"
+        data-tip={collapsed ? `展开更早的 ${count} 条会话` : '折叠更早会话'}
+        aria-expanded={!collapsed}
+        onClick={() => toggleProjectCollapse(key)}
+      >
+        <span className={`sidebar__project-chevron ${collapsed ? '' : 'sidebar__project-chevron--open'}`}>
+          <Icon.Chevron />
+        </span>
+        <span>更早会话</span>
+        <span className="sidebar__section-count">{count}</span>
+      </button>
+    )
+  }
+
+  /** 分组内会话按活跃度拆分渲染：最近 {@link RECENT_VISIBLE} 条直接展示，
+   *  其余进「更早会话」折叠区（点击展开） */
+  const renderGroupSessions = (groupId: string, list: SessionMeta[]) => {
+    const recent = list.slice(0, RECENT_VISIBLE)
+    const older = list.slice(RECENT_VISIBLE)
+    return (
+      <>
+        {recent.map(renderSession)}
+        {older.length > 0 && renderOlderBar(groupId, older.length)}
+        {older.length > 0 && !collapsedProjects.has(olderKeyOf(groupId)) && older.map(renderSession)}
+      </>
+    )
+  }
 
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
   const archivedProjectsCollapsed = collapsedProjects.has(ARCHIVED_PROJECTS_ID)
+
+  /** 搜索态：非空词启用——宽栏平铺匹配结果替代分组树（归档会话一并搜），折叠区不再参与 */
+  const searchActive = search.trim().length > 0
+  const query = search.trim().toLowerCase()
+  const matchesQuery = useCallback((s: SessionMeta) => !query || s.title.toLowerCase().includes(query), [query])
+  const matchedActive = searchActive ? visibleSessions.filter(matchesQuery) : []
+  const matchedArchived = searchActive ? archivedSessions.filter(matchesQuery) : []
+
+  // 选中会话落在某组「更早」折叠区时自动展开：切到旧会话必须立刻可见，否则选中高亮
+  // 消失（SessionIndicator 折叠清除逻辑）会让人以为会话丢了
+  useEffect(() => {
+    if (!sessionId || searchActive) return
+    const meta = sessions.find((s) => s.id === sessionId && !s.archived)
+    if (!meta) return
+    const inProject = !!meta.projectId && projects.some((p) => p.id === meta.projectId)
+    const groupId = inProject ? meta.projectId! : UNGROUPED_ID
+    const list = inProject ? (byProject.get(groupId) ?? []) : ungrouped
+    const olderKey = olderKeyOf(groupId)
+    if (list.findIndex((s) => s.id === sessionId) >= RECENT_VISIBLE && collapsedProjects.has(olderKey)) {
+      toggleProjectCollapse(olderKey)
+    }
+    // byProject/ungrouped 由 sessions/projects 派生，effect 重跑成本可忽略
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId, sessions, projects, collapsedProjects, searchActive])
 
   /** 「项目」分区自身是否折叠（一级）：只控制项目条目这一层的显隐，
    *  不动各项目内部的会话展开状态——它们由 collapsedProjects 里各自的 id 独立记忆 */
@@ -1024,6 +1091,22 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               contentVersion={sidebarContentVersion}
             />
 
+          {/* 会话标题搜索：钉在滚动区顶部（不随列表滚动），搜索态下平铺结果替代分组树 */}
+          <div className="sidebar__search">
+            <span className="sidebar__search-icon" aria-hidden="true"><Icon.Search /></span>
+            <input
+              className="sidebar__search-input"
+              placeholder="搜索会话标题"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button type="button" className="sidebar__search-clear" onClick={() => setSearch('')} data-tip="清除" aria-label="清除搜索">
+                ✕
+              </button>
+            )}
+          </div>
+
           {/* 项目区常驻：保证零项目时也有创建入口；有项目时带「全部展开/折叠」一键操作 */}
           <div className="sidebar__project-bar">
             <button
@@ -1056,13 +1139,26 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               <Icon.Plus />
             </button>
           </div>
-          {projects.length === 0 && (
+          {projects.length === 0 && !searchActive && (
             <button type="button" className="sidebar__project-cta" onClick={openCreateDialog}>
               <Icon.Plus />
               <span>新建项目（分组会话 · 绑定工作目录）</span>
             </button>
           )}
-          {projects.length > 0 && !projectsSectionCollapsed && (
+          {searchActive && (
+            <div className="sidebar__search-results">
+              <p className="sidebar__search-summary">匹配 {matchedActive.length} 条会话{matchedArchived.length > 0 ? ` · 已归档 ${matchedArchived.length} 条` : ''}</p>
+              {matchedActive.map(renderSession)}
+              {matchedArchived.length > 0 && (
+                <p className="sidebar__search-summary sidebar__search-summary--archived">已归档</p>
+              )}
+              {matchedArchived.map(renderArchivedSession)}
+              {matchedActive.length === 0 && matchedArchived.length === 0 && (
+                <p className="sidebar__search-summary">无匹配会话</p>
+              )}
+            </div>
+          )}
+          {!searchActive && projects.length > 0 && !projectsSectionCollapsed && (
             <>
               {projects.map((p) => {
                 const list = byProject.get(p.id) ?? []
@@ -1113,7 +1209,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                           onClick={() => setConfirmArchiveProject(null)}>✕</button>
                       </div>
                     )}
-                    {!isCollapsed && list.map(renderSession)}
+                    {!isCollapsed && renderGroupSessions(p.id, list)}
                     {!isCollapsed && !list.length && (
                       <p className="sidebar__project-empty">暂无会话，点 + 在此项目下开始</p>
                     )}
@@ -1123,15 +1219,15 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
             </>
           )}
           {/* 未分组：与「项目」同级的顶层分区（曾缩在项目列表内部，层级与视觉都低了一档） */}
-          {renderUngroupedHead(projects.length > 0 ? '未分组' : '历史会话')}
+          {!searchActive && renderUngroupedHead(projects.length > 0 ? '未分组' : '历史会话')}
 
-          {!ungroupedCollapsed && ungrouped.map(renderSession)}
-          {!ungroupedCollapsed && projects.length > 0 && !ungrouped.length && (
+          {!searchActive && !ungroupedCollapsed && renderGroupSessions(UNGROUPED_ID, ungrouped)}
+          {!searchActive && !ungroupedCollapsed && projects.length > 0 && !ungrouped.length && (
             <p className="sidebar__project-empty">全部会话都已归类到项目</p>
           )}
 
-          {/* 已归档分区（「删除」的新语义：隐藏不删，可恢复） */}
-          {archivedSessions.length > 0 && (
+          {/* 已归档分区（「删除」的新语义：隐藏不删，可恢复）；搜索态下归档匹配并入平铺结果 */}
+          {!searchActive && archivedSessions.length > 0 && (
             <div className="sidebar__archived">
               <button
                 type="button"
@@ -1201,11 +1297,25 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       {railMenu?.kind === 'history' && (
         <div className="sidebar__flyout" style={{ top: railMenu.top }}>
           <p className="sidebar__flyout-head">历史会话</p>
-          <div className="sidebar__flyout-list">
-            {visibleSessions.length === 0 && archivedSessions.length === 0 && (
-              <p className="sidebar__flyout-empty">还没有会话</p>
+          <div className="sidebar__search sidebar__search--flyout">
+            <span className="sidebar__search-icon" aria-hidden="true"><Icon.Search /></span>
+            <input
+              className="sidebar__search-input"
+              placeholder="搜索会话标题"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+            {search && (
+              <button type="button" className="sidebar__search-clear" onClick={() => setSearch('')} data-tip="清除" aria-label="清除搜索">
+                ✕
+              </button>
             )}
-            {visibleSessions.map((s) => (
+          </div>
+          <div className="sidebar__flyout-list">
+            {(searchActive ? [...matchedActive, ...matchedArchived] : [...visibleSessions, ...archivedSessions]).length === 0 && (
+              <p className="sidebar__flyout-empty">{searchActive ? '无匹配会话' : '还没有会话'}</p>
+            )}
+            {visibleSessions.filter(matchesQuery).map((s) => (
               <RailSessionRow
                 key={s.id}
                 session={s}
@@ -1218,10 +1328,10 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
                 onAction={archiveSession}
               />
             ))}
-            {archivedSessions.length > 0 && (
+            {archivedSessions.filter(matchesQuery).length > 0 && (
               <>
                 <p className="sidebar__flyout-head sidebar__flyout-head--group">已归档</p>
-                {archivedSessions.map((s) => (
+                {archivedSessions.filter(matchesQuery).map((s) => (
                   <RailSessionRow
                     key={s.id}
                     session={s}

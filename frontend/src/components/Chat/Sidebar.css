@@ -958,6 +958,100 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* ===== 会话标题搜索（2026-12-11）：钉在滚动区顶部的紧凑输入框；搜索态平铺结果替代分组树 ===== */
+.sidebar__search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 4px 6px;
+  padding: 0 8px;
+  border-radius: 8px;
+  background: var(--color-hover);
+  transition: box-shadow 0.15s ease, background 0.15s ease;
+}
+.sidebar__search:focus-within {
+  background: transparent;
+  box-shadow: 0 0 0 1px var(--color-cyan);
+}
+.sidebar__search-icon {
+  display: inline-flex;
+  color: var(--color-faint);
+  flex-shrink: 0;
+}
+.sidebar__search-input {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 0;
+  background: none;
+  border: none;
+  outline: none;
+  color: inherit;
+  font-family: inherit;
+  font-size: var(--sidebar-text-xs, 12px);
+}
+.sidebar__search-input::placeholder {
+  color: var(--color-faint);
+}
+.sidebar__search-clear {
+  flex-shrink: 0;
+  padding: 2px;
+  background: none;
+  border: none;
+  border-radius: 4px;
+  color: var(--color-faint);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.sidebar__search-clear:hover {
+  color: inherit;
+  background: var(--color-hover);
+}
+/* rail 浮层内变体：占用浮层头部与列表之间，无外边距裁剪问题 */
+.sidebar__search--flyout {
+  margin: 4px 10px 6px;
+}
+.sidebar__search-results {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sidebar__search-summary {
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-faint);
+  padding: 2px 8px 4px;
+}
+.sidebar__search-summary--archived {
+  padding-top: 8px;
+}
+
+/* ===== 「更早会话」折叠区（每组保留最近 N 条，其余折叠）：比分区头缩进一档的小行 ===== */
+.sidebar__older-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: calc(100% - 18px);
+  margin: 2px 0 2px 18px;
+  padding: 3px 6px;
+  background: none;
+  border: none;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-faint);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+.sidebar__older-bar:hover {
+  background: var(--color-hover);
+  color: inherit;
+}
+.sidebar__older-bar .sidebar__project-chevron {
+  display: inline-flex;
+  color: inherit;
+}
 /* 项目内会话：标题文字左缘 = 项目行 icon 左缘（容器内 36px）
    项目行 10+8(pad)+12(箭头)+6(gap) = 36；会话行 10+0(margin)+6(pad)+20(状态位占位) = 36 */
 .sidebar__project .sidebar__session {
