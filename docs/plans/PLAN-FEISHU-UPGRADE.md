@@ -66,6 +66,8 @@
 - 失败降级：下载失败正文附「附件下载失败：原因」，文本部分照常进聊天链路。
 - 安全：附件来自白名单内主人（入站白名单先行），不引入新的暴露面；落盘复用存储根目录，路径穿越面与本地相同。
 
+> 2026-12-11 起本节由 `docs/plans/2026-12-11-DESIGN-FEISHU-ATTACHMENTS.md` 取代：单附件 → 多附件列表（复用 `ChatRequest.attachments`）、落盘保留原始文件名、类型按 MIME 嗅探判定、下载失败原因分级、群聊仅 @机器人 时下载附件。
+
 ### 8. API Client 复用
 - `FeishuChannel` 缓存 `com.lark.oapi.Client` 单例（volatile + 凭证指纹比对，配置变更重建）；WS Client 生命周期不变。
 

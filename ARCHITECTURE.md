@@ -91,7 +91,7 @@ HiMateService.chatStream
   ├─ tryLockSession：拿不到锁 → 推 error(SESSION_BUSY) + done，直接返回
   │
   ▼ classifyIntent(request)
-  ├─ 带 filePath ──────────────▶ FILE_QA
+  ├─ 带 filePath / 文档附件 ────▶ FILE_QA            （附件列表口径：多文档全解析，见下）
   ├─ 命中 RESEARCH_KEYS ───────▶ RESEARCH          （规则，0 token）
   ├─ 命中 IMAGE/SPEECH/PPT_KEYS ▶ MEDIA_GENERATION
   └─ 其余 ─▶ LLM 兜底分类（IntentClassifier，含生图上下文融合，
@@ -102,6 +102,7 @@ HiMateService.chatStream
   │   提示词，LLM 融合/粘滞拼接路径跳过；过程以 tool_call/tool_result 事件透出，
   │   前端思考过程 UI 展示提示词与耗时）→ Registry 路由 → 推 media 事件
   ├─ FILE_QA：DocumentTools 解析(路径穿越校验+5万字截断，过程以 tool_call/tool_result 透出) → 注入模板 → TokenStream
+  │   （2026-12-11：文档源认 attachments 列表——多文档逐份解析拼接，不再只认单个 filePath）
   ├─ RESEARCH：AssistantRegistry 取流式 assistant（MCP + GuardedSearchTool + MemoryTools + Skills）
   └─ SIMPLE_CHAT：AssistantRegistry 取流式 assistant（MemoryTools + Skills + UserMemoryTools）
   │
