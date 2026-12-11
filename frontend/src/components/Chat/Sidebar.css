@@ -688,6 +688,8 @@
   transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 .sidebar__session:hover .sidebar__session-del,
+.sidebar__session--active .sidebar__session-del,
+.sidebar__session--menu-open .sidebar__session-del,
 .sidebar__session-del:focus-visible {
   opacity: 1;
 }
@@ -926,30 +928,6 @@
   opacity: 1;
   padding: 5px;
 }
-.sidebar__project-confirm {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 4px 6px;
-  font-size: var(--sidebar-text-xs);
-  color: var(--color-text-secondary);
-  background: rgba(229, 72, 77, 0.08);
-  border-radius: 8px;
-}
-.sidebar__project-confirm > span:first-child {
-  flex: 1;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sidebar__project-confirm .sidebar__session-del {
-  opacity: 1;
-}
-.sidebar__project-confirm .sidebar__session-del--confirm {
-  padding: 3px 6px;
-  white-space: nowrap;
-}
 .sidebar__project-empty {
   font-size: var(--sidebar-text-xs);
   color: var(--color-faint);
@@ -1156,6 +1134,20 @@
 }
 .sidebar__move-sep {
   width: 12px;
+}
+
+/* rail 浮层行的行内重命名输入框：与宽栏同名类复用，宽度撑满浮层行 */
+.sidebar__flyout-rename {
+  flex: 1;
+  min-width: 0;
+  margin-right: 4px;
+}
+
+/* 浮层行的 ⋯ 操作菜单入口打开态：高亮提示菜单挂在本行 */
+.sidebar__flyout-act--open {
+  opacity: 1;
+  color: var(--color-text);
+  background: var(--color-hover);
 }
 
 /* ===== 项目对话框 ===== */
