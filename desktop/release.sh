@@ -86,7 +86,7 @@ echo cleaned
 # ==================== 5. 前端 + fat jar ====================
 step "5/9 前端构建"
 cd frontend && npm run build > /tmp/release-fe.log 2>&1 || { tail -5 /tmp/release-fe.log; die "npm run build"; }
-NEW_HASH=$(ls dist/assets/index-*.js | xargs basename | sed 's/^index-//; s/\.js$//')
+NEW_HASH=$(basename "$(ls dist/assets/index-*.js | head -1)" | sed 's/^index-//; s/\.js$//')
 echo "新 bundle: index-$NEW_HASH"
 
 step "6/9 fat jar"
