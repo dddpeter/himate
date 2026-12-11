@@ -667,6 +667,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const sessionListRef = useRef<HTMLDivElement>(null)
   /** rail 浮层切换会话：切换 + 收浮层 + 回聊天视图（依赖仅 store 稳定动作，引用恒稳） */
   const railSwitch = useCallback((id: string) => {
+    userNavTargetRef.current = id
     switchSession(id)
     setRailMenu(null)
     goChat()
@@ -800,7 +801,11 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   // —— 行级 memo 支撑（2026-12-10）：会话行抽成 memo 组件，行内 UI 态全部走稳定句柄，
   // 流式 delta 期间父级重渲染时非目标行浅比较相等即跳过；store 动作（switchSession/
   // renameSession/archiveSession/assignSession/restoreSession）是稳定引用，直接透传
-  const handleSwitch = useCallback((id: string) => { switchSession(id); goChat() }, [switchSession])
+  const handleSwitch = useCallback((id: string) => {
+    userNavTargetRef.current = id
+    switchSession(id)
+    goChat()
+  }, [switchSession])
   const handleRenameStart = useCallback((id: string, title: string) => setRenaming({ id, value: title }), [])
   const handleRenameInput = useCallback((id: string, value: string) => setRenaming({ id, value }), [])
   const handleRenameSubmit = useCallback((id: string, title: string) => { renameSession(id, title); setRenaming(null) }, [renameSession])
@@ -877,8 +882,12 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         data-tip={collapsed ? `展开更早的 ${count} 条会话` : '折叠更早会话'}
         aria-expanded={!collapsed}
         onClick={() => {
-          toggleProjectCollapse(key)
-          // 用户显式点击回到纯持久化语义：清掉程序自动展开的临时态，避免残留
+          if (!autoExpandedOlder.has(key)) {
+            toggleProjectCollapse(key)
+          }
+          // 临时展开态下点击 = 用户要收起：只清临时态回到持久化折叠视图，不走 toggle——
+          // 临时展开只在落盘「收起」前提下存在，toggle 会移除持久键（变展开持久态），
+          // 用户得点两次才收得动（2026-12-12 实测修复）；常规态 toggle 后同样清残留临时态
           setAutoExpandedOlder((prev) => {
             if (!prev.has(key)) return prev
             const next = new Set(prev)
@@ -923,15 +932,15 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
 
   // 选中会话落在某组「更早」折叠区时自动展开：切到旧会话必须立刻可见，否则选中高亮
   // 消失（SessionIndicator 折叠清除逻辑）会让人以为会话丢了。
-  // 口径（2026-12-11 用户拍板）：仅「主动切换」到折叠区内会话才临时展开（不落盘，
-  // 刷新后回到持久化折叠态）；页面刷新恢复的初始会话不展开——用户要折叠区保持收起。
-  // ref 去重：同一 sessionId 只处理一次（sessions 异步加载完的重跑不重复触发，
-  // 也借此区分「刷新恢复」——首跑记录后不再变；「用户点击切换」——sessionId 变化）
-  const lastAutoExpandSessionRef = useRef<string | null>(null)
+  // 口径（2026-12-12 二次修订）：只有「本组件用户点击」切到折叠区内会话才临时展开
+  // （不落盘）；刷新恢复/服务端恢复 sessionId/跨窗口同步等一切非点击变化一律不动
+  // 折叠态——桌面版实测：sessions 同步初始化后 activeId 仍会经服务端水合再变一次，
+  // 「首帧快照」挡不住，必须验「点击来源」才行（用户拍板：折叠区刷新后必须保持收起）。
+  const userNavTargetRef = useRef<string | null>(null)
   useEffect(() => {
     if (!sessionId || searchActive) return
-    if (lastAutoExpandSessionRef.current === sessionId) return
-    lastAutoExpandSessionRef.current = sessionId
+    if (userNavTargetRef.current !== sessionId) return
+    userNavTargetRef.current = null
     const meta = sessions.find((s) => s.id === sessionId && !s.archived)
     if (!meta) return
     const inProject = !!meta.projectId && projects.some((p) => p.id === meta.projectId)
