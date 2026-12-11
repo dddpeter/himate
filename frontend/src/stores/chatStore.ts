@@ -324,6 +324,14 @@ function persistMessages(sessionId: string, messages: Message[]) {
 const pendingPushes = new Map<string, Message[]>()
 let pushTimer: ReturnType<typeof setTimeout> | undefined
 
+/** 切换会话后补拉服务端副本的次数与基础间隔：发起端的终态副本 PUT 走「后端 done → SSE
+ *  连接关闭 → 前端 flushMessagePushes → PUT 落库」长链路，「对话刚完毕就切过来」的观看
+ *  窗口首次 GET 常早于它落库（2026-12-11 双窗口实测：LLM 完成 44ms 后观看端 joinStream
+ *  已到，而 hub 对已结束流只回 done 不重放内容）——没有补拉的话界面停在旧副本直到手动
+ *  刷新。立即一次 + 900ms/1800ms 两次补拉，覆盖约 2.7s 的终态在途窗口。 */
+const HYDRATE_RETRY_MAX = 2
+const HYDRATE_RETRY_BASE_MS = 900
+
 /** 本地落盘防抖队列（sessionId → 最新消息快照）：流式 delta 每秒 10-30 帧，
  *  同步 stringify+localStorage 写全量消息会卡主线程（思考块多=timeline 巨大、
  *  气泡多=数组巨大，两因子相乘）；节流合并，flushMessagePushes 时一并落盘兜底 */
@@ -513,17 +521,29 @@ export const useChatStore = create<ChatState>((set, get) => {
     return Object.fromEntries(Object.entries(raw).filter(([, ts]) => Date.now() - ts < STREAMING_TTL_MS))
   }
 
-  // 从服务端副本拉取并合并（跨浏览器历史同步；本地与服务端按 id 合并取更完整版本）
-  async function hydrateFromServer(sessionId: string) {
+  // 从服务端副本拉取并合并（跨浏览器历史同步；本地与服务端按 id 合并取更完整版本）。
+  // attempt>0 为迟到终态补拉：对话刚完毕就切过来的观看端，首次 GET 可能读到落库前的旧
+  // 副本（终态 PUT 在途），在切换后的短窗口内补拉几次把终态追回来。
+  async function hydrateFromServer(sessionId: string, attempt = 0) {
     const remote = await fetchSessionMessages(sessionId)
     if (!remote || !Array.isArray(remote)) return
-    // 期间会话可能已切换：仅在仍停留在该会话时合并
+    // 期间会话可能已切换：仅在仍停留在该会话时合并（补拉亦然，切走即止）
     if (get().sessionId !== sessionId) return
     const current = get().messages
     const merged = mergeMessages(current, remote as Message[])
     // 引用级短路：无任何变化时不再 set（zustand 通知会让 MessageList 整表重渲染）
-    if (merged.length === current.length && merged.every((m, i) => m === current[i])) return
-    set({ messages: merged })
+    if (!(merged.length === current.length && merged.every((m, i) => m === current[i]))) {
+      set({ messages: merged })
+    }
+    // 迟到终态兑底（多窗口切换竞态，2026-12-11）：hub 对已收尾的流只回 done 不重放内容，
+    // 观看链路救不了「流刚结束」的接入——这里在切换后短窗口内无条件补拉：幂等合并 +
+    // 引用短路，服务端无新数据时零渲染开销；仍在跑的流由 watchSession 自动接入实时接手，
+    // 不靠这里追。会话已切走时定时器自然失效，无泄漏。
+    if (attempt < HYDRATE_RETRY_MAX) {
+      setTimeout(() => {
+        if (get().sessionId === sessionId) void hydrateFromServer(sessionId, attempt + 1)
+      }, HYDRATE_RETRY_BASE_MS * (attempt + 1))
+    }
   }
   void hydrateFromServer(init.activeId)
 
