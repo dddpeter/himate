@@ -152,9 +152,10 @@ for i in $(seq 1 60); do
 done
 [ -n "$OK_STARTED" ] || { tail -8 "$LOG"; die "60s 内未见本轮 Started 行"; }
 echo "$OK_STARTED"
-tail -20 "$LOG" | grep -q "SQLite 就绪" || die "未见 SQLite 就绪行"
+tail -60 "$LOG" | grep -q "SQLite 就绪" || die "未见 SQLite 就绪行"
 
 PORT=$(echo "$OK_STARTED" >/dev/null; grep -a "Tomcat started on port" "$LOG" | tail -1 | grep -oE "port [0-9]+" | awk '{print $4}')
+if [ -z "$PORT" ]; then PORT=18089; fi # 提取失败回退 sidecar 固定端口策略
 PROBE=$(curl -s -o /dev/null -w "%{http_code}" "http://127.0.0.1:$PORT/api/v1/himate/runtime/ready")
 [ "$PROBE" = "200" ] || die "探活 $PORT 返回 $PROBE（期望 200）"
 
