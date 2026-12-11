@@ -281,7 +281,8 @@ interface ChatState {
   dropMessage: (id: string, targetSessionId?: string) => void
   addToolCall: (messageId: string, tool: ToolCall, targetSessionId?: string) => void
   updateToolCall: (messageId: string, toolId: string, patch: Partial<ToolCall>, targetSessionId?: string) => void
-  /** 回复时间线尾插一段（tool/skill 段；useSSE 事件到达时写入） */
+  /** 回复时间线尾插一段（tool/skill/text 段；useSSE 事件到达时写入）。
+   *  text 段不单独落盘：紧随其后的 tool 段持久化会带上它，流结束的 updateMessage 再兜底一次。 */
   appendTimelineSegment: (messageId: string, seg: TurnSegment, targetSessionId?: string) => void
   /** 回复时间线追加思考增量：末段是 thinking 就追加文本，否则新起一段（两条思考通道共用） */
   appendTimelineThinking: (messageId: string, delta: string, targetSessionId?: string) => void
@@ -1109,7 +1110,9 @@ export const useChatStore = create<ChatState>((set, get) => {
       } else {
         set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
       }
-      persistAndSync(sid, next)
+      // 解说段由紧随的 tool 段持久化带上（+ 流结束 updateMessage 兜底），
+      // 省掉每轮工具调用前多出的一次同步落盘；其余段照旧即时持久化
+      if (seg.kind !== 'text') persistAndSync(sid, next)
     },
 
     appendTimelineThinking: (messageId, delta, targetSessionId) => {

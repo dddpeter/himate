@@ -359,8 +359,8 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
 })
 
 /** 解说行：模型在工具调用之间的中文旁白（如「先读一下 X 确认字段」）。
- *  不折叠、不截断——它就是一句话的进度说明，藏起来就失去「边做边说」的意义；
- *  超长由 CSS 收口。memo：流式追加其他段时已落定的解说行跳过重渲染。 */
+ *  不折叠、不做省略号截断——它就是一句进度说明，藏起来就失去「边做边说」的意义；
+ *  异常长文本靠 pre-wrap + word-break 换行完整展示。memo：流式追加其他段时已落定的解说行跳过重渲染。 */
 const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
   const text = (seg.text ?? '').trim()
   if (!text) return null
