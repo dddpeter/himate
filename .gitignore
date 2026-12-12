@@ -132,3 +132,5 @@ desktop/src-tauri/resources/
 desktop/deploy-result.txt
 .superpowers/
 .workbuddy/
+/.loomy-browser-downloads/
+/%SystemDrive%/ProgramData/Microsoft/Windows/

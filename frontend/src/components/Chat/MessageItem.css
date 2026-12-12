@@ -575,15 +575,17 @@
 
 /* ---- 媒体 ---- */
 .message-media {
-  max-width: min(100%, 480px);
+  max-width: 100px;
+  max-height: 340px;
+  width: auto;
+  height: auto;
   border-radius: 10px;
   display: block;
   margin-top: 4px;
   border: 1px solid var(--color-border);
-}
-
-.message-media--image {
-  max-height: 340px;
+  /* flex 容器默认 stretch 会把图片横向拉满，这里显式声明不拉伸 */
+  align-self: flex-start;
+  object-fit: contain;
 }
 
 /* 可点击预览的缩略图：hover 辉光提示 */
