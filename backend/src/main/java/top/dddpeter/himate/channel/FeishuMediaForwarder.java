@@ -88,14 +88,14 @@ public class FeishuMediaForwarder {
             return new StripResult(text, List.of());
         }
         List<Pending> pending = new ArrayList<>();
-        Set<String> seenUrls = new HashSet<>();
+        // 同 URL 重复出现：注记全部替换，refs 端 distinct 去重只发一次
         List<int[]> taken = new ArrayList<>();
         Matcher md = MD_LINK.matcher(text);
         while (md.find()) {
             String url = md.group(2);
             MediaRef ref = toRef(url, md.group(0), storageRoot);
-            if (ref == null || !seenUrls.add(url)) {
-                continue; // 解析不了保留原文；同 URL 重复出现只发一次（注记仍替换）
+            if (ref == null) {
+                continue; // 解析不了保留原文
             }
             taken.add(new int[]{md.start(), md.end()});
             pending.add(new Pending(ref, replacement(ref), md.start(), md.end()));
@@ -110,7 +110,7 @@ public class FeishuMediaForwarder {
             }
             String url = bare.group();
             MediaRef ref = toRef(url, url, storageRoot);
-            if (ref == null || !seenUrls.add(url)) {
+            if (ref == null) {
                 continue;
             }
             taken.add(new int[]{bare.start(), bare.end()});
@@ -121,7 +121,9 @@ public class FeishuMediaForwarder {
         }
         // 不可直传的引用（unsupported）不进清单但也不该留死链接？——保留原文，用户至少看得到文件名，
         // 补发失败回执的能力留给日志；此处只按区间拼接可替换部分
-        List<Pending> replaceable = pending.stream().filter(p -> p.ref().forwardable()).toList();
+        // Stream.toList() 是不可变 List，后面要 sort——必须收集进可变 ArrayList
+        List<Pending> replaceable = pending.stream().filter(p -> p.ref().forwardable())
+                .collect(java.util.stream.Collectors.toCollection(java.util.ArrayList::new));
         if (replaceable.isEmpty()) {
             return new StripResult(text, List.of());
         }
@@ -133,8 +135,16 @@ public class FeishuMediaForwarder {
             idx = p.end();
         }
         sb.append(text.substring(idx));
-        return new StripResult(sb.toString(),
-                replaceable.stream().map(Pending::ref).toList());
+        // 同 URL 重复出现：注记全部替换，refs 按 url 去重只发一次
+        //（不能对整条 MediaRef distinct：original 是完整 markdown 串，重复出现时必不相同）
+        List<MediaRef> refs = new ArrayList<>();
+        Set<String> seenUrls = new HashSet<>();
+        for (Pending p : replaceable) {
+            if (seenUrls.add(p.ref().url())) {
+                refs.add(p.ref());
+            }
+        }
+        return new StripResult(sb.toString(), refs);
     }
 
     /**
