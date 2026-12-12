@@ -1,6 +1,6 @@
 # PLAN: per-model 压缩覆盖 + 摘要模型三级链简化
 
-> 状态：待实施 · 日期：2026-12-12 · 参考实现：pi（D:\code\pi，compaction.md / agent-session.ts）
+> 状态：**已实施**（2026-12-12，commit 84ded8a / ebbec61 / 61cbb56 + 本文档） · 日期：2026-12-12 · 参考实现：pi（D:\code\pi，compaction.md / agent-session.ts）
 > 关联事故：2026-12-12 上下文爆窗（contextWindow 探测失败 → 降级线无穷大 → 634K/120 万 token 爆窗，commit 760e27b 已修兜底）
 
 ## 背景与动机
