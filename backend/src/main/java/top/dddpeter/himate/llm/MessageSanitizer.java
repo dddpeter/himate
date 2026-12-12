@@ -308,6 +308,10 @@ public final class MessageSanitizer {
                 || lower.contains("input is too long")
                 || lower.contains("too many tokens")
                 || lower.contains("exceeds the maximum")
+                // agnes 上游自带的 256K 估算门（2026-12-12 实测：param.context_length=262144，
+                // estimated_input 拒绝）——真超限但措辞不在旧词表，曾被当普通失败漏掉恢复链路
+                || lower.contains("estimated input tokens exceed")
+                || lower.contains("context_limit_rejection")
                 || lower.contains("超过最大上下文")
                 || lower.contains("上下文长度")
                 || lower.contains("上下文超长")

@@ -238,6 +238,16 @@ class MessageSanitizerTest {
     }
 
     @Test
+    void recognizesAgnesEstimatedInputGate() {
+        // 2026-12-12 实测：agnes 上游 256K 估算门的措辞（param.context_length=262144）——
+        // 真超限，必须进 overflow 恢复链路（此前漏判为普通失败）
+        RuntimeException e = new RuntimeException("{\"error\":{\"message\":\"estimated input tokens "
+                + "exceed the model's context limit\",\"type\":\"invalid_request_error\","
+                + "\"param\":{\"context_length\":262144,\"context_limit_rejection\":\"estimated_input\"}}}");
+        assertTrue(MessageSanitizer.isContextOverflow(e));
+    }
+
+    @Test
     void overflowClassifierDoesNotSwallowOtherErrors() {
         assertFalse(MessageSanitizer.isContextOverflow(
                 new RuntimeException("{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法。\"}}")));
