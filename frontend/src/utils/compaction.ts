@@ -11,9 +11,9 @@ export function fmtTokensShort(n?: number): string {
   return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}k`
 }
 
-/** 触发原因 → 中文（后端 reason：growth-gate/token-line/count-line/manual；其余为空）。 */
+/** 触发原因 → 中文（后端 reason：growth-gate/token-line/count-line/context-overflow/manual；其余为空）。 */
 function reasonText(
-  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'manual',
+  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'context-overflow' | 'manual',
   incrementTokens?: number,
   gateTokens?: number,
 ): string {
@@ -24,6 +24,8 @@ function reasonText(
       return '总量达 token 触发线'
     case 'count-line':
       return '消息条数越线'
+    case 'context-overflow':
+      return '模型报上下文超窗（强制压缩）'
     case 'manual':
       return '手动触发'
     default:
@@ -38,7 +40,7 @@ function windowText(contextWindow?: number): string {
 
 /** 触发口径前缀（原因 + 窗口），如「未折叠增量 47.7k ≥ 增长门 20k，窗口 128k」；无可展示项返回 ''。 */
 export function compactionScopeText(notice: {
-  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'manual'
+  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'context-overflow' | 'manual'
   incrementTokens?: number
   gateTokens?: number
   contextWindow?: number

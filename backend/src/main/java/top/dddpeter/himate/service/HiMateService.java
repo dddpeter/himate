@@ -2124,6 +2124,17 @@ public class HiMateService {
                         boolean paramError = top.dddpeter.himate.llm.MessageSanitizer.isMessageParamError(err);
                         boolean budgetExhausted = top.dddpeter.himate.llm.MessageSanitizer.isRoundTripExhausted(err);
                         boolean userStopped = isUserStopped(err);
+                        // provider 判上下文超限（窗口装不下）：与序列畸形不同，修序列无用，
+                        // 只能压缩记忆后重发（pi 的 overflow 恢复口径）
+                        boolean contextOverflow = !userStopped
+                                && top.dddpeter.himate.llm.MessageSanitizer.isContextOverflow(err);
+                        if (contextOverflow) {
+                            try {
+                                registry.markContextOverflow(sessionId);
+                            } catch (Exception e) {
+                                log.warn("上下文超限标记失败: sessionId={} error={}", sessionId, e.getMessage());
+                            }
+                        }
                         if (userStopped) {
                             // 真停止：工具边界自杀抵达这里——回合 INTERRUPTED（非 FAILED），锁经 self.run()
                             // 立即释放（收尾器 detach+release 正常走），不做 autoResume、不保留插话队列。
@@ -2155,7 +2166,9 @@ public class HiMateService {
                                     raw.length() > 1000 ? raw.substring(0, 1000) + "…" : raw, err);
                         }
                         // userStopped：终态已直写 turnStore（评审 P1-4：hub 死发送已删），不走通用错误分支
-                        if (!userStopped && isRepeatLoopAborted(err)) {
+                        if (!userStopped && contextOverflow) {
+                            sendContextOverflow(hub, sessionId, turnId, autoResumeSegment, keepInterjections, raw);
+                        } else if (!userStopped && isRepeatLoopAborted(err)) {
                             sendRepeatLoopAborted(hub, sessionId, turnId, keepInterjections);
                         } else if (!userStopped && budgetExhausted) {
                             // 预算耗尽 ≠ 故障：超限检查在循环顶部，最后一轮的工具结果已完整落记忆
@@ -2215,6 +2228,30 @@ public class HiMateService {
                 turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, String.valueOf(e));
             }
             self.run();
+        }
+    }
+
+    /**
+     * 上下文超限收口（pi 式 overflow 恢复：压缩一次 + 重试一次）。
+     *
+     * <p>记忆已由 {@link AssistantRegistry#markContextOverflow} 置强制压缩信号，下一次请求
+     * 的 {@code add} 会先折叠再发模型。首次段直接按自动续跑链路补发「继续当前任务」，
+     * 续跑段再超限说明压缩后仍装不下——只报错不再自动续（避免无限重试烧钱）。
+     */
+    private void sendContextOverflow(StreamHub hub, String sessionId, String turnId,
+                                     Integer autoResumeSegment,
+                                     java.util.concurrent.atomic.AtomicBoolean keepInterjections,
+                                     String raw) {
+        if (autoResumeSegment == null) {
+            keepInterjections.set(true);
+            String msg = "上下文超出模型窗口，正在压缩会话记忆后自动继续。";
+            hub.send(SseEvent.error(msg, "CONTEXT_OVERFLOW", raw, autoResumeExtras(turnId)));
+            notifyObserverFinal(sessionId, null, "CONTEXT_OVERFLOW", msg);
+        } else {
+            String msg = "上下文仍超出模型窗口（压缩后再次超限），"
+                    + "建议新开会话或切换到更大窗口的模型档案。";
+            hub.send(SseEvent.error(msg, "CONTEXT_OVERFLOW", raw));
+            notifyObserverFinal(sessionId, null, "CONTEXT_OVERFLOW", msg);
         }
     }
 

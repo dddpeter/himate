@@ -356,6 +356,18 @@ public class AssistantRegistry {
         return memoryFor(sessionId, profileIdBySession.get(sessionId)).compactNow();
     }
 
+    /**
+     * provider 报上下文超限（context_length_exceeded 等）：给会话记忆置强制压缩信号，
+     * 该会话下一次请求进来时先折叠再调模型——估算器对中文偏乐观，只有 provider 的拒绝
+     * 能校准真实窗口水位。会话尚无记忆（本回合还没落任何消息）时为空操作。
+     */
+    public void markContextOverflow(String sessionId) {
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        if (memory != null) {
+            memory.markContextOverflow();
+        }
+    }
+
     @jakarta.annotation.PreDestroy
     public void shutdown() {
         cleanupScheduler.shutdownNow();

@@ -113,8 +113,8 @@ export interface CompactionNotice {
   contextWindow?: number
   /** 增长门生效值（0=不适用） */
   gateTokens?: number
-  /** 触发原因：growth-gate=增量达门 / token-line=总量达线 / count-line=条数越线 / manual=手动 */
-  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'manual'
+  /** 触发原因：growth-gate=增量达门 / token-line=总量达线 / count-line=条数越线 / context-overflow=模型报超窗 / manual=手动 */
+  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'context-overflow' | 'manual'
   /** budget_* 事件：当前轮数与预算上限 */
   round?: number
   roundsMax?: number
@@ -402,7 +402,7 @@ export interface SsePayload {
   /** 触发口径：未折叠增量 / 增长门生效值（0=不适用） / 触发原因；窗口复用上方 usage 事件的 contextWindow */
   incrementTokens?: number
   gateTokens?: number
-  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'manual'
+  reason?: 'growth-gate' | 'token-line' | 'count-line' | 'context-overflow' | 'manual'
   /** confirm_required：危险操作待确认（挂到当前正在运行的工具调用上） */
   confirmId?: string
   /** 操作类别：write_file / edit_file / shell */

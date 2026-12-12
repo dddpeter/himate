@@ -273,6 +273,43 @@ public final class MessageSanitizer {
         return false;
     }
 
+    /**
+     * 是否「上下文超限」类错误（provider 400：context_length_exceeded / 超过最大上下文 等）。
+     * 与消息参数非法区分：这类错误说明窗口装不下，修序列无用——只能压缩记忆后重发；
+     * 估算器对中文偏乐观，只有 provider 的拒绝能校准真实水位（pi 的 overflow 恢复口径）。
+     */
+    public static boolean isContextOverflow(Throwable e) {
+        Throwable t = e;
+        int depth = 0;
+        while (t != null && depth++ < 10) {
+            String msg = t.getMessage();
+            if (msg != null && looksLikeContextOverflow(msg)) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+            t = t.getCause();
+        }
+        return false;
+    }
+
+    private static boolean looksLikeContextOverflow(String msg) {
+        String lower = msg.toLowerCase();
+        return lower.contains("context_length_exceeded")
+                || lower.contains("maximum context length")
+                || lower.contains("context window")
+                || lower.contains("reduce the length of the messages")
+                || lower.contains("prompt is too long")
+                || lower.contains("input is too long")
+                || lower.contains("too many tokens")
+                || lower.contains("exceeds the maximum")
+                || lower.contains("超过最大上下文")
+                || lower.contains("上下文长度")
+                || lower.contains("上下文超长")
+                || lower.contains("输入过长");
+    }
+
     private static boolean looksLikeMessageParamError(String msg, Throwable t) {
         if (msg.contains("\"code\":\"1214\"") || msg.contains("messages 参数非法") || msg.contains("参数非法")) {
             return true;

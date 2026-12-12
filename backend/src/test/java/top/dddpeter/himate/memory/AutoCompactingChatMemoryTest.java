@@ -163,6 +163,25 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
+    void markContextOverflowForcesFoldBelowEstimatorThreshold() {
+        // provider 判超限而估算器未越线（中文按字估算偏乐观）时，强制信号必须让下一次 add 折一次；
+        // 折成功后信号清除，不会每轮都强制折（对齐 pi 的 overflow 一次性恢复）
+        List<ChatMessage> seed = bigHistory(5);   // ≈44k tok：低于 20 万阈值与 2 万增长门
+        Fixture f = fixture("超限摘要。", seed, newStore(newDb(true)), 200_000);
+
+        f.memory().add(UserMessage.from("普通问题"));
+        assertEquals(0, AutoCompactingChatMemory.countFoldBlocks(f.memory().messages()), "未越线不该折叠");
+
+        f.memory().markContextOverflow();
+        f.memory().noCompactBeforeAt = 0;
+        f.memory().add(UserMessage.from("超限后重试"));
+
+        assertEquals(1, AutoCompactingChatMemory.countFoldBlocks(f.memory().messages()), "强制信号应触发一次折叠");
+        assertTrue(f.events().stream().anyMatch(e -> "context-overflow".equals(e.reason())),
+                "进度事件应带强制触发原因: " + f.events());
+    }
+
+    @Test
     void 连续折叠时第二次摘要只吃增量_旧块不重压() {
         // 核心算法性质（BC 增量折叠）：第二次折叠的输入 = [上一块尾, keepFrom) ——滑出保留区、
         // 尚未折过的原文；旧块文本不再进 prompt——这是「单次摘要输入恒小、根治大输入超时」的直接证据

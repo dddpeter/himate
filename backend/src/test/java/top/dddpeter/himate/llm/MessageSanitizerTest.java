@@ -196,6 +196,36 @@ class MessageSanitizerTest {
         assertTrue(MessageSanitizer.isMessageParamError(e));
     }
 
+    // ---- 上下文超限识别（overflow 恢复） ----
+
+    @Test
+    void recognizesOpenAiContextOverflowBody() {
+        RuntimeException e = new RuntimeException("{\"error\":{\"message\":\"This model's maximum context length"
+                + " is 8192 tokens. However, your messages resulted in 10000 tokens. Please reduce the length"
+                + " of the messages.\",\"code\":\"context_length_exceeded\"}}");
+        assertTrue(MessageSanitizer.isContextOverflow(e));
+        // 嵌在 cause 链里（SelfHealing 包装）也能识别
+        assertTrue(MessageSanitizer.isContextOverflow(new RuntimeException("wrap", e)));
+    }
+
+    @Test
+    void recognizesAnthropicPromptTooLong() {
+        assertTrue(MessageSanitizer.isContextOverflow(
+                new RuntimeException("prompt is too long: 210000 tokens > 200000 maximum")));
+        assertTrue(MessageSanitizer.isContextOverflow(new RuntimeException("上下文长度超过上限，请缩短输入")));
+    }
+
+    @Test
+    void overflowClassifierDoesNotSwallowOtherErrors() {
+        assertFalse(MessageSanitizer.isContextOverflow(
+                new RuntimeException("{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法。\"}}")));
+        assertFalse(MessageSanitizer.isContextOverflow(new RuntimeException("connection reset")));
+        assertFalse(MessageSanitizer.isContextOverflow(new RuntimeException()));
+        // 反过来：参数类错误不应被当成超限，两个分类互不吞并
+        assertFalse(MessageSanitizer.isMessageParamError(
+                new RuntimeException("maximum context length exceeded (context_length_exceeded)")));
+    }
+
     // ---- 工具轮数预算耗尽分类 ----
 
     @Test

@@ -154,12 +154,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final int FOLD_GATE_MAX_TOKENS = 80_000;
 
     private static final String FOLD_PROMPT = """
-            请把以下 AI 助手对话记录浓缩为一段简洁摘要（折叠块），供后续对话作为背景知识使用。
-            要求：
-            - 保留关键事实、决定、用户偏好、未完成的任务与结论
-            - 保留执行过的关键操作及其结果（命令/工具做了什么、结论是什么）、涉及的文件路径、数字与报错
-            - 忽略寒暄与重复内容，按主题分条陈述，总长不超过 %d 字
-            - 直接输出摘要正文，不要任何前后缀说明
+            请把以下 AI 助手对话记录浓缩为一段结构化摘要（折叠块），供后续对话作为背景知识使用。
+            严格按以下小节输出（某项无内容写「无」，但不要省略小节标题），总长不超过 %d 字：
+            【目标】用户要达成什么（任务扩张时合并新旧目标）
+            【约束与偏好】用户明确提出的要求、禁忌、风格偏好
+            【进度·已完成】已经落地的事，写清关键操作与结论
+            【进度·进行中】压缩发生时正在做的事
+            【进度·阻塞】未解决的问题、失败原因
+            【关键决定】决定 + 一句话理由
+            【下一步】按顺序列出接下来该做什么（接续时最要紧的一段，尽量具体）
+            【关键上下文】文件路径、命令、数字、报错原文等可复用信息
+            要求：保留执行过的关键操作及其结果；忽略寒暄与重复内容；直接输出摘要正文，不要任何前后缀说明。
 
             【对话记录】
             %s""";
@@ -270,6 +275,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
     volatile long noCompactBeforeAt = 0L;
     /** 连续压缩失败次数（指数退避用；成功归零）。仅 compacting 标记持有线程触碰，无需原子类。 */
     private int consecutiveFailures = 0;
+    /**
+     * 提供方已判上下文超限（pi 式 overflow 兜底）：估算器对中文偏乐观，窗口看起来没越线时
+     * 只有 provider 的 400 才暴露真实水位。置位后下一次 add 无条件按 token 线折叠一次，
+     * 成功后清除；失败沿用既有指数退避节流，不会每轮重复烧摘要。
+     */
+    private volatile boolean contextOverflowSeen = false;
     /** 增长门（token）：未折叠增量达到该值才折叠；≤0 = 自动 min({@link #FOLD_GATE_AUTO_TOKENS}, 阈值×0.5)。 */
     private final double foldGateTokens;
     /** 缺 id 工具调用的合成 id 序列（call_mem_N），AtomicInteger 防并发 add 撞号。 */
@@ -526,9 +537,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return estimateTokens(messages.get());
     }
 
+    /**
+     * provider 明确报上下文超限：给下一次 add 置强制压缩信号。
+     * 估算阈值不可信时（中文按 1 字 1 token 估算，网关实际计价更高）用真实拒绝校准水位，
+     * 避免同一窗口被反复拒绝；压缩成功后信号自动清除。
+     */
+    public void markContextOverflow() {
+        contextOverflowSeen = true;
+    }
+
     @Override
     public void clear() {
         messages.set(new ArrayList<>());
+        contextOverflowSeen = false;
         persist();
     }
 
@@ -837,17 +858,20 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
         List<ChatMessage> current = messages.get();
         double threshold = effectiveThresholdTokens();
+        // 强制门：provider 已判超限（估算器漏报），不看阈值直接折一次
+        boolean forced = contextOverflowSeen;
         // 触发条件取「或」：增长门（增量攒够，小步折叠）· token 越线 · 条数越线（超大窗口模型的现实路径）
         boolean overGate = incrementTokens(current) >= effectiveGateTokens();
         boolean overTokens = estimateTokens(current) >= threshold;
         boolean overCount = current.size() >= COMPACT_TRIGGER_MESSAGES;
-        if ((!overGate && !overTokens && !overCount) || current.size() <= KEEP_RECENT / 2) {
+        if ((!overGate && !overTokens && !overCount && !forced) || current.size() <= KEEP_RECENT / 2) {
             return;
         }
         if (System.currentTimeMillis() < noCompactBeforeAt || !compacting.compareAndSet(false, true)) {
             return;
         }
-        String reason = overGate ? "growth-gate" : overTokens ? "token-line" : "count-line";
+        String reason = forced ? "context-overflow"
+                : overGate ? "growth-gate" : overTokens ? "token-line" : "count-line";
         try {
             doFold(current, false, reason);
         } catch (CompactionStoppedException stopped) {
@@ -955,6 +979,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
             throw new IllegalStateException("折叠摘要为空");
         }
         consecutiveFailures = 0;
+        // 折叠成功即认为窗口已回到可控水位：清掉 provider 超限信号，避免每轮都强制折
+        contextOverflowSeen = false;
         // 成功冷却：至多每分钟折叠一次（增长门已天然防抖，冷却只压频率上限）
         noCompactBeforeAt = System.currentTimeMillis() + SUCCESS_COOLDOWN_MS;
         // 归档失败会抛出：宁可不折叠，也不能在没有检查点的情况下丢原文

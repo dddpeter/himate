@@ -396,7 +396,10 @@ export function useSSE() {
           // 等效分段执行。段数上限 20，防跑飞；延迟 800ms 等本条流的 busy 状态落定，
           // 走 InputArea 的 auto-resume 事件通道（带段号与目标，区别于手动「继续」）。
           // UPSTREAM_TRANSIENT（超时/断连等瞬态故障）同链路：进度已落记忆，不该弹死错误卡
-          if ((payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT')
+          // CONTEXT_OVERFLOW（上下文超窗口）：后端已置强制压缩信号，续跑请求进来时先折叠
+          // 再发模型——即「压缩一次 + 重试一次」
+          if ((payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
+              || payload.code === 'CONTEXT_OVERFLOW')
               && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
             // 分段上限 20（×单段预算 200 轮=4000 轮，实质不设限仍留兜底）；防跑飞靠
