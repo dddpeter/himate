@@ -219,6 +219,8 @@ export interface ModelProfile {
   reasoning?: boolean
   /** 是否支持图片输入（视觉） */
   vision?: boolean
+  /** 图片直注开关：开启后图片以 image_url part 直注（网关压平的档案别开）；默认关闭走路径标签 */
+  visionPassthrough?: boolean
   /** 上下文窗口（token） */
   contextWindow?: number
   /** 保存后设为默认 */
@@ -246,6 +248,8 @@ export interface ModelProfileView {
   reasoning?: boolean
   /** 是否支持图片输入（视觉） */
   vision?: boolean
+  /** 图片直注开关（默认关闭走路径标签） */
+  visionPassthrough?: boolean
   /** 是否启用（关闭后不进选择器、不参与默认回退） */
   enabled?: boolean
   contextWindow?: number

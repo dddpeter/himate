@@ -41,6 +41,17 @@ public class ModelProfile {
     private Boolean vision;
 
     /**
+     * 图片直注开关（visionPassthrough）：开启时图片以 {@code ImageContent} 直注 UserMessage，
+     * 关闭（默认）时走 {@code [image:/abs/path]} 路径标签 + loadImage 工具。
+     *
+     * <p>echo 探针（EchoFlattenProbeTest）实证 LangChain4j 1.18 出站序列化 ImageContent 为
+     * 规范的 {@code {"type":"image_url"}} multipart——压平只发生在个别网关。直注延迟低
+     * （模型直接看到图），但网关压平档案会退化成数字串；路径标签路线对网关零要求。
+     * 按档案开关而不是全局：哪个网关支持直注由用户实测勾选。
+     */
+    private Boolean visionPassthrough;
+
+    /**
      * 是否启用该档案。关闭后不出现在聊天页模型选择器，也不参与默认模型回退；
      * null 视为启用（存量档案默认可用）。
      */
@@ -81,6 +92,11 @@ public class ModelProfile {
     /** 是否支持图片输入（视觉）；未标注按支持处理。 */
     public boolean visionEnabled() {
         return vision == null || vision;
+    }
+
+    /** 图片直注是否开启；默认关闭（走 [image:/path] 路径标签 + loadImage 工具）。 */
+    public boolean visionPassthroughEnabled() {
+        return visionPassthrough != null && visionPassthrough;
     }
 
     /** 是否启用；未标注按启用处理。 */

@@ -40,7 +40,8 @@ public class ModelProfileCatalog {
                 coalesce(g.api_key, p.api_key)   AS api_key,
                 coalesce(g.key_id, p.key_id)     AS key_id,
                 coalesce(g.secret_key, p.secret_key) AS secret_key,
-                p.model, p.max_tokens, p.streaming, p.reasoning, p.context_window, p.vision, p.enabled,
+                p.model, p.max_tokens, p.streaming, p.reasoning, p.context_window, p.vision,
+                p.vision_passthrough, p.enabled,
                 p.provider_id, g.name AS provider_name, g.color AS provider_color,
                 p.created_at, p.updated_at
             FROM model_providers p LEFT JOIN llm_providers g ON p.provider_id = g.id
@@ -70,6 +71,8 @@ public class ModelProfileCatalog {
                     // 三态：NULL=未标注（按支持处理），0=明确不支持，1=支持
                     Object vision = rs.getObject("vision");
                     p.setVision(vision == null ? null : ((Number) vision).intValue() != 0);
+                    // 图片直注开关：NOT NULL DEFAULT 0，缺列（启动早期）按关闭处理
+                    p.setVisionPassthrough(rs.getInt("vision_passthrough") != 0);
                     p.setEnabled(rs.getInt("enabled") != 0);
                 } catch (SQLException ignored) {
                     // 旧表未升级该列时按未标注处理
@@ -159,6 +162,10 @@ public class ModelProfileCatalog {
                 if (profile.getReasoning() == null) {
                     profile.setReasoning(old.getReasoning());
                 }
+                // 图片直注开关：null = 保留原值（与 streaming/reasoning 同口径）
+                if (profile.getVisionPassthrough() == null) {
+                    profile.setVisionPassthrough(old.getVisionPassthrough());
+                }
                 if (profile.getContextWindow() == null && !clearContextWindow) {
                     profile.setContextWindow(old.getContextWindow());
                 }
@@ -173,24 +180,26 @@ public class ModelProfileCatalog {
             jdbc.update("""
                     UPDATE model_providers SET name = ?, protocol = ?, base_url = ?, api_key = ?,
                         model = ?, max_tokens = ?, streaming = ?, reasoning = ?, context_window = ?,
-                        vision = ?, enabled = ?, key_id = ?, secret_key = ?, provider_id = ?,
-                        updated_at = ? WHERE id = ?""",
+                        vision = ?, vision_passthrough = ?, enabled = ?, key_id = ?, secret_key = ?,
+                        provider_id = ?, updated_at = ? WHERE id = ?""",
                     profile.getName(), profile.getProtocol(), profile.getBaseUrl(), profile.getApiKey(),
                     profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0,
+                    visionToStore(profile), profile.visionPassthroughEnabled() ? 1 : 0,
+                    profile.enabledOrDefault() ? 1 : 0,
                     profile.getKeyId(), profile.getSecretKey(), profile.getProviderId(), now, profile.getId());
         } else {
             resolveProvider(profile);
             jdbc.update("""
                     INSERT INTO model_providers (id, name, protocol, base_url, api_key, model, max_tokens,
-                        streaming, reasoning, context_window, vision, enabled, key_id, secret_key,
-                        provider_id, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                        streaming, reasoning, context_window, vision, vision_passthrough, enabled, key_id,
+                        secret_key, provider_id, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     profile.getId(), profile.getName(), profile.getProtocol(), profile.getBaseUrl(),
                     profile.getApiKey(), profile.getModel(), profile.getMaxTokens(),
                     profile.streamingEnabled(), profile.reasoningEnabled(), profile.getContextWindow(),
-                    visionToStore(profile), profile.enabledOrDefault() ? 1 : 0,
+                    visionToStore(profile), profile.visionPassthroughEnabled() ? 1 : 0,
+                    profile.enabledOrDefault() ? 1 : 0,
                     profile.getKeyId(), profile.getSecretKey(), profile.getProviderId(), now, now);
         }
         return profile;

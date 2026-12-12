@@ -240,6 +240,32 @@ class ModelProfileCatalogTest {
     }
 
     @Test
+    void visionPassthrough默认关闭且可按档案开启() throws Exception {
+        ModelProfileCatalog catalog = newCatalog();
+        ModelProfile saved = catalog.upsert(profile("glm"));
+        assertFalse(saved.visionPassthroughEnabled(), "未标注 = 关闭（默认走路径标签路线）");
+
+        ModelProfile on = profile("glm");
+        on.setId(saved.getId());
+        on.setApiKey(null);
+        on.setVisionPassthrough(true);
+        assertTrue(catalog.upsert(on).visionPassthroughEnabled(), "显式开启后 ImageContent 直注");
+
+        // null = 保留原值：编辑其他字段不重置开关（读回落库值验证）
+        ModelProfile edit = profile("glm");
+        edit.setId(saved.getId());
+        edit.setApiKey(null);
+        ModelProfile afterEdit = catalog.upsert(edit);
+        assertTrue(afterEdit.visionPassthroughEnabled(), "visionPassthrough 为 null 时保留原值");
+
+        ModelProfile off = profile("glm");
+        off.setId(saved.getId());
+        off.setApiKey(null);
+        off.setVisionPassthrough(false);
+        assertFalse(catalog.upsert(off).visionPassthroughEnabled(), "可显式关闭");
+    }
+
+    @Test
     void 档案保存自动挂靠提供商且读时回填凭证() throws Exception {
         ModelProfileCatalog catalog = newCatalog();
         ModelProfile saved = profile("DeepSeek 官方");

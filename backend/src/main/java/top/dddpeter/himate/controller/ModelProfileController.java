@@ -76,6 +76,7 @@ public class ModelProfileController {
                     m.put("contextWindow", p.getContextWindow());
                     m.put("vision", p.visionEnabled());
                     m.put("visionExplicit", p.getVision() != null);
+                    m.put("visionPassthrough", p.visionPassthroughEnabled());
                     m.put("enabled", p.enabledOrDefault());
                     // 提供商标识（徽章三处统一：选择器/聊天气泡/设置页）
                     m.put("providerId", p.getProviderId());

@@ -543,23 +543,40 @@ public class HiMateService {
     }
 
     /**
-     * 构建带附件路径标签的 UserMessage：用户文本 + 按附件 type 注入路径标签。
+     * 构建图片链路 UserMessage：按档案的 visionPassthrough 开关二选一。
      *
-     * <p>图片不再以 {@code ImageContent} 形式直接注入——该路线经 LangChain4j → 上游代理
-     * 序列化时被压平成纯文本 base64，模型只看到数字串、看不到图。
-     * 改为在 Content 里留 {@code [image:/abs/path]} 路径标签，由模型按需调
-     * {@code ImageTools.loadImage} 把图片读成 base64 data URL。
+     * <p><b>关闭（默认）</b>：图片以 {@code [image:/abs/path]} 路径标签进文本
+     * （{@link #appendAttachmentTags}），模型按需调 {@code ImageTools.loadImage} 读图。
+     * echo 探针（EchoFlattenProbeTest）实证 LangChain4j 1.18 出站序列化 ImageContent 为规范的
+     * image_url part——压平只发生在个别网关；但被压平档案（数字串形态）模型完全看不到图，
+     * 所以默认走对网关零要求的标签路线。
      *
-     * <p>非图附件（PDF/Word/CSV/音频/视频等）同样不再后端自动解析文本注入，
-     * 一律走路径标签 {@code [file:/...]} / {@code [audio:/...]} / {@code [video:/...]}，
+     * <p><b>开启（visionPassthrough）</b>：图片以 {@code ImageContent} 直注
+     * （规范 image_url multipart），模型直接看到图、省一次工具往返；
+     * 直注同样受 128KB data URL 预算约束（超预算先缩放重编码，压不进明确报错）。
+     *
+     * <p>非图附件（PDF/Word/CSV/音频/视频等）两条路线都走路径标签
+     * {@code [file:/...]} / {@code [audio:/...]} / {@code [video:/...]}，
      * 模型按需调 readFile / grep / parseDocument 等工具处理（picoclaw 实证）。
      *
      * <p>DOCQA 链路独立走 {@code answerAboutDocument} 分流，不经过这里。
      */
-    private dev.langchain4j.data.message.UserMessage buildMultimodalMessage(ChatRequest request) {
+    private dev.langchain4j.data.message.UserMessage buildMultimodalMessage(
+            ChatRequest request, ModelProfile profile) {
         String text = request.getMessage() == null || request.getMessage().isBlank()
                 ? "请描述这张图片的内容。" : request.getMessage();
-        return dev.langchain4j.data.message.UserMessage.from(appendAttachmentTags(text, request));
+        if (profile == null || !profile.visionPassthroughEnabled()) {
+            return dev.langchain4j.data.message.UserMessage.from(appendAttachmentTags(text, request));
+        }
+        java.util.List<dev.langchain4j.data.message.Content> contents = new ArrayList<>();
+        contents.add(dev.langchain4j.data.message.TextContent.from(text));
+        for (ChatRequest.Attachment a : allAttachments(request)) {
+            if (a == null || AttachmentType.of(a.getType()) != AttachmentType.IMAGE) {
+                continue;
+            }
+            contents.add(imageContentOf(safeFilePath(a.getPath())));
+        }
+        return dev.langchain4j.data.message.UserMessage.builder().contents(contents).build();
     }
 
     /**
@@ -670,7 +687,7 @@ public class HiMateService {
         ProfileRef ref = resolveProfile(request);
         dev.langchain4j.data.message.UserMessage um;
         try {
-            um = buildMultimodalMessage(request);
+            um = buildMultimodalMessage(request, ref.profile());
         } catch (IllegalArgumentException e) {
             return ChatResponse.text(e.getMessage(), sessionId);
         }
@@ -736,11 +753,13 @@ public class HiMateService {
     private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
 
     /**
-     * 把本地图片读成 {@code ImageContent}（字节 + MIME）。
+     * 把本地图片读成 {@code ImageContent}（字节 + MIME，预算内）。
      *
      * <p>不用 URL 形式：file:// 不被上游接受，走字节最稳。
      * <p><b>MIME 按 magic bytes 嗅探</b>（AttachmentMime.sniff），不再按文件名扩展名猜——
      * 文件名可伪造、缺失或错误；嗅探不到才回退文件名推断，未知扩展名回落 image/png（上传白名单已限制为常见位图格式）。
+     * <p><b>128KB data URL 预算</b>（对齐 ImageTools 工具输出预算）：超预算先缩放重编码 JPEG，
+     * 压不进则明确报错——直注路线同样不允许无界 base64 进上下文（2026-12-12 爆窗事故口径）。
      */
     private static dev.langchain4j.data.message.ImageContent imageContentOf(java.nio.file.Path path) {
         try {
@@ -755,11 +774,19 @@ public class HiMateService {
             if (mime == null || mime.isBlank()) {
                 mime = mimeTypeOf(path.getFileName().toString());
             }
-            // ImageContent 只接受 URI/String(base64)/Image；用 Image.base64Data + mimeType 构造，
-            // OpenAI 兼容网关会转成 image_url 的 data URI
+            String dataUrl = top.dddpeter.himate.tools.ImageTools.dataUrlWithinBudget(bytes, mime);
+            if (dataUrl == null) {
+                throw new IllegalArgumentException("图片过大且无法压缩进上下文预算（原图 "
+                        + (size / 1024) + "KB），请压缩或缩小后重新上传");
+            }
+            // 重编码后 MIME 可能变为 image/jpeg：从 data URL 头拆回真实 MIME + base64 载荷
+            int sep = dataUrl.indexOf(";base64,");
+            String payloadMime = dataUrl.substring("data:".length(), sep);
+            String base64 = dataUrl.substring(sep + ";base64,".length());
+            // Image.base64Data + mimeType 构造，OpenAI 兼容网关转成 image_url 的 data URI
             dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
-                    .base64Data(java.util.Base64.getEncoder().encodeToString(bytes))
-                    .mimeType(mime)
+                    .base64Data(base64)
+                    .mimeType(payloadMime)
                     .build();
             return dev.langchain4j.data.message.ImageContent.from(image);
         } catch (java.io.IOException e) {
@@ -1369,7 +1396,7 @@ public class HiMateService {
             if (isImageRequest(request)) {
                 // 图片理解走多模态流式：文字（含文档附件拼接）+ 全部图片一次性送入
                 try {
-                    dev.langchain4j.data.message.UserMessage um = buildMultimodalMessage(request);
+                    dev.langchain4j.data.message.UserMessage um = buildMultimodalMessage(request, ref.profile());
                     String text = request.getMessage() == null || request.getMessage().isBlank()
                             ? "请描述这张图片的内容。" : request.getMessage();
                     var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);

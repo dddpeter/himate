@@ -132,6 +132,7 @@ export default function SettingsModelTab() {
       streaming: view.streaming,
       reasoning: view.reasoning,
       vision: view.vision ?? true,
+      visionPassthrough: view.visionPassthrough ?? false,
       contextWindow: view.contextWindow,
       providerId: view.providerId,
     })
@@ -194,6 +195,7 @@ export default function SettingsModelTab() {
       streaming: p.streaming,
       reasoning: p.reasoning,
       vision: p.vision,
+      visionPassthrough: p.visionPassthrough,
       contextWindow: p.contextWindow && p.contextWindow > 0 ? p.contextWindow : 0,
       providerId: p.providerId,
     }, true)
@@ -450,6 +452,11 @@ export default function SettingsModelTab() {
             <input type="checkbox" checked={form.vision ?? true}
               onChange={(e) => setForm({ ...form, vision: e.target.checked })} />
             支持图片输入（视觉）——默认开启（当前绝大多数模型都能读图）；确认该模型不支持时再取消勾选
+          </label>
+          <label className="settings-check">
+            <input type="checkbox" checked={form.visionPassthrough ?? false}
+              onChange={(e) => setForm({ ...form, visionPassthrough: e.target.checked })} />
+            图片直注（image_url）——把图片直接发给模型（快一步，但个别网关会把 base64 压平成文本，实测看图失效时关掉）
           </label>
           <div className="settings-form__actions">
             <button type="button" className="settings-btn" onClick={test} disabled={testing}>

@@ -223,6 +223,9 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN reasoning INTEGER NOT NULL DEFAULT 0");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN context_window INTEGER");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN vision INTEGER");
+        // 图片直注开关（echo 探针分诊结论）：1=ImageContent 直注，0/缺省=路径标签 + loadImage 工具
+        addColumnIfMissing(jdbc, "ALTER TABLE model_providers"
+                + " ADD COLUMN vision_passthrough INTEGER NOT NULL DEFAULT 0");
         addColumnIfMissing(jdbc, "ALTER TABLE model_providers ADD COLUMN enabled INTEGER NOT NULL DEFAULT 1");
         // 旧库补列：标题来源（单向升级：auto → semantic，用户重命名 user 最高）
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN title_source TEXT NOT NULL DEFAULT 'auto'");

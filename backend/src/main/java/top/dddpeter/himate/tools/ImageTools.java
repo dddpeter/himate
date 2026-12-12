@@ -130,6 +130,18 @@ public class ImageTools {
     }
 
     /**
+     * 图片字节 → 预算内 data URL（跨包入口：HiMateService 的 visionPassthrough 直注路线复用）。
+     *
+     * <p>直注 {@code ImageContent} 与 loadImage 工具输出同受 {@link #MAX_DATA_URL_CHARS} 预算约束——
+     * 图片无论以哪条路线进上下文都不得无界（2026-12-12 爆窗事故口径）。
+     *
+     * @return 预算内 data URL；图片无法解码且超预算时返回 null
+     */
+    public static String dataUrlWithinBudget(byte[] bytes, String mime) {
+        return toDataUrl(bytes, mime, MAX_DATA_URL_CHARS);
+    }
+
+    /**
      * 图片字节 → data URL；超出字符预算时按「长边上限 → 逐级缩小重编码 JPEG」压到预算内。
      *
      * @param maxChars data URL 字符上限（≈每 4 字符 1 token）
