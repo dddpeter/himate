@@ -337,14 +337,7 @@
   text-align: left;
 }
 
-.message-text th {
-  /* 主题色互补色表头：色相 +180°，随十套主题自动翻转；下面为不支持相对颜色的 WebView 兜底 */
-  background: color-mix(in srgb, oklch(0.68 0.16 82) 22%, var(--color-surface));
-  border-bottom: 1px solid color-mix(in srgb, oklch(0.68 0.16 82) 55%, transparent);
-  color: oklch(0.68 0.16 82);
-  font-weight: 600;
-}
-/* 表头互补色已提升为全局 token --color-complement，删除 oklch(from ... calc(h+180)) 重复推导 */
+/* 表头互补色：已提升为全局 token --color-complement（十套主题各自定义，无需 oklch 相对颜色推导） */
 .message-text th {
   background: color-mix(in srgb, var(--color-complement) 22%, var(--color-surface));
   border-bottom: 1px solid color-mix(in srgb, var(--color-complement) 55%, transparent);
