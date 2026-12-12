@@ -362,6 +362,18 @@ public class AssistantRegistry {
     }
 
     /**
+     * 回收某会话记忆中直注的图片 base64（用户停止等非正常收尾时调用）：
+     * 正常轮次由 stripImageParts 在模型出 AiMessage 后回收，停止路径没有 AiMessage，
+     * 需要显式兜底，否则 base64 钉在 UserMessage 里跨轮重放必然超窗。
+     *
+     * @return 实际回收的图片 part 数（0 = 窗口内无图）
+     */
+    public int evictSessionImageParts(String sessionId) {
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        return memory != null ? memory.evictImageParts() : 0;
+    }
+
+    /**
      * 注入真实用量锚点（每轮 HTTP 调用后的 input+output token，模型返回值）：压缩/降级
      * 触发只吃这个锚点。会话尚无记忆时为空操作。
      */

@@ -2208,11 +2208,7 @@ public class HiMateService {
                         boolean contextOverflow = !userStopped
                                 && top.dddpeter.himate.llm.MessageSanitizer.isContextOverflow(err);
                         if (contextOverflow) {
-                            try {
-                                registry.markContextOverflow(sessionId);
-                            } catch (Exception e) {
-                                log.warn("上下文超限标记失败: sessionId={} error={}", sessionId, e.getMessage());
-                            }
+                            markOverflowQuietly(sessionId);
                         }
                         if (userStopped) {
                             // 真停止：工具边界自杀抵达这里——回合 INTERRUPTED（非 FAILED），锁经 self.run()
@@ -2220,6 +2216,9 @@ public class HiMateService {
                             // 「继续」走断点续跑（继承 task_goal + 记忆里的工具证据链）
                             log.info("回合因用户停止终止（工具边界自杀）: sessionId={} turnId={}", sessionId, turnId);
                             stopSignals.clear(sessionId);
+                            // 用户停止时模型未出 AiMessage，直注的图片 base64 不会走 stripImageParts
+                            // 正常回收——钉在 UserMessage 里跨轮重放必然超窗（1261 实证）。此处兜底回收
+                            evictImagesAfterStop(sessionId);
                             // 渠道观察者终态（cancelStream 的 USER_STOPPED 通常先到，此处幂等空转）
                             notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
                             // 评审 P1-4：不再向 hub 发 USER_STOPPED/done——自杀只能由 cancelStream
@@ -2357,6 +2356,32 @@ public class HiMateService {
         }
         hub.send(SseEvent.error(msg, code, raw, extras));
         notifyObserverFinal(sessionId, null, code, msg);
+    }
+
+    /**
+     * 用户停止后兜底回收直注图片 base64：正常轮次由 stripImageParts 在模型出 AiMessage 后
+     * 回收，停止路径没有 AiMessage，base64 会钉在 UserMessage 里跨轮重放——文本计价/小窗口
+     * 网关必超窗（2026-12-13 图片理解1 会话 1261 实证）。path 标签在 TextContent 里并存，
+     * 模型可凭 loadImage 重看。
+     */
+    private void evictImagesAfterStop(String sessionId) {
+        try {
+            int evicted = registry.evictSessionImageParts(sessionId);
+            if (evicted > 0) {
+                log.info("用户停止后回收直注图片 base64: sessionId={} evicted={}", sessionId, evicted);
+            }
+        } catch (Exception e) {
+            log.warn("停止后图片回收失败: sessionId={} error={}", sessionId, e.getMessage());
+        }
+    }
+
+    /** provider 报上下文超限后置强制压缩信号（失败仅告警，不影响收尾流程）。 */
+    private void markOverflowQuietly(String sessionId) {
+        try {
+            registry.markContextOverflow(sessionId);
+        } catch (Exception e) {
+            log.warn("上下文超限标记失败: sessionId={} error={}", sessionId, e.getMessage());
+        }
     }
 
     /**
