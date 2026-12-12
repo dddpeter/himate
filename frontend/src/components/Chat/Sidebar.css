@@ -584,7 +584,8 @@
   min-width: 0;
   background: none;
   border: none;
-  padding: 8px 9px;
+  /* 左缘统一对齐「行」轨道 36px：10(容器) + 26(缩进)，与项目组头 folder icon 同缘 */
+  padding: 8px 9px 8px 26px;
   text-align: left;
   font-size: var(--sidebar-text-sm);
   color: inherit;
@@ -602,7 +603,8 @@
 .sidebar__session-rename {
   flex: 1;
   min-width: 0;
-  padding: 7px 9px;
+  /* 与标题按钮同缩进（36px），编辑态文字不跳位 */
+  padding: 7px 9px 7px 26px;
   font-size: var(--sidebar-text-sm);
   font-family: inherit;
   color: var(--color-text);
@@ -862,9 +864,10 @@
   gap: 2px;
   margin-top: var(--space-2);
 }
-/* 归档分区内的会话行保持一层缩进（与项目内会话行一致） */
+/* 归档分区内的会话行与其他会话行同轨（36px，由 btn padding 承载）；
+   行背景保持全宽，缩进只作用于文字 */
 .sidebar__archived .sidebar__session {
-  margin-left: 14px;
+  margin-left: 0;
 }
 
 .sidebar__project {
@@ -1028,7 +1031,8 @@
   align-items: center;
   gap: 6px;
   width: calc(100% - 18px);
-  margin: 2px 0 2px 18px;
+  /* 10(容器) + 20(margin) + 6(pad) = 36，对齐会话行轨道 */
+  margin: 2px 0 2px 20px;
   padding: 3px 6px;
   background: none;
   border: none;
@@ -1048,22 +1052,17 @@
   display: inline-flex;
   color: inherit;
 }
-/* 项目内会话：标题文字左缘 = 项目行 icon 左缘（容器内 36px）
-   项目行 10+8(pad)+12(箭头)+6(gap) = 36；会话行 10+0(margin)+6(pad)+20(状态位占位) = 36 */
-.sidebar__project .sidebar__session {
-  margin-left: 0;
-}
-.sidebar__project .sidebar__session-btn,
-.sidebar__project .sidebar__session-rename {
-  padding-left: 6px;
-}
+/* 项目内会话与所有会话行同轨：缩进统一由 .sidebar__session-btn 的 padding-left 26px 承载
+   （对齐组头 folder icon 左缘 36px）。旧实现依赖标题前 20px 状态位占位，
+   2026-12-12 行尾 loading 改造后占位移到标题尾部，缩进改由 padding 直接表达 */
 
 /* ---- 已归档项目分组：行 = 名称 + 会话数 + 恢复按钮；只露条目数不露会话 ---- */
 .sidebar__archived-project-row {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 5px 4px 5px 22px;
+  /* 10(容器) + 26(pad) = 36，对齐会话行轨道 */
+  padding: 5px 4px 5px 26px;
   border-left: 1px dashed var(--color-border);
   min-width: 0;
 }
