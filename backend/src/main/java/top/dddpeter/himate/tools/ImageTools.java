@@ -4,6 +4,7 @@ import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.io.IOException;
@@ -35,6 +36,7 @@ public class ImageTools {
     /** 路径安全校验用的存储根目录（注入时用 FileStorageService.getRootPath）。 */
     private final Path storageRoot;
 
+    @Autowired
     public ImageTools(FileStorageService storageService) {
         this(Path.of(storageService.getRootPath()).toAbsolutePath().normalize());
     }
