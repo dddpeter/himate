@@ -179,6 +179,9 @@ public class AssistantRegistry {
     /** 折叠摘要模型 db 键（app_config；设置页写入，db 优先于 Spring env）。 */
     static final String SUMMARY_PROFILE_DB_KEY = "agent.memory.summary-profile-id";
 
+    /** per-model 压缩覆盖 db 键（app_config JSON：{档案id: {threshold/ceiling/keepRecent/foldGate}}）。 */
+    static final String COMPACTION_OVERRIDES_DB_KEY = "agent.memory.compaction-overrides";
+
     /** 搜索预算守卫单例（同步/流式研究链路共用）。 */
     private volatile GuardedSearchTool searchBudgetGuard;
 
@@ -1016,6 +1019,19 @@ public class AssistantRegistry {
                         return new AutoCompactingChatMemory.ModelProfileRef(
                                 p, modelFactory::chatModelOf, modelFactory::streamingChatModelOf);
                     });
+            // per-model 压缩覆盖：app_config JSON 现读（5s TTL 内由记忆侧缓存），坏 JSON 按无覆盖
+            memory.setCompactionOverridesSupplier(() -> {
+                String json = sessionMetaStore.getConfig(COMPACTION_OVERRIDES_DB_KEY);
+                if (json == null || json.isBlank()) {
+                    return null;
+                }
+                try {
+                    return top.dddpeter.himate.memory.CompactionOverrides.parse(json);
+                } catch (Exception e) {
+                    log.warn("压缩覆盖 JSON 解析失败，按无覆盖处理: {}", e.getMessage());
+                    return null;
+                }
+            });
             // 停止信号探针：键表回填（叫停时压缩让路，防回合线程被分钟级摘要占死）
             memory.setStopCheck(memoryStopChecks.get(k));
             return memory;

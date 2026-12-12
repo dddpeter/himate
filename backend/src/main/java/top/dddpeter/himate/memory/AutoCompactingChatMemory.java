@@ -189,11 +189,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * useTokenBudget=false 时退回纯条数路径（contextWindow=null 场景）。两种路径都会向前扩保证
      * 工具序列不跨边界切开。
      */
-    private static int recentStart(List<ChatMessage> list, int lowerBound, boolean useTokenBudget) {
+    private static int recentStart(List<ChatMessage> list, int lowerBound, boolean useTokenBudget, int tokenBudget) {
         int start;
         if (useTokenBudget) {
             // 路径 1：按 token 预算（主路径，Pi 风格）
-            int fromToken = tokenBudgetStart(list, lowerBound);
+            int fromToken = tokenBudgetStart(list, lowerBound, tokenBudget);
             int fromCount = countBudgetStart(list, lowerBound, KEEP_RECENT);
             // 取更早的起点（更大的压缩区），确保水位最低
             start = Math.min(fromToken, fromCount);
@@ -209,8 +209,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
     }
 
     /** 按 token 预算从尾部往前累计到上限，返回起点下标。 */
-    private static int tokenBudgetStart(List<ChatMessage> list, int lowerBound) {
-        int budget = KEEP_RECENT_TOKENS;
+    private static int tokenBudgetStart(List<ChatMessage> list, int lowerBound, int budget) {
         int total = 0;
         int start = list.size();
         for (int i = list.size() - 1; i >= lowerBound; i--) {
@@ -297,6 +296,26 @@ public class AutoCompactingChatMemory implements ChatMemory {
                                   java.util.function.Function<String, ModelProfileRef> resolver) {
         this.summaryProfileIdSupplier = profileIdSupplier;
         this.summaryProfileResolver = resolver;
+    }
+
+    /**
+     * per-model 压缩参数覆盖供给（pi 的 getCompactionSettings(model) 口径）：supplier 每次阈值
+     * 解析（5s TTL）时现读——改 app_config 下回合生效，无需重启。null/EMPTY = 无覆盖。
+     */
+    public void setCompactionOverridesSupplier(java.util.function.Supplier<CompactionOverrides> supplier) {
+        this.overridesSupplier = supplier;
+        // 立即失效缓存：正在进行的会话不等 5s TTL
+        this.thresholdResolvedAt = 0;
+    }
+
+    /** 当前生效覆盖（refreshWindowCache 时刷新；无 supplier 时恒 EMPTY）。 */
+    private volatile CompactionOverrides activeOverrides = CompactionOverrides.EMPTY;
+    private volatile java.util.function.Supplier<CompactionOverrides> overridesSupplier;
+
+    /** 保留区 token 预算：覆盖值优先，未覆盖用常量 {@link #KEEP_RECENT_TOKENS}。 */
+    private int effectiveKeepRecentTokens() {
+        Integer o = activeOverrides.keepRecentTokens();
+        return o != null && o > 0 ? o : KEEP_RECENT_TOKENS;
     }
     /** 有效阈值/降级线解析缓存（档案解析走 DB 指针）：5 秒 TTL，见 {@link #refreshWindowCache()}。 */
     private static final long THRESHOLD_TTL_MS = 5_000;
@@ -740,6 +759,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
         if (cachedThreshold >= 0 && now - thresholdResolvedAt < THRESHOLD_TTL_MS) {
             return;
         }
+        // per-model 覆盖先取（supplier 现读 app_config，坏 JSON 返回 null 按无覆盖处理）
+        CompactionOverrides overrides = CompactionOverrides.EMPTY;
+        if (overridesSupplier != null) {
+            try {
+                CompactionOverrides o = overridesSupplier.get();
+                if (o != null && !o.isEmpty()) {
+                    overrides = o;
+                }
+            } catch (Exception e) {
+                log.warn("压缩覆盖读取失败，按无覆盖处理: {}", e.getMessage());
+            }
+        }
+        activeOverrides = overrides;
         ModelProfileRef ref = profileSupplier.apply(null);
         Long window = ref == null || ref.profile() == null ? null : ref.profile().getContextWindow();
         if (window == null || window <= 0) {
@@ -763,6 +795,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
             cachedCeiling = window * DEGRADE_CEILING_RATIO;
             cachedWindow = window;
         }
+        // per-model 覆盖最后套用：显式配置优先级高于窗口比例推导/兜底值（fixture 的
+        // userOverride 场景不含 overrides——supplier 未注入时 overrides 恒 EMPTY）
+        if (overrides.compactThresholdTokens() != null && overrides.compactThresholdTokens() > 0) {
+            cachedThreshold = overrides.compactThresholdTokens();
+        }
+        if (overrides.degradeCeilingTokens() != null && overrides.degradeCeilingTokens() > 0) {
+            cachedCeiling = overrides.degradeCeilingTokens();
+        }
         thresholdResolvedAt = now;
     }
 
@@ -783,7 +823,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
         int oldFrom = hasSystem ? 1 : 0;
         int blockEnd = lastFoldBlockIndex(current, oldFrom) + 1;
-        int keepFrom = recentStart(current, oldFrom, useTokenBudget);
+        int keepFrom = recentStart(current, oldFrom, useTokenBudget, effectiveKeepRecentTokens());
         int lastUserIdx = lastUserMessageIndex(current);
         if (lastUserIdx > blockEnd) {
             // 从最后一条 UserMessage（用户答复）向前扩 pending 问答链：工具对逐个扩入；
@@ -837,6 +877,10 @@ public class AutoCompactingChatMemory implements ChatMemory {
     private double effectiveGateTokens() {
         if (foldGateTokens > 0) {
             return foldGateTokens;
+        }
+        Double overrideGate = activeOverrides.foldGateTokens();
+        if (overrideGate != null && overrideGate > 0) {
+            return overrideGate;
         }
         double threshold = effectiveThresholdTokens();
         return Math.min(Math.min(threshold * 0.5, FOLD_GATE_MAX_TOKENS),

@@ -1295,4 +1295,113 @@ class AutoCompactingChatMemoryTest {
         AiMessage ai = (AiMessage) msgs.get(msgs.size() - 1);
         assertEquals(dirty, ai.text(), "记忆层不再改写文本内容");
     }
+
+    // ===== per-model 压缩覆盖（agent.memory.compaction-overrides，pi 的 getCompactionSettings 口径）=====
+
+    /** 带窗口档案 + 覆盖供给的手工装配：threshold 传 1（有窗口时被窗口推导覆盖，无影响）。 */
+    private static Fixture overrideFixture(String summary, List<ChatMessage> seed, MemoryCheckpointStore store,
+                                           java.util.function.Supplier<top.dddpeter.himate.memory.CompactionOverrides> supplier) {
+        var profile = new top.dddpeter.himate.model.ModelProfile();
+        profile.setStreaming(false);
+        profile.setContextWindow(10_000L);
+        FakeSummaryModel model = new FakeSummaryModel(summary);
+        FakeStreamingModel streaming = new FakeStreamingModel(summary);
+        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> refSupplier =
+                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> streaming);
+        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
+        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", refSupplier, 1,
+                0, store, events::add);
+        m.bindStore(new InMemoryStore(seed));
+        m.setCompactionOverridesSupplier(supplier);
+        return new Fixture(m, model, streaming, events);
+    }
+
+    @Test
+    void 覆盖阈值低于窗口推导时提前触发压缩() {
+        // window=10K → 推导阈值 6K、增长门 3K；seed 12 对 ≈2.8 千 tok：无覆盖时增量 < 门、
+        // 总量 < 阈值不压缩。覆盖 compactThresholdTokens=2000 → 总量越线压缩；
+        // keepRecentTokens=1000 保证折叠区间（≈1.8 千 tok）超过摘要区下限 500
+        List<ChatMessage> seed = toolRounds(12, 300, 500);
+        MemoryCheckpointStore store = newStore(newDb(true));
+        top.dddpeter.himate.memory.CompactionOverrides overrides =
+                new top.dddpeter.himate.memory.CompactionOverrides(2_000d, null, 1_000, null);
+        Fixture f = overrideFixture("摘要", seed, store, () -> overrides);
+        f.memory().add(UserMessage.from("继续"));
+
+        assertTrue(phases(f).contains("compacted"),
+                "覆盖阈值 2000 < 估算 2.8 千应触发压缩: " + phases(f));
+    }
+
+    @Test
+    void 无覆盖时窗口推导阈值不触发压缩() {
+        // 同 seed（≈2.8 千 tok）：无覆盖时阈值 6K、增长门 3K、保留区 12K 全吞 → 全不触发
+        List<ChatMessage> seed = toolRounds(12, 300, 500);
+        Fixture f = overrideFixture("摘要", seed, newStore(newDb(true)), () -> null);
+        f.memory().add(UserMessage.from("继续"));
+
+        assertTrue(phases(f).isEmpty(), "保留区预算吞掉全部原文时不应压缩: " + phases(f));
+    }
+
+    @Test
+    void 覆盖保留区预算收紧后原文进入检查点() {
+        // threshold=2000 触发压缩 + keepRecentTokens=1000 收紧保留区：折叠区间
+        // （≈1.8 千 tok ≈ 9 条消息）归档为检查点
+        List<ChatMessage> seed = toolRounds(12, 300, 500);
+        MemoryCheckpointStore store = newStore(newDb(true));
+        top.dddpeter.himate.memory.CompactionOverrides overrides =
+                new top.dddpeter.himate.memory.CompactionOverrides(2_000d, null, 1_000, 1_000d);
+        Fixture f = overrideFixture("摘要", seed, store, () -> overrides);
+        f.memory().add(UserMessage.from("继续"));
+
+        assertTrue(phases(f).contains("compacted"), "收紧保留区应触发折叠: " + phases(f));
+        assertTrue(store.list("test-session").stream()
+                        .anyMatch(c -> c.messageCount() >= 8),
+                "被折叠的工具原文应归档为检查点");
+    }
+
+    @Test
+    void 覆盖降级线提前触发占位降级() {
+        // ceiling=3000 触发降级，threshold=4000 是降级目标（est 4.6 千 ≥ 3000 → 降 2-3 条
+        // 到 4 千以下）；foldGate=20000 拉高增长门，降级后增量不再触发摘要压缩 → 只有 degraded
+        List<ChatMessage> seed = toolRounds(20, 300, 500);
+        top.dddpeter.himate.memory.CompactionOverrides overrides =
+                new top.dddpeter.himate.memory.CompactionOverrides(4_000d, 3_000d, null, 20_000d);
+        Fixture f = overrideFixture("摘要", seed, newStore(newDb(true)), () -> overrides);
+        f.memory().add(UserMessage.from("继续"));
+
+        List<String> phases = phases(f);
+        assertTrue(phases.contains("degraded"), "覆盖降级线 3000 应触发占位降级: " + phases);
+        assertFalse(phases.contains("compacted"), "降级已压到阈值下不应再触发摘要压缩: " + phases);
+    }
+
+    @Test
+    void 坏覆盖供给按无覆盖处理不崩() {
+        // supplier 抛异常（模拟 app_config 读取/解析失败）：压缩链路照常工作，行为同无覆盖
+        List<ChatMessage> seed = toolRounds(12, 300, 500);
+        Fixture f = overrideFixture("摘要", seed, newStore(newDb(true)), () -> {
+            throw new IllegalStateException("bad config");
+        });
+        f.memory().add(UserMessage.from("继续"));
+
+        assertTrue(phases(f).isEmpty(), "异常按无覆盖处理，不应触发压缩: " + phases(f));
+    }
+
+    @Test
+    void 覆盖解析各形态() {
+        var p = top.dddpeter.himate.memory.CompactionOverrides.class;
+        // null/空白 → null
+        assertNull(top.dddpeter.himate.memory.CompactionOverrides.parse(null));
+        assertNull(top.dddpeter.himate.memory.CompactionOverrides.parse("  "));
+        // 空对象 → null（无覆盖语义）
+        assertNull(top.dddpeter.himate.memory.CompactionOverrides.parse("{}"));
+        // 正常解析
+        var o = top.dddpeter.himate.memory.CompactionOverrides.parse(
+                "{\"compactThresholdTokens\":60000,\"keepRecentTokens\":9000}");
+        assertEquals(60_000d, o.compactThresholdTokens());
+        assertEquals(9_000, o.keepRecentTokens());
+        assertNull(o.degradeCeilingTokens());
+        // 非法 JSON → IllegalArgumentException（registry 侧 catch 后按无覆盖处理）
+        assertThrows(IllegalArgumentException.class,
+                () -> top.dddpeter.himate.memory.CompactionOverrides.parse("not-json"));
+    }
 }
