@@ -12,6 +12,7 @@ import jakarta.annotation.PreDestroy;
 import top.dddpeter.himate.model.ChatRequest;
 import top.dddpeter.himate.model.ChatResponse;
 import top.dddpeter.himate.service.HiMateService;
+import top.dddpeter.himate.service.StreamCardObserver;
 import top.dddpeter.himate.tools.FileStorageService;
 
 import java.util.ArrayList;
@@ -57,6 +58,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     private final FeishuChannel feishuChannel;
     /** 附件落盘（与本地上传同口径：存储根目录相对名，路径校验复用 HiMateService.safeImagePath） */
     private final FileStorageService storage;
+    /** 媒体直传（2026-12-12）：出站回复里的 /files/ 链接改飞书原生图片/文件通道送达 */
+    private final FeishuMediaForwarder mediaForwarder;
     private final ThreadPoolExecutor executor;
 
     public ChannelInboundDispatcher(ChannelManager channels,
@@ -64,13 +67,15 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                                     FeishuSettings feishuSettings,
                                     HiMateService hiMateService,
                                     FeishuChannel feishuChannel,
-                                    FileStorageService storage) {
+                                    FileStorageService storage,
+                                    FeishuMediaForwarder mediaForwarder) {
         this.channels = channels;
         this.bindings = bindings;
         this.feishuSettings = feishuSettings;
         this.hiMateService = hiMateService;
         this.feishuChannel = feishuChannel;
         this.storage = storage;
+        this.mediaForwarder = mediaForwarder;
         this.executor = new ThreadPoolExecutor(2, 2, 60, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(MAX_PENDING),
                 r -> {
@@ -616,7 +621,15 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 reply = response.getContent() == null || response.getContent().isBlank()
                         ? "（本轮没有产出可见回复）" : response.getContent();
             }
-            channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), reply);
+            // 媒体直传（2026-12-12）：/files/ 链接飞书侧不可达——剥离替换为注记，正文先发，
+            // 媒体随后经原生图片/文件通道送达（引用触发消息）。已在渠道派发线程池内，可同步走网络
+            if (FeishuChannel.TYPE.equals(msg.channelType())) {
+                FeishuMediaForwarder.StripResult stripped = mediaForwarder.strip(reply);
+                channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), stripped.text());
+                mediaForwarder.sendRefs(stripped.refs(), msg.chatId(), msg.messageId());
+            } else {
+                channels.sendReply(msg.channelType(), msg.chatId(), msg.messageId(), reply);
+            }
             advanceCursor(msg);
         } catch (Exception e) {
             log.warn("渠道消息派发失败: type={} chat={} {}", msg.channelType(), msg.chatId(), e.getMessage());
@@ -662,13 +675,89 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         }
         feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
         try {
-            hiMateService.chatStreamObserved(request, streamer, CHANNEL_CLIENT_ID);
+            hiMateService.chatStreamObserved(request, mediaAware(streamer, msg), CHANNEL_CLIENT_ID);
         } catch (RuntimeException e) {
             // chatStreamObserved 内部已兜底 onFinal(INTERNAL)；此处防御（如 ensureSession 失败）
             log.warn("渠道流式回合同步异常: chat={} {}", msg.chatId(), e.getMessage());
             streamer.onFinal(null, "INTERNAL", String.valueOf(e.getMessage()));
         }
         return true;
+    }
+
+    /**
+     * 媒体直传观察者包装（2026-12-12）：onFinal 里快剥离正文中的 {@code /files/} 链接
+     * （strip 纯本地无网络）后立即委托封卡，上传发送丢后台虚拟线程——上传的网络往返
+     * 不占 token 回调线程（StreamCardObserver 契约），媒体消息在卡片封死后到达。
+     * 其余回调全部直通 delegate，不改变卡片行为。
+     */
+    private StreamCardObserver mediaAware(StreamCardObserver delegate, InboundMessage msg) {
+        return new StreamCardObserver() {
+            @Override
+            public void onToken(String token) {
+                delegate.onToken(token);
+            }
+
+            @Override
+            public void onThinking(String text) {
+                delegate.onThinking(text);
+            }
+
+            @Override
+            public void onBeforeTool() {
+                delegate.onBeforeTool();
+            }
+
+            @Override
+            public void onToolCall(String id, String name, String args, int round) {
+                delegate.onToolCall(id, name, args, round);
+            }
+
+            @Override
+            public void onToolResult(String id, String name, String output, Long durationMs) {
+                delegate.onToolResult(id, name, output, durationMs);
+            }
+
+            @Override
+            public void onRound(int round) {
+                delegate.onRound(round);
+            }
+
+            @Override
+            public void onCompaction(String phase, int messageCount, int estTokens) {
+                delegate.onCompaction(phase, messageCount, estTokens);
+            }
+
+            @Override
+            public void onInterjection(String text) {
+                delegate.onInterjection(text);
+            }
+
+            @Override
+            public void onUsage(java.util.Map<String, Object> usage) {
+                delegate.onUsage(usage);
+            }
+
+            @Override
+            public void onConfirmRequired(String confirmId, String description, String kind) {
+                delegate.onConfirmRequired(confirmId, description, kind);
+            }
+
+            @Override
+            public void onFinal(String fullText, String errorCode, String errorMessage) {
+                if (fullText == null) {
+                    delegate.onFinal(null, errorCode, errorMessage);
+                    return;
+                }
+                FeishuMediaForwarder.StripResult stripped = mediaForwarder.strip(fullText);
+                delegate.onFinal(stripped.text(), errorCode, errorMessage);
+                if (!stripped.refs().isEmpty()) {
+                    // capture 需终态变量：refs 取到 final 局部再进 lambda（2026-12-12 编译修正）
+                    List<FeishuMediaForwarder.MediaRef> toSend = stripped.refs();
+                    Thread.ofVirtual().start(() ->
+                            mediaForwarder.sendRefs(toSend, msg.chatId(), msg.messageId()));
+                }
+            }
+        };
     }
 
     /** 推进补投递游标（实时与补投递共用；重启后补投递只看游标之后，不重放已处理会话）。 */

@@ -240,11 +240,15 @@ function ErrorBlock({
   )
 }
 
-/** 媒体渲染：图片（点击灯箱预览）+ 音频 */
+/** 媒体渲染：图片（点击灯箱预览）+ 音频。
+ *  图片分支带 files 互斥守卫：发送端单附件会同时写 files 数组与旧字段 fileUrl
+ *  （观看端旧版兼容），files 已内联渲染全部附件，旧字段再渲染就重复两张（2026-12-12）；
+ *  assistant 生成的媒体（media 事件）无 files 数组，不受影响 */
 function MessageMedia({ message, onPreview }: { message: Message; onPreview: (url: string) => void }) {
+  const hasFiles = !!message.files?.length
   return (
     <>
-      {message.type === 'image' && message.fileUrl && (
+      {message.type === 'image' && message.fileUrl && !hasFiles && (
         <img
           src={message.fileUrl}
           alt="生成图片"

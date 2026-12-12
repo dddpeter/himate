@@ -18,6 +18,12 @@ import com.lark.oapi.service.cardkit.v1.model.UpdateCardReq;
 import com.lark.oapi.service.cardkit.v1.model.UpdateCardReqBody;
 import com.lark.oapi.service.cardkit.v1.model.UpdateCardResp;
 import com.lark.oapi.service.im.ImService;
+import com.lark.oapi.service.im.v1.model.CreateFileReq;
+import com.lark.oapi.service.im.v1.model.CreateFileReqBody;
+import com.lark.oapi.service.im.v1.model.CreateFileResp;
+import com.lark.oapi.service.im.v1.model.CreateImageReq;
+import com.lark.oapi.service.im.v1.model.CreateImageReqBody;
+import com.lark.oapi.service.im.v1.model.CreateImageResp;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionReq;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionReqBody;
 import com.lark.oapi.service.im.v1.model.CreateMessageReactionResp;
@@ -332,7 +338,24 @@ public class FeishuChannel implements Channel, FeishuCardApi {
      * 返回是否成功；失败只留日志不抛出（出站不炸调用方）。
      */
     private boolean postText(String chatId, String replyToMessageId, String body) {
-        String content = "{\"text\":\"" + jsonEscape(body) + "\"}";
+        return postMessage(chatId, replyToMessageId, "text", "{\"text\":\"" + jsonEscape(body) + "\"}");
+    }
+
+    /** 图片消息 content JSON（image_key 注入，转义复用文本口径）。 */
+    static String imageContent(String imageKey) {
+        return "{\"image_key\":\"" + jsonEscape(imageKey) + "\"}";
+    }
+
+    /** 文件消息 content JSON。 */
+    static String fileContent(String fileKey) {
+        return "{\"file_key\":\"" + jsonEscape(fileKey) + "\"}";
+    }
+
+    /**
+     * 发一条指定类型消息（create/reply + 频控退避重试一次）；失败只留日志不抛出。
+     * 通用化自 postText：image/file 等媒体消息走同一发送与重试纪律（2026-12-12）。
+     */
+    private boolean postMessage(String chatId, String replyToMessageId, String msgType, String content) {
         for (int attempt = 1; attempt <= 2; attempt++) {
             try {
                 com.lark.oapi.Client api = api();
@@ -341,13 +364,13 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                     resp = api.im().v1().message().create(CreateMessageReq.newBuilder()
                             .receiveIdType("chat_id")
                             .createMessageReqBody(CreateMessageReqBody.newBuilder()
-                                    .receiveId(chatId).msgType("text").content(content).build())
+                                    .receiveId(chatId).msgType(msgType).content(content).build())
                             .build());
                 } else {
                     resp = api.im().v1().message().reply(ReplyMessageReq.newBuilder()
                             .messageId(replyToMessageId)
                             .replyMessageReqBody(ReplyMessageReqBody.newBuilder()
-                                    .msgType("text").content(content).build())
+                                    .msgType(msgType).content(content).build())
                             .build());
                 }
                 if (resp.success()) {
@@ -360,18 +383,106 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
                 }
-                log.warn("飞书发送失败: chat={} reply={} code={} msg={}",
-                        chatId, replyToMessageId != null, resp.getCode(), resp.getMsg());
+                log.warn("飞书发送失败: chat={} type={} reply={} code={} msg={}",
+                        chatId, msgType, replyToMessageId != null, resp.getCode(), resp.getMsg());
                 return false;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 return false;
             } catch (Exception e) {
-                log.warn("飞书发送异常: chat={} {}", chatId, e.getMessage());
+                log.warn("飞书发送异常: chat={} type={} {}", chatId, msgType, e.getMessage());
                 return false;
             }
         }
         return false;
+    }
+
+    // ==================== 媒体直传（2026-12-12）：回复里的 /files/ 链接飞书侧不可达，改为原生通道送达 ====================
+
+    /**
+     * 上传图片拿 image_key（{@code POST /im/v1/images}，image_type=message）。
+     * SDK 收 java.io.File，须真实落盘文件。频控退避重试一次；失败返回 null（调用方保留原链接降级）。
+     */
+    String uploadImage(java.nio.file.Path file) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                CreateImageResp resp = api().im().v1().image().create(CreateImageReq.newBuilder()
+                        .createImageReqBody(CreateImageReqBody.newBuilder()
+                                .imageType("message")
+                                .image(file.toFile())
+                                .build())
+                        .build());
+                if (resp.success() && resp.getData() != null
+                        && resp.getData().getImageKey() != null && !resp.getData().getImageKey().isBlank()) {
+                    return resp.getData().getImageKey();
+                }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                log.warn("飞书图片上传失败: file={} code={} msg={}", file, resp.getCode(), resp.getMsg());
+                return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (Exception e) {
+                log.warn("飞书图片上传异常: file={} {}", file, e.getMessage());
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 上传文件拿 file_key（{@code POST /im/v1/files}）。
+     * 官方 file_type 枚举：opus/mp4/pdf/doc/xls/ppt（映射见 FeishuMediaForwarder.fileTypeOf）。
+     * 频控退避重试一次；失败返回 null。
+     */
+    String uploadFile(java.nio.file.Path file, String fileName, String fileType) {
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            try {
+                CreateFileResp resp = api().im().v1().file().create(CreateFileReq.newBuilder()
+                        .createFileReqBody(CreateFileReqBody.newBuilder()
+                                .fileType(fileType)
+                                .fileName(fileName)
+                                .file(file.toFile())
+                                .build())
+                        .build());
+                if (resp.success() && resp.getData() != null
+                        && resp.getData().getFileKey() != null && !resp.getData().getFileKey().isBlank()) {
+                    return resp.getData().getFileKey();
+                }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
+                if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
+                    Thread.sleep(RATE_LIMIT_BACKOFF_MS);
+                    continue;
+                }
+                log.warn("飞书文件上传失败: file={} type={} code={} msg={}", file, fileType, resp.getCode(), resp.getMsg());
+                return null;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } catch (Exception e) {
+                log.warn("飞书文件上传异常: file={} {}", file, e.getMessage());
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /** 发图片消息（引用失败降级普通发送）。 */
+    boolean sendImageMessage(String chatId, String replyToMessageId, String imageKey) {
+        return postMessage(chatId, replyToMessageId, "image", imageContent(imageKey));
+    }
+
+    /** 发文件消息（引用失败降级普通发送）。 */
+    boolean sendFileMessage(String chatId, String replyToMessageId, String fileKey) {
+        return postMessage(chatId, replyToMessageId, "file", fileContent(fileKey));
     }
 
     /** REST 客户端（凭证指纹缓存；并发重建无害——两个实例都合法，后写者胜）。 */
