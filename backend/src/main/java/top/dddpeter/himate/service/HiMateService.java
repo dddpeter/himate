@@ -550,14 +550,15 @@ public class HiMateService {
      * 构建图片链路 UserMessage：按档案的 visionPassthrough 开关二选一。
      *
      * <p><b>关闭（默认）</b>：图片以 {@code [image:/abs/path]} 路径标签进文本
-     * （{@link #appendAttachmentTags}），模型按需调 {@code ImageTools.loadImage} 读图。
-     * echo 探针（EchoFlattenProbeTest）实证 LangChain4j 1.18 出站序列化 ImageContent 为规范的
-     * image_url part——压平只发生在个别网关；但被压平档案（数字串形态）模型完全看不到图，
-     * 所以默认走对网关零要求的标签路线。
+     * （{@link #appendAttachmentTags}）。图片字节不走文本通道——工具结果仅纯文本，
+     * base64 按文本计价必爆窗（2026-12-12 双网关对照探针：同一张 601KB 照片，
+     * agnes 计 62.7 万 token 超窗拒绝）。{@code ImageTools.loadImage} 只做存在性
+     * 校验并诚实告知模型无法查看，引导切换档案。
      *
      * <p><b>开启（visionPassthrough）</b>：图片以 {@code ImageContent} 直注
-     * （规范 image_url multipart），模型直接看到图、省一次工具往返；
-     * 直注同样受 128KB data URL 预算约束（超预算先缩放重编码，压不进明确报错）。
+     * （规范 image_url multipart），vision 计价正常网关按像素收费（书生实测
+     * 1024 token/百万像素，模型真看图）。按文本计价的网关（agnes）严禁开启，
+     * 否则一张照片即超窗且 UserMessage 不可折叠、会话永久砖死。
      *
      * <p>非图附件（PDF/Word/CSV/音频/视频等）两条路线都走路径标签
      * {@code [file:/...]} / {@code [audio:/...]} / {@code [video:/...]}，

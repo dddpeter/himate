@@ -228,6 +228,16 @@ class MessageSanitizerTest {
     }
 
     @Test
+    void upstreamRequestRejectedIsNotContextOverflow() {
+        // 2026-12-12 agnes 上游自身拒绝（trace_id 形态）：provider 侧故障，与上下文水位无关。
+        // 严禁误判为超限——否则会误触强制压缩 + 自动续跑链路（用户裁定：不计入对话上下文）
+        RuntimeException e = new RuntimeException("{\"error\":{\"code\":\"upstream_request_rejected\","
+                + "\"message\":\"Bad Request\",\"trace_id\":\"be6d1331bb61816492824c830f1c0c79\","
+                + "\"type\":\"invalid_request_error\"},\"request_id\":\"req_45870c22-ec02\"}");
+        assertFalse(MessageSanitizer.isContextOverflow(e));
+    }
+
+    @Test
     void overflowClassifierDoesNotSwallowOtherErrors() {
         assertFalse(MessageSanitizer.isContextOverflow(
                 new RuntimeException("{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法。\"}}")));

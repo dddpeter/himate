@@ -1,35 +1,59 @@
 package top.dddpeter.himate.tools;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
-import java.util.Base64;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ImageTools 单测：data URL 无预算截断（2026-12-12 飞书图片压半截事故——
- * chars 估算驱动的错误封装已全删；爆窗兜底由上层真实用量锚点 + 占位降级接管）。
+ * ImageTools 单测：loadImage 诚实拒绝路线（2026-12-12 双网关对照探针裁定——
+ * 工具结果仅纯文本，图片 base64 作文本计价必爆窗：agnes 62.7 万 token / 601KB 铁证；
+ * 看图唯一通道是 visionPassthrough=1 的 UserMessage 直注）。
  */
 class ImageToolsTest {
 
-    @Test
-    void 合法图片原样内联为dataUrl() {
-        byte[] png = new byte[] {(byte) 0x89, 'P', 'N', 'G', (byte) 0x00, (byte) 0x00};
-        String url = ImageTools.dataUrlOf(png, "image/png");
-        assertEquals("data:image/png;base64," + Base64.getEncoder().encodeToString(png), url);
+    @TempDir
+    Path root;
+
+    private ImageTools newTools() {
+        return new ImageTools(root);
     }
 
     @Test
-    void null输入安全返回() {
-        assertNull(ImageTools.dataUrlOf(null, "image/png"));
-        assertNull(ImageTools.dataUrlOf(new byte[0], null));
+    void 存在的图片返回诚实拒绝且不含任何图片字节() throws Exception {
+        byte[] fakeJpg = new byte[2048];
+        Path img = root.resolve("a.jpg");
+        Files.write(img, fakeJpg);
+
+        String out = newTools().loadImage(img.toString());
+        assertTrue(out.contains("存在"), out);
+        assertTrue(out.contains("视觉直注"), out);
+        // 拒绝文案必须短：不含 base64/data URL/任何大段数据
+        assertFalse(out.contains("base64"), out);
+        assertFalse(out.contains("data:"), out);
+        assertTrue(out.length() < 500, "拒绝文案应短小: len=" + out.length());
     }
 
     @Test
-    void mime原样带入dataUrl头() {
-        byte[] bytes = new byte[] {0x01, 0x02};
-        String url = ImageTools.dataUrlOf(bytes, "image/webp");
-        assertEquals("data:image/webp;base64," + Base64.getEncoder().encodeToString(bytes), url);
+    void 存储根之外的路径拒绝() throws Exception {
+        Path outside = Files.createTempDirectory("outside-root").resolve("x.jpg");
+        String out = newTools().loadImage(outside.toString());
+        assertTrue(out.contains("路径非法"), out);
+    }
+
+    @Test
+    void 不存在的文件如实告知() {
+        String out = newTools().loadImage(root.resolve("nope.jpg").toString());
+        assertTrue(out.contains("不存在"), out);
+    }
+
+    @Test
+    void 空路径兜底() {
+        assertTrue(newTools().loadImage(" ").contains("路径不能为空"));
+        assertTrue(newTools().loadImage(null).contains("路径不能为空"));
     }
 }
