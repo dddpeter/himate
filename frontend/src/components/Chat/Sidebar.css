@@ -304,8 +304,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 标题文本独立承载省略：loading 移到尾部后文本不再是 flex 匿名项 */
+/* 标题文本独立承载省略：loading 移到尾部后文本不再是 flex 匿名项；
+   flex:1 让 loading 落到标题行右缘（紧跟文字会显得贴着标题，不是行尾） */
 .sidebar__flyout-title-text {
+  flex: 1;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -639,13 +641,22 @@
 /* 会话时间不占行内：悬停在行 tooltip 里看（title 属性，见 Sidebar.tsx） */
 
 /* 正在聊天动效：环形轨道 + 缺口弧线旋转（ring spinner）。
-   位置贴标题尾部且始终占着：图标显隐只动透明度，标题不会被前后推。
-   悬停/行操作菜单打开/键盘聚焦操作键时让位给行尾 ⋯（两者同在右缘，不同时出现） */
+   固定贴行尾（与 ⋯ 同一位置，不走标题文字流）：图标显隐只动透明度，标题不会被前后推，
+   悬停/行操作菜单打开/键盘聚焦操作键时原地淡出、让位给行尾 ⋯（两者不同时出现） */
 .sidebar__session-live {
   flex-shrink: 0;
   color: var(--color-cyan);
   opacity: 0;
   transition: opacity 0.2s ease;
+}
+/* 宽栏会话行：绝对定位到行右缘，与 ⋯ 键中心对齐（⋯ 宽 26 + 右边距 2 → 中心距右 15px；
+   spinner 宽 14 → right 8px），不再紧跟在标题文字后面 */
+.sidebar__session .sidebar__session-live {
+  position: absolute;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
 }
 .sidebar__session-live--on {
   opacity: 1;
