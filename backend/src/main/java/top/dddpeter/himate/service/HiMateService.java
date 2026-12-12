@@ -573,14 +573,19 @@ public class HiMateService {
         if (profile == null || !profile.visionPassthroughEnabled()) {
             return dev.langchain4j.data.message.UserMessage.from(appendAttachmentTags(text, request));
         }
+        // path 标签与 image part 并存：evictImageParts 回收 base64 后，TextContent 里的
+        // [image:path] 仍在，模型可凭 path 调 loadImage 重新查看（base64 不再跨轮重放）
+        StringBuilder tagged = new StringBuilder(text);
         java.util.List<dev.langchain4j.data.message.Content> contents = new ArrayList<>();
-        contents.add(dev.langchain4j.data.message.TextContent.from(text));
         for (ChatRequest.Attachment a : allAttachments(request)) {
             if (a == null || AttachmentType.of(a.getType()) != AttachmentType.IMAGE) {
                 continue;
             }
-            contents.add(imageContentOf(safeFilePath(a.getPath())));
+            java.nio.file.Path safe = safeFilePath(a.getPath());
+            tagged.append("\n[image:").append(safe.toAbsolutePath()).append("]");
+            contents.add(imageContentOf(safe));
         }
+        contents.add(0, dev.langchain4j.data.message.TextContent.from(tagged.toString()));
         return dev.langchain4j.data.message.UserMessage.builder().contents(contents).build();
     }
 

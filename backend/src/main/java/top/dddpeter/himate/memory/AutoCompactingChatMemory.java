@@ -475,6 +475,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
             } else {
                 next = new ArrayList<>(cur);
                 next.add(normalized);
+                // 本轮模型已出结论（AiMessage 进窗）：前轮直注的图片 base64 使命完成，
+                // 就地回收为路径标签（text part 里并存了 [image:path]），base64 不再跨轮重放。
+                // 识别失败无 AiMessage，走 markContextOverflow → evictImageParts 兜底。
+                if (normalized instanceof AiMessage) {
+                    next.replaceAll(m -> hasImagePart(m) ? stripImageParts((UserMessage) m) : m);
+                }
             }
             trimmedAway = null;
             if (realContextTokens > 0 && realContextTokens >= degradeCeilingTokens()) {
@@ -674,9 +680,80 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * provider 明确报上下文超限：给下一次 add 置强制压缩信号。本地水位一概不信
      * （token ≠ 字符，估算无法对齐网关实际计价），只有 provider 的 400 才暴露真实水位。
      * 强制折叠绕过退避与成功冷却，避免同一窗口被反复拒绝；成功后信号自动清除。
+     *
+     * <p>同时回收图片 base64（{@link #evictImageParts()}）：识别失败时超窗元凶往往是直注的
+     * 图片 part——它钉在 UserMessage（保留区不可折叠）永久重放，会话就此砖死。400 已证明
+     * 当前窗口装不下，image part 留着只会让下一轮继续被拒；path 标签仍在文本里，
+     * 模型后续可用 loadImage 重新查看。
      */
     public void markContextOverflow() {
         contextOverflowSeen = true;
+        evictImageParts();
+    }
+
+    /**
+     * 回收图片 base64：把含 ImageContent 的 UserMessage 重建为纯文本（丢 image part、保留
+     * TextContent——直注路线在 text 里并存了 [image:path] 标签，模型凭 path 调 loadImage
+     * 可重新查看）。base64 从此不再跨轮重放；图片文件在本地磁盘随时可重读，无需归档检查点。
+     * 幂等：重建后的消息不含 ImageContent，重复扫描无副作用。
+     *
+     * @return 实际回收的图片 part 数（0 = 窗口内无图，无事可做）
+     */
+    public int evictImageParts() {
+        while (true) {
+            List<ChatMessage> cur = messages.get();
+            int count = 0;
+            List<ChatMessage> rebuilt = null;
+            for (ChatMessage m : cur) {
+                if (hasImagePart(m)) {
+                    if (rebuilt == null) {
+                        rebuilt = new ArrayList<>(cur.size());
+                    }
+                    rebuilt.add(stripImageParts((UserMessage) m));
+                    count++;
+                } else if (rebuilt != null) {
+                    rebuilt.add(m);
+                }
+            }
+            if (count == 0) {
+                return 0;
+            }
+            if (messages.compareAndSet(cur, rebuilt)) {
+                realContextTokens = 0; // 锚点已不描述回收后的上下文：清零等下一轮真实上报
+                persist();
+                log.info("图片 base64 已回收: id={} {} 条 UserMessage 重建为路径标签（base64 不再跨轮重放）",
+                        memoryId, count);
+                return count;
+            }
+            // CAS 失败说明并发 add 改了列表，重扫（幂等：已重建的消息无 ImageContent，返回 0）
+        }
+    }
+
+    /** 该消息是否为含 ImageContent 的 UserMessage（不依赖 langchain4j 版本差异的 containsImage API）。 */
+    private static boolean hasImagePart(ChatMessage m) {
+        if (!(m instanceof UserMessage um)) {
+            return false;
+        }
+        for (dev.langchain4j.data.message.Content c : um.contents()) {
+            if (c instanceof dev.langchain4j.data.message.ImageContent) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static UserMessage stripImageParts(UserMessage um) {
+        java.util.List<dev.langchain4j.data.message.Content> kept = new ArrayList<>();
+        for (dev.langchain4j.data.message.Content c : um.contents()) {
+            if (!(c instanceof dev.langchain4j.data.message.ImageContent)) {
+                kept.add(c);
+            }
+        }
+        if (kept.isEmpty()) {
+            kept.add(dev.langchain4j.data.message.TextContent.from(
+                    "【图片已回收，图片文件仍在磁盘，可用 loadImage 工具按路径重新查看】"));
+        }
+        return UserMessage.builder().contents(kept).build();
     }
 
     @Override
