@@ -74,6 +74,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 保留区条数兜底上限：token 预算失效（比如单条 readFile 就 50K token 突破预算）时退回按条数，
      *  确保极端场景也能继续折叠而不是永远卡在"起点等于 list.size()"。 */
     static final int KEEP_RECENT = 8;
+    /**
+     * 单条工具结果进入上下文的最大字符数（picoclaw {@code DefaultToolOutputBytes=128KB} 同口径）：
+     * 任何工具输出（尤其 loadImage 的 base64 图片）都不得无界进窗。2026-12-12 事故实证：一张
+     * 2.25MB 的 PNG data URL 作为一条 tool result ≈56 万 token，同回合两张即 167 万 token，
+     * 直接打爆 524K 窗口模型——估算、降级、摘要都来不及介入，只能在进窗当刻截断。
+     */
+    static final int MAX_TOOL_RESULT_CHARS = 128 * 1024;
+    /** 单条工具结果字符预算下限：小窗口也至少保留这么多字符，避免正常输出被切碎。 */
+    static final int MIN_TOOL_RESULT_CHARS = 8_000;
+    /** 截断标注预留字符数：正文预算 = 上限 - 该值，保证截断后总长仍在上限内。 */
+    private static final int TOOL_RESULT_NOTE_RESERVE = 300;
 
     /** token 估算常数：每条消息固定开销（正文走 {@link ChatMessageText#tokenEstimate} 的 CJK 感知估算）。 */
     static final int PER_MESSAGE_OVERHEAD = 8;
@@ -360,11 +371,48 @@ public class AutoCompactingChatMemory implements ChatMemory {
         this.listener = listener;
     }
 
-    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列。 */
+    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列与超大工具结果。 */
     public void bindStore(dev.langchain4j.store.memory.chat.ChatMemoryStore store) {
         this.store = store;
         messages.set(new ArrayList<>(store.getMessages(memoryId)));
         sanitize();
+        capRestoredOversizedResults();
+    }
+
+    /**
+     * 恢复历史时给存量超大工具结果补做进窗预算（老版本遗留的 base64 原图/超大输出）：
+     * 不留这一步，坏会话每次加载都会带着同一个爆点进上下文，改代码也救不回来。
+     * 原文照例先进 DEGRADE 检查点，再截断。
+     */
+    private void capRestoredOversizedResults() {
+        List<ChatMessage> cur = messages.get();
+        int cap = effectiveToolResultCharCap();
+        List<ChatMessage> next = null;
+        int healed = 0;
+        for (int i = 0; i < cur.size(); i++) {
+            if (!(cur.get(i) instanceof ToolExecutionResultMessage tr)
+                    || tr.text() == null || isDegraded(tr) || tr.text().length() <= cap) {
+                continue;
+            }
+            if (next == null) {
+                next = new ArrayList<>(cur);
+            }
+            int seq = 0;
+            try {
+                seq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
+            } catch (Exception e) {
+                log.error("存量超大工具结果归档失败，仍按预算截断: id={} len={} error={}",
+                        memoryId, tr.text().length(), e.getMessage());
+            }
+            next.set(i, replaceToolResultText(tr, capToolResultText(tr, cap, seq)));
+            healed++;
+        }
+        if (next != null) {
+            messages.set(next);
+            persist();
+            log.warn("恢复会话记忆时截断存量超大工具结果: id={} {} 条（单条上限 {} 字符）",
+                    memoryId, healed, cap);
+        }
     }
 
     @Override
@@ -382,11 +430,34 @@ public class AutoCompactingChatMemory implements ChatMemory {
         List<ToolExecutionResultMessage> degradePicked = null;
         java.util.IdentityHashMap<ChatMessage, String> degradePlaceholders = null;
         int degradeSeq = 0;
+        // 紧急降级（当前回合自身撑爆窗口）：除最新一条工具结果外全部占位；同样只规划归档一次
+        List<ToolExecutionResultMessage> emergencyPicked = null;
+        java.util.IdentityHashMap<ChatMessage, String> emergencyPlaceholders = null;
+        int emergencySeq = 0;
+        // 单条工具结果预算：进窗当刻就截断（base64 原图等超大输出的唯一兜底点），只算一次
+        boolean capChecked = false;
+        String cappedText = null;
+        int capSeq = 0;
         // CAS 重试：与压缩写回共用 AtomicReference，避免谁后 set 谁覆盖另一端的结果
         do {
             cur = messages.get();
             // 缺 id 的工具调用/结果就地归一化：源头消除脏数据，压缩配对（按 id）才能正常工作
             ChatMessage normalized = normalizeToolIds(message, cur);
+            if (!capChecked && normalized instanceof ToolExecutionResultMessage tr
+                    && tr.text() != null && tr.text().length() > effectiveToolResultCharCap()) {
+                capChecked = true;
+                // 先归档后截断：宁可不截，也不能在没有检查点的情况下丢原文
+                try {
+                    capSeq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
+                } catch (Exception e) {
+                    log.error("超大工具结果归档失败，仍按预算截断（原文无检查点）: id={} len={} error={}",
+                            memoryId, tr.text().length(), e.getMessage());
+                }
+                cappedText = capToolResultText(tr, effectiveToolResultCharCap(), capSeq);
+            }
+            if (cappedText != null && normalized instanceof ToolExecutionResultMessage tr) {
+                normalized = replaceToolResultText(tr, cappedText);
+            }
             if (normalized instanceof SystemMessage) {
                 // 框架语义：system 唯一且在首位，重复 add 视为替换
                 next = new ArrayList<>(cur.size() + 1);
@@ -425,6 +496,34 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 if (!degradePlaceholders.isEmpty()) {
                     next = applyDegrade(next, degradePlaceholders);
                 }
+                // 二次兜底：旧回合没有可降级的候选（或降完仍越线），说明是当前回合自身撑爆窗口
+                // （典型：一个回合里 loadImage 多张大图）。此时「当前回合不动」的约束必须让路，
+                // 除最新一条工具结果外全部占位——消息槽保留、配对不破，原文可 recallHistory 找回。
+                if (estimateTokens(next) >= degradeCeilingTokens()) {
+                    if (emergencyPicked == null && emergencyPlaceholders == null) {
+                        DegradePlan plan = planEmergencyDegrade(next);
+                        List<ToolExecutionResultMessage> picked = plan == null ? List.of() : plan.picked();
+                        if (picked.isEmpty()) {
+                            emergencyPicked = List.of();
+                            emergencyPlaceholders = new java.util.IdentityHashMap<>();
+                        } else {
+                            try {
+                                emergencySeq = archive(new ArrayList<>(picked),
+                                        MemoryCheckpointStore.KIND_DEGRADE, null);
+                                emergencyPicked = picked;
+                                emergencyPlaceholders = placeholdersOf(picked, emergencySeq);
+                            } catch (Exception e) {
+                                log.error("紧急占位降级归档失败，本次放弃降级（原文保留）: id={} count={} error={}",
+                                        memoryId, picked.size(), e.getMessage());
+                                emergencyPicked = List.of();
+                                emergencyPlaceholders = new java.util.IdentityHashMap<>();
+                            }
+                        }
+                    }
+                    if (!emergencyPlaceholders.isEmpty()) {
+                        next = applyDegrade(next, emergencyPlaceholders);
+                    }
+                }
             }
             if (next.size() > HARD_MAX_MESSAGES) {
                 HardTrimResult ht = hardTrim(next);
@@ -438,6 +537,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
             refreshWindowCache();
             notify(new CompactionEvent("degraded", cur.size(), estimateTokens(cur),
                     next.size(), estimateTokens(next), degradeSeq, 0, cachedWindow, 0, null));
+        }
+        if (emergencySeq > 0) {
+            log.warn("当前回合工具输出超出窗口预算，紧急占位降级: id={} {} 条已归档为检查点 #{}（窗口约 {} → {} tok）",
+                    memoryId, emergencyPicked.size(), emergencySeq, estimateTokens(cur), estimateTokens(next));
+        }
+        if (cappedText != null) {
+            log.info("单条工具结果超出进窗预算已截断: id={} 截断后 {} 字符（检查点 #{}）",
+                    memoryId, cappedText.length(), capSeq);
         }
         // 归档在 CAS 成功后执行：并发 add 各自重算裁剪时，只有写入成功的这份归档（重复归档
         // 会让检查点出现同批原文的两份，recallHistory 检索出重复段落）
@@ -636,8 +743,67 @@ public class AutoCompactingChatMemory implements ChatMemory {
         int end = lastUser < 0 ? list.size() : lastUser;   // 当前回合（最后一条 UserMessage 起）不动
         List<ToolExecutionResultMessage> candidates = new ArrayList<>();
         for (int i = from; i < end; i++) {
-            collectDegradeCandidate(list, i, candidates);
+            collectDegradeCandidate(list, i, candidates, true);
         }
+        return pickUntilTarget(list, candidates);
+    }
+
+    /**
+     * 紧急降级规划（当前回合自身撑爆窗口时）：除最新一条工具结果外，窗口内所有未降级的工具结果
+     * 都降级。planDegrade 的「当前回合不动」约束在此时会让窗口无路可退——一个回合里连读多张大图
+     * 或超大工具输出，旧回合又没有候选，不降当前回合就必然带着超限上下文去撞 provider。
+     * 最新一条必须保留：它是模型本轮正要消化的结果，降掉等于让本轮白跑。
+     */
+    private DegradePlan planEmergencyDegrade(List<ChatMessage> list) {
+        int lastUser = lastUserMessageIndex(list);
+        if (lastUser < 0) {
+            return null;   // 没有回合边界就不做紧急降级（老 readFile 结果交给摘要压缩/硬裁）
+        }
+        int lastResult = -1;
+        for (int i = list.size() - 1; i > lastUser; i--) {
+            if (list.get(i) instanceof ToolExecutionResultMessage) {
+                lastResult = i;
+                break;
+            }
+        }
+        List<ToolExecutionResultMessage> candidates = new ArrayList<>();
+        ToolExecutionResultMessage newest = null;
+        for (int i = lastUser + 1; i < list.size(); i++) {
+            if (i == lastResult) {
+                if (list.get(i) instanceof ToolExecutionResultMessage tr && !isDegraded(tr)) {
+                    newest = tr;
+                }
+                continue;
+            }
+            // 当前回合不受「刚读过 readFile 不降级」保护——保护只会让本轮窗口无路可退
+            collectDegradeCandidate(list, i, candidates, false);
+        }
+        if (newest != null) {
+            candidates.remove(newest);   // 先降其余，最新一条最后再决定
+        }
+        if (candidates.isEmpty()) {
+            return newest == null ? null : new DegradePlan(List.of(newest));
+        }
+        candidates.sort(java.util.Comparator.comparingInt(ChatMessageText::tokenEstimate).reversed());
+        double target = effectiveThresholdTokens();
+        double est = estimateTokens(list);
+        List<ToolExecutionResultMessage> picked = new ArrayList<>();
+        for (ToolExecutionResultMessage tr : candidates) {
+            if (est <= target) {
+                break;
+            }
+            est -= ChatMessageText.tokenEstimate(tr) - PLACEHOLDER_TOKENS;
+            picked.add(tr);
+        }
+        // 其余全降完仍越降级线：说明爆点就是最新一条（如刚入窗的大图），只能一并降掉
+        if (est >= degradeCeilingTokens() && newest != null) {
+            picked.add(newest);
+        }
+        return picked.isEmpty() ? null : new DegradePlan(picked);
+    }
+
+    /** 候选按单条 token 降序选取，直到估算降到压缩阈值以下（一条不选时返回 null）。 */
+    private DegradePlan pickUntilTarget(List<ChatMessage> list, List<ToolExecutionResultMessage> candidates) {
         if (candidates.isEmpty()) {
             return null;
         }
@@ -655,14 +821,41 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return picked.isEmpty() ? null : new DegradePlan(picked);
     }
 
+    // ==================== 单条工具结果预算（picoclaw 工具输出预算同口径） ====================
+
+    /**
+     * 单条工具结果的字符预算：绝对上限 {@link #MAX_TOOL_RESULT_CHARS}（128KB），并按窗口
+     * 收紧到 1/5、下限 {@link #MIN_TOOL_RESULT_CHARS}。窗口未知（档案未配/探测失败）时用绝对上限。
+     */
+    private int effectiveToolResultCharCap() {
+        refreshWindowCache();
+        if (cachedWindow <= 0) {
+            return MAX_TOOL_RESULT_CHARS;
+        }
+        long byWindow = cachedWindow / 5;
+        return (int) Math.max(MIN_TOOL_RESULT_CHARS, Math.min(MAX_TOOL_RESULT_CHARS, byWindow));
+    }
+
+    /** 截断后的工具结果正文：保留头部 + 截断标注（含检查点号与 recallHistory 指引）。 */
+    static String capToolResultText(ToolExecutionResultMessage tr, int cap, int checkpointSeq) {
+        String text = tr.text() == null ? "" : tr.text();
+        int keep = Math.max(cap - TOOL_RESULT_NOTE_RESERVE, cap / 2);
+        String note = "…【输出过长已截断：原始 " + text.length() + " 字符，仅保留前 " + keep + " 字符"
+                + (checkpointSeq > 0
+                ? "；完整原文已归档为检查点 #" + checkpointSeq + "，需要时调用 recallHistory 工具检索" : "")
+                + "】";
+        return text.substring(0, Math.min(keep, text.length())) + note;
+    }
+
     /** 单条消息候选收集：工具结果（未降级）+ 非已读 readFile。 */
     private void collectDegradeCandidate(List<ChatMessage> list, int i,
-                                          List<ToolExecutionResultMessage> candidates) {
+                                          List<ToolExecutionResultMessage> candidates,
+                                          boolean protectRecentRead) {
         ChatMessage m = list.get(i);
         if (m instanceof ToolExecutionResultMessage tr && !isDegraded(tr)) {
             // 已读保护（「readFile 效率太低」治理）：窗口内刚读过的 readFile 结果不降级——
             // 降级占位会逼模型重读整文件，烧轮预算远超省下的 token。按会话粒度判定。
-            if ("readFile".equals(tr.toolName()) && recentlyRead()) {
+            if (protectRecentRead && "readFile".equals(tr.toolName()) && recentlyRead()) {
                 return;
             }
             candidates.add(tr);
@@ -700,19 +893,23 @@ public class AutoCompactingChatMemory implements ChatMemory {
             if (ph == null) {
                 out.add(m);
             } else {
-                // 不能 toBuilder().text(...)：text 与 contents 并存会被 build() 拒绝，从零构建
-                ToolExecutionResultMessage tr = (ToolExecutionResultMessage) m;
-                var b = ToolExecutionResultMessage.builder().id(tr.id()).toolName(tr.toolName()).text(ph);
-                if (Boolean.TRUE.equals(tr.isError())) {
-                    b.isError(true);
-                }
-                if (tr.attributes() != null && !tr.attributes().isEmpty()) {
-                    b.attributes(tr.attributes());
-                }
-                out.add(b.build());
+                out.add(replaceToolResultText((ToolExecutionResultMessage) m, ph));
             }
         }
         return out;
+    }
+
+    /** 以新正文重建工具结果（占位降级与超预算截断共用）。 */
+    private static ToolExecutionResultMessage replaceToolResultText(ToolExecutionResultMessage tr, String text) {
+        // 不能 toBuilder().text(...)：text 与 contents 并存会被 build() 拒绝，从零构建
+        var b = ToolExecutionResultMessage.builder().id(tr.id()).toolName(tr.toolName()).text(text);
+        if (Boolean.TRUE.equals(tr.isError())) {
+            b.isError(true);
+        }
+        if (tr.attributes() != null && !tr.attributes().isEmpty()) {
+            b.attributes(tr.attributes());
+        }
+        return b.build();
     }
 
     static boolean isDegraded(ToolExecutionResultMessage tr) {

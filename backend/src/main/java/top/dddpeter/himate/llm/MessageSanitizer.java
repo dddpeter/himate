@@ -296,8 +296,12 @@ public final class MessageSanitizer {
 
     private static boolean looksLikeContextOverflow(String msg) {
         String lower = msg.toLowerCase();
+        // 归一化撇号：部分网关报 "longer than the model's context length"（agnes/openai 兼容）
+        String flat = lower.replace("'", "").replace("’", "");
         return lower.contains("context_length_exceeded")
                 || lower.contains("maximum context length")
+                || flat.contains("longer than the models context length")
+                || flat.contains("longer than the model context length")
                 || lower.contains("context window")
                 || lower.contains("reduce the length of the messages")
                 || lower.contains("prompt is too long")

@@ -461,6 +461,9 @@ public class HiMateService {
             log.warn("工具重复调用死循环熔断终止: {}", e.getMessage());
             return ChatResponse.error("检测到工具重复调用死循环，已强制终止本回合；请换问法重试或检查任务前提。", sessionId);
         } catch (RuntimeException e) {
+            if (top.dddpeter.himate.llm.MessageSanitizer.isContextOverflow(e)) {
+                return contextOverflowResponse(sessionId, e);
+            }
             log.warn("普通对话失败: {}", e.getMessage());
             return ChatResponse.error("对话服务暂时不可用：" + e.getMessage(), sessionId);
         }
@@ -477,6 +480,9 @@ public class HiMateService {
             log.warn("工具重复调用死循环熔断终止: {}", e.getMessage());
             return ChatResponse.error("检测到工具重复调用死循环，已强制终止调研；已完成进度保留在会话记忆里。", sessionId);
         } catch (RuntimeException e) {
+            if (top.dddpeter.himate.llm.MessageSanitizer.isContextOverflow(e)) {
+                return contextOverflowResponse(sessionId, e);
+            }
             // 工具调用轮次超限等异常：显式返回错误而非 500 堆栈
             log.warn("调研失败: {}", e.getMessage());
             return ChatResponse.error("调研过程中断：" + e.getMessage() + "。请缩小问题范围后重试。", sessionId);
@@ -673,9 +679,30 @@ public class HiMateService {
                     .chatWithImage(um, sessionId);
             return ChatResponse.text(answer, sessionId);
         } catch (RuntimeException e) {
+            if (top.dddpeter.himate.llm.MessageSanitizer.isContextOverflow(e)) {
+                return contextOverflowResponse(sessionId, e);
+            }
             log.warn("图片理解失败: {}", e.getMessage());
             return ChatResponse.error("图片理解失败：" + describeVisionError(e), sessionId);
         }
+    }
+
+    /**
+     * 同步链路（飞书/接口直调，无 SSE 自动续跑）的上下文超限收口：给会话记忆置强制压缩信号，
+     * 下一次请求的 add 会先折叠/降级再调模型；本回合已无法无痕重发（用户消息已入记忆，
+     * 重调会重复追加），如实提示用户重发一次。
+     */
+    private ChatResponse contextOverflowResponse(String sessionId, RuntimeException e) {
+        log.warn("同步链路上下文超限: sessionId={} msg={}", sessionId,
+                e.getMessage() == null ? e.getClass().getSimpleName()
+                        : e.getMessage().substring(0, Math.min(300, e.getMessage().length())));
+        try {
+            registry.markContextOverflow(sessionId);
+        } catch (Exception ex) {
+            log.warn("上下文超限标记失败: sessionId={} error={}", sessionId, ex.getMessage());
+        }
+        return ChatResponse.error("上下文超出模型窗口，已安排压缩会话记忆；请重发刚才的问题（或新开会话）。",
+                sessionId);
     }
 
     /** 解析附件文件绝对路径，校验必须落在存储根目录内（防 ../../etc/passwd 穿越）。 */

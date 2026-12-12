@@ -216,6 +216,18 @@ class MessageSanitizerTest {
     }
 
     @Test
+    void recognizesAgnesLongerThanModelContextLength() {
+        // 2026-12-12 飞书事故原文：agnes-3.0-flash 网关的超限措辞（不在旧词表里，曾被当普通失败）
+        RuntimeException e = new RuntimeException("ContextWindowExceededError: OpenAIException - "
+                + "{\"object\":\"error\",\"message\":\"The input (1671747 tokens) is longer than the "
+                + "model's context length (524288 tokens).\",\"type\":\"BadRequestError\",\"code\":400}");
+        assertTrue(MessageSanitizer.isContextOverflow(e));
+        // 弯撇号变体同样识别
+        assertTrue(MessageSanitizer.isContextOverflow(new RuntimeException(
+                "The input (900000 tokens) is longer than the model\u2019s context length (524288 tokens).")));
+    }
+
+    @Test
     void overflowClassifierDoesNotSwallowOtherErrors() {
         assertFalse(MessageSanitizer.isContextOverflow(
                 new RuntimeException("{\"error\":{\"code\":\"1214\",\"message\":\"messages 参数非法。\"}}")));
