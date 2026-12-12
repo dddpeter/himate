@@ -39,28 +39,19 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
     private final StreamingChatModel delegate;
     /** 可空（测试构造）：重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）。 */
     private final LlmStreamCancellation cancellation;
-    /** 档案上下文窗口（token）；≤0 = 不做出站裁剪（旧构造兼容）。 */
-    private final long contextWindow;
 
     public SelfHealingStreamingChatModel(StreamingChatModel delegate) {
-        this(delegate, null, 0);
+        this(delegate, null);
     }
 
     public SelfHealingStreamingChatModel(StreamingChatModel delegate, LlmStreamCancellation cancellation) {
-        this(delegate, cancellation, 0);
-    }
-
-    public SelfHealingStreamingChatModel(StreamingChatModel delegate, LlmStreamCancellation cancellation,
-            long contextWindow) {
         this.delegate = delegate;
         this.cancellation = cancellation;
-        this.contextWindow = contextWindow;
     }
 
     @Override
     public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
-        ChatRequest sanitized = OutboundBudgetTrimmer.apply(
-                MessageSanitizer.withSanitizedMessages(request), contextWindow);
+        ChatRequest sanitized = MessageSanitizer.withSanitizedMessages(request);
         delegate.chat(sanitized, new HealingHandler(handler, sanitized));
     }
 

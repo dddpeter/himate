@@ -33,7 +33,7 @@ class ModelFactoryTest {
 
     private ModelFactory newFactory() {
         return new ModelFactory(new top.dddpeter.himate.llm.LlmStreamCancellation(),
-                newAiConfig(), null, "http://hqai.example/passthrough", "", "", true);
+                newAiConfig(), null, null, "http://hqai.example/passthrough", "", "", true);
     }
 
     private ModelProfile profile(String protocol, String apiKey, String model) {
@@ -185,7 +185,7 @@ class ModelFactoryTest {
         when(catalog.findById("default")).thenReturn(null);
         var tuning = new AgentTuningSettings(store, 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false);
         return new ModelFactory(new top.dddpeter.himate.llm.LlmStreamCancellation(),
-                new AiConfig(catalog, tuning), null, "http://hqai.example/passthrough", "", "", true);
+                new AiConfig(catalog, tuning), null, null, "http://hqai.example/passthrough", "", "", true);
     }
 
     @Test

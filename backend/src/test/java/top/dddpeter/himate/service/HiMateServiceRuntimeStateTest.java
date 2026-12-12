@@ -81,6 +81,7 @@ class HiMateServiceRuntimeStateTest {
                 new top.dddpeter.himate.llm.LlmStreamCancellation(),
                 Mockito.mock(top.dddpeter.himate.config.AiConfig.class),
                 null,
+                null,
                 "http://hqai.example/passthrough", "", "", true);
     }
 

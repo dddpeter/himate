@@ -69,7 +69,7 @@ class AssistantRegistryTest {
         when(aiConfig.demoChatModel()).thenReturn(chatModel);
         when(aiConfig.demoStreamingChatModel()).thenReturn(streamingModel);
         ModelFactory modelFactory = new ModelFactory(new top.dddpeter.himate.llm.LlmStreamCancellation(),
-                aiConfig, null, "http://hqai.example/passthrough", "", "", true);
+                aiConfig, null, null, "http://hqai.example/passthrough", "", "", true);
         FileChatMemoryStore memoryStore = mock(FileChatMemoryStore.class);
         when(memoryStore.getMessages(any())).thenReturn(List.of());
 

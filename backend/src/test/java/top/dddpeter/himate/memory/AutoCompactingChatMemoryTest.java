@@ -143,11 +143,17 @@ class AutoCompactingChatMemoryTest {
         return events.stream().map(AutoCompactingChatMemory.CompactionEvent::phase).toList();
     }
 
+    /** 注入真实用量锚点（模拟模型回传 input+output）：压缩/降级触发只吃锚点，本地不再估算。 */
+    private static void armRealUsage(AutoCompactingChatMemory m) {
+        m.updateRealUsage(1_000_000);
+    }
+
     @Test
     void compactsOldMessagesIntoSummaryAndKeepsRecent() {
         List<ChatMessage> seed = bigHistory(6); // system + 12 条
         Fixture f = fixture("这是摘要。", seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -163,10 +169,10 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
-    void markContextOverflowForcesFoldBelowEstimatorThreshold() {
-        // provider 判超限而估算器未越线（中文按字估算偏乐观）时，强制信号必须让下一次 add 折一次；
+    void markContextOverflowForcesFoldBelowAnchorThreshold() {
+        // provider 判超限而锚点未越线（0=未知，本地不估）时，强制信号必须让下一次 add 折一次；
         // 折成功后信号清除，不会每轮都强制折（对齐 pi 的 overflow 一次性恢复）
-        List<ChatMessage> seed = bigHistory(5);   // ≈44k tok：低于 20 万阈值与 2 万增长门
+        List<ChatMessage> seed = bigHistory(5);   // ≈44k tok：低于 20 万阈值
         Fixture f = fixture("超限摘要。", seed, newStore(newDb(true)), 200_000);
 
         f.memory().add(UserMessage.from("普通问题"));
@@ -193,9 +199,9 @@ class AutoCompactingChatMemoryTest {
             seed.add(AiMessage.from("A1-" + i + body1));
         }
         Fixture f = fixture("第一块摘要。", seed, newStore(newDb(true)), 200_000);
-        // 阈值 20 万：折后窗口（<14 万）不再过窗口门，第二次折叠由增长门在 add A2-新
-        //（增量 2 条 3.2 万 ≥ 门 2 万）时单独触发，之后的增量 1 条 1.6 万 < 门不再连折
-
+        // 阈值 20 万：折叠触发只吃真实用量锚点——两次折叠各自注入锚点（折成功后锚点清零）。
+        // 第二次折叠吃 [上一块尾, keepFrom) 的滑出增量，之后的增量不再连折（无锚不触发）
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("触发第一次"));           // 折叠 1：吃掉第一轮全部
         // 字符串版 fixture 默认关流式 → 摘要走同步 FakeSummaryModel，断言读 model() 而非 streaming()
         int promptsAfterFirst = f.model().prompts.size();
@@ -205,6 +211,7 @@ class AutoCompactingChatMemoryTest {
         f.memory().add(UserMessage.from("U2-新" + body3));
         f.memory().add(AiMessage.from("A2-新" + body3));
         f.memory().noCompactBeforeAt = 0;
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("触发第二次"));           // 折叠 2：只吃滑出保留区的原文
 
         int promptsAfterSecond = f.model().prompts.size();
@@ -241,6 +248,7 @@ class AutoCompactingChatMemoryTest {
         seed.add(ToolExecutionResultMessage.from(req, "结果"));
 
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("触发"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -261,6 +269,7 @@ class AutoCompactingChatMemoryTest {
         List<ChatMessage> seed = bigHistory(6);
         Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 模型返回 null → 压缩失败
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         assertEquals(seed.size() + 1, f.memory().messages().size(), "摘要失败时窗口不裁剪");
@@ -273,6 +282,7 @@ class AutoCompactingChatMemoryTest {
         seed.add(UserMessage.from("hi"));
         seed.add(AiMessage.from("hello"));
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("again"));
         // 条数 ≤ KEEP_RECENT+2，即使 token 估算超阈值也不压缩
         assertEquals(4, f.memory().messages().size());
@@ -317,12 +327,12 @@ class AutoCompactingChatMemoryTest {
 
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
-        // fixture 无窗口档案 → 走 FALLBACK_CONTEXT_WINDOW=256K 兜底（threshold 153600），
-        // est 4.6 万不触发降级/阈值压缩；但增量 4.6 万 ≥ 自动增长门 2 万 → growth-gate 折叠。
-        // 用 per-model 覆盖还原「小窗口档案」场景，验证工具输出体量触发占位降级：
-        var overrides = new top.dddpeter.himate.memory.CompactionOverrides(24_000d, 34_000d, null, null);
+        // fixture 无窗口档案 → 走 FALLBACK_CONTEXT_WINDOW=256K 兜底（threshold 153600）；
+        // 用 per-model 覆盖还原「小窗口档案」场景，真实用量锚点越过降级线 34000 触发占位降级：
+        var overrides = new top.dddpeter.himate.memory.CompactionOverrides(24_000d, 34_000d, null);
         Fixture f = fixture("摘要", seed, store, 24_000);
         f.memory().setCompactionOverridesSupplier(() -> overrides);
+        f.memory().updateRealUsage(50_000);
         f.memory().add(UserMessage.from("继续"));
 
         List<String> phases = phases(f);
@@ -340,6 +350,7 @@ class AutoCompactingChatMemoryTest {
         List<ChatMessage> seed = bigHistory(6);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         // add 返回时窗口已是折叠后的状态（同步：下一次模型请求拿到的就是小窗口）
@@ -358,6 +369,7 @@ class AutoCompactingChatMemoryTest {
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
         Fixture f = fixture("这是摘要。", seed, store, 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         // system 之后的前 5 条被移出窗口折叠
@@ -379,8 +391,10 @@ class AutoCompactingChatMemoryTest {
     void hardTrimAlsoArchivesDroppedMessages() {
         List<ChatMessage> seed = new ArrayList<>();
         seed.add(SystemMessage.from("sys"));
+        // 每条 20 字符：硬裁后保留区折叠区 ≈183 条 ×20 字符 ≥ MIN_SUMMARY_REGION_CHARS(2000)，
+        // 计数线触发的折叠才会真正调摘要（失败）并落 COMPACT_FAIL
         for (int i = 0; i < AutoCompactingChatMemory.HARD_MAX_MESSAGES + 20; i++) {
-            seed.add(UserMessage.from("m" + i));
+            seed.add(UserMessage.from("消息内容占位行第" + i + "行"));
         }
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
@@ -390,11 +404,12 @@ class AutoCompactingChatMemoryTest {
         // 222 条裁到 ~192：UserMessage 受保护（保留最新 191 条），最旧的 30 条进检查点（无摘要），
         // 而不是静默丢弃；摘要失败的诊断另落一行 COMPACT_FAIL
         List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
-        assertEquals(2, list.size());
+        assertEquals(2, list.size(), "kinds=" + list.stream()
+                .map(c -> c.kind() + "#" + c.seq() + " count=" + c.messageCount()).toList());
         assertEquals(MemoryCheckpointStore.KIND_HARD_TRIM, list.get(0).kind());
         assertEquals(30, list.get(0).messageCount());
         assertNull(list.get(0).summary());
-        assertEquals("m0", ((UserMessage) store.messagesOf("test-session", 1).get(0)).singleText());
+        assertEquals("消息内容占位行第0行", ((UserMessage) store.messagesOf("test-session", 1).get(0)).singleText());
         assertEquals(MemoryCheckpointStore.KIND_COMPACT_FAIL, list.get(1).kind());
         assertTrue(list.get(1).summary().contains("摘要失败"));
     }
@@ -504,6 +519,7 @@ class AutoCompactingChatMemoryTest {
         seed.addAll(toolPairs.subList(1, toolPairs.size())); // 复用工具对构造，去掉 system 头
         Fixture f = fixture("旧历史摘要。", seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(AiMessage.from("当前轮补充"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -530,6 +546,7 @@ class AutoCompactingChatMemoryTest {
         Fixture f = fixture("这是摘要。", seed, newStore(newDb(true)), 1);
         f.memory().setCurrentTaskSupplier(() -> "评审今天 himate 的 7 个提交（进行到第 3 个）");
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("触发"));
 
         assertFalse(f.model().prompts.isEmpty());
@@ -548,6 +565,7 @@ class AutoCompactingChatMemoryTest {
         seed.add(UserMessage.from("当前问题" + "大".repeat(4000)));
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(AiMessage.from("补充"));
 
         assertEquals(0, f.model().prompts.size(), "摘要区过小时不应调用摘要模型");
@@ -559,6 +577,7 @@ class AutoCompactingChatMemoryTest {
         List<ChatMessage> seed = bigHistory(6);
         Fixture f = fixture(null, seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("第一条"));
         f.memory().add(UserMessage.from("第二条"));
 
@@ -574,6 +593,7 @@ class AutoCompactingChatMemoryTest {
         MemoryCheckpointStore broken = newStore(newDb(false));
         Fixture f = fixture("摘要", seed, broken, 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         // 宁可不压缩，也不能在没有检查点的情况下丢原文
@@ -587,6 +607,7 @@ class AutoCompactingChatMemoryTest {
     void summaryInputIncludesToolOutputsAndArguments() {
         List<ChatMessage> seed = toolRounds(5, 200, 2_000);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("继续"));
 
         // 12 条，保留区从调用1开始（结果1的请求必须同在保留区）：前 2 条（调用0、结果0）进摘要
@@ -602,12 +623,13 @@ class AutoCompactingChatMemoryTest {
         // 原始粘滞场景：AI 澄清提问 → 用户答复 → 答复后长工具执行触发压缩。
         // 问答对不得拆开：提问/答复都不得进摘要（否则模型拿答复去配旧任务，答非所答）。
         // toolRounds 自带 system，勿再手动加（重复 system 会污染窗口）。
-        // 工具对体量 ≥500 tok：首轮可折叠增量直接过 MIN_SUMMARY_REGION_TOKENS，
+        // 工具对体量 ≥2000 字符：首轮可折叠增量直接过 MIN_SUMMARY_REGION_CHARS，
         // 避免「增量过小跳过 + SKIP_COOLDOWN_MS 冷却」在毫秒级测试里吞掉后续折叠。
         List<ChatMessage> seed = toolRounds(2, 2_000, 2_000);
         seed.add(AiMessage.from("用方案 A 还是方案 B？"));
         seed.add(UserMessage.from("用方案 B"));
         Fixture f = fixture("这是摘要。", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         // 答复之后 AI 开始执行：6 对大体量工具消息，窗口增长把 Q/A 推出 recentStart(8 条)
         // 覆盖范围；后续折叠的 keepFrom 必须被 pending 问答链钳在 Q——否则 Q 进摘要、
         // A 留原文，模型拿答复去配旧任务，粘滞复现
@@ -635,6 +657,7 @@ class AutoCompactingChatMemoryTest {
     void oversizedToolOutputIsCappedInSummaryInput() {
         List<ChatMessage> seed = toolRounds(5, 100, 50_000);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("继续"));
 
         String prompt = f.model().prompts.get(0);
@@ -659,6 +682,7 @@ class AutoCompactingChatMemoryTest {
         // 旧区间 21 条 × 7000 字符 ≈ 14.7 万字符 > 单块预算 3 万 → 6 块，最旧的消息也要进摘要
         List<ChatMessage> seed = bigSingleMessages(28);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("触发"));
 
         assertEquals(6, f.model().prompts.size());
@@ -676,6 +700,7 @@ class AutoCompactingChatMemoryTest {
         // 旧区间 60 条 → 15 块，超过上限 6 块：首块（含上一轮摘要）+ 最近 5 块进摘要，其余只归档
         List<ChatMessage> seed = bigSingleMessages(67);
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("触发"));
 
         assertEquals(AutoCompactingChatMemory.MAX_SUMMARY_CHUNKS, f.model().prompts.size());
@@ -706,6 +731,7 @@ class AutoCompactingChatMemoryTest {
                 "test-session", r -> ref, 1, newStore(newDb(true)), events::add);
         m.summaryTimeoutMs = 200;
         m.bindStore(new InMemoryStore(seed));
+        armRealUsage(m);
 
         long start = System.currentTimeMillis();
         m.add(UserMessage.from("第一条"));
@@ -732,79 +758,47 @@ class AutoCompactingChatMemoryTest {
     // ==================== 阈值挂钩模型窗口 / 摘要流式 / 空转收口 ====================
 
     @Test
-    void 窗口远小于模型窗口时不压缩_阈值挂钩contextWindow() {
-        // bigHistory(2) ≈ 1.6 万 tok：低于窗口阈值（10 万×0.6=6 万），也低于自动增长门
-        // （min(6万×0.5=3万, 8万封顶, max(2万, 6万×0.08=4800))=2 万）——窗口远低于模型窗口时不该有任何驱逐动作；
-        // 若兜底阈值 1 生效则必触发，故本用例同时验证阈值挂钩 contextWindow 而非兜底值
-        List<ChatMessage> seed = bigHistory(2);
+    void 锚点低于窗口阈值不压缩_越线才压() {
+        // 窗口 10 万 → 阈值 6 万：锚点 5 万 < 6 万不折、7 万 ≥ 6 万才折——压缩水位挂钩
+        // contextWindow 推导（兜底阈值 1 不遮蔽），且只吃真实用量锚点
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setContextWindow(100_000L);
-        Fixture f = fixture(profile, "摘要", seed, newStore(newDb(true)), 1);
-
-        f.memory().add(UserMessage.from("新问题"));
-
-        assertEquals(0, f.streaming().prompts.size(), "窗口 < contextWindow×0.6 且增量 < 增长门不应触发折叠");
-        assertEquals(seed.size() + 1, f.memory().messages().size(), "窗口不动");
-        assertTrue(phases(f).isEmpty());
-    }
-
-    @Test
-    void 大窗口增长门按窗口比例放大_1M窗增量4万4不折_超5万才折() {
-        // 1M 窗 → 阈值 62.9 万 → 自动门 min(31.4万, 8万封顶, max(2万, 62.9万×0.08≈5万)) ≈ 5 万。
-        // 旧公式（写死 2 万门）下 4.4 万增量必折——大窗模型不再每 2 万 tok 折一次。
-        // 保留区吃最近 8 条：rounds=9 时增量 = 18+1-8 = 11 条 ≈ 4.4 万 tok
-        var profile = new top.dddpeter.himate.model.ModelProfile();
-        profile.setContextWindow(1_048_576L);
         Fixture f = fixture(profile, "摘要", bigHistory(9), newStore(newDb(true)), 1);
+        f.memory().updateRealUsage(50_000);
         f.memory().add(UserMessage.from("新问题"));
-        assertTrue(phases(f).isEmpty(), "增量 4.4 万 < 门 5 万不应折叠");
+        assertTrue(phases(f).isEmpty(), "锚点 5 万 < 阈值 6 万不应折叠");
 
-        // rounds=11：增量 = 22+1-8 = 15 条 ≈ 6 万 tok ≥ 门 → 折叠
         Fixture f2 = fixture(profile, "摘要", bigHistory(11), newStore(newDb(true)), 1);
+        f2.memory().updateRealUsage(70_000);
         f2.memory().add(UserMessage.from("新问题"));
-        assertEquals(List.of("compacting", "compacted"), phases(f2), "增量 6 万 ≥ 门 5 万应折叠");
+        assertEquals(List.of("compacting", "compacted"), phases(f2), "锚点 7 万 ≥ 阈值 6 万应折叠");
     }
 
     @Test
-    void 小窗口增长门保底2万不变_100K窗增量2万8即折() {
-        // 100K 窗 → 阈值 6 万 → 自动门 max(2万保底, 6万×0.08=4800)=2 万：窗口比例不能把小窗门压得过小。
-        // rounds=7：增量 = 14+1-8 = 7 条 ≈ 2.8 万 tok ≥ 保底门 → 折叠（旧公式同折，行为不变）
+    void 锚点越过阈值即折叠_小窗大窗同一口径() {
+        // 100K 窗 → 阈值 6 万；锚点越线即折（增长门已废弃）：水位只信模型返回
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setContextWindow(100_000L);
         Fixture f = fixture(profile, "摘要", bigHistory(7), newStore(newDb(true)), 1);
 
+        f.memory().updateRealUsage(70_000);
         f.memory().add(UserMessage.from("新问题"));
 
-        assertEquals(List.of("compacting", "compacted"), phases(f), "增量 2.8 万 ≥ 保底门 2 万应折叠");
-    }
-
-    @Test
-    void 超大窗口增长门8万封顶_4M窗增量7万6不折_超8万才折() {
-        // 4M 窗 → 阈值 251 万 → 自动门 min(125.8万, 8万封顶, max(2万, 201万)) = 8 万：
-        // 门不能随窗口无限放大——单次摘要块预算（MAX_SUMMARY_CHUNKS×SUMMARY_INPUT_CHARS ≈ 18 万字符）兕不住。
-        // rounds=13：增量 = 26+1-8 = 19 条 ≈ 7.6 万 tok；rounds=14：增量 21 条 ≈ 8.4 万 tok
-        var profile = new top.dddpeter.himate.model.ModelProfile();
-        profile.setContextWindow(4_194_304L);
-        Fixture f = fixture(profile, "摘要", bigHistory(13), newStore(newDb(true)), 1);
-        f.memory().add(UserMessage.from("新问题"));
-        assertTrue(phases(f).isEmpty(), "增量 7.6 万 < 封顶门 8 万不应折叠");
-
-        Fixture f2 = fixture(profile, "摘要", bigHistory(14), newStore(newDb(true)), 1);
-        f2.memory().add(UserMessage.from("新问题"));
-        assertEquals(List.of("compacting", "compacted"), phases(f2), "增量 8.4 万 ≥ 封顶门 8 万应折叠");
+        assertEquals(List.of("compacting", "compacted"), phases(f), "锚点 7 万 ≥ 阈值 6 万应折叠");
     }
 
     // 摘要专用档案三级链已删除（2026-12-12）：压缩摘要恒跟随会话主模型，
     // 相关两个用例（档案解析失败回退/优先专用档案）随之移除
 
     @Test
-    void 大增量摘要字数上限8000_与增长门联动() {
-        // 1M 窗（门 5 万）+ 增量 6 万 tok：旧上限 3000 字保留率仅 6%，8000 上限 → 16%
+    void 大增量摘要字数上限8000() {
+        // 1M 窗（阈值 62.9 万）+ 锚点越线：旧上限 3000 字保留率仅 6%，8000 上限 → 16%
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setStreaming(false);
         profile.setContextWindow(1_048_576L);
         Fixture f = fixture(profile, "摘要", bigHistory(11), newStore(newDb(true)), 1);
 
+        f.memory().updateRealUsage(700_000);
         f.memory().add(UserMessage.from("新问题"));
 
         assertEquals(List.of("compacting", "compacted"), phases(f));
@@ -815,11 +809,12 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 小窗口按contextWindow比例触发压缩_兜底阈值不遮蔽() {
-        List<ChatMessage> seed = bigHistory(6); // CJK 感知估算 ≈4.8 万 token
+        List<ChatMessage> seed = bigHistory(6);
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setContextWindow(10_000L); // 有效阈值 = 6000，兜底 24000 若生效则压不着
         Fixture f = fixture(profile, "摘要", seed, newStore(newDb(true)), 24_000);
 
+        f.memory().updateRealUsage(10_000);
         f.memory().add(UserMessage.from("新问题"));
 
         assertEquals(1, f.streaming().prompts.size(), "contextWindow×0.6 应生效");
@@ -832,6 +827,7 @@ class AutoCompactingChatMemoryTest {
         Fixture f = fixture(new top.dddpeter.himate.model.ModelProfile(), "流式摘要", seed,
                 newStore(newDb(true)), 1); // streaming 未设置 → 默认启用
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         assertEquals(1, f.streaming().prompts.size(), "摘要应优先走流式（GLM 同步大输入必超时）");
@@ -847,6 +843,7 @@ class AutoCompactingChatMemoryTest {
         profile.setStreaming(false);
         Fixture f = fixture(profile, "同步摘要", seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
         assertEquals(1, f.model().prompts.size(), "关流式档案应回退同步摘要");
@@ -861,8 +858,10 @@ class AutoCompactingChatMemoryTest {
         Fixture f = fixture(new top.dddpeter.himate.model.ModelProfile(), longSummary, seed,
                 newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题")); // 第一次：真实压缩
-        f.memory().add(UserMessage.from("再问"));   // 第二次：摘要区只剩摘要 → 跳过
+        armRealUsage(f.memory());
+        f.memory().add(UserMessage.from("再问"));   // 第二次：摘要区只剩摘要 → 跳过（成功冷却拦住）
 
         assertEquals(1, f.streaming().prompts.size(), "不应再次调用摘要模型（反复摘要摘要=空烧）");
         assertEquals(List.of("compacting", "compacted"), phases(f), "第二次不发生压缩");
@@ -873,6 +872,7 @@ class AutoCompactingChatMemoryTest {
     void 摘要失败指数退避间隔递增() {
         List<ChatMessage> seed = bigHistory(6);
         Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 流式返回空 → 摘要失败
+        armRealUsage(f.memory());
 
         long t1 = System.currentTimeMillis();
         f.memory().add(UserMessage.from("第一条"));
@@ -906,11 +906,13 @@ class AutoCompactingChatMemoryTest {
         }
         Fixture f = fixture("摘要", seed, newStore(newDb(true)), 1);
 
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题")); // 首次压缩
         f.memory().noCompactBeforeAt = 0;            // 模拟成功冷却过期
-        f.memory().add(UserMessage.from("再问"));    // 摘要区仅滑入一条 ~258 tok
+        armRealUsage(f.memory());
+        f.memory().add(UserMessage.from("再问"));    // 锚点再次越线：摘要区仅滑入一条 ~300 字符 < 2000 防抖线
 
-        assertEquals(1, f.model().prompts.size(), "增量 <500 tok 不应重打摘要");
+        assertEquals(1, f.model().prompts.size(), "增量 <2000 字符不应重打摘要");
         assertEquals(List.of("compacting", "compacted"), phases(f), "第二次不发生压缩");
     }
 
@@ -931,7 +933,7 @@ class AutoCompactingChatMemoryTest {
                 "ASCII 估算应与旧算法等价: " + ChatMessageText.tokenEstimate(m) + " vs " + ChatMessageText.textLength(m) / 4);
     }
 
-    /** 带窗口档案的装配（触发占位降级用）；窗口 1 万 → 阈值 6000 / 降级线 8500；增长门置无穷大隔离折叠机制。 */
+    /** 带窗口档案的装配（触发占位降级用）；窗口 1 万 → 阈值 6000 / 降级线 8500。 */
     private static Fixture windowedFixture(String summary, List<ChatMessage> seed, MemoryCheckpointStore store) {
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setStreaming(false);
@@ -942,19 +944,20 @@ class AutoCompactingChatMemoryTest {
                 ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> streaming);
         List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
         AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 1,
-                Double.POSITIVE_INFINITY, store, events::add);
+                store, events::add);
         m.bindStore(new InMemoryStore(seed));
         return new Fixture(m, model, streaming, events);
     }
 
     @Test
-    void 估算越过降级线时旧工具输出被占位降级() {
-        // 30 对工具结果（每条 ≈393 tok，总计 ≈1.2 万 tok）越过降级线 8500：
-        // 占位降级一次降够到阈值 6000 以下；消息槽保留、原文进 DEGRADE 检查点
+    void 锚点越过降级线时旧工具输出被占位降级() {
+        // 30 对工具结果（每条 ≈1500 字符）+ 锚点越过降级线 8500：占位降级一次降全部候选；
+        // 消息槽保留、原文进 DEGRADE 检查点
         List<ChatMessage> seed = toolRounds(30, 10, 1_500);
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
         Fixture f = windowedFixture("摘要", seed, store);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新任务"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -1001,6 +1004,7 @@ class AutoCompactingChatMemoryTest {
         seed.add(ToolExecutionResultMessage.from("cur", "readFile", "当前产出-" + body));
 
         Fixture f = windowedFixture("摘要", seed, newStore(newDb(true)));
+        armRealUsage(f.memory());
         f.memory().add(ToolExecutionResultMessage.from("extra", "readFile", "新到结果"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -1063,6 +1067,7 @@ class AutoCompactingChatMemoryTest {
         MemoryCheckpointStore store = newStore(db);
         Fixture f = windowedFixture("摘要", seed, store);
 
+        armRealUsage(f.memory());
         f.memory().add(ToolExecutionResultMessage.from("newest", "loadImage", "最新一张图的结果"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -1098,10 +1103,11 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
-    void 降级线之下的窗口不触发占位降级() {
-        List<ChatMessage> seed = toolRounds(3, 10, 1_500); // ≈1200 tok，远低于降级线 8500
+    void 锚点低于降级线的窗口不触发占位降级() {
+        List<ChatMessage> seed = toolRounds(3, 10, 1_500); // ≈4.6k 字符，锚点 1000 < 降级线 8500
         Fixture f = windowedFixture(null, seed, newStore(newDb(true)));
 
+        f.memory().updateRealUsage(1_000);
         f.memory().add(UserMessage.from("正常消息"));
 
         assertTrue(phases(f).isEmpty(), "降级线之下不该有任何驱逐动作");
@@ -1127,6 +1133,7 @@ class AutoCompactingChatMemoryTest {
                 "test-session", supplier, 1, newStore(newDb(true)), events -> {});
         m.summaryTimeoutMs = 300;
         m.bindStore(new InMemoryStore(seed));
+        armRealUsage(m);
 
         m.add(UserMessage.from("新问题"));
 
@@ -1160,6 +1167,7 @@ class AutoCompactingChatMemoryTest {
         MemoryCheckpointStore store = newStore(db);
         Fixture f = windowedFixture("摘要", seed, store);
         f.memory().setRecentReadProbe(() -> true);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新任务"));
 
         long placeholders = f.memory().messages().stream().filter(m -> m instanceof ToolExecutionResultMessage tr
@@ -1175,6 +1183,7 @@ class AutoCompactingChatMemoryTest {
         MemoryCheckpointStore store = newStore(db);
         Fixture f = windowedFixture("摘要", seed, store);
         f.memory().setRecentReadProbe(() -> false);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新任务"));
 
         long placeholders = f.memory().messages().stream().filter(m -> m instanceof ToolExecutionResultMessage tr
@@ -1187,6 +1196,7 @@ class AutoCompactingChatMemoryTest {
         List<ChatMessage> seed = readFileRounds(30, 1_500);
         Fixture f = windowedFixture("摘要", seed, newStore(newDb(true)));
         f.memory().setRecentReadProbe(() -> { throw new IllegalStateException("boom"); });
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新任务"));
 
         long placeholders = f.memory().messages().stream().filter(m -> m instanceof ToolExecutionResultMessage tr
@@ -1197,7 +1207,7 @@ class AutoCompactingChatMemoryTest {
     @Test
     void manualCompactBypassesThresholdAndCooldown() {
         MemoryCheckpointStore store = newStore(newDb(true));
-        // 增长门置无穷大隔离折叠机制：阈值 10 万远超窗口体量 → 自动压缩永不触发，手动照常
+        // 阈值 10 万远超窗口体量且无锚点 → 自动压缩永不触发，手动照常
         List<ChatMessage> seed = bigHistory(6);
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setStreaming(false);
@@ -1206,7 +1216,7 @@ class AutoCompactingChatMemoryTest {
                 ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> new FakeStreamingModel("s"));
         List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
         AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 100_000,
-                Double.POSITIVE_INFINITY, store, events::add);
+                store, events::add);
         m.bindStore(new InMemoryStore(seed));
         Fixture f = new Fixture(m, model, null, events);
         f.memory().add(UserMessage.from("保持窗口形状"));
@@ -1298,6 +1308,7 @@ class AutoCompactingChatMemoryTest {
     void compactionSkipsEntirelyWhenSessionStopped() {
         Fixture f = fixture("这是摘要。", bigHistory(6), newStore(newDb(true)), 1);
         f.memory().setStopCheck(() -> true);
+        armRealUsage(f.memory());
 
         f.memory().add(UserMessage.from("新问题"));
 
@@ -1311,6 +1322,7 @@ class AutoCompactingChatMemoryTest {
         AtomicInteger probes = new AtomicInteger();
         // 探针序号：入口检查(1)与块间检查(2)放行，等待切片(3+)视为已叫停 → 摘要等待中途让路
         f.memory().setStopCheck(() -> probes.incrementAndGet() >= 3);
+        armRealUsage(f.memory());
 
         f.memory().add(UserMessage.from("新问题"));
 
@@ -1350,7 +1362,7 @@ class AutoCompactingChatMemoryTest {
                 ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> streaming);
         List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
         AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", refSupplier, 1,
-                0, store, events::add);
+                store, events::add);
         m.bindStore(new InMemoryStore(seed));
         m.setCompactionOverridesSupplier(supplier);
         return new Fixture(m, model, streaming, events);
@@ -1358,23 +1370,23 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 覆盖阈值低于窗口推导时提前触发压缩() {
-        // window=10K → 推导阈值 6K、增长门 3K；seed 12 对 ≈2.8 千 tok：无覆盖时增量 < 门、
-        // 总量 < 阈值不压缩。覆盖 compactThresholdTokens=2000 → 总量越线压缩；
-        // keepRecentTokens=1000 保证折叠区间（≈1.8 千 tok）超过摘要区下限 500
+        // window=10K → 推导阈值 6K；seed 12 对 ≈4.9 千字符。覆盖 compactThresholdTokens=2000 →
+        // 锚点越线压缩；keepRecentTokens=1000（4000 字符预算）保证折叠区间超过摘要区下限 2000 字符
         List<ChatMessage> seed = toolRounds(12, 300, 500);
         MemoryCheckpointStore store = newStore(newDb(true));
         top.dddpeter.himate.memory.CompactionOverrides overrides =
-                new top.dddpeter.himate.memory.CompactionOverrides(2_000d, null, 1_000, null);
+                new top.dddpeter.himate.memory.CompactionOverrides(2_000d, null, 1_000);
         Fixture f = overrideFixture("摘要", seed, store, () -> overrides);
+        f.memory().updateRealUsage(5_000);
         f.memory().add(UserMessage.from("继续"));
 
         assertTrue(phases(f).contains("compacted"),
-                "覆盖阈值 2000 < 估算 2.8 千应触发压缩: " + phases(f));
+                "覆盖阈值 2000 < 锚点 5000 应触发压缩: " + phases(f));
     }
 
     @Test
     void 无覆盖时窗口推导阈值不触发压缩() {
-        // 同 seed（≈2.8 千 tok）：无覆盖时阈值 6K、增长门 3K、保留区 12K 全吞 → 全不触发
+        // 同 seed：无覆盖时阈值 6K、保留区 12K（4.8 万字符）全吞、无锚点 → 全不触发
         List<ChatMessage> seed = toolRounds(12, 300, 500);
         Fixture f = overrideFixture("摘要", seed, newStore(newDb(true)), () -> null);
         f.memory().add(UserMessage.from("继续"));
@@ -1384,13 +1396,14 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 覆盖保留区预算收紧后原文进入检查点() {
-        // threshold=2000 触发压缩 + keepRecentTokens=1000 收紧保留区：折叠区间
-        // （≈1.8 千 tok ≈ 9 条消息）归档为检查点
+        // threshold=2000（锚点越线）触发压缩 + keepRecentTokens=1000 收紧保留区：
+        // 折叠区间（≈8-9 条消息）归档为检查点
         List<ChatMessage> seed = toolRounds(12, 300, 500);
         MemoryCheckpointStore store = newStore(newDb(true));
         top.dddpeter.himate.memory.CompactionOverrides overrides =
-                new top.dddpeter.himate.memory.CompactionOverrides(2_000d, null, 1_000, 1_000d);
+                new top.dddpeter.himate.memory.CompactionOverrides(2_000d, null, 1_000);
         Fixture f = overrideFixture("摘要", seed, store, () -> overrides);
+        f.memory().updateRealUsage(5_000);
         f.memory().add(UserMessage.from("继续"));
 
         assertTrue(phases(f).contains("compacted"), "收紧保留区应触发折叠: " + phases(f));
@@ -1401,12 +1414,13 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void 覆盖降级线提前触发占位降级() {
-        // ceiling=3000 触发降级，threshold=4000 是降级目标（est 4.6 千 ≥ 3000 → 降 2-3 条
-        // 到 4 千以下）；foldGate=20000 拉高增长门，降级后增量不再触发摘要压缩 → 只有 degraded
+        // ceiling=3000（锚点越线）触发降级，threshold=4000；降级一次降全部候选、锚点清零 →
+        // 降级后无锚不再触发摘要压缩 → 只有 degraded
         List<ChatMessage> seed = toolRounds(20, 300, 500);
         top.dddpeter.himate.memory.CompactionOverrides overrides =
-                new top.dddpeter.himate.memory.CompactionOverrides(4_000d, 3_000d, null, 20_000d);
+                new top.dddpeter.himate.memory.CompactionOverrides(4_000d, 3_000d, null);
         Fixture f = overrideFixture("摘要", seed, newStore(newDb(true)), () -> overrides);
+        armRealUsage(f.memory());
         f.memory().add(UserMessage.from("继续"));
 
         List<String> phases = phases(f);

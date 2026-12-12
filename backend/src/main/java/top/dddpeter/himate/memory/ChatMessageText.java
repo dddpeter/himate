@@ -13,11 +13,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 聊天消息 → 纯文本的统一渲染（token 估算、摘要 transcript、检查点检索共用）。
+ * 聊天消息 → 纯文本的统一渲染（体量排序、摘要 transcript、检查点检索共用）。
  *
  * <p>工具结果是 agent 会话里体积最大的部分（实测占八成）：任何"按消息算体量"的地方都必须把
- * {@code 工具名 + 全文} 和工具调用参数算进去。只按消息类型记固定开销的话，估算值会比实际低一个
- * 数量级，压缩阈值永远够不着。
+ * {@code 工具名 + 全文} 和工具调用参数算进去。
+ *
+ * <p>压缩/降级的水位判断一概不做本地估算（token ≠ 字符，只有模型返回的真实用量可信）：
+ * {@link #textLength} 是消息体量排序与字符预算的选择口径；{@link #tokenEstimate} 仅剩
+ * 展示兜底与单测用途，禁止参与任何决策。
  */
 public final class ChatMessageText {
 
@@ -47,7 +50,7 @@ public final class ChatMessageText {
     }
 
     /**
-     * {@link #fullText} 的字符数，但不拼字符串：每条消息 add 都要估算 token，
+     * {@link #fullText} 的字符数，但不拼字符串：体量排序与字符预算每条消息 add 都要用，
      * 窗口里若有上兆的工具输出，拼字符串就是每轮几十兆的临时分配。
      */
     public static int textLength(ChatMessage m) {
@@ -94,13 +97,10 @@ public final class ChatMessageText {
     private static final int PLAIN_CHARS_PER_TOKEN = 4;
 
     /**
-     * CJK 感知的 token 估算：汉字/假名/谚文/全角按 ~1 token/字（GLM 实际 ~0.6-0.7，方向保守
-     * 高估），其余按 4 字符 1 token。旧算法（纯 length/4）对中文偏乐观 ~2.5 倍——0.6×contextWindow
-     * 的阈值换算成真实 token ≈ 150K+，在 128K 窗口爆掉之前根本够不着（2026-12-06 事故实证：
-     * 真实 126K 全程无压缩，下一回合 127K 进场即触发硬裁死亡螺旋）。
-     *
-     * <p>逐字符遍历（不拼字符串，同 {@link #textLength} 的理由）：窗口 ~40 万字符的遍历在
-     * 每轮一次的 add 里只是毫秒级开销。纯 ASCII 文本的估算与旧算法完全一致。
+     * CJK 感知的 token 估算（<b>仅展示兜底与单测用途，禁止参与任何决策</b>）：汉字/假名/谚文/
+     * 全角按 ~1 token/字，其余按 4 字符 1 token。token ≠ 字符，本地估算必然失准——压缩/降级
+     * 水位只吃模型返回的真实用量（{@code updateRealUsage} 注入的锚点），这里只剩
+     * 无锚时的展示兜底。保留 ASCII 与旧算法完全一致的性质。
      */
     public static int tokenEstimate(ChatMessage m) {
         if (m instanceof SystemMessage sm) {

@@ -35,11 +35,11 @@ function DraftOwnerPicker() {
  *  顶栏状态字太小看不见（用户实证），横幅放消息流顶部；compacting 挂到收到终态或 TTL，
  *  终态（已压缩/失败）8s 自动淡出，失败态高亮可关闭。 */
 export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
-  // 触发口径（增量/增长门/窗口/原因）——把「为什么压缩」讲完整，避免把总量误当触发线
+  // 触发口径（水位/窗口/原因）——把「为什么压缩」讲完整；estTokens 仅为展示水位
   const scope = compactionScopeText(notice)
   if (notice.type === 'compacting') {
     return (
-      <div className="compaction-banner compaction-banner--running" data-tip="触发看未折叠增量对增长门（小步折叠让每次摘要输入有界），不是总量逼近窗口；原文已归档可回查">
+      <div className="compaction-banner compaction-banner--running" data-tip="触发看模型返回的真实用量（本地不估算 token），条数越线或模型报超窗也会强制压缩；原文已归档可回查">
         <span className="compaction-banner__dot" aria-hidden />
         正在压缩上下文（{scope ? `${scope}；` : ''}{notice.messageCount ?? '?'} 条 ≈ {fmtTokensShort(notice.estTokens)} tokens）…摘要完成后消息列表不变，原文可随时回查
       </div>

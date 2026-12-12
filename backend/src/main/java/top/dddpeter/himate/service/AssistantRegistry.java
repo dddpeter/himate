@@ -171,8 +171,6 @@ public class AssistantRegistry {
     });
     /** 触发压缩的估算 token 阈值（application.yml 可覆盖）。 */
     private final double compactThresholdTokens;
-    /** 折叠增长门（agent.memory.fold.growth-gate-tokens，≤0=自动）；算法吸收自 billion-context。 */
-    private final double foldGateTokens;
 
     /** per-model 压缩覆盖 db 键（app_config JSON：{档案id: {threshold/ceiling/keepRecent/foldGate}}）。 */
     static final String COMPACTION_OVERRIDES_DB_KEY = "agent.memory.compaction-overrides";
@@ -243,13 +241,11 @@ public class AssistantRegistry {
         this.chatModeService = chatModeService;
         this.sessionMetaStore = sessionMetaStore;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
-        this.foldGateTokens = env.getProperty("agent.memory.fold.growth-gate-tokens", Double.class, 0d);
-        log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok foldGate={}tok",
+        log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok",
                 webSearchTool != null ? "on" : "off",
                 memoryTools != null ? "on" : "off",
                 skillRegistry.active().size(),
-                (int) compactThresholdTokens,
-                foldGateTokens > 0 ? (int) foldGateTokens + "（配置）" : "auto");
+                (int) compactThresholdTokens);
         cleanupScheduler.scheduleAtFixedRate(this::cleanupExpiredMemory, 10, 10, TimeUnit.MINUTES);
     }
 
@@ -355,13 +351,24 @@ public class AssistantRegistry {
 
     /**
      * provider 报上下文超限（context_length_exceeded 等）：给会话记忆置强制压缩信号，
-     * 该会话下一次请求进来时先折叠再调模型——估算器对中文偏乐观，只有 provider 的拒绝
-     * 能校准真实窗口水位。会话尚无记忆（本回合还没落任何消息）时为空操作。
+     * 该会话下一次请求进来时先折叠再调模型——本地水位一概不估，只有 provider 的拒绝
+     * 能暴露真实窗口水位。会话尚无记忆（本回合还没落任何消息）时为空操作。
      */
     public void markContextOverflow(String sessionId) {
         AutoCompactingChatMemory memory = memoryStore.get(sessionId);
         if (memory != null) {
             memory.markContextOverflow();
+        }
+    }
+
+    /**
+     * 注入真实用量锚点（每轮 HTTP 调用后的 input+output token，模型返回值）：压缩/降级
+     * 触发只吃这个锚点。会话尚无记忆时为空操作。
+     */
+    public void updateRealUsage(String sessionId, long totalTokens) {
+        AutoCompactingChatMemory memory = memoryStore.get(sessionId);
+        if (memory != null) {
+            memory.updateRealUsage(totalTokens);
         }
     }
 
@@ -418,7 +425,10 @@ public class AssistantRegistry {
         }
     }
 
-    /** 某会话当前记忆窗口的估算 token（usage 事件的 contextTokens：顶栏上下文占用按它算）。 */
+    /**
+     * 某会话当前记忆窗口的展示水位 token（真实用量锚点优先，legacy 估算兜底）：
+     * usage 事件的 contextTokens（顶栏上下文占用）按它算。
+     */
     public int contextTokens(String sessionId) {
         AutoCompactingChatMemory memory = memoryStore.get(sessionId);
         return memory == null ? 0 : memory.estimatedTokens();
@@ -980,7 +990,6 @@ public class AssistantRegistry {
                             resolveSessionProfile(profileIdBySession.get(k), profileCatalog, defaultProfile()),
                             modelFactory::chatModelOf, modelFactory::streamingChatModelOf),
                     compactThresholdTokens,
-                    foldGateTokens,
                     memoryCheckpointStore,
                     // 事件发出时才按会话查监听：记忆对象可能早于流式链路创建
                     event -> {

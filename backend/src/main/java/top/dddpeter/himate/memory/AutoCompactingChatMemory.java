@@ -26,24 +26,26 @@ import java.util.function.UnaryOperator;
  * 整段归档进 {@link MemoryCheckpointStore}（检查点），模型可用 {@link HistoryRecallTools}
  * 回头查细节。长期事实仍由 userMemoryTools 链路写 ~/.himate/MEMORY.md，两者互补。
  *
- * <p>触发时机（双门取「或」）：① 增长门——未折叠增量 ≥ {@link #effectiveGateTokens()}
- * （BC growth-gate：小步折叠，单次摘要输入天然有界）；② 窗口压力——估算 token
- * （{@link ChatMessageText#tokenEstimate}，CJK 感知——汉字按 1/字，其余 4 字符 1 token）超
- * 有效阈值或条数超线。有效阈值动态挂钩当前档案的 contextWindow（窗口 ×
- * {@link #COMPACT_CONTEXT_RATIO}），未配窗口时回退构造兜底值——用户切换模型立即生效。自动增长门
- * 同样挂钩窗口（详见 {@link #effectiveGateTokens()}）：大窗口按比例放大、小窗口仍由阈值×0.5
- * 兜底——大窗模型不再被写死的 2 万门每 2 万 tok 折一次。框架
- * 每次调模型前都会 add（工具结果、新用户消息），所以折叠一定赶在下一次模型请求之前完成。
- * 摘要失败则保留原窗口并指数退避（60s 起步封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点；
- * 增量不足时跳过（防「摘要摘要」空转）。摘要调用优先流式（GLM 等网关同步大输入必超时），
- * 流式超时但已回流足够字数时采用部分摘要。窗口恒含 user 消息（Anthropic 类严格提供方要求）
+ * <p>触发时机（水位只吃模型真实用量，本地绝不盲估）：每轮 HTTP 调用完成后，编排层把该轮
+ * 真实 input+output token 经 {@link #updateRealUsage(long)} 注入为「真实用量锚点」（cache
+ * 不加——OpenAI 口径 cached 是 input 子集）。锚点 ≥ 有效阈值（档案窗口 ×
+ * {@link #COMPACT_CONTEXT_RATIO}，未配窗口回退兜底值）即折叠；条数超线同样触发。无锚点
+ * （0=未知，如启动首轮回传缺失）不触发，靠条数线与 reactive 链路兜底。折叠/降级成功后锚点
+ * 清零——旧锚已不描述压缩后的上下文，等下一轮真实上报再武装（防每 60s 空折）。框架每次调
+ * 模型前都会 add（工具结果、新用户消息），所以折叠一定赶在下一次模型请求之前完成。摘要失败
+ * 则保留原窗口并指数退避（60s 起步封顶 30 分钟），失败原因落 COMPACT_FAIL 检查点；增量
+ * 不足时跳过（防「摘要摘要」空转）。摘要调用优先流式（GLM 等网关同步大输入必超时），流式
+ * 超时但已回流足够字数时采用部分摘要。窗口恒含 user 消息（Anthropic 类严格提供方要求）
  * 由保留区钳制保证：keepFromFor 恒把保留区起点钳到当前回合起点（含 pending 问答链），
  * 无需逐字钉首条。
  *
- * <p>占位降级（驱逐的第二道闸）：估算越过窗口 × {@link #DEGRADE_CEILING_RATIO} 时，把当前回合
- * 之前的工具结果按体量降序整批替换为占位提示（消息槽保留，配对不破；原文归档为 DEGRADE
- * 检查点）。纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住 token 水位，打破
- * 「窗口膨胀 → 摘要输入更大 → 更必超时」的死亡螺旋。占位文本本身即 tombstone，模型知道
+ * <p>provider 明确报上下文超限（{@link #markContextOverflow}）时下一次 add 无条件强制折叠
+ * （绕过退避与冷却）——估算器一概不信，provider 的 400 才是唯一权威水位；压缩成功后信号清除。
+ *
+ * <p>占位降级（驱逐的第二道闸）：真实锚点越过窗口 × {@link #DEGRADE_CEILING_RATIO} 时，把
+ * 当前回合之前的工具结果按体量（字符数）降序整批替换为占位提示（消息槽保留，配对不破；原文
+ * 归档为 DEGRADE 检查点）。纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住水位，
+ * 打破「窗口膨胀 → 摘要输入更大 → 更必超时」的死亡螺旋。占位文本本身即 tombstone，模型知道
  * 有内容被归档、知道用 recallHistory 找回。兜底硬裁（条数超限）保护全部 UserMessage——
  * 任务意图永不静默整删。
  *
@@ -63,15 +65,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 实际 524288 窗口，40K 兜底只用了 5% 就开始折）；偏大的风险（真实窗口小于兜底撞 400）
      * 由 overflow 恢复链路兜住——provider 400 → markContextOverflow 强制折叠 + 重试。
      * 需要精确值时用 agent.memory.compaction-overrides 按档案覆盖。
-     * （public：出站预算裁剪防线 OutboundBudgetTrimmer 在窗口未配时按同口径兜底。）
      */
     public static final long FALLBACK_CONTEXT_WINDOW = 256_000L;
     /**
-     * 保留区最近原文 token 预算（Pi 风格 keepRecentTokens=12K）：从尾部往前累计到预算，
-     * 之前的全折叠。防止「按条数 KEEP_RECENT=8 但其中 2 条是 100KB+ readFile 输出 →
-     * 保留区就撑爆窗口」的问题（2026-12-12 事故实证：压缩后估算仍 210K，实际 634K）。
+     * 保留区最近原文预算（Pi 风格 keepRecentTokens=12K，单位 token、按 4 字符/token 换算成
+     * 字符预算使用——纯选择启发式，非计费换算）：从尾部往前累计到预算，之前的全折叠。防止
+     * 「按条数 KEEP_RECENT=8 但其中 2 条是 100KB+ readFile 输出 → 保留区就撑爆窗口」的问题
+     * （2026-12-12 事故实证：压缩后估算仍 210K，实际 634K）。
      */
     static final int KEEP_RECENT_TOKENS = 12_000;
+    /** 保留区预算的字符换算系数：token 预算 × 该值 = 字符预算（选择启发式，非计费换算）。 */
+    static final int CHARS_PER_BUDGET_TOKEN = 4;
     /** 保留区条数兜底上限：token 预算失效（比如单条 readFile 就 50K token 突破预算）时退回按条数，
      *  确保极端场景也能继续折叠而不是永远卡在"起点等于 list.size()"。 */
     static final int KEEP_RECENT = 8;
@@ -87,12 +91,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 截断标注预留字符数：正文预算 = 上限 - 该值，保证截断后总长仍在上限内。 */
     private static final int TOOL_RESULT_NOTE_RESERVE = 300;
 
-    /** token 估算常数：每条消息固定开销（正文走 {@link ChatMessageText#tokenEstimate} 的 CJK 感知估算）。 */
+    /** legacy 展示估算常数：每条消息固定开销（正文走 {@link ChatMessageText#tokenEstimate}）。仅展示口径，禁止参与任何决策。 */
     static final int PER_MESSAGE_OVERHEAD = 8;
     /** 单块摘要输入字符预算（超出分块，防摘要请求自身爆窗）。30K 字符流式 ~10-20s 级回完，120s 总限下 6 块从容。 */
     static final int SUMMARY_INPUT_CHARS = 30_000;
     /**
-     * 单次折叠摘要的字数上限：与增长门联动——门 5 万 tok（大窗按比例放大后）时旧上限 3000 字
+     * 单次折叠摘要的字数上限：折叠区按 CJK 口径 ~1 token/字，增量 5 万时旧上限 3000 字
      * 保留率只有 6%，摘要丢细节直接导致模型重复调查；8000 字 → 保留率 16%，中等增量
      * （增量/4 口径）不受影响。下限 400 不变。轻量摘要模型输出 3 万+ tok 时 8000 字安全。
      */
@@ -100,8 +104,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 单次压缩最多做几块摘要：首块（含上一轮摘要）+ 最近的若干块；中间的块只归档不进摘要。 */
     static final int MAX_SUMMARY_CHUNKS = 6;
     /**
-     * 占位降级触发线占模型上下文窗口的比例：估算越过即把旧工具输出整批降级为占位提示。
-     * 纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住 token 水位，打破
+     * 占位降级触发线占模型上下文窗口的比例：真实用量锚点越过即把旧工具输出整批降级为占位提示。
+     * 纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住水位，打破
      * 「窗口膨胀 → 摘要输入更大 → 更必超时」的死亡螺旋（2026-12-06 事故实证）。
      */
     static final double DEGRADE_CEILING_RATIO = 0.85;
@@ -120,8 +124,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 成功压缩后的最小间隔：窗口再超阈值也至多每分钟压缩一次（治"每轮都摘要"的频率 complaint）。 */
     static final long SUCCESS_COOLDOWN_MS = 60_000L;
     /**
-     * 压缩触发线占模型上下文窗口的比例：留足输出 token + 工具 schema + system + 估算误差的余量。
-     * 估算器按 4 字符/token 对中文偏乐观（中文实际 ~1.5 字符/token），比例必须保守。
+     * 压缩触发线占模型上下文窗口的比例：留足输出 token + 工具 schema + system 的余量。
+     * 锚点是模型返回的真实用量（误差只剩比例余量本身），但仍留出输出与 schema 空间。
      */
     static final double COMPACT_CONTEXT_RATIO = 0.6;
     /**
@@ -157,19 +161,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final String SUMMARY_HEAD = "【历史对话摘要】以下是本会话较早对话的浓缩，作为背景知识使用";
     /** 折叠块消息头标记：窗口头部折叠块的识别前缀（块状态从消息列表本身推导，零持久化、零迁移）。 */
     static final String FOLD_BLOCK_HEAD = "【折叠摘要 #";
-    /** 增长门自动值的保底门（token）：小窗口下自动门至少该值（再小折得太碎），同时被阈值×0.5 约束。 */
-    static final int FOLD_GATE_AUTO_TOKENS = 20_000;
-    /**
-     * 自动增长门的窗口比例：阈值（窗口×0.6）超过 2 万保底门后按该比例放大。1M 窗 → 阈值 62.9 万 →
-     * 门约 5 万 tok；256K 及以下窗口仍是 2 万门，行为与旧版一致。
-     */
-    static final double FOLD_GATE_WINDOW_RATIO = 0.08;
-    /**
-     * 自动增长门绝对封顶（token）：无论窗口多大，单次折叠增量不超该值——摘要分块预算
-     * {@link #MAX_SUMMARY_CHUNKS}×{@link #SUMMARY_INPUT_CHARS} 约 18 万字符（≈6-8 万 tok），
-     * 超出的块只归档不进摘要，摘要覆盖不全等于变相失忆。
-     */
-    static final int FOLD_GATE_MAX_TOKENS = 80_000;
 
     private static final String FOLD_PROMPT = """
             请把以下 AI 助手对话记录浓缩为一段结构化摘要（折叠块），供后续对话作为背景知识使用。
@@ -189,9 +180,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     /** 压缩进度事件（编排层转成 SSE notice）：phase ∈ compacting / compacted / compaction_failed / degraded。
      *  展示口径字段——前端把「为什么压缩」讲完整，避免把总量误当触发线：
-     *  incrementTokens=本次折叠的未折叠增量（degraded/failed 为 0）；contextWindow=档案窗口 token（0=未配）；
-     *  gateTokens=增长门生效值（0=不适用）；reason=触发原因 growth-gate/token-line/count-line/manual（其余 null）。
-     *  注意 estTokens 是折叠前「全上下文」估算：触发看的是增量对增长门，不是总量对窗口，两者别混。 */
+     *  incrementTokens=本次折叠区字符数（degraded/failed 为 0）；contextWindow=档案窗口 token（0=未配）；
+     *  gateTokens=恒 0（增长门已废弃，字段保留兼容前端）；reason=触发原因 token-line/count-line/manual/context-overflow（其余 null）。
+     *  注意 estTokens 是展示水位（真实用量锚点优先、legacy 估算兜底），不参与任何决策。 */
     public record CompactionEvent(String phase, int messageCount, int estTokens,
                                   int keptCount, int estTokensAfter, int checkpointSeq,
                                   int incrementTokens, long contextWindow, long gateTokens, String reason) {}
@@ -226,13 +217,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return start;
     }
 
-    /** 按 token 预算从尾部往前累计到上限，返回起点下标。 */
-    private static int tokenBudgetStart(List<ChatMessage> list, int lowerBound, int budget) {
+    /**
+     * 按字符预算从尾部往前累计到上限，返回起点下标。token 预算 × {@link #CHARS_PER_BUDGET_TOKEN}
+     * 换算成字符预算——纯选择启发式（文本体量排序），非计费换算，token ≠ 字符。
+     */
+    private static int tokenBudgetStart(List<ChatMessage> list, int lowerBound, int tokenBudget) {
+        int budgetChars = tokenBudget * CHARS_PER_BUDGET_TOKEN;
         int total = 0;
         int start = list.size();
         for (int i = list.size() - 1; i >= lowerBound; i--) {
-            total += PER_MESSAGE_OVERHEAD + ChatMessageText.tokenEstimate(list.get(i));
-            if (total >= budget) {
+            total += ChatMessageText.textLength(list.get(i));
+            if (total >= budgetChars) {
                 start = i + 1;
                 break;
             }
@@ -298,8 +293,23 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 成功后清除；失败沿用既有指数退避节流，不会每轮重复烧摘要。
      */
     private volatile boolean contextOverflowSeen = false;
-    /** 增长门（token）：未折叠增量达到该值才折叠；≤0 = 自动 min({@link #FOLD_GATE_AUTO_TOKENS}, 阈值×0.5)。 */
-    private final double foldGateTokens;
+    /**
+     * 真实用量锚点（token）：每轮 HTTP 调用后由编排层经 {@link #updateRealUsage(long)} 注入
+     * 该轮真实 input+output（cache 不加——OpenAI 口径 cached 是 input 子集）。0 = 未知
+     * （无锚不触发折叠/降级，靠条数线与 overflow 链路兜底）。本地估算一概不做——token ≠ 字符，
+     * 唯有模型返回的用量可信。折叠/降级/清空后归零：旧锚不再描述压缩后的上下文。
+     */
+    private volatile long realContextTokens = 0;
+
+    /**
+     * 注入真实用量锚点（每轮 HTTP 调用完成后的 input+output 总量）。0 或负数忽略。
+     * 由编排层调用：流式在 onIntermediateResponse（per-round 小计），同步经 ChatModelListener。
+     */
+    public void updateRealUsage(long total) {
+        if (total > 0) {
+            realContextTokens = total;
+        }
+    }
     /** 缺 id 工具调用的合成 id 序列（call_mem_N），AtomicInteger 防并发 add 撞号。 */
     private final java.util.concurrent.atomic.AtomicInteger idSeq = new java.util.concurrent.atomic.AtomicInteger();
     /** 当前生效的压缩总时限（默认 {@link #SUMMARY_TIMEOUT_MS}，单测可调）。 */
@@ -354,20 +364,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
                                     double compactThresholdTokens,
                                     MemoryCheckpointStore checkpointStore,
                                     CompactionListener listener) {
-        this(memoryId, profileSupplier, compactThresholdTokens, 0, checkpointStore, listener);
-    }
-
-    /** @param foldGateTokens 增长门（token），≤0 自动（{@link #FOLD_GATE_AUTO_TOKENS} 与阈值×0.5 取小）。 */
-    public AutoCompactingChatMemory(Object memoryId,
-                                    UnaryOperator<ModelProfileRef> profileSupplier,
-                                    double compactThresholdTokens,
-                                    double foldGateTokens,
-                                    MemoryCheckpointStore checkpointStore,
-                                    CompactionListener listener) {
         this.memoryId = memoryId;
         this.profileSupplier = profileSupplier;
         this.compactThresholdTokens = compactThresholdTokens;
-        this.foldGateTokens = foldGateTokens;
         this.checkpointStore = checkpointStore;
         this.listener = listener;
     }
@@ -473,7 +472,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 next.add(normalized);
             }
             trimmedAway = null;
-            if (estimateTokens(next) >= degradeCeilingTokens()) {
+            if (realContextTokens > 0 && realContextTokens >= degradeCeilingTokens()) {
                 if (degradePicked == null && degradePlaceholders == null) {
                     DegradePlan plan = planDegrade(next);
                     if (plan == null) {
@@ -497,33 +496,31 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 if (!degradePlaceholders.isEmpty()) {
                     next = applyDegrade(next, degradePlaceholders);
                 }
-                // 二次兜底：旧回合没有可降级的候选（或降完仍越线），说明是当前回合自身撑爆窗口
+                // 二次兜底：旧回合没有可降级的候选（或归档失败放弃降级），说明是当前回合自身撑爆窗口
                 // （典型：一个回合里 loadImage 多张大图）。此时「当前回合不动」的约束必须让路，
                 // 除最新一条工具结果外全部占位——消息槽保留、配对不破，原文可 recallHistory 找回。
-                if (estimateTokens(next) >= degradeCeilingTokens()) {
-                    if (emergencyPicked == null && emergencyPlaceholders == null) {
-                        DegradePlan plan = planEmergencyDegrade(next);
-                        List<ToolExecutionResultMessage> picked = plan == null ? List.of() : plan.picked();
-                        if (picked.isEmpty()) {
+                if (degradePlaceholders.isEmpty() && emergencyPicked == null && emergencyPlaceholders == null) {
+                    DegradePlan plan = planEmergencyDegrade(next);
+                    List<ToolExecutionResultMessage> picked = plan == null ? List.of() : plan.picked();
+                    if (picked.isEmpty()) {
+                        emergencyPicked = List.of();
+                        emergencyPlaceholders = new java.util.IdentityHashMap<>();
+                    } else {
+                        try {
+                            emergencySeq = archive(new ArrayList<>(picked),
+                                    MemoryCheckpointStore.KIND_DEGRADE, null);
+                            emergencyPicked = picked;
+                            emergencyPlaceholders = placeholdersOf(picked, emergencySeq);
+                        } catch (Exception e) {
+                            log.error("紧急占位降级归档失败，本次放弃降级（原文保留）: id={} count={} error={}",
+                                    memoryId, picked.size(), e.getMessage());
                             emergencyPicked = List.of();
                             emergencyPlaceholders = new java.util.IdentityHashMap<>();
-                        } else {
-                            try {
-                                emergencySeq = archive(new ArrayList<>(picked),
-                                        MemoryCheckpointStore.KIND_DEGRADE, null);
-                                emergencyPicked = picked;
-                                emergencyPlaceholders = placeholdersOf(picked, emergencySeq);
-                            } catch (Exception e) {
-                                log.error("紧急占位降级归档失败，本次放弃降级（原文保留）: id={} count={} error={}",
-                                        memoryId, picked.size(), e.getMessage());
-                                emergencyPicked = List.of();
-                                emergencyPlaceholders = new java.util.IdentityHashMap<>();
-                            }
                         }
                     }
-                    if (!emergencyPlaceholders.isEmpty()) {
-                        next = applyDegrade(next, emergencyPlaceholders);
-                    }
+                }
+                if (emergencyPlaceholders != null && !emergencyPlaceholders.isEmpty()) {
+                    next = applyDegrade(next, emergencyPlaceholders);
                 }
             }
             if (next.size() > HARD_MAX_MESSAGES) {
@@ -533,14 +530,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
             }
         } while (!messages.compareAndSet(cur, next));
         if (degradeSeq > 0) {
-            log.info("占位降级完成: id={} {} 条工具输出已归档为检查点 #{}（窗口约 {} → {} tok）",
+            // 锚点已不描述降级后的上下文：清零等下一轮真实上报再武装（防同一旧锚反复触发）
+            realContextTokens = 0;
+            log.info("占位降级完成: id={} {} 条工具输出已归档为检查点 #{}（展示水位 {} → {}）",
                     memoryId, degradePicked.size(), degradeSeq, estimateTokens(cur), estimateTokens(next));
             refreshWindowCache();
             notify(new CompactionEvent("degraded", cur.size(), estimateTokens(cur),
                     next.size(), estimateTokens(next), degradeSeq, 0, cachedWindow, 0, null));
         }
         if (emergencySeq > 0) {
-            log.warn("当前回合工具输出超出窗口预算，紧急占位降级: id={} {} 条已归档为检查点 #{}（窗口约 {} → {} tok）",
+            realContextTokens = 0;
+            log.warn("当前回合工具输出超出窗口预算，紧急占位降级: id={} {} 条已归档为检查点 #{}（展示水位 {} → {}）",
                     memoryId, emergencyPicked.size(), emergencySeq, estimateTokens(cur), estimateTokens(next));
         }
         if (cappedText != null) {
@@ -653,15 +653,21 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return messages.get();
     }
 
-    /** 当前窗口的估算 token（顶栏上下文占用展示用）。 */
+    /**
+     * 当前窗口展示水位（token）：真实用量锚点优先（模型返回，唯一可信），无锚时回退一次
+     * legacy 字符估算兜底展示。仅展示用途，禁止参与任何决策。
+     */
     public int estimatedTokens() {
+        if (realContextTokens > 0) {
+            return (int) Math.min(realContextTokens, Integer.MAX_VALUE);
+        }
         return estimateTokens(messages.get());
     }
 
     /**
-     * provider 明确报上下文超限：给下一次 add 置强制压缩信号。
-     * 估算阈值不可信时（中文按 1 字 1 token 估算，网关实际计价更高）用真实拒绝校准水位，
-     * 避免同一窗口被反复拒绝；压缩成功后信号自动清除。
+     * provider 明确报上下文超限：给下一次 add 置强制压缩信号。本地水位一概不信
+     * （token ≠ 字符，估算无法对齐网关实际计价），只有 provider 的 400 才暴露真实水位。
+     * 强制折叠绕过退避与成功冷却，避免同一窗口被反复拒绝；成功后信号自动清除。
      */
     public void markContextOverflow() {
         contextOverflowSeen = true;
@@ -671,6 +677,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
     public void clear() {
         messages.set(new ArrayList<>());
         contextOverflowSeen = false;
+        realContextTokens = 0;
         persist();
     }
 
@@ -723,22 +730,19 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     // ==================== 占位降级（PLAN-CONTEXT-ANCHOR L1） ====================
 
-    /** 降级规划结果：待降级的工具结果（单条 token 降序，够降到阈值为止）。 */
+    /** 降级规划结果：待降级的工具结果（按体量字符数降序全部选入）。 */
     private record DegradePlan(List<ToolExecutionResultMessage> picked) {}
 
     /**
-     * 规划占位降级：当前回合之前的工具结果按单条 token 降序整批降级，一次降到压缩阈值以下，
-     * 不逐条 add 反复触发。消息槽保留（AiMessage↔结果的配对关系原样不动），只换正文本体；
-     * UserMessage、摘要消息、AiMessage（工具调用请求）、当前回合（最后一条 UserMessage 起）的
-     * 全部工具结果一律不动。
+     * 规划占位降级：当前回合之前的工具结果按体量（字符数）降序整批降级，全部选入——本地不估算
+     * 「降到目标还需几条」（token ≠ 字符，模拟扣除必然失准）。消息槽保留（AiMessage↔结果的配对
+     * 关系原样不动），只换正文本体；UserMessage、摘要消息、AiMessage（工具调用请求）、当前回合
+     * （最后一条 UserMessage 起）的全部工具结果一律不动。
      *
      * <p>当前回合全保留的约束不可破——最近一条 UserMessage 之后的全部内容是模型正在消化的，
      * 降级任何一条都会让模型拿着占位提示去做推理，上下文丢失。这是 Pi 等实现的一致做法。
      */
     private DegradePlan planDegrade(List<ChatMessage> list) {
-        if (estimateTokens(list) < degradeCeilingTokens()) {
-            return null;
-        }
         int from = !list.isEmpty() && list.get(0) instanceof SystemMessage ? 1 : 0;
         int lastUser = lastUserMessageIndex(list);
         int end = lastUser < 0 ? list.size() : lastUser;   // 当前回合（最后一条 UserMessage 起）不动
@@ -746,14 +750,15 @@ public class AutoCompactingChatMemory implements ChatMemory {
         for (int i = from; i < end; i++) {
             collectDegradeCandidate(list, i, candidates, true);
         }
-        return pickUntilTarget(list, candidates);
+        return pickAllBySize(candidates);
     }
 
     /**
      * 紧急降级规划（当前回合自身撑爆窗口时）：除最新一条工具结果外，窗口内所有未降级的工具结果
      * 都降级。planDegrade 的「当前回合不动」约束在此时会让窗口无路可退——一个回合里连读多张大图
      * 或超大工具输出，旧回合又没有候选，不降当前回合就必然带着超限上下文去撞 provider。
-     * 最新一条必须保留：它是模型本轮正要消化的结果，降掉等于让本轮白跑。
+     * 最新一条必须保留：它是模型本轮正要消化的结果，降掉等于让本轮白跑。水位是否回落不本地
+     * 验证（无锚估算），交给下一轮真实上报。
      */
     private DegradePlan planEmergencyDegrade(List<ChatMessage> list) {
         int lastUser = lastUserMessageIndex(list);
@@ -779,47 +784,22 @@ public class AutoCompactingChatMemory implements ChatMemory {
             // 当前回合不受「刚读过 readFile 不降级」保护——保护只会让本轮窗口无路可退
             collectDegradeCandidate(list, i, candidates, false);
         }
-        if (newest != null) {
-            candidates.remove(newest);   // 先降其余，最新一条最后再决定
-        }
         if (candidates.isEmpty()) {
             return newest == null ? null : new DegradePlan(List.of(newest));
         }
-        candidates.sort(java.util.Comparator.comparingInt(ChatMessageText::tokenEstimate).reversed());
-        double target = effectiveThresholdTokens();
-        double est = estimateTokens(list);
-        List<ToolExecutionResultMessage> picked = new ArrayList<>();
-        for (ToolExecutionResultMessage tr : candidates) {
-            if (est <= target) {
-                break;
-            }
-            est -= ChatMessageText.tokenEstimate(tr) - PLACEHOLDER_TOKENS;
-            picked.add(tr);
-        }
-        // 其余全降完仍越降级线：说明爆点就是最新一条（如刚入窗的大图），只能一并降掉
-        if (est >= degradeCeilingTokens() && newest != null) {
-            picked.add(newest);
-        }
-        return picked.isEmpty() ? null : new DegradePlan(picked);
+        return pickAllBySize(candidates);
     }
 
-    /** 候选按单条 token 降序选取，直到估算降到压缩阈值以下（一条不选时返回 null）。 */
-    private DegradePlan pickUntilTarget(List<ChatMessage> list, List<ToolExecutionResultMessage> candidates) {
+    /**
+     * 候选按体量（字符数，纯数据排序，非 token 换算）降序全部选入。宁多勿少：占位文本即
+     * tombstone（原文可 recallHistory 找回），半截超限窗口去撞 provider 的代价更高。
+     */
+    private static DegradePlan pickAllBySize(List<ToolExecutionResultMessage> candidates) {
         if (candidates.isEmpty()) {
             return null;
         }
-        candidates.sort(java.util.Comparator.comparingInt(ChatMessageText::tokenEstimate).reversed());
-        double target = effectiveThresholdTokens();
-        double est = estimateTokens(list);
-        List<ToolExecutionResultMessage> picked = new ArrayList<>();
-        for (ToolExecutionResultMessage tr : candidates) {
-            if (est <= target) {
-                break;
-            }
-            est -= ChatMessageText.tokenEstimate(tr) - PLACEHOLDER_TOKENS;
-            picked.add(tr);
-        }
-        return picked.isEmpty() ? null : new DegradePlan(picked);
+        candidates.sort(java.util.Comparator.comparingInt(ChatMessageText::textLength).reversed());
+        return new DegradePlan(new ArrayList<>(candidates));
     }
 
     // ==================== 单条工具结果预算（picoclaw 工具输出预算同口径） ====================
@@ -863,12 +843,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
     }
 
-    /**
-     * 一条占位文本的 token 占用（常数级，供降级模拟估算）。刻意高估（真实 ~55-65）：模拟少算
-     * 会导致降完仍略超阈值、摘要又被触发——宁可多降一条工具输出，也不做二次驱逐。
-     */
-    private static final int PLACEHOLDER_TOKENS = 80;
-
     private static java.util.IdentityHashMap<ChatMessage, String> placeholdersOf(
             List<ToolExecutionResultMessage> picked, int checkpointSeq) {
         java.util.IdentityHashMap<ChatMessage, String> map = new java.util.IdentityHashMap<>();
@@ -881,8 +855,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 占位文本本身即 tombstone：模型据此知道有内容被归档、知道用 recallHistory 找回。 */
     private static String degradePlaceholderText(ToolExecutionResultMessage tr, int checkpointSeq) {
         String seqNote = checkpointSeq > 0 ? "（检查点 #" + checkpointSeq + "）" : "";
-        return DEGRADE_MARK + tr.toolName() + " 的输出约 " + ChatMessageText.tokenEstimate(tr)
-                + " token 已移出上下文窗口" + seqNote + "，需要原文时调用 recallHistory 工具检索。";
+        return DEGRADE_MARK + tr.toolName() + " 的输出约 " + ChatMessageText.textLength(tr)
+                + " 字符已移出上下文窗口" + seqNote + "，需要原文时调用 recallHistory 工具检索。";
     }
 
     /** 按消息身份应用占位替换（ToolExecutionResultMessage 的 equals 是值语义，必须用 IdentityHashMap）。 */
@@ -924,8 +898,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
     }
 
-    /** 摘要区最小 token 下限：低于此值不值得一次 LLM 摘要调用（当前回合强制保留后的防抖）。 */
-    static final int MIN_SUMMARY_REGION_TOKENS = 500;
+    /** 摘要区最小字符下限：低于此值不值得一次 LLM 摘要调用（当前回合强制保留后的防抖）。 */
+    static final int MIN_SUMMARY_REGION_CHARS = 2_000;
 
     /**
      * 有效压缩阈值（token）：档案配了 contextWindow 时按窗口 × {@link #COMPACT_CONTEXT_RATIO} 动态取，
@@ -1059,34 +1033,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 手动压缩触发结果：COMPACTED=已完成压缩；NOTHING_TO_COMPACT=无可压缩内容；BUSY=已有压缩进行中；FAILED=压缩失败（详情见日志与 COMPACT_FAIL 检查点）。 */
     public enum CompactOutcome { COMPACTED, NOTHING_TO_COMPACT, BUSY, FAILED }
 
-    /**
-     * 增长门生效值（token）：配置 >0 时用固定值；否则自动挂钩有效阈值——
-     * {@code min(阈值×0.5, 8万封顶, max(2万保底, 阈值×0.08))}。阈值小（32K 窗/兜底 2.4 万）时
-     * 阈值×0.5 先命中，行为与旧版完全一致；阈值大（512K/1M 窗）时按窗口比例放大到 2.5 万-5 万，
-     * 大窗模型不再每 2 万 tok 就折叠一次（折叠过频导致摘要丢细节 → 模型重复调查）；
-     * 超大窗口（>1.6M）由 8 万绝对封顶守住单次摘要块预算。
-     */
-    private double effectiveGateTokens() {
-        if (foldGateTokens > 0) {
-            return foldGateTokens;
-        }
-        Double overrideGate = activeOverrides.foldGateTokens();
-        if (overrideGate != null && overrideGate > 0) {
-            return overrideGate;
-        }
-        double threshold = effectiveThresholdTokens();
-        return Math.min(Math.min(threshold * 0.5, FOLD_GATE_MAX_TOKENS),
-                Math.max(FOLD_GATE_AUTO_TOKENS, threshold * FOLD_GATE_WINDOW_RATIO));
-    }
-
-    /** 未折叠增量（token）：[最后一块之后, 保留区起点) 的估算体量。 */
-    private int incrementTokens(List<ChatMessage> current) {
-        int oldFrom = !current.isEmpty() && current.get(0) instanceof SystemMessage ? 1 : 0;
-        int begin = lastFoldBlockIndex(current, oldFrom) + 1;
-        int keepFrom = keepFromFor(current);
-        return keepFrom > begin ? estimateTokens(current.subList(begin, keepFrom)) : 0;
-    }
-
     private void compactIfNeeded() {
         // 叫停后的回合让路：压缩不再占用回合线程（锁归还与后续消息不受分钟级摘要拖累）
         if (stopRequested()) {
@@ -1094,20 +1040,26 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
         List<ChatMessage> current = messages.get();
         double threshold = effectiveThresholdTokens();
-        // 强制门：provider 已判超限（估算器漏报），不看阈值直接折一次
+        // 强制门：provider 已判超限——水位只信模型返回与 provider 拒绝，本地一概不估
         boolean forced = contextOverflowSeen;
-        // 触发条件取「或」：增长门（增量攒够，小步折叠）· token 越线 · 条数越线（超大窗口模型的现实路径）
-        boolean overGate = incrementTokens(current) >= effectiveGateTokens();
-        boolean overTokens = estimateTokens(current) >= threshold;
+        // 触发条件取「或」：真实锚点越线（模型返回用量，唯一可信）· 条数越线（超大窗口模型的现实路径）。
+        // 无锚（realContextTokens=0）不触发 token 线，靠条数线与 overflow 链路兜底。
+        boolean overTokens = realContextTokens > 0 && realContextTokens >= threshold;
         boolean overCount = current.size() >= COMPACT_TRIGGER_MESSAGES;
-        if ((!overGate && !overTokens && !overCount && !forced) || current.size() <= KEEP_RECENT / 2) {
+        if (!overTokens && !overCount && !forced) {
             return;
         }
-        if (System.currentTimeMillis() < noCompactBeforeAt || !compacting.compareAndSet(false, true)) {
+        if (current.size() <= KEEP_RECENT / 2) {
             return;
         }
-        String reason = forced ? "context-overflow"
-                : overGate ? "growth-gate" : overTokens ? "token-line" : "count-line";
+        // 强制门绕过退避与成功冷却：provider 都报超限了，任何节流都只会让下一轮请求继续被拒
+        if (!forced && System.currentTimeMillis() < noCompactBeforeAt) {
+            return;
+        }
+        if (!compacting.compareAndSet(false, true)) {
+            return;
+        }
+        String reason = forced ? "context-overflow" : overTokens ? "token-line" : "count-line";
         try {
             doFold(current, false, reason);
         } catch (CompactionStoppedException stopped) {
@@ -1121,7 +1073,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
     }
 
     /**
-     * 手动触发压缩（前端「立即压缩记忆」）：绕过增长门、成功/失败冷却，
+     * 手动触发压缩（前端「立即压缩记忆」）：绕过水位线、成功/失败冷却，
      * 但保留 compacting 互斥与结构守卫（窗口太薄/增量过小 → 无事可做）。
      * 同步执行：摘要完成或失败才返回，进度事件照常经 listener 推送。
      */
@@ -1170,8 +1122,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
             return;
         }
         try {
-            String diag = "摘要失败：输入 " + current.size() + " 条/约 " + estimateTokens(current)
-                    + " tok，原因: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
+            String diag = "摘要失败：输入 " + current.size() + " 条/约 "
+                    + sumTextLength(current) + " 字符，原因: "
+                    + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             checkpointStore.save(String.valueOf(memoryId), MemoryCheckpointStore.KIND_COMPACT_FAIL,
                     List.of(), 0, diag);
         } catch (Exception ex) {
@@ -1183,8 +1136,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 折叠执行（增量，BC fold）：只摘要「最后一块之后 → 保留区起点」的新增区间，产出一条新块
      * 追加到块序列尾部；被折叠原文整段归档 KIND_COMPACT 检查点。窗口恒含 user 消息由
      * keepFromFor 的当前回合钳制保证（保留区起点 ≤ 最后一条 UserMessage）。写回保留区从快照
-     * 边界起取：折叠期间新增的消息全部留在保留区，一条不丢。manual=true（手动触发）绕过增长门。
-     * 返回是否真的折叠了。reason=触发原因（growth-gate/token-line/count-line/manual），随进度事件透传前端展示。
+     * 边界起取：折叠期间新增的消息全部留在保留区，一条不丢。manual=true（手动触发）绕过防抖。
+     * 返回是否真的折叠了。reason=触发原因（token-line/count-line/manual/context-overflow），随进度事件透传前端展示。
      */
     private boolean doFold(List<ChatMessage> current, boolean manual, String reason) {
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
@@ -1194,22 +1147,27 @@ public class AutoCompactingChatMemory implements ChatMemory {
         if (keepFrom <= blockEnd) {
             return false;
         }
-        int estBefore = estimateTokens(current);
-        int increment = estimateTokens(current.subList(blockEnd, keepFrom));
-        // 增量太小不值得一次 LLM 摘要调用：留着，等攒够再折（增长门防抖；手动触发绕过）
-        if (!manual && increment < MIN_SUMMARY_REGION_TOKENS) {
+        int estBefore = estimatedTokens();
+        List<ChatMessage> incrementMessages = new ArrayList<>(current.subList(blockEnd, keepFrom));
+        // 折叠区体量按字符数计（纯数据口径，非 token 换算——token ≠ 字符，本地不算）
+        int regionChars = 0;
+        for (ChatMessage m : incrementMessages) {
+            regionChars += ChatMessageText.textLength(m);
+        }
+        // 增量太小不值得一次 LLM 摘要调用：留着，等攒够再折（防抖；手动触发绕过）
+        if (!manual && regionChars < MIN_SUMMARY_REGION_CHARS) {
             noCompactBeforeAt = System.currentTimeMillis() + SKIP_COOLDOWN_MS;
-            log.debug("折叠增量过小，跳过: id={} est={} increment={}tok", memoryId, estBefore, increment);
+            log.debug("折叠增量过小，跳过: id={} 展示水位={} 折叠区 {} 字符", memoryId, estBefore, regionChars);
             return false;
         }
-        log.info("开始折叠会话记忆: id={} 总 {} 条 ≈{} tok（增量 {} 条 ≈{} tok，增长门 {} tok）",
-                memoryId, current.size(), estBefore, keepFrom - blockEnd, increment, (long) effectiveGateTokens());
+        log.info("开始折叠会话记忆: id={} 总 {} 条（展示水位 {}，折叠区 {} 条 ≈{} 字符）",
+                memoryId, current.size(), estBefore, keepFrom - blockEnd, regionChars);
         refreshWindowCache();
         notify(new CompactionEvent("compacting", current.size(), estBefore, 0, 0, 0,
-                increment, cachedWindow, (long) effectiveGateTokens(), reason));
+                regionChars, cachedWindow, 0, reason));
 
-        List<ChatMessage> incrementMessages = new ArrayList<>(current.subList(blockEnd, keepFrom));
-        String summary = summarize(incrementMessages, currentTaskText(), increment);
+        // 摘要输出上限的体量参数按 CJK 口径传字符数（汉字 ~1 token/字），保持旧上限尺度
+        String summary = summarize(incrementMessages, currentTaskText(), regionChars);
         if (summary == null || summary.isBlank()) {
             log.info("折叠摘要为空/失败，跳过本次折叠: id={}", memoryId);
             throw new IllegalStateException("折叠摘要为空");
@@ -1217,7 +1175,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         consecutiveFailures = 0;
         // 折叠成功即认为窗口已回到可控水位：清掉 provider 超限信号，避免每轮都强制折
         contextOverflowSeen = false;
-        // 成功冷却：至多每分钟折叠一次（增长门已天然防抖，冷却只压频率上限）
+        // 旧锚已不描述折叠后的上下文：清零等下一轮真实上报再武装（防每 60s 空折）
+        realContextTokens = 0;
+        // 成功冷却：至多每分钟折叠一次（锚点触发天然一次性，冷却只压频率上限）
         noCompactBeforeAt = System.currentTimeMillis() + SUCCESS_COOLDOWN_MS;
         // 归档失败会抛出：宁可不折叠，也不能在没有检查点的情况下丢原文
         int checkpointSeq = archive(incrementMessages, MemoryCheckpointStore.KIND_COMPACT, summary);
@@ -1233,17 +1193,16 @@ public class AutoCompactingChatMemory implements ChatMemory {
             int lBlockEnd = lastFoldBlockIndex(latest, lOldFrom) + 1;
             next = new ArrayList<>(latest.subList(0, Math.min(lBlockEnd, latest.size())));
             int foldSeq = lBlockEnd - lOldFrom + 1;
-            next.add(new AiMessage(foldBlockText(foldSeq, increment, summary, checkpointSeq)));
+            next.add(new AiMessage(foldBlockText(foldSeq, regionChars, summary, checkpointSeq)));
             int from = Math.max(lBlockEnd, Math.min(keepFrom, latest.size()));
             next.addAll(latest.subList(from, latest.size()));
         } while (!messages.compareAndSet(latest, next));
         persist();
-        log.info("会话记忆已折叠: id={} {} 条 → {} 条（约 {} → {} token，增量 {} tok → 块 {} 字符）",
-                memoryId, latest.size(), next.size(), estBefore, estimateTokens(next), increment, summary.length());
+        log.info("会话记忆已折叠: id={} {} 条 → {} 条（展示水位 {} → {}，折叠区 {} 字符 → 块 {} 字符）",
+                memoryId, latest.size(), next.size(), estBefore, estimateTokens(next), regionChars, summary.length());
         log.info("折叠原文已归档为检查点 #{}: id={}", checkpointSeq, memoryId);
         notify(new CompactionEvent("compacted", latest.size(), estBefore,
-                next.size(), estimateTokens(next), checkpointSeq, increment, cachedWindow,
-                (long) effectiveGateTokens(), reason));
+                next.size(), estimateTokens(next), checkpointSeq, regionChars, cachedWindow, 0, reason));
         return true;
     }
 
@@ -1251,7 +1210,12 @@ public class AutoCompactingChatMemory implements ChatMemory {
         if (checkpointStore == null || dropped.isEmpty()) {
             return 0;
         }
-        return checkpointStore.save(String.valueOf(memoryId), kind, dropped, estimateTokens(dropped), summary);
+        // 体量按字符数计（纯数据口径，非 token 换算）
+        int chars = 0;
+        for (ChatMessage m : dropped) {
+            chars += ChatMessageText.textLength(m);
+        }
+        return checkpointStore.save(String.valueOf(memoryId), kind, dropped, chars, summary);
     }
 
     /** 最后一条折叠块的下标（含 legacy 大摘要；从 oldFrom 向前扫，遇非块即停）；无块返回 oldFrom-1。 */
@@ -1274,9 +1238,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return lastFoldBlockIndex(list, oldFrom) - oldFrom + 1;
     }
 
-    /** 折叠块消息文本：序号 + 覆盖体量 + 检查点指引 + 摘要正文（模型据此知道块覆盖范围与回捞入口）。 */
-    static String foldBlockText(int seq, int incrementTokens, String summary, int checkpointSeq) {
-        String head = FOLD_BLOCK_HEAD + seq + "】覆盖约 " + incrementTokens + " tok 的早期对话";
+    /** 折叠块消息文本：序号 + 覆盖体量（字符）+ 检查点指引 + 摘要正文（模型据此知道块覆盖范围与回捞入口）。 */
+    static String foldBlockText(int seq, int regionChars, String summary, int checkpointSeq) {
+        String head = FOLD_BLOCK_HEAD + seq + "】覆盖约 " + regionChars + " 字符的早期对话";
         if (checkpointSeq > 0) {
             head += "，原文已归档为检查点 #" + checkpointSeq + "，需要细节时调用 recallHistory 工具检索";
         }
@@ -1410,8 +1374,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // summaryTimeoutMs 就「摘要块 1/N 失败」全盘报废（实测 166 条×5 块，第 1 块 120s
         // 超时 → 退避 60s 重试 → 循环失败）。并行后墙钟 ≈ 最慢单块；池大小覆盖
         // MAX_SUMMARY_CHUNKS，多会话并发压缩超队列时退化为调用线程内联执行。
-        // 输出上限自适应增量体量（BC 实测保留率 ~1/8 ×2 余量），替换旧写死的 600 字；
-        // 上限 8000 与增长门 5 万联动（保留率 16%），旧 3000 在大增量下只剩 6%（丢细节 → 重复调查）
+        // 输出上限自适应折叠区体量（BC 实测保留率 ~1/8 ×2 余量），替换旧写死的 600 字；
+        // 上限 8000 与中等增量联动（保留率 16%），旧 3000 在大增量下只剩 6%（丢细节 → 重复调查）
         int charLimit = Math.max(400, Math.min(SUMMARY_MAX_CHARS, incrementTok / 4));
         record ChunkJob(int index, List<ChatMessage> chunk, String task) {}
         List<ChunkJob> jobs = new ArrayList<>();
@@ -1659,10 +1623,23 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return sb.toString();
     }
 
+    /**
+     * legacy 展示估算（无真实锚点时的兜底展示口径）：CJK 感知粗估，仅 {@link #estimatedTokens()}
+     * 的展示兜底与单测断言用，禁止参与任何压缩/降级决策。
+     */
     static int estimateTokens(List<ChatMessage> msgs) {
         int total = 0;
         for (ChatMessage m : msgs) {
             total += PER_MESSAGE_OVERHEAD + ChatMessageText.tokenEstimate(m);
+        }
+        return total;
+    }
+
+    /** 消息列表的字符总量（纯数据体量口径，非 token 换算）。 */
+    private static int sumTextLength(List<ChatMessage> msgs) {
+        int total = 0;
+        for (ChatMessage m : msgs) {
+            total += ChatMessageText.textLength(m);
         }
         return total;
     }

@@ -9,15 +9,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 
 /**
- * 压缩进度 notice 载荷：旧展示字段之外，触发口径字段（增量/窗口/增长门/原因）必须齐全透传，
- * 前端靠它们把「为什么压缩」讲完整（避免把总量误当触发线，2026-12-11）。
+ * 压缩进度 notice 载荷：旧展示字段之外，触发口径字段（水位/窗口/原因）必须齐全透传，
+ * 前端靠它们把「为什么压缩」讲完整。
  */
 class HiMateServiceCompactionPayloadTest {
 
     @Test
     void compacted载荷带全触发口径字段() {
         CompactionEvent event = new CompactionEvent("compacted", 120, 47700, 64, 23000, 98,
-                47700, 131072L, 20000L, "growth-gate");
+                47700, 131072L, 0L, "token-line");
         Map<String, Object> payload = HiMateService.compactionPayload(event);
         assertEquals("compacted", payload.get("type"));
         assertEquals(120, payload.get("messageCount"));
@@ -27,8 +27,8 @@ class HiMateServiceCompactionPayloadTest {
         assertEquals(98, payload.get("checkpointSeq"));
         assertEquals(47700, payload.get("incrementTokens"));
         assertEquals(131072L, payload.get("contextWindow"));
-        assertEquals(20000L, payload.get("gateTokens"));
-        assertEquals("growth-gate", payload.get("reason"));
+        assertEquals(0L, payload.get("gateTokens"));
+        assertEquals("token-line", payload.get("reason"));
     }
 
     @Test

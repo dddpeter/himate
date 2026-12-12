@@ -17,7 +17,9 @@ import top.dddpeter.himate.llm.LlmStreamCancellation;
 import top.dddpeter.himate.llm.SelfHealingChatModel;
 import top.dddpeter.himate.llm.SelfHealingStreamingChatModel;
 import top.dddpeter.himate.llm.StopCapableHttpClientBuilder;
+import top.dddpeter.himate.llm.UsageAnchorListener;
 import top.dddpeter.himate.model.ModelProfile;
+import top.dddpeter.himate.service.AssistantRegistry;
 
 import java.time.Duration;
 import java.util.List;
@@ -57,10 +59,13 @@ public class ModelFactory {
     private final String hqaiKeyId;
     private final String hqaiSecretKey;
     private final boolean llmCallLog;
+    /** AssistantRegistry 懒引用（用量锚点路由用；构造期只注入 provider 不触发创建，无循环依赖）。 */
+    private final org.springframework.beans.factory.ObjectProvider<AssistantRegistry> assistantRegistryProvider;
 
     public ModelFactory(LlmStreamCancellation llmCancellation,
                         AiConfig aiConfig,
                         LlmUsageStatsStore usageStatsStore,
+                        org.springframework.beans.factory.ObjectProvider<AssistantRegistry> assistantRegistryProvider,
                         @Value("${hqai.base-url:https://hqai-gw.e-hqins.com/api/v1/ai/chat/passthrough}") String hqaiBaseUrl,
                         @Value("${hqai.key-id:}") String hqaiKeyId,
                         @Value("${hqai.secret-key:}") String hqaiSecretKey,
@@ -68,6 +73,7 @@ public class ModelFactory {
         this.aiConfig = aiConfig;
         this.llmCancellation = llmCancellation;
         this.usageStatsStore = usageStatsStore;
+        this.assistantRegistryProvider = assistantRegistryProvider;
         this.hqaiBaseUrl = hqaiBaseUrl;
         this.hqaiKeyId = hqaiKeyId;
         this.hqaiSecretKey = hqaiSecretKey;
@@ -192,26 +198,18 @@ public class ModelFactory {
     }
 
     /**
-     * 正式档案包上自愈装饰器：出站消息净化 + 消息参数类错误（智谱 1214 等）自动修复重试
-     * + 出站预算裁剪（超窗按回合裁最旧，压缩滞后兜底）。
+     * 正式档案包上自愈装饰器：出站消息净化 + 消息参数类错误（智谱 1214 等）自动修复重试。
      * demo 端点不包（公共演示端点，行为保持原样）；连通性测试不包（单次短调用，失败就该直出）。
+     * 上下文超限的兜底由记忆层负责（provider 400 → markContextOverflow 强制折叠 → 重发），
+     * 装饰器层不做本地估算裁剪——token ≠ 字符，盲裁比撞 400 更危险。
      */
     private static ChatModel heal(ChatModel raw, ModelProfile p) {
-        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw
-                : new SelfHealingChatModel(raw, contextWindowOf(p));
+        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw : new SelfHealingChatModel(raw);
     }
 
     private StreamingChatModel heal(StreamingChatModel raw, ModelProfile p) {
         return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw
-                : new SelfHealingStreamingChatModel(raw, llmCancellation, contextWindowOf(p));
-    }
-
-    /** 档案窗口；未配时按记忆层同口径 256K 兜底（出站裁剪防线在未知窗口档案上也要生效）。 */
-    private static long contextWindowOf(ModelProfile p) {
-        if (p == null || p.getContextWindow() == null || p.getContextWindow() <= 0) {
-            return top.dddpeter.himate.memory.AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW;
-        }
-        return p.getContextWindow();
+                : new SelfHealingStreamingChatModel(raw, llmCancellation);
     }
 
     /** 档案是否可走流式：档案 streaming 开关关闭、或 demo 档案（流式返回 '?'）均需降级为同步分句推送。null=默认档案，按 DB 指针判定。 */
@@ -321,13 +319,28 @@ public class ModelFactory {
      * 大模型调用日志监听器（{@code himate.llm.call-log}，默认开）：正式模型每次请求一行流水
      * （档案/协议/模型/耗时/token），并同步落库用量统计表（{@code LlmUsageStatsStore}）。
      * 关闭时返回空表不挂载。demo 预构建实例与连通性测试模型不挂（短调直出，保持原样）。
+     *
+     * <p>同时挂真实用量锚点监听器（{@link UsageAnchorListener}）：压缩/降级水位只吃模型返回
+     * 的真实 token，同步链路经 CURRENT_SESSION_ID 路由（流式回调线程不可见则跳过）。
      */
     private List<ChatModelListener> callLogListeners(ModelProfile p) {
-        if (!llmCallLog) {
-            return List.of();
+        java.util.List<ChatModelListener> listeners = new java.util.ArrayList<>(2);
+        if (llmCallLog) {
+            listeners.add(new LlmCallLogListener(p.getId(), protocolOf(p), p.getProviderName(),
+                    Boolean.TRUE.equals(p.getReasoning()), usageStatsStore));
         }
-        return List.of(new LlmCallLogListener(p.getId(), protocolOf(p), p.getProviderName(),
-                Boolean.TRUE.equals(p.getReasoning()), usageStatsStore));
+        listeners.add(new UsageAnchorListener(usageAnchorRouter()));
+        return List.copyOf(listeners);
+    }
+
+    /** 锚点路由：懒取 AssistantRegistry（避免构造期循环依赖），不可用即丢弃。 */
+    private java.util.function.BiConsumer<String, Long> usageAnchorRouter() {
+        return (sessionId, total) -> {
+            AssistantRegistry registry = assistantRegistryProvider.getIfAvailable();
+            if (registry != null) {
+                registry.updateRealUsage(sessionId, total);
+            }
+        };
     }
 
     private ChatModel hqaiChatModel(ModelProfile p, double temperature, Duration timeout,

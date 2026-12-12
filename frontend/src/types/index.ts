@@ -84,7 +84,7 @@ export interface UsageInfo {
   cachedTokens?: number
   contextWindow?: number
   /**
-   * 本轮结束时模型实际看到的上下文体量（服务端记忆窗口估算）。
+   * 本轮结束时模型实际看到的上下文体量（服务端记忆窗口展示水位：真实用量锚点优先，legacy 估算兜底）。
    * inputTokens 是一轮内多次模型调用（工具循环）的累计值，带工具轮次时远大于真实上下文，
    * "上下文占用"只能按 contextTokens 算。
    */
@@ -99,21 +99,21 @@ export interface UsageInfo {
 export interface CompactionNotice {
   /** compacting/compacted/compaction_failed=摘要压缩；degraded=工具输出占位降级；budget_*=轮数预算水位提醒 */
   type: 'compacting' | 'compacted' | 'compaction_failed' | 'degraded' | 'budget_half' | 'budget_low'
-  /** 压缩前的消息条数 / 估算 token */
+  /** 压缩前的消息条数 / 展示水位（真实用量锚点优先，legacy 估算兜底） */
   messageCount?: number
   estTokens?: number
-  /** 压缩后保留的消息条数 / 估算 token */
+  /** 压缩后保留的消息条数 / 展示水位 */
   keptCount?: number
   estTokensAfter?: number
   /** 本次归档的检查点序号（失败时为 0） */
   checkpointSeq?: number
-  /** 触发口径——本次折叠的未折叠增量（degraded/failed 为 0）：触发看增量对增长门，不是总量对窗口 */
+  /** 本次折叠区字符数（degraded/failed 为 0）：纯数据体量口径，非 token 换算 */
   incrementTokens?: number
   /** 模型档案窗口 token（0=未配窗口） */
   contextWindow?: number
-  /** 增长门生效值（0=不适用） */
+  /** 恒 0（增长门已废弃，字段保留兼容） */
   gateTokens?: number
-  /** 触发原因：growth-gate=增量达门 / token-line=总量达线 / count-line=条数越线 / context-overflow=模型报超窗 / manual=手动 */
+  /** 触发原因：token-line=真实用量达线 / count-line=条数越线 / context-overflow=模型报超窗 / manual=手动 */
   reason?: 'growth-gate' | 'token-line' | 'count-line' | 'context-overflow' | 'manual'
   /** budget_* 事件：当前轮数与预算上限 */
   round?: number
@@ -403,7 +403,7 @@ export interface SsePayload {
   estTokens?: number
   estTokensAfter?: number
   checkpointSeq?: number
-  /** 触发口径：未折叠增量 / 增长门生效值（0=不适用） / 触发原因；窗口复用上方 usage 事件的 contextWindow */
+  /** 触发口径：折叠区字符数 / 恒 0（增长门已废弃保留兼容） / 触发原因；窗口复用上方 usage 事件的 contextWindow */
   incrementTokens?: number
   gateTokens?: number
   reason?: 'growth-gate' | 'token-line' | 'count-line' | 'context-overflow' | 'manual'

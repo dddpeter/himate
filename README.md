@@ -203,8 +203,7 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 | `agent.tool.chat-round-trips` | 100 | 聊天链路工具轮数预算（设置 → 运行环境可改 1-999，改后即重建 assistant；耗尽即结束本轮，进度保留，由用户决定是否手动「继续」） |
 | `agent.tool.research-round-trips` | 200 | 研究链路工具轮数预算（多步调研需求更大） |
 | `agent.tool.auto-resume` | false | 预算耗尽后是否自动补发「继续当前任务：<目标>」续跑（默认关闭，对齐 pi「停止=完成」：不无人值守地连烧多段；打开后前端最多续 20 段） |
-| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆折叠窗口压力门 token 阈值（未配模型窗口时的兜底；CJK 感知估算，含工具输出与调用参数；配了 contextWindow 的模型按窗口×0.6 动态取。另设增长门：未折叠增量 ≥ min(2万， 阈值×0.5) 提前折叠，可调 `agent.memory.fold.growth-gate-tokens`（≤0=自动）。每次折叠只摘要 [上次折叠块之后， 保留区) 的新增原文，旧块不重压；估算越过窗口×0.85 先触发占位降级——旧工具输出整批归档为占位提示，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
-| `agent.memory.fold.growth-gate-tokens` | 0（自动） | 折叠增长门（token）：未折叠增量达此值提前折叠，防止增量攒到窗口阈值才一次性大输入（旧机制超时根因）。≤0 = 自动取 min(2 万， 窗口压力阈值×0.5)；摘要输出上限自适应增量体量（clamp(增量/4, 400, 3000) 字） |
+| `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆折叠窗口压力门 token 阈值（未配模型窗口时的兜底；配了 contextWindow 的模型按窗口×0.6 动态取）。**触发水位只吃模型返回的真实用量**：每轮 HTTP 调用完成后把该轮 input+output token 注入为锚点，锚点越线才折叠（本地不做估算）。每次折叠只摘要 [上次折叠块之后， 保留区) 的新增原文，旧块不重压；锚点越过窗口×0.85 先触发占位降级——旧工具输出整批归档为占位提示，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`；provider 400 超窗由 markContextOverflow 强制折叠兜底 |
 | `himate.llm.call-log` | true | 大模型调用日志（logger 名 `LLM_CALL`）：每次模型请求一行流水（档案/协议/模型/消息数/耗时/token 用量），失败记 WARN；`false` 关闭，或 `logging.level.LLM_CALL=OFF` 仅静默本监听（demo 档案与连通性测试不挂） |
 | `himate.db.path` | ~/.himate/db/himate.db | SQLite 库文件路径（WAL） |
 | `himate.memory-dir` | ~/.himate | 本机用户记忆目录（USER.md / MEMORY.md） |

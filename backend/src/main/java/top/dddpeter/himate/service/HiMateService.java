@@ -2148,6 +2148,12 @@ public class HiMateService {
                         int round = roundTracker.current(sessionId);
                         long durationMs = (System.nanoTime() - roundStart[0]) / 1_000_000L;
                         var tu = resp.tokenUsage();
+                        // 真实用量锚点：per-round 小计（input+output，cache 不加——cached 是 input 子集），
+                        // 压缩/降级触发只吃这个锚点（本地一概不估算）
+                        if (tu != null && tu.inputTokenCount() != null && tu.outputTokenCount() != null) {
+                            registry.updateRealUsage(sessionId,
+                                    tu.inputTokenCount().longValue() + tu.outputTokenCount().longValue());
+                        }
                         hub.sendProcess("round_stat", SseEvent.roundStat(round,
                                 tu == null || tu.inputTokenCount() == null ? null : tu.inputTokenCount().longValue(),
                                 tu == null || tu.outputTokenCount() == null ? null : tu.outputTokenCount().longValue(),

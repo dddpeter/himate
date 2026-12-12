@@ -17,16 +17,15 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 public record CompactionOverrides(
         Double compactThresholdTokens,
         Double degradeCeilingTokens,
-        Integer keepRecentTokens,
-        Double foldGateTokens) {
+        Integer keepRecentTokens) {
 
     /** 单例：全空覆盖，等价于无覆盖。 */
     public static final CompactionOverrides EMPTY =
-            new CompactionOverrides(null, null, null, null);
+            new CompactionOverrides(null, null, null);
 
     public boolean isEmpty() {
         return compactThresholdTokens == null && degradeCeilingTokens == null
-                && keepRecentTokens == null && foldGateTokens == null;
+                && keepRecentTokens == null;
     }
 
     /**
@@ -50,7 +49,6 @@ public record CompactionOverrides(
         return new CompactionOverrides(
                 node.hasNonNull("compactThresholdTokens") ? node.get("compactThresholdTokens").asDouble() : null,
                 node.hasNonNull("degradeCeilingTokens") ? node.get("degradeCeilingTokens").asDouble() : null,
-                node.hasNonNull("keepRecentTokens") ? node.get("keepRecentTokens").asInt() : null,
-                node.hasNonNull("foldGateTokens") ? node.get("foldGateTokens").asDouble() : null);
+                node.hasNonNull("keepRecentTokens") ? node.get("keepRecentTokens").asInt() : null);
     }
 }
