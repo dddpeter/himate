@@ -192,16 +192,26 @@ public class ModelFactory {
     }
 
     /**
-     * 正式档案包上自愈装饰器：出站消息净化 + 消息参数类错误（智谱 1214 等）自动修复重试。
+     * 正式档案包上自愈装饰器：出站消息净化 + 消息参数类错误（智谱 1214 等）自动修复重试
+     * + 出站预算裁剪（超窗按回合裁最旧，压缩滞后兜底）。
      * demo 端点不包（公共演示端点，行为保持原样）；连通性测试不包（单次短调用，失败就该直出）。
      */
     private static ChatModel heal(ChatModel raw, ModelProfile p) {
-        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw : new SelfHealingChatModel(raw);
+        return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw
+                : new SelfHealingChatModel(raw, contextWindowOf(p));
     }
 
     private StreamingChatModel heal(StreamingChatModel raw, ModelProfile p) {
         return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw
-                : new SelfHealingStreamingChatModel(raw, llmCancellation);
+                : new SelfHealingStreamingChatModel(raw, llmCancellation, contextWindowOf(p));
+    }
+
+    /** 档案窗口；未配时按记忆层同口径 256K 兜底（出站裁剪防线在未知窗口档案上也要生效）。 */
+    private static long contextWindowOf(ModelProfile p) {
+        if (p == null || p.getContextWindow() == null || p.getContextWindow() <= 0) {
+            return top.dddpeter.himate.memory.AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW;
+        }
+        return p.getContextWindow();
     }
 
     /** 档案是否可走流式：档案 streaming 开关关闭、或 demo 档案（流式返回 '?'）均需降级为同步分句推送。null=默认档案，按 DB 指针判定。 */

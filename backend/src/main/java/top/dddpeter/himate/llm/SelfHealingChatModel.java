@@ -22,9 +22,16 @@ import java.util.Set;
 public class SelfHealingChatModel implements ChatModel {
 
     private final ChatModel delegate;
+    /** 档案上下文窗口（token）；≤0 = 不做出站裁剪（测试构造兼容）。 */
+    private final long contextWindow;
 
     public SelfHealingChatModel(ChatModel delegate) {
+        this(delegate, 0);
+    }
+
+    public SelfHealingChatModel(ChatModel delegate, long contextWindow) {
         this.delegate = delegate;
+        this.contextWindow = contextWindow;
     }
 
     @Override
@@ -37,28 +44,29 @@ public class SelfHealingChatModel implements ChatModel {
         return chatWithHealing(request, r -> delegate.chat(r, options));
     }
 
-    /** 净化 → 首次调用 → 参数类错误时原样重试 → 仍拒则降级最小序列兜底。响应出站前过工具守卫。 */
+    /** 净化 → 出站预算裁剪 → 首次调用 → 参数类错误时原样重试 → 仍拒则降级最小序列兜底。响应出站前过工具守卫。 */
     private ChatResponse chatWithHealing(ChatRequest request,
                                          java.util.function.Function<ChatRequest, ChatResponse> call) {
-        ChatRequest sanitized = MessageSanitizer.withSanitizedMessages(request);
+        ChatRequest prepared = OutboundBudgetTrimmer.apply(
+                MessageSanitizer.withSanitizedMessages(request), contextWindow);
         try {
-            return ToolArgumentNormalizer.guard(call.apply(sanitized));
+            return ToolArgumentNormalizer.guard(call.apply(prepared));
         } catch (Exception first) {
             if (!MessageSanitizer.isMessageParamError(first)) {
                 throw first;
             }
             log.warn("模型拒绝消息序列，原样重试: error={}", summary(first));
             try {
-                return ToolArgumentNormalizer.guard(call.apply(sanitized));
+                return ToolArgumentNormalizer.guard(call.apply(prepared));
             } catch (Exception second) {
                 if (!MessageSanitizer.isMessageParamError(second)) {
                     throw second;
                 }
-                ChatRequest minimal = sanitized.toBuilder()
-                        .messages(MessageSanitizer.minimalSequence(sanitized.messages()))
+                ChatRequest minimal = prepared.toBuilder()
+                        .messages(MessageSanitizer.minimalSequence(prepared.messages()))
                         .build();
                 log.warn("原样重试仍被拒，降级最小序列（丢失较早上下文）: {} 条 → {} 条, error={}",
-                        sanitized.messages().size(), minimal.messages().size(), summary(second));
+                        prepared.messages().size(), minimal.messages().size(), summary(second));
                 return ToolArgumentNormalizer.guard(call.apply(minimal));
             }
         }

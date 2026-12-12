@@ -63,8 +63,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 实际 524288 窗口，40K 兜底只用了 5% 就开始折）；偏大的风险（真实窗口小于兜底撞 400）
      * 由 overflow 恢复链路兜住——provider 400 → markContextOverflow 强制折叠 + 重试。
      * 需要精确值时用 agent.memory.compaction-overrides 按档案覆盖。
+     * （public：出站预算裁剪防线 OutboundBudgetTrimmer 在窗口未配时按同口径兜底。）
      */
-    static final long FALLBACK_CONTEXT_WINDOW = 256_000L;
+    public static final long FALLBACK_CONTEXT_WINDOW = 256_000L;
     /**
      * 保留区最近原文 token 预算（Pi 风格 keepRecentTokens=12K）：从尾部往前累计到预算，
      * 之前的全折叠。防止「按条数 KEEP_RECENT=8 但其中 2 条是 100KB+ readFile 输出 →
