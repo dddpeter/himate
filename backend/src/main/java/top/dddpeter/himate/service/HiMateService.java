@@ -300,7 +300,10 @@ public class HiMateService {
             if (!confirmService.pendingFor(sessionId).isEmpty()) {
                 return;
             }
-        } catch (Exception ignored) {
+        } catch (Exception e) {
+            // 查询失败按「可能仍有待确认操作」处理：跳过本次收割（宁可晚杀不可错杀）
+            log.warn("确认等待状态检查失败，跳过本次收割: sessionId={}", sessionId, e.getMessage());
+            return;
         }
         // 幂等收割锁：首次置位成功才继续，并发读取方到此处直接让路
         if (!entry.stoppedAtStamp()) {
@@ -713,11 +716,7 @@ public class HiMateService {
         log.warn("同步链路上下文超限: sessionId={} msg={}", sessionId,
                 e.getMessage() == null ? e.getClass().getSimpleName()
                         : e.getMessage().substring(0, Math.min(300, e.getMessage().length())));
-        try {
-            registry.markContextOverflow(sessionId);
-        } catch (Exception ex) {
-            log.warn("上下文超限标记失败: sessionId={} error={}", sessionId, ex.getMessage());
-        }
+        registry.markContextOverflow(sessionId);
         return ChatResponse.error("上下文超出模型窗口，已安排压缩会话记忆；请重发刚才的问题（或新开会话）。",
                 sessionId);
     }
@@ -2125,20 +2124,22 @@ public class HiMateService {
                         hub.ensureParagraphBreak();
                     } catch (Exception ignored) {}
                     notifyObserver(sessionId, o -> o.onBeforeTool());
+                    // 内存簿记与落库裸跑（AgentTurnStore 内部已自带兜底日志），只包 SSE 发送：
+                    // 客户端断开不能再连带跳过检查点登记（断点续跑会丢工具记录）
+                    dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
+                    String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();
+                    toolStarts.put(id, System.nanoTime());
                     try {
-                        dev.langchain4j.agent.tool.ToolExecutionRequest req = before.request();
-                        String id = req.id() == null ? req.name() + "-" + System.nanoTime() : req.id();
-                        toolStarts.put(id, System.nanoTime());
                         hub.sendProcess(id, SseEvent.toolCall(id, req.name(), req.arguments(),
                                 roundTracker.current(sessionId)));
-                        notifyObserver(sessionId, o -> o.onToolCall(id, req.name(), req.arguments(),
-                                roundTracker.current(sessionId)));
-                        if (turnId != null) {
-                            turnStore.addPendingTool(turnId,
-                                    new top.dddpeter.himate.db.AgentTurnStore.PendingTool(
-                                            id, req.name(), req.arguments()));
-                        }
                     } catch (Exception ignored) {}
+                    notifyObserver(sessionId, o -> o.onToolCall(id, req.name(), req.arguments(),
+                            roundTracker.current(sessionId)));
+                    if (turnId != null) {
+                        turnStore.addPendingTool(turnId,
+                                new top.dddpeter.himate.db.AgentTurnStore.PendingTool(
+                                        id, req.name(), req.arguments()));
+                    }
                 })
                 .onIntermediateResponse(resp -> {
                     // 每轮中间响应（工具轮完成、最终作答前）：该轮耗时与 token 小计，
@@ -2156,25 +2157,27 @@ public class HiMateService {
                 .onToolExecuted(toolExecution -> {
                     renewRuntimeStream(sessionId);
                     // 工具调用结束：耗时 + 预算进度（含轮数）随结果下发
+                    dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
+                    String id = req.id() == null ? req.name() : req.id();
+                    Long start = toolStarts.remove(id);
+                    Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
+                    String result = toolExecution.result();
                     try {
-                        dev.langchain4j.agent.tool.ToolExecutionRequest req = toolExecution.request();
-                        String id = req.id() == null ? req.name() : req.id();
-                        Long start = toolStarts.remove(id);
-                        Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
-                        String result = toolExecution.result();
                         hub.sendProcess(id, SseEvent.toolResult(id, req.name(), result, durationMs));
-                        notifyObserver(sessionId, o -> o.onToolResult(id, req.name(), result, durationMs));
-                        int[] progress = registry.progressSnapshot(sessionId);
-                        int roundsUsed = roundTracker.current(sessionId);
-                        int roundsMax = tuningSettings.roundTripsFor(family);
-                        if (progress[0] >= 0 || progress[2] >= 0 || roundsMax > 0) {
+                    } catch (Exception ignored) {}
+                    notifyObserver(sessionId, o -> o.onToolResult(id, req.name(), result, durationMs));
+                    int[] progress = registry.progressSnapshot(sessionId);
+                    int roundsUsed = roundTracker.current(sessionId);
+                    int roundsMax = tuningSettings.roundTripsFor(family);
+                    if (progress[0] >= 0 || progress[2] >= 0 || roundsMax > 0) {
+                        try {
                             hub.sendProcess("progress", SseEvent.progress(progress[0], progress[1],
                                     progress[2], progress[3], roundsUsed, roundsMax));
-                        }
-                        if (turnId != null) {
-                            turnStore.removePendingTool(turnId, req.name());
-                        }
-                    } catch (Exception ignored) {}
+                        } catch (Exception ignored) {}
+                    }
+                    if (turnId != null) {
+                        turnStore.removePendingTool(turnId, req.name());
+                    }
                     // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，
                     // 与工具名解耦；经 hub 广播，观看窗口同步渲染卡片）
                     try {
