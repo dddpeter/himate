@@ -35,6 +35,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class SelfHealingStreamingChatModel implements StreamingChatModel {
 
     private static final int MAX_REPAIR_ATTEMPTS = 2;
+    /** 瞬态故障（超时/断连/5xx）最大原样重试次数。 */
+    private static final int MAX_TRANSIENT_RETRIES = 2;
+    /** 瞬态重试退避基数（毫秒），实际等待 = 基数 × 尝试序号。 */
+    private static final long TRANSIENT_BACKOFF_BASE_MS = 500;
 
     private final StreamingChatModel delegate;
     /** 可空（测试构造）：重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）。 */
@@ -61,6 +65,8 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
         private final StreamingChatResponseHandler out;
         private ChatRequest lastRequest;
         private int repairsLeft = MAX_REPAIR_ATTEMPTS;
+        /** 瞬态故障（超时/断连/5xx/429）原样重试次数，与参数类修复独立计数。 */
+        private int transientRetriesLeft = MAX_TRANSIENT_RETRIES;
         private final AtomicBoolean forwarded = new AtomicBoolean(false);
         private final AtomicBoolean settled = new AtomicBoolean(false);
         /**
@@ -160,8 +166,18 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
 
         @Override
         public void onError(Throwable error) {
-            if (settled.compareAndSet(false, true)) {
-                if (forwarded.get() || repairsLeft <= 0 || !MessageSanitizer.isMessageParamError(error)) {
+            if (!settled.compareAndSet(false, true)) {
+                // 已决后的迟到错误回调：透传给下游兜底（幂等由下游保证）
+                out.onError(error);
+                return;
+            }
+            if (forwarded.get()) {
+                out.onError(error);
+                return;
+            }
+            // 参数类错误（1214「messages 参数非法」等）：修复重试——原样一次后降级最小序列兜底
+            if (MessageSanitizer.isMessageParamError(error)) {
+                if (repairsLeft <= 0) {
                     out.onError(error);
                     return;
                 }
@@ -176,18 +192,50 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
                         minimal ? "降级最小序列（丢失较早上下文）" : "原样重试",
                         MAX_REPAIR_ATTEMPTS - repairsLeft, MAX_REPAIR_ATTEMPTS, error.getMessage());
                 lastRequest = retryRequest;
+                dropStaleSession();
                 settled.set(false); // 重试后重新进入"未决"状态
-                // 重试绕过 chatRequestTransformer（不会重新 arm）——先丢弃回调线程上可能
-                // 滞留的陈旧会话归属（评审黄档）：防后续无关调用经 wrap() 把流登记到
-                // 错误会话名下，cancelStream 杀错流
-                if (cancellation != null) {
-                    cancellation.consumeArmed();
-                }
                 delegate.chat(retryRequest, this);
                 return;
             }
-            // 已决后的迟到错误回调：透传给下游兜底（幂等由下游保证）
+            // 瞬态故障（超时/断连/5xx/429）：原样重试有限次（带退避），耗尽才透传收尾。
+            // 零产出场景（首包前就失败）下避免单次网络抖动直接判 UPSTREAM_UNREACHABLE 硬卡，
+            // 让会话多撑几轮；多次都失败才交回外层收尾（HiMateService 的 transient 分流）。
+            if (MessageSanitizer.isTransientError(error) && transientRetriesLeft > 0) {
+                transientRetriesLeft--;
+                int attempt = MAX_TRANSIENT_RETRIES - transientRetriesLeft;
+                long backoffMs = TRANSIENT_BACKOFF_BASE_MS * attempt;
+                log.warn("流式请求瞬态故障，{}ms 后原样重试: 尝试 {}/{}, error={}",
+                        backoffMs, attempt, MAX_TRANSIENT_RETRIES, error.getMessage());
+                dropStaleSession();
+                settled.set(false); // 重试后重新进入"未决"状态
+                retryAfter(backoffMs, lastRequest);
+                return;
+            }
             out.onError(error);
+        }
+
+        /** 重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）：重试绕过 chatRequestTransformer
+         *  不会重新 arm，残留值会被后续无关调用经 wrap() 消费，把流登记到错误会话名下，
+         *  cancelStream 杀错流。 */
+        private void dropStaleSession() {
+            if (cancellation != null) {
+                cancellation.consumeArmed();
+            }
+        }
+
+        /** 退避后原样重试：退避在回调线程同步 sleep——本仓库各流式实现（JDK HttpClient /
+         *  HqaiHttpClient）的解析与回调都在调用方线程上执行，与正常调用同线程族，无死锁风险；
+         *  退避中被中断则放弃重试、以该中断异常收尾。 */
+        private void retryAfter(long backoffMs, ChatRequest request) {
+            try {
+                Thread.sleep(backoffMs);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                log.warn("瞬态重试退避被中断，放弃重试直接收尾: {}", ie.getMessage());
+                out.onError(ie);
+                return;
+            }
+            delegate.chat(request, this);
         }
     }
 

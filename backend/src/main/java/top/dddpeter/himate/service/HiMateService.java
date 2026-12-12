@@ -2451,30 +2451,10 @@ public class HiMateService {
      * 瞬态流式故障判定：超时/断连/上游 5xx-429 一类「重试有意义」的错误。这类错误不该把
      * 回合打成死错误卡——进度已完整落记忆，走自动续跑链路接着做（UPSTREAM_TRANSIENT）。
      * 参数类错误（isMessageParamError）与预算耗尽另有专路，不进本判定。
+     * 委托 {@link MessageSanitizer#isTransientError}（单一事实源，与 LLM 装饰器层的瞬态重试共用）。
      */
     static boolean isTransientStreamError(Throwable err) {
-        for (Throwable t = err; t != null; t = t.getCause()) {
-            String name = t.getClass().getName();
-            if (name.endsWith("TimeoutException") || name.endsWith("ConnectException")
-                    || name.endsWith("HttpTimeoutException") || name.endsWith("ClosedChannelException")
-                    || name.endsWith("SocketException") || name.endsWith("EOFException")) {
-                return true;
-            }
-            String msg = t.getMessage();
-            if (msg != null) {
-                String m = msg.toLowerCase(java.util.Locale.ROOT);
-                if (m.contains("request timed out") || m.contains("connection reset")
-                        || m.contains("broken pipe") || m.contains("timed out")
-                        || m.contains("\"code\":429") || m.contains("\"code\":5")
-                        || m.contains("http 429") || m.contains("http 5")) {
-                    return true;
-                }
-            }
-            if (t.getCause() == t) {
-                break;
-            }
-        }
-        return false;
+        return top.dddpeter.himate.llm.MessageSanitizer.isTransientError(err);
     }
 
     /**

@@ -141,6 +141,65 @@ class SelfHealingStreamingChatModelTest {
     }
 
     @Test
+    void transientErrorRetriesUntilSuccess() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 前 2 次瞬态失败（5xx），第 3 次成功——验证有限重试后收敛
+        delegate.behavior = h -> {
+            if (delegate.requests.size() <= 2) {
+                h.onError(new RuntimeException("HTTP 503 Service Unavailable"));
+            } else {
+                h.onPartialResponse("稳了");
+                h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("稳了")).build());
+            }
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(3, delegate.requests.size(), "2 次瞬态失败后第 3 次成功");
+        assertEquals(List.of("稳了"), outer.tokens);
+        assertEquals("稳了", outer.completed.aiMessage().text());
+        assertNull(outer.error);
+    }
+
+    @Test
+    void transientErrorExhaustsRetriesThenForwards() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 持续瞬态失败——耗尽 MAX_TRANSIENT_RETRIES(2) 次重试后透传给外层收尾
+        delegate.behavior = h -> h.onError(new RuntimeException("HTTP 503 Service Unavailable"));
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(3, delegate.requests.size(), "1 次首发 + 2 次瞬态重试 = 3 次调用");
+        assertNotNull(outer.error, "重试耗尽后应透传给外层");
+        assertTrue(outer.error.getMessage().contains("503"));
+    }
+
+    @Test
+    void transientErrorNoRetryAfterOutputForwarded() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 已输出内容后遇瞬态故障——不得重试（避免下游重复渲染）
+        delegate.behavior = h -> {
+            h.onPartialResponse("半截");
+            h.onError(new RuntimeException("connection reset"));
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size(), "已输出内容后瞬态故障不得重试");
+        assertNotNull(outer.error);
+        assertEquals(1, outer.errorCount);
+    }
+
+    @Test
     void fallsBackToMinimalSequenceAfterTwoFailures() {
         ScriptedStreamingModel delegate = new ScriptedStreamingModel();
         RecordingHandler outer = new RecordingHandler();

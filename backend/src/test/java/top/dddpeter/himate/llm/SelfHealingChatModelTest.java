@@ -121,4 +121,34 @@ class SelfHealingChatModelTest {
         assertTrue(thrown.getMessage().contains("1214"));
         assertEquals(3, delegate.requests.size());
     }
+
+    // ---- 瞬态故障退避重试（超时/断连/5xx）----
+
+    @Test
+    void transientErrorRetriesUntilSuccess() {
+        ScriptedChatModel delegate = new ScriptedChatModel();
+        // 前 2 次瞬态失败（503），第 3 次成功——验证有限重试后收敛
+        delegate.script.add(new RuntimeException("HTTP 503 Service Unavailable"));
+        delegate.script.add(new RuntimeException("HTTP 503 Service Unavailable"));
+        SelfHealingChatModel model = new SelfHealingChatModel(delegate);
+
+        ChatResponse resp = model.chat(dirtyRequest());
+
+        assertEquals("ok", resp.aiMessage().text());
+        assertEquals(3, delegate.requests.size(), "2 次瞬态失败后第 3 次成功");
+    }
+
+    @Test
+    void transientErrorExhaustsRetriesThenThrows() {
+        ScriptedChatModel delegate = new ScriptedChatModel();
+        // 持续瞬态失败——耗尽 MAX_TRANSIENT_RETRIES(2) 次重试后抛出
+        delegate.script.add(new RuntimeException("HTTP 503 Service Unavailable"));
+        delegate.script.add(new RuntimeException("HTTP 503 Service Unavailable"));
+        delegate.script.add(new RuntimeException("HTTP 503 Service Unavailable"));
+        SelfHealingChatModel model = new SelfHealingChatModel(delegate);
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> model.chat(dirtyRequest()));
+        assertTrue(thrown.getMessage().contains("503"));
+        assertEquals(3, delegate.requests.size(), "1 次首发 + 2 次瞬态重试 = 3 次调用");
+    }
 }

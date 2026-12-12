@@ -339,4 +339,40 @@ class MessageSanitizerTest {
         assertFalse(result.changed());
         assertEquals(2, result.messages().size());
     }
+
+    // ---- 瞬态故障判定（isTransientError）----
+
+    @Test
+    void transientErrorDetectsTimeoutExceptions() {
+        assertTrue(MessageSanitizer.isTransientError(new java.net.SocketTimeoutException("read timed out")));
+        assertTrue(MessageSanitizer.isTransientError(new java.net.ConnectException("Connection refused")));
+        assertTrue(MessageSanitizer.isTransientError(new java.io.EOFException("EOF")));
+        assertTrue(MessageSanitizer.isTransientError(new java.nio.channels.ClosedChannelException()));
+    }
+
+    @Test
+    void transientErrorDetectsHttp5xx429Messages() {
+        assertTrue(MessageSanitizer.isTransientError(new RuntimeException("HTTP 503 Service Unavailable")));
+        assertTrue(MessageSanitizer.isTransientError(new RuntimeException("http 502")));
+        assertTrue(MessageSanitizer.isTransientError(new RuntimeException("http 429")));
+        assertTrue(MessageSanitizer.isTransientError(new RuntimeException("{\"code\":429}")));
+        assertTrue(MessageSanitizer.isTransientError(new RuntimeException("request timed out after 30s")));
+        assertTrue(MessageSanitizer.isTransientError(new RuntimeException("connection reset by peer")));
+    }
+
+    @Test
+    void transientErrorWalksCauseChain() {
+        java.net.SocketTimeoutException inner = new java.net.SocketTimeoutException("timed out");
+        RuntimeException wrapper = new RuntimeException("stream failed", inner);
+        assertTrue(MessageSanitizer.isTransientError(wrapper));
+    }
+
+    @Test
+    void transientErrorRejectsNonTransient() {
+        assertFalse(MessageSanitizer.isTransientError(new RuntimeException("余额不足")));
+        assertFalse(MessageSanitizer.isTransientError(new RuntimeException("messages 参数非法")));
+        assertFalse(MessageSanitizer.isTransientError(new RuntimeException("context_length_exceeded")));
+        assertFalse(MessageSanitizer.isTransientError(null));
+        assertFalse(MessageSanitizer.isTransientError(new RuntimeException("something else")));
+    }
 }

@@ -274,6 +274,40 @@ public final class MessageSanitizer {
     }
 
     /**
+     * 是否「瞬态故障」类错误（超时/断连/上游 5xx/429）——重试有意义：网络抖动、网关
+     * 瞬态过载等，原样重试大概率成功。与参数类（修序列）/超限类（压缩记忆）区分。
+     * 单一事实源：{@link SelfHealingChatModel} / {@link SelfHealingStreamingChatModel}
+     * 的瞬态重试与 {@code HiMateService} 的 onError 分流共用本判定。
+     */
+    public static boolean isTransientError(Throwable e) {
+        Throwable t = e;
+        int depth = 0;
+        while (t != null && depth++ < 10) {
+            String name = t.getClass().getName();
+            if (name.endsWith("TimeoutException") || name.endsWith("ConnectException")
+                    || name.endsWith("HttpTimeoutException") || name.endsWith("ClosedChannelException")
+                    || name.endsWith("SocketException") || name.endsWith("EOFException")) {
+                return true;
+            }
+            String msg = t.getMessage();
+            if (msg != null) {
+                String m = msg.toLowerCase(java.util.Locale.ROOT);
+                if (m.contains("request timed out") || m.contains("connection reset")
+                        || m.contains("broken pipe") || m.contains("timed out")
+                        || m.contains("\"code\":429") || m.contains("\"code\":5")
+                        || m.contains("http 429") || m.contains("http 5")) {
+                    return true;
+                }
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+            t = t.getCause();
+        }
+        return false;
+    }
+
+    /**
      * 是否「上下文超限」类错误（provider 400：context_length_exceeded / 超过最大上下文 等）。
      * 与消息参数非法区分：这类错误说明窗口装不下，修序列无用——只能压缩记忆后重发；
      * 估算器对中文偏乐观，只有 provider 的拒绝能校准真实水位（pi 的 overflow 恢复口径）。

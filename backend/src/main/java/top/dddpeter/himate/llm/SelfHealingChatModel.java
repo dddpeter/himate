@@ -21,6 +21,10 @@ import java.util.Set;
 @Slf4j
 public class SelfHealingChatModel implements ChatModel {
 
+    private static final int MAX_TRANSIENT_RETRIES = 2;
+    /** 瞬态重试退避基数（毫秒），实际等待 = 基数 × 尝试序号。 */
+    private static final long TRANSIENT_BACKOFF_BASE_MS = 500;
+
     private final ChatModel delegate;
 
     public SelfHealingChatModel(ChatModel delegate) {
@@ -37,10 +41,33 @@ public class SelfHealingChatModel implements ChatModel {
         return chatWithHealing(request, r -> delegate.chat(r, options));
     }
 
-    /** 净化 → 首次调用 → 参数类错误时原样重试 → 仍拒则降级最小序列兜底。响应出站前过工具守卫。 */
+    /**
+     * 净化 → 调用 → 瞬态故障（超时/断连/5xx/429）原样退避重试有限次，耗尽才抛；
+     * 参数类错误在 {@link #healParamErrors} 内自愈（原样一次后降级最小序列）。
+     * 响应出站前过工具守卫。瞬态与参数分支互斥（参数类先判），单次异常只按一类处理。
+     */
     private ChatResponse chatWithHealing(ChatRequest request,
                                          java.util.function.Function<ChatRequest, ChatResponse> call) {
         ChatRequest prepared = MessageSanitizer.withSanitizedMessages(request);
+        for (int attempt = 1; ; attempt++) {
+            try {
+                return healParamErrors(prepared, call);
+            } catch (Exception e) {
+                // 非瞬态（参数类已内部处理完、或余额/配置等真实故障）立即抛出，不掩盖
+                if (!MessageSanitizer.isTransientError(e) || attempt > MAX_TRANSIENT_RETRIES) {
+                    throw e;
+                }
+                long backoffMs = TRANSIENT_BACKOFF_BASE_MS * attempt;
+                log.warn("同步请求瞬态故障，{}ms 后原样重试: 尝试 {}/{}, error={}",
+                        backoffMs, attempt, MAX_TRANSIENT_RETRIES, summary(e));
+                sleepQuiet(backoffMs);
+            }
+        }
+    }
+
+    /** 参数类错误自愈：原样重试一次（网关偶发误拒），仍拒则降级最小序列兜底。非参数类异常原样抛出。 */
+    private ChatResponse healParamErrors(ChatRequest prepared,
+                                         java.util.function.Function<ChatRequest, ChatResponse> call) {
         try {
             return ToolArgumentNormalizer.guard(call.apply(prepared));
         } catch (Exception first) {
@@ -61,6 +88,16 @@ public class SelfHealingChatModel implements ChatModel {
                         prepared.messages().size(), minimal.messages().size(), summary(second));
                 return ToolArgumentNormalizer.guard(call.apply(minimal));
             }
+        }
+    }
+
+    /** 退避 sleep；被中断则恢复中断标志并抛 {@link IllegalStateException} 收尾（不静默吞中断）。 */
+    private static void sleepQuiet(long ms) {
+        try {
+            Thread.sleep(ms);
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("同步调用退避被中断", ie);
         }
     }
 
