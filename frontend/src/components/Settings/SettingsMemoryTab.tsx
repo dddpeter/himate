@@ -3,10 +3,7 @@ import type { Dispatch, SetStateAction } from 'react'
 import {
   deleteSharedMemory,
   fetchMemoryFile,
-  fetchModelProfiles,
   fetchSharedMemoryConfig,
-  getConfig,
-  putConfig,
   saveMemoryFile,
   saveSharedMemoryConfig,
   searchSharedMemories,
@@ -61,9 +58,6 @@ interface CfgDraft {
 
 const EMPTY_CFG: CfgDraft = { baseUrl: '', apiKey: '', sessionPrefix: 'himate', searchLimit: 5 }
 
-/** 折叠摘要模型 db 键（与后端 AssistantRegistry.SUMMARY_PROFILE_DB_KEY 一致）。 */
-const SUMMARY_PROFILE_KEY = 'agent.memory.summary-profile-id'
-
 /** 记忆 Tab：本机用户画像/长期记忆查看编辑 + 团队共享记忆配置（开关/连通校验）与检索删除。 */
 export default function SettingsMemoryTab() {
   const [user, setUser] = useState<FileEditor>(NEW_EDITOR)
@@ -82,12 +76,6 @@ export default function SettingsMemoryTab() {
   const [cfgError, setCfgError] = useState<string | null>(null)
   const [saveError, setSaveError] = useState<Record<string, string | null>>({})
   const [savedFlash, setSavedFlash] = useState<Record<string, boolean>>({})
-  /** 折叠摘要模型：'' = 跟随会话主模型；profiles 供下拉选择（仅启用档案，停用档案接摘要必败）。 */
-  const [summaryProfileId, setSummaryProfileId] = useState('')
-  const [summaryProfiles, setSummaryProfiles] = useState<{ id: string; name: string; model?: string }[]>([])
-  const [summaryBusy, setSummaryBusy] = useState(false)
-  const [summaryFlash, setSummaryFlash] = useState(false)
-  const [summaryError, setSummaryError] = useState<string | null>(null)
   /** 已发出的检索序号：响应返回时序号已推进则丢弃（防止旧结果覆盖新结果）。 */
   const searchSeq = useRef(0)
   /** savedFlash 的定时器句柄：连续保存时清掉旧 timer，防止上一轮提前关掉本轮提示。 */
@@ -120,35 +108,7 @@ export default function SettingsMemoryTab() {
         searchLimit: cfg.searchLimit,
       })
     })
-    // 折叠摘要模型：db 现值 + 档案清单（加载失败静默，下拉留空即可用主模型）
-    void getConfig(SUMMARY_PROFILE_KEY).then((v) => setSummaryProfileId(v ?? ''))
-    void fetchModelProfiles().then((r) => {
-      if (r?.profiles?.length) {
-        // 只列启用档案：停用档案的供应商/key 可能已不可用，选它摘要必败（后端 resolver 同口径过滤）
-        setSummaryProfiles(
-          r.profiles
-            .filter((p) => p.enabled !== false)
-            .map((p) => ({ id: p.id, name: p.name, model: p.model })),
-        )
-      }
-    })
   }, [loadFile])
-
-  /** 保存折叠摘要模型：写 app_config（后端 db 优先读取，下一回合生效，无需重启）。 */
-  const saveSummaryProfile = async (id: string) => {
-    setSummaryBusy(true)
-    setSummaryError(null)
-    try {
-      await putConfig(SUMMARY_PROFILE_KEY, id)
-      setSummaryProfileId(id)
-      setSummaryFlash(true)
-      setTimeout(() => setSummaryFlash(false), 2000)
-    } catch (e) {
-      setSummaryError(e instanceof Error ? e.message : '保存失败')
-    } finally {
-      setSummaryBusy(false)
-    }
-  }
 
   const retry = (file: FileKind) => {
     setterOf(file)({ ...NEW_EDITOR })
@@ -337,35 +297,6 @@ export default function SettingsMemoryTab() {
       <p className="settings-hint">本机记忆在对话中即时注入（每请求读取），此处修改保存后无需重启。</p>
       {renderEditor('user', '用户画像', '~/.himate/USER.md', user)}
       {renderEditor('longterm', '长期记忆', '~/.himate/MEMORY.md', longterm)}
-
-      <section className="settings-memory__card">
-        <div className="settings-memory__head">
-          <span className="settings-memory__title">折叠摘要模型</span>
-          <span className="settings-memory__meta">
-            {summaryFlash ? '已保存' : summaryProfileId ? '界面已设置' : '跟随会话主模型'}
-          </span>
-        </div>
-        <p className="settings-memory__path">
-          会话记忆折叠（自动压缩）用轻量快模型跑摘要，避免占用会话主模型导致回合卡顿。保存后下一回合生效。
-        </p>
-        <div className="settings-field">
-          <span>摘要模型档案</span>
-          <select
-            value={summaryProfileId}
-            disabled={summaryBusy}
-            onChange={(e) => void saveSummaryProfile(e.target.value)}
-          >
-            <option value="">跟随会话主模型（默认）</option>
-            {summaryProfiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-                {p.model ? ` · ${p.model}` : ''}
-              </option>
-            ))}
-          </select>
-        </div>
-        {summaryError && <p className="settings-memory__path">⚠ {summaryError}</p>}
-      </section>
 
       <section className="settings-memory__card">
         <div className="settings-memory__head">
