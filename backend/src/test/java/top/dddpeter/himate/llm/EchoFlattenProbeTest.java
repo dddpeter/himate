@@ -37,13 +37,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>结论写入本注释（实验后更新）：
  * <b>LangChain4j 1.18 出站序列化 ImageContent 为规范 multipart——未被压平。</b>
  * 实测出站体（target/echo-probe-body.json）：content 数组 = [text part, image_url part
- * （url=data:image/png;base64,..., detail=low）]。框架不是压平层。
- *
- * <p>2026-12-12 二次验证（真实行为探针 .trae/tmp/vision-probe.ps1）：对 agnes 真实端点发
- * 8x8 红 PNG + image_url 直注，模型答 "Red"、usage.image_tokens=64——<b>agnes 网关压平
- * 已修复且按 vision 计价</b>。落地：visionPassthrough 默认开启（pi 同款多模态直注，
- * ImageScale 图像域缩放兜底），个别仍压平的网关由档案显式关闭回退标签路线；
- * loadImage base64 文本工具已废除（164 万 token 乱码链路）。
+ * （url=data:image/png;base64,..., detail=low）]。故 2026-12-12 事故的压平层在特定上游网关
+ * （agnes 等），非框架问题（aideepin 同框架直注正常亦旁证）。分诊落地：ModelProfile
+ * .visionPassthrough 按档案开关（默认关闭走 [image:/path] 标签 + loadImage 工具；
+ * 开启直注且 HiMateService.imageContentOf 受 128KB data URL 预算约束）。
  */
 class EchoFlattenProbeTest {
 

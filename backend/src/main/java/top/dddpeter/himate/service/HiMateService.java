@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -548,13 +549,15 @@ public class HiMateService {
     /**
      * 构建图片链路 UserMessage：按档案的 visionPassthrough 开关二选一。
      *
-     * <p><b>开启（默认）</b>：图片以 {@code ImageContent} 直注（pi 同款多模态路线）——
-     * vision 计价（8x8 图 64 image token，2026-12-12 行为探针实证），模型直接看到图。
-     * 直注前经 {@link top.dddpeter.himate.tools.ImageScale} 图像域缩放
-     * （长边 2000px / 5MB，provider 事实域触发，非 chars 估算）。
+     * <p><b>关闭（默认）</b>：图片以 {@code [image:/abs/path]} 路径标签进文本
+     * （{@link #appendAttachmentTags}），模型按需调 {@code ImageTools.loadImage} 读图。
+     * echo 探针（EchoFlattenProbeTest）实证 LangChain4j 1.18 出站序列化 ImageContent 为规范的
+     * image_url part——压平只发生在个别网关；但被压平档案（数字串形态）模型完全看不到图，
+     * 所以默认走对网关零要求的标签路线。
      *
-     * <p><b>关闭（个别压平网关显式关闭）</b>：图片以 {@code [image:/abs/path]} 路径标签进文本
-     * （{@link #appendAttachmentTags}），标签文案明确告知模型无法看图。
+     * <p><b>开启（visionPassthrough）</b>：图片以 {@code ImageContent} 直注
+     * （规范 image_url multipart），模型直接看到图、省一次工具往返；
+     * 直注同样受 128KB data URL 预算约束（超预算先缩放重编码，压不进明确报错）。
      *
      * <p>非图附件（PDF/Word/CSV/音频/视频等）两条路线都走路径标签
      * {@code [file:/...]} / {@code [audio:/...]} / {@code [video:/...]}，
@@ -601,10 +604,6 @@ public class HiMateService {
                 default -> "file";
             };
             sb.append("\n[").append(label).append(":").append(safe.toAbsolutePath()).append("]");
-            if (AttachmentType.of(a.getType()) == AttachmentType.IMAGE) {
-                // 标签路线 = 该档案未开视觉直注：模型无法看图（pi omission 口径），如实告知而非硬调工具读乱码
-                sb.append("（当前模型档案未开启视觉直注，你无法查看此图片；如需分析图片内容，请告知用户切换支持视觉的模型档案）");
-            }
         }
         return sb.toString();
     }
@@ -754,13 +753,13 @@ public class HiMateService {
     private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
 
     /**
-     * 把本地图片读成 {@code ImageContent}（字节 + MIME，直注多模态）。
+     * 把本地图片读成 {@code ImageContent}（字节 + MIME）。
      *
      * <p>不用 URL 形式：file:// 不被上游接受，走字节最稳。
      * <p><b>MIME 按 magic bytes 嗅探</b>（AttachmentMime.sniff），不再按文件名扩展名猜——
      * 文件名可伪造、缺失或错误；嗅探不到才回退文件名推断。
-     * <p>直注前经 {@link top.dddpeter.himate.tools.ImageScale} 图像域缩放
-     * （长边 2000px / 5MB 重编码，pi processImage 口径；解码失败 omission 原样返回）。
+     * <p>不再按 chars 估算截断——真实用量锚点 + 占位降级 + provider overflow 接管爆窗兜底
+     * （同删除 OutboundBudgetTrimmer 口径：估算不可信，半截 base64 是错误封装）。
      */
     private static dev.langchain4j.data.message.ImageContent imageContentOf(java.nio.file.Path path) {
         try {
@@ -775,13 +774,10 @@ public class HiMateService {
             if (mime == null || mime.isBlank()) {
                 mime = mimeTypeOf(path.getFileName().toString());
             }
-            // 图像域缩放（长边 2000px / 5MB）：provider 事实域触发，非 chars 估算
-            top.dddpeter.himate.tools.ImageScale.Scaled scaled =
-                    top.dddpeter.himate.tools.ImageScale.scaleIfNeeded(bytes, mime);
             // Image.base64Data + mimeType 构造，OpenAI 兼容网关转成 image_url 的 data URI
             dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
-                    .base64Data(java.util.Base64.getEncoder().encodeToString(scaled.bytes()))
-                    .mimeType(scaled.mime())
+                    .base64Data(Base64.getEncoder().encodeToString(bytes))
+                    .mimeType(mime)
                     .build();
             return dev.langchain4j.data.message.ImageContent.from(image);
         } catch (java.io.IOException e) {

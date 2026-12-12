@@ -60,6 +60,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.tools.DocumentTools.class),
                 Mockito.mock(top.dddpeter.himate.tools.TodoTools.class),
                 Mockito.mock(top.dddpeter.himate.web.WebFetchTools.class),
+                Mockito.mock(top.dddpeter.himate.tools.ImageTools.class),
                 Mockito.mock(top.dddpeter.himate.coupon.CouponTools.class),
                 Mockito.mock(top.dddpeter.himate.cron.CronTools.class),
                 Mockito.mock(top.dddpeter.himate.memory.FileChatMemoryStore.class),

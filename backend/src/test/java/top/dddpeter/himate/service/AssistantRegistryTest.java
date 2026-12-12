@@ -108,6 +108,7 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.tools.DocumentTools.class),
                 mock(top.dddpeter.himate.tools.TodoTools.class),
                 mock(top.dddpeter.himate.web.WebFetchTools.class),
+                mock(top.dddpeter.himate.tools.ImageTools.class),
                 mock(top.dddpeter.himate.coupon.CouponTools.class),
                 mock(top.dddpeter.himate.cron.CronTools.class),
                 memoryStore,
