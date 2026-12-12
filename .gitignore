@@ -106,8 +106,15 @@ backend/src/main/resources/static/
 # zcode (other AI agent) local plans
 .zcode/
 
+# Trae / Trae CN agent local skills & working dir
+.trae/
+.trae-cn/
+
 # 本地预览脚手架，不入库
 frontend/preview-tmp/
+
+# 本地产物
+build-output.txt
 
 # ===== 桌面端（desktop/，PLAN-DESKTOP）=====
 desktop/node_modules/
