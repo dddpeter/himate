@@ -15,6 +15,12 @@ set -euo pipefail
 ROOT="$(git rev-parse --show-toplevel)"
 cd "$ROOT/backend"
 
+# msys/Windows bash 的 PATH 里 C:\Windows\System32\sort（Windows 原生 sort.com）会劫持 GNU sort，
+# 把 -u 当成文件名报「系统找不到指定的文件」。显式偏好 /usr/bin/sort（GNU，Linux 与 msys 都在此提供）；
+# 该路径缺失时才回退 PATH 里的 sort（Linux 标准布局必命中，仅防 busybox 类异常环境）。
+SORT_BIN=/usr/bin/sort
+[ -x "$SORT_BIN" ] || SORT_BIN=sort
+
 # JDK21 前置（himate 后端编译运行环境）
 if [[ -d /data/devsoft/jdk-21-latest/bin ]]; then
   export PATH="/data/devsoft/jdk-21-latest/bin:$PATH"
@@ -32,7 +38,7 @@ derive() {
   {
     git diff --name-only HEAD -- src/main/java src/test/java || true
     git diff --name-only origin/main...HEAD -- src/main/java src/test/java || true
-  } | sort -u | awk '
+  } | "$SORT_BIN" -u | awk '
     { sub(/^backend\//, "") }
     /^src\/main\/java\//  {
       sub(/^src\/main\/java\//, ""); sub(/\.java$/, ""); sub(/\/[^/]*$/, ""); gsub(/\//, ".")
@@ -42,7 +48,7 @@ derive() {
       sub(/^src\/test\/java\//, ""); sub(/\.java$/, ""); gsub(/\//, ".")
       if ($0 != "") print $0
     }
-  ' | sort -u | paste -sd, -
+  ' | "$SORT_BIN" -u | paste -sd, -
 }
 
 run_mvn() {
@@ -73,7 +79,8 @@ fi
 NPKG=$(echo "$TESTS" | tr ',' '\n' | grep -c "\*Test$" || true)
 if (( NPKG >= 8 )); then
   echo "改动跨 ${NPKG} 个包，定向不划算，自动升级全量"
-  exec bash "$0" --all
+  # $0 是调用时的相对路径而 cwd 已切到 backend/，必须用仓库根绝对路径
+  exec bash "$ROOT/backend/devtest.sh" --all
 fi
 
 if [[ "$MODE" == "--dry" ]]; then
