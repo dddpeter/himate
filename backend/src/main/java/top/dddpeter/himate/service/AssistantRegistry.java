@@ -173,11 +173,6 @@ public class AssistantRegistry {
     private final double compactThresholdTokens;
     /** 折叠增长门（agent.memory.fold.growth-gate-tokens，≤0=自动）；算法吸收自 billion-context。 */
     private final double foldGateTokens;
-    /** 摘要专用轻量档案 id（agent.memory.summary-profile-id；null=压缩摘要跟随会话主模型）。 */
-    private final String summaryProfileId;
-
-    /** 折叠摘要模型 db 键（app_config；设置页写入，db 优先于 Spring env）。 */
-    static final String SUMMARY_PROFILE_DB_KEY = "agent.memory.summary-profile-id";
 
     /** per-model 压缩覆盖 db 键（app_config JSON：{档案id: {threshold/ceiling/keepRecent/foldGate}}）。 */
     static final String COMPACTION_OVERRIDES_DB_KEY = "agent.memory.compaction-overrides";
@@ -249,7 +244,6 @@ public class AssistantRegistry {
         this.sessionMetaStore = sessionMetaStore;
         this.compactThresholdTokens = env.getProperty("agent.memory.compact-threshold-tokens", Double.class, 24_000d);
         this.foldGateTokens = env.getProperty("agent.memory.fold.growth-gate-tokens", Double.class, 0d);
-        this.summaryProfileId = env.getProperty("agent.memory.summary-profile-id");
         log.info("AssistantRegistry 初始化: webSearch={} memoryTools={} skills={} compactThreshold={}tok foldGate={}tok",
                 webSearchTool != null ? "on" : "off",
                 memoryTools != null ? "on" : "off",
@@ -1000,25 +994,6 @@ public class AssistantRegistry {
             memory.setCurrentTaskSupplier(currentTaskSuppliers.get(k));
             // 已读保护探针：窗口内读过文件时，压缩降级不碰 readFile 结果（治「读了又忘再读」）
             memory.setRecentReadProbe(() -> fileTools.wasReadRecently(k));
-            // 摘要专用轻量档案：db 优先（设置页「折叠摘要模型」写 app_config，改后下回合生效），
-            // 回退 Spring env（application.yml / 环境变量），都空 = 跟随会话主模型
-            memory.setSummaryProfile(
-                    () -> {
-                        String db = sessionMetaStore.getConfig(SUMMARY_PROFILE_DB_KEY);
-                        if (db != null && !db.isBlank()) {
-                            return db;
-                        }
-                        return summaryProfileId;
-                    },
-                    pid -> {
-                        top.dddpeter.himate.model.ModelProfile p = profileCatalog.findById(pid);
-                        // 停用档案不接摘要：供应商/key 可能已不可用，用了必败且不会回退——返回 null 走主模型
-                        if (p == null || !p.enabledOrDefault()) {
-                            return null;
-                        }
-                        return new AutoCompactingChatMemory.ModelProfileRef(
-                                p, modelFactory::chatModelOf, modelFactory::streamingChatModelOf);
-                    });
             // per-model 压缩覆盖：app_config JSON 现读（5s TTL 内由记忆侧缓存），坏 JSON 按无覆盖
             memory.setCompactionOverridesSupplier(() -> {
                 String json = sessionMetaStore.getConfig(COMPACTION_OVERRIDES_DB_KEY);

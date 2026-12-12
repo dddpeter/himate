@@ -286,18 +286,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
     private final java.util.concurrent.atomic.AtomicInteger idSeq = new java.util.concurrent.atomic.AtomicInteger();
     /** 当前生效的压缩总时限（默认 {@link #SUMMARY_TIMEOUT_MS}，单测可调）。 */
     volatile long summaryTimeoutMs = SUMMARY_TIMEOUT_MS;
-    /** 摘要专用档案 id 供给（agent.memory.summary-profile-id，AssistantRegistry 注入；null=跟随会话模型）。 */
-    private volatile java.util.function.Supplier<String> summaryProfileIdSupplier;
-    /** 按档案 id 解析出摘要模型引用（含模型构建函数）；解析失败返回 null（回退会话模型）。 */
-    private volatile java.util.function.Function<String, ModelProfileRef> summaryProfileResolver;
-
-    /** 注入摘要专用档案配置（轻量快模型）；supplier 返回空/档案不存在时回退会话模型。 */
-    public void setSummaryProfile(java.util.function.Supplier<String> profileIdSupplier,
-                                  java.util.function.Function<String, ModelProfileRef> resolver) {
-        this.summaryProfileIdSupplier = profileIdSupplier;
-        this.summaryProfileResolver = resolver;
-    }
-
     /**
      * per-model 压缩参数覆盖供给（pi 的 getCompactionSettings(model) 口径）：supplier 每次阈值
      * 解析（5s TTL）时现读——改 app_config 下回合生效，无需重启。null/EMPTY = 无覆盖。
@@ -1182,21 +1170,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
             return null;
         }
 
-        ModelProfileRef ref = null;
-        // 摘要专用轻量档案（agent.memory.summary-profile-id）：压缩是纯归纳任务，用会话主模型
-        // （重/推理档）既慢又贵——日志实证 166 条×5 块 120s 必超时。配置存在且解析成功时覆盖。
-        String summaryProfileId = summaryProfileIdSupplier == null ? null : summaryProfileIdSupplier.get();
-        if (summaryProfileId != null && !summaryProfileId.isBlank() && summaryProfileResolver != null) {
-            ModelProfileRef override = summaryProfileResolver.apply(summaryProfileId);
-            if (override != null) {
-                ref = override;
-            } else {
-                log.warn("摘要档案 {} 不存在/不可用，回退会话模型压缩: id={}", summaryProfileId, memoryId);
-            }
-        }
-        if (ref == null) {
-            ref = profileSupplier.apply(null);
-        }
+        ModelProfileRef ref = profileSupplier.apply(null);
         if (ref == null || ref.profile() == null) {
             log.debug("无可用摘要档案，跳过压缩: id={}", memoryId);
             return null;

@@ -792,52 +792,8 @@ class AutoCompactingChatMemoryTest {
         assertEquals(List.of("compacting", "compacted"), phases(f2), "增量 8.4 万 ≥ 封顶门 8 万应折叠");
     }
 
-    @Test
-    void 摘要档案解析失败回退会话主模型压缩照常() {
-        // 设置页配置了摘要档案 id，但档案已被删除/停用（resolver 返回 null）→ 回退会话主模型，压缩不致失败
-        List<ChatMessage> seed = bigHistory(6);
-        var profile = new top.dddpeter.himate.model.ModelProfile();
-        profile.setStreaming(false);
-        profile.setContextWindow(10_000L); // 阈值 6000，增长门 3000 → 必触发
-        FakeSummaryModel model = new FakeSummaryModel("主模型摘要。");
-        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
-                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> model, p -> new FakeStreamingModel("s"));
-        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
-        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 1, newStore(newDb(true)), events::add);
-        m.setSummaryProfile(() -> "gone-profile", pid -> null);
-        m.bindStore(new InMemoryStore(seed));
-
-        m.add(UserMessage.from("新问题"));
-
-        assertEquals(List.of("compacting", "compacted"), phases(events), "回退主模型后压缩照常");
-        assertTrue(model.prompts.size() >= 1, "摘要应走会话主模型");
-    }
-
-    @Test
-    void 摘要优先走专用档案而非会话主模型() {
-        // 配置的摘要档案解析成功 → 摘要走专用档案，会话主模型不被占用（治回合卡顿）
-        List<ChatMessage> seed = bigHistory(6);
-        var profile = new top.dddpeter.himate.model.ModelProfile();
-        profile.setStreaming(false);
-        profile.setContextWindow(10_000L);
-        FakeSummaryModel mainModel = new FakeSummaryModel("主模型摘要。");
-        FakeSummaryModel summaryModel = new FakeSummaryModel("专用档案摘要。");
-        UnaryOperator<AutoCompactingChatMemory.ModelProfileRef> supplier =
-                ref -> new AutoCompactingChatMemory.ModelProfileRef(profile, p -> mainModel, p -> new FakeStreamingModel("s"));
-        List<AutoCompactingChatMemory.CompactionEvent> events = new ArrayList<>();
-        AutoCompactingChatMemory m = new AutoCompactingChatMemory("test-session", supplier, 1, newStore(newDb(true)), events::add);
-        var summaryProfile = new top.dddpeter.himate.model.ModelProfile();
-        summaryProfile.setStreaming(false);
-        m.setSummaryProfile(() -> "summary-profile",
-                pid -> new AutoCompactingChatMemory.ModelProfileRef(summaryProfile, p -> summaryModel, null));
-        m.bindStore(new InMemoryStore(seed));
-
-        m.add(UserMessage.from("新问题"));
-
-        assertEquals(List.of("compacting", "compacted"), phases(events));
-        assertTrue(summaryModel.prompts.size() >= 1, "摘要应走专用档案");
-        assertEquals(0, mainModel.prompts.size(), "会话主模型不应被摘要调用");
-    }
+    // 摘要专用档案三级链已删除（2026-12-12）：压缩摘要恒跟随会话主模型，
+    // 相关两个用例（档案解析失败回退/优先专用档案）随之移除
 
     @Test
     void 大增量摘要字数上限8000_与增长门联动() {
