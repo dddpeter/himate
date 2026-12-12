@@ -317,12 +317,14 @@ class AutoCompactingChatMemoryTest {
 
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
-        Fixture f = fixture("摘要", seed, store, 24_000); // 默认阈值
+        // fixture 无窗口档案 → 走 FALLBACK_CONTEXT_WINDOW=256K 兜底（threshold 153600），
+        // est 4.6 万不触发降级/阈值压缩；但增量 4.6 万 ≥ 自动增长门 2 万 → growth-gate 折叠。
+        // 用 per-model 覆盖还原「小窗口档案」场景，验证工具输出体量触发占位降级：
+        var overrides = new top.dddpeter.himate.memory.CompactionOverrides(24_000d, 34_000d, null, null);
+        Fixture f = fixture("摘要", seed, store, 24_000);
+        f.memory().setCompactionOverridesSupplier(() -> overrides);
         f.memory().add(UserMessage.from("继续"));
 
-        // 新行为：FALLBACK_CONTEXT_WINDOW=40K 兜底窗口 → degradeCeiling=34000 先于压缩触发，
-        // 把工具结果占位把水位压到 24000（compactThreshold）以下，压缩不再需要。
-        // 降级是零依赖防线——摘要压缩持续超时/失败时也能把水位压下来。
         List<String> phases = phases(f);
         assertTrue(phases.contains("degraded"), "大工具输出应触发降级占位: " + phases);
         // 降级只换正文本体（保留消息槽），不删条数——检查 token 水位降到安全值即可

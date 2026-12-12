@@ -57,8 +57,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     /** 兜底硬上限（条数，含 system）：压缩失败/滞后时的最后防线。 */
     static final int HARD_MAX_MESSAGES = 200;
-    /** contextWindow 探测失败时的兜底窗口（256K），供 compactThreshold/degradeCeiling 按比例联动。 */
-    static final long FALLBACK_CONTEXT_WINDOW = 40_000L;
+    /**
+     * contextWindow 探测失败时的兜底窗口（256K），供 compactThreshold/degradeCeiling 按比例联动。
+     * 往大了估、不往小了估：偏小会让大窗口模型 2.4 万 tok 就折叠（上午事故模型 agnes-3.0-flash
+     * 实际 524288 窗口，40K 兜底只用了 5% 就开始折）；偏大的风险（真实窗口小于兜底撞 400）
+     * 由 overflow 恢复链路兜住——provider 400 → markContextOverflow 强制折叠 + 重试。
+     * 需要精确值时用 agent.memory.compaction-overrides 按档案覆盖。
+     */
+    static final long FALLBACK_CONTEXT_WINDOW = 256_000L;
     /**
      * 保留区最近原文 token 预算（Pi 风格 keepRecentTokens=12K）：从尾部往前累计到预算，
      * 之前的全折叠。防止「按条数 KEEP_RECENT=8 但其中 2 条是 100KB+ readFile 输出 →
