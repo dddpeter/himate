@@ -1,7 +1,7 @@
 # HiMate local MSI deploy (ASCII only - GBK-safe)
 # Steps: stop app+sidecar -> backup desktop.env -> elevated silent install -> restore -> report
 $ErrorActionPreference = 'Stop'
-$msi = 'D:\code\himate\desktop\src-tauri\target\release\bundle\msi\HiMate_0.2.83_x64_en-US.msi'
+$msi = 'D:\code\himate\desktop\src-tauri\target\release\bundle\msi\HiMate_0.2.84_x64_en-US.msi'
 $out = 'D:\code\himate\desktop\deploy-result.txt'
 $vlog = 'D:\code\himate\desktop\deploy-msi.log'
 $envFile = 'D:\apps\himate\resources\desktop.env'
