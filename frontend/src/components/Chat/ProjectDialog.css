@@ -1,0 +1,252 @@
+/* ===== 项目对话框 — 从 Sidebar.css 拆分（Phase 1 收敛 3.6） ===== */
+.project-dialog__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: var(--shadow-scrim);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.project-dialog {
+  width: min(680px, calc(100vw - 48px));
+  max-height: calc(100vh - 96px);
+  overflow-y: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.project-dialog__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.project-dialog__title {
+  font-size: var(--sidebar-text-base);
+  font-weight: 600;
+  color: var(--color-text);
+}
+.project-dialog__close {
+  background: none;
+  border: none;
+  color: var(--color-faint);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: var(--sidebar-text-xs);
+}
+.project-dialog__close:hover {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.project-dialog__field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-text-secondary);
+}
+.project-dialog__field > em {
+  font-style: normal;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-faint);
+}
+.project-dialog__field input {
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  padding: 8px 10px;
+  font-size: var(--sidebar-text-sm);
+  outline: none;
+}
+.project-dialog__field input:focus {
+  border-color: var(--color-primary);
+}
+.project-dialog__advanced-toggle {
+  background: none;
+  border: none;
+  text-align: left;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-muted);
+  cursor: pointer;
+  padding: 2px 0;
+}
+.project-dialog__advanced-toggle:hover {
+  color: var(--color-text);
+}
+.project-dialog__env {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.project-dialog__env > em {
+  font-style: normal;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-faint);
+}
+.project-dialog__env-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.project-dialog__env-key {
+  flex: 2;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  padding: 6px 8px;
+  font-size: var(--sidebar-text-xs);
+  outline: none;
+  min-width: 0;
+}
+.project-dialog__env-value {
+  flex: 3;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  padding: 6px 8px;
+  font-size: var(--sidebar-text-xs);
+  outline: none;
+  min-width: 0;
+}
+.project-dialog__env-key:focus,
+.project-dialog__env-value:focus {
+  border-color: var(--color-primary);
+}
+.project-dialog__env-del {
+  background: none;
+  border: none;
+  color: var(--color-faint);
+  cursor: pointer;
+  padding: 4px 6px;
+  border-radius: 6px;
+  font-size: var(--sidebar-text-xs);
+}
+.project-dialog__env-del:hover {
+  color: var(--color-error);
+  background: rgba(229, 72, 77, 0.1);
+}
+.project-dialog__env-add {
+  align-self: flex-start;
+  background: none;
+  border: 1px dashed var(--color-border);
+  border-radius: 8px;
+  color: var(--color-muted);
+  cursor: pointer;
+  padding: 4px 10px;
+  font-size: var(--sidebar-text-xs);
+}
+.project-dialog__env-add:hover {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+}
+.project-dialog__error {
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-error);
+  margin: 0;
+}
+.project-dialog__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+}
+.project-dialog__btn {
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  padding: 7px 14px;
+  font-size: var(--sidebar-text-sm);
+}
+.project-dialog__btn:hover {
+  color: var(--color-text);
+}
+.project-dialog__btn--primary {
+  background: var(--grad-accent);
+  border-color: transparent;
+  color: #fff;
+}
+.project-dialog__btn--primary:hover {
+  color: #fff;
+  filter: brightness(1.08);
+}
+.project-dialog__btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+/* 项目对话框：多目录行 */
+.project-dialog__dir-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  padding: 5px 8px;
+}
+.project-dialog__dir-path {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  text-align: left;
+}
+.project-dialog__dir-primary {
+  font-style: normal;
+  flex-shrink: 0;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-primary);
+  border: 1px solid currentColor;
+  border-radius: 6px;
+  padding: 0 5px;
+}
+.project-dialog__dir-del {
+  background: none;
+  border: none;
+  color: var(--color-faint);
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 6px;
+  font-size: var(--sidebar-text-xs);
+  flex-shrink: 0;
+}
+.project-dialog__dir-del:hover {
+  color: var(--color-error);
+  background: rgba(229, 72, 77, 0.1);
+}
+.project-dialog__dir-add {
+  display: flex;
+  gap: 6px;
+}
+.project-dialog__dir-add input {
+  flex: 1;
+  min-width: 0;
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border);
+  border-radius: 8px;
+  color: var(--color-text);
+  padding: 6px 8px;
+  font-size: var(--sidebar-text-xs);
+  outline: none;
+}
+.project-dialog__dir-add input:focus {
+  border-color: var(--color-primary);
+}
+.project-dialog__btn--browse {
+  flex-shrink: 0;
+  white-space: nowrap;
+}

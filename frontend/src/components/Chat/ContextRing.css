@@ -33,13 +33,10 @@
 }
 
 .ctx-ring--busy .ctx-ring__arc {
-  animation: ctx-ring-breathe 1.6s ease-in-out infinite;
+  animation: breathe-soft 1.6s ease-in-out infinite;
 }
 
-@keyframes ctx-ring-breathe {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
-}
+/* ctx-ring-breathe 已统一到 index.css 的 breathe-soft（微小 opacity 差异在视觉上不可分辨） */
 
 .ctx-ring__tip {
   position: absolute;

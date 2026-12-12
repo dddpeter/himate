@@ -53,14 +53,11 @@
   height: 7px;
   border-radius: 50%;
   background: var(--color-primary);
-  animation: turn-process-pulse 1.2s ease-in-out infinite;
+  animation: breathe-scale 1.2s ease-in-out infinite;
   flex-shrink: 0;
 }
 
-@keyframes turn-process-pulse {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.35; transform: scale(0.8); }
-}
+/* turn-process-pulse 已统一到 index.css 的 breathe-scale */
 
 .turn-process__state {
   white-space: nowrap;
@@ -236,7 +233,7 @@
 .turn-process__row-status--running {
   background: color-mix(in srgb, var(--color-warning) 12%, transparent);
   color: var(--color-warning);
-  animation: turn-process-pulse 1.2s ease-in-out infinite;
+  animation: breathe-scale 1.2s ease-in-out infinite;
 }
 
 .turn-process__row-status--error {

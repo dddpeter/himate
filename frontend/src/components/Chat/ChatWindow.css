@@ -90,7 +90,7 @@
 .chat-header__status.busy .chat-header__status-dot {
   background: var(--color-warning);
   box-shadow: 0 0 6px color-mix(in srgb, var(--color-warning) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--color-warning) 14%, transparent);
-  animation: pulse 1.4s ease-in-out infinite;
+  animation: breathe-soft 1.4s ease-in-out infinite;
 }
 
 /* 会话连线窗口数徽章：与状态文本同字号同色调，图标+数字（含本窗口） */
@@ -108,10 +108,7 @@
   opacity: 0.85;
 }
 
-@keyframes pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.5; }
-}
+/* pulse 动画已统一到 index.css 的 breathe-soft（保留 0.5 opacity 差异） */
 
 /* ===== 消息区 ===== */
 .chat-body {

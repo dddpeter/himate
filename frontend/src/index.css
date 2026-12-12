@@ -836,3 +836,24 @@ a:hover {
 .global-tip--visible {
   opacity: 1;
 }
+
+/* ============================================================
+ * 统一 keyframes — 收敛 Phase 1（docs/plans/frontend-design-simplification.md 3.1）
+ * 7 个重复呼吸 keyframes → 2 个；2 个重复旋转 → 1 个
+ * 组件层全部改为 animation: breathe / breathe-scale / spin
+ * ============================================================ */
+@keyframes breathe {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+@keyframes breathe-soft {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.5; }
+}
+@keyframes breathe-scale {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.35; transform: scale(0.8); }
+}
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}

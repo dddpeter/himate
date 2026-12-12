@@ -307,12 +307,7 @@
   flex: none;
   border-radius: 50%;
   background: var(--color-primary);
-  animation: input-area-pulse 1.4s ease-in-out infinite;
-}
-
-@keyframes input-area-pulse {
-  0%, 100% { opacity: 0.35; }
-  50% { opacity: 1; }
+  animation: breathe 1.4s ease-in-out infinite;
 }
 
 .input-area__stop-square {
@@ -412,11 +407,9 @@
   /* 兜底：不支持相对颜色语法的内核仍用次文本色 */
   color: var(--color-text-secondary);
 }
-/* 模型名显示主题色的互补色（oklch 色相 +180，自动跟随 5 套主题的 --color-primary） */
-@supports (color: oklch(from red l c h)) {
-  .input-area__toolbar .model-picker__name {
-    color: oklch(from var(--color-primary) l c calc(h + 180));
-  }
+/* 模型名显示主题色的互补色（已提升为全局 token --color-complement，避免 oklch(from ...) 浏览器兼容问题） */
+.input-area__toolbar .model-picker__name {
+  color: var(--color-complement);
 }
 /* 箭头同步缩小，避免小字号下箭头显大 */
 .input-area__toolbar .model-picker__chevron {

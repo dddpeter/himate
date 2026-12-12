@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { ProjectDto } from '../../api/client'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
+import './ProjectDialog.css'
 
 interface Props {
   open: boolean

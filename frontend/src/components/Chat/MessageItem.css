@@ -153,7 +153,7 @@
 }
 
 .message-rounds--live .message-rounds__icon {
-  animation: rounds-pulse 1.6s ease-in-out infinite;
+  animation: breathe 1.6s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -162,10 +162,7 @@
   }
 }
 
-@keyframes rounds-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
-}
+/* rounds-pulse 已统一到 index.css 的 breathe */
 
 /* ---- 用户消息：三角对立配色（底/边框/悬浮动作色全走 --color-triad-a = 主题色 H+120°）---- */
 .message-item--user .message-bubble {
@@ -347,13 +344,12 @@
   color: oklch(0.68 0.16 82);
   font-weight: 600;
 }
-@supports (color: oklch(from red l c h)) {
-  .message-text th {
-    --th-complement: oklch(from var(--color-primary) l c calc(h + 180));
-    background: color-mix(in srgb, var(--th-complement) 22%, var(--color-surface));
-    border-bottom: 1px solid color-mix(in srgb, var(--th-complement) 55%, transparent);
-    color: var(--th-complement);
-  }
+/* 表头互补色已提升为全局 token --color-complement，删除 oklch(from ... calc(h+180)) 重复推导 */
+.message-text th {
+  background: color-mix(in srgb, var(--color-complement) 22%, var(--color-surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--color-complement) 55%, transparent);
+  color: var(--color-complement);
+  font-weight: 600;
 }
 
 /* 表格斑马纹：偶数行淡主色，随主题 */
