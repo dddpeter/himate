@@ -26,6 +26,7 @@ import top.dddpeter.himate.model.ModelProfile;
 import top.dddpeter.himate.skills.SkillRegistry;
 import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
+import top.dddpeter.himate.tools.DocumentTools;
 import top.dddpeter.himate.tools.FileTools;
 import top.dddpeter.himate.tools.ImageTools;
 import top.dddpeter.himate.tools.TodoTools;
@@ -119,6 +120,7 @@ public class AssistantRegistry {
     private final SkillTools skillTools;
     private final ShellTools shellTools;
     private final FileTools fileTools;
+    private final DocumentTools documentTools;
     private final TodoTools todoTools;
     private final WebFetchTools webFetchTools;
     private final ImageTools imageTools;
@@ -198,6 +200,7 @@ public class AssistantRegistry {
                              SkillTools skillTools,
                              ShellTools shellTools,
                              FileTools fileTools,
+                             DocumentTools documentTools,
                              TodoTools todoTools,
                              WebFetchTools webFetchTools,
                              ImageTools imageTools,
@@ -227,6 +230,7 @@ public class AssistantRegistry {
         this.skillTools = skillTools;
         this.shellTools = shellTools;
         this.fileTools = fileTools;
+        this.documentTools = documentTools;
         this.todoTools = todoTools;
         this.webFetchTools = webFetchTools;
         this.imageTools = imageTools;
@@ -873,6 +877,7 @@ public class AssistantRegistry {
                 tools.add(historyRecallTools);
                 tools.add(shellTools);
                 tools.add(fileTools);
+                tools.add(documentTools);
                 tools.add(todoTools);
                 tools.add(webFetchTools);
                 tools.add(imageTools);
@@ -887,6 +892,7 @@ public class AssistantRegistry {
                 tools.add(historyRecallTools);
                 tools.add(shellTools);
                 tools.add(fileTools);
+                tools.add(documentTools);
                 tools.add(todoTools);
                 tools.add(webFetchTools);
                 tools.add(imageTools);

@@ -465,7 +465,47 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         return mime != null && mime.startsWith("image/");
     }
 
-    /** 纯附件消息（无文字）的默认提问：图片留空（视觉分支自带默认提问），文件请解析。 */
+    /** 嗅探出的 MIME 是否是音频。 */
+    private static boolean isAudioMime(String mime) {
+        return mime != null && mime.startsWith("audio/");
+    }
+
+    /** 嗅探出的 MIME 是否是视频。 */
+    private static boolean isVideoMime(String mime) {
+        return mime != null && mime.startsWith("video/");
+    }
+
+    /**
+     * 附件分类：优先按嗅探出的 MIME 定类别（isImageMime/isAudioMime/isVideoMime），
+     * 嗅探不出时回退到飞书 msgType；都不确定时归为 "file"（普通文件）。
+     * 返回值固定为 image / audio / video / file，供下游 helper 按类分流路径标签。
+     */
+    private static String resolveAttachmentType(String mime, String msgType) {
+        if (isImageMime(mime)) {
+            return "image";
+        }
+        if (isAudioMime(mime)) {
+            return "audio";
+        }
+        if (isVideoMime(mime)) {
+            return "video";
+        }
+        // 嗅探无结果时回退 msgType（飞书在语音/视频消息上 msgType 明确）
+        if (mime == null || mime.isEmpty()) {
+            if ("image".equals(msgType)) {
+                return "image";
+            }
+            if ("audio".equals(msgType)) {
+                return "audio";
+            }
+            if ("media".equals(msgType)) {
+                return "video";
+            }
+        }
+        return "file";
+    }
+
+    /** 纯附件消息（无文字）的默认提问：图片留空（视觉分支自带默认提问），其余请解析。 */
     static String defaultAttachmentPrompt(String msgType) {
         return "image".equals(msgType) ? "" : "请解析这个文件。";
     }
@@ -495,11 +535,6 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                     text = appendNote(text, "（群聊中请 @机器人 以发送附件）");
                 } else {
                     for (ChannelAttachment att : attachments) {
-                        if ("audio".equals(att.msgType()) || "media".equals(att.msgType())) {
-                            // 语音/视频一期不支持（DESIGN §二.2 非目标）：提示语与下载失败明确区分
-                            text = appendNote(text, "（暂不支持语音/视频，请发文字或文件）");
-                            continue;
-                        }
                         AttachmentDownloadResult res = feishuChannel.downloadResource(
                                 msg.messageId(), att.resourceKey(), att.msgType(), att.fileName());
                         if (!res.ok()) {
@@ -520,10 +555,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                             ChatRequest.Attachment a = new ChatRequest.Attachment();
                             a.setName(name);
                             a.setPath(stored);
-                            // 图片分流（DESIGN §2.3 D5）：按嗅探出的 MIME 判图——名为 .jpg 实为 PDF 的
-                            // 伪装文件不能进视觉分支；嗅探不出才回退 msgType
-                            a.setType(isImageMime(mime) || (mime.isEmpty() && "image".equals(att.msgType()))
-                                    ? "image" : ext);
+                            // 分类分流（DESIGN §2.3 D5 + V2）：按嗅探出的 MIME 判类别——
+                            // 名为 .jpg 实为 PDF 的伪装文件不能进视觉分支；嗅探不出才回退 msgType
+                            a.setType(resolveAttachmentType(mime, att.msgType()));
                             collected.add(a);
                         } catch (Exception e) {
                             log.warn("渠道附件落盘失败: {}", e.getMessage());

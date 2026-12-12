@@ -456,7 +456,7 @@ public class HiMateService {
         HiMateAssistant assistant = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
         String answer;
         try {
-            answer = assistant.chat(request.getMessage(), sessionId);
+            answer = assistant.chat(messageWithTags(request), sessionId);
         } catch (top.dddpeter.himate.llm.ToolLoopAbortedError e) {
             log.warn("工具重复调用死循环熔断终止: {}", e.getMessage());
             return ChatResponse.error("检测到工具重复调用死循环，已强制终止本回合；请换问法重试或检查任务前提。", sessionId);
@@ -471,7 +471,7 @@ public class HiMateService {
         ProfileRef ref = resolveProfile(request);
         try {
             String report = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH)
-                    .research(request.getMessage(), sessionId);
+                    .research(messageWithTags(request), sessionId);
             return ChatResponse.text(report, sessionId);
         } catch (top.dddpeter.himate.llm.ToolLoopAbortedError e) {
             log.warn("工具重复调用死循环熔断终止: {}", e.getMessage());
@@ -537,37 +537,121 @@ public class HiMateService {
     }
 
     /**
-     * 构建带图片路径标签的 UserMessage：文本（含文档附件解析拼接）+ [image:/abs/path] 标签。
+     * 构建带附件路径标签的 UserMessage：用户文本 + 按附件 type 注入路径标签。
      *
-     * <p>不再以 {@code ImageContent} 形式直接注入图片——该路线经 LangChain4j → 上游代理
+     * <p>图片不再以 {@code ImageContent} 形式直接注入——该路线经 LangChain4j → 上游代理
      * 序列化时被压平成纯文本 base64，模型只看到数字串、看不到图。
      * 改为在 Content 里留 {@code [image:/abs/path]} 路径标签，由模型按需调
      * {@code ImageTools.loadImage} 把图片读成 base64 data URL。
      *
-     * <p>picoclaw 实证：这个策略规避了所有框架层序列化问题，且与 tool result 链路天然兼容——
-     * loadImage 的结果作为 tool output 进入上下文，上游代理原样透传文本给模型。
+     * <p>非图附件（PDF/Word/CSV/音频/视频等）同样不再后端自动解析文本注入，
+     * 一律走路径标签 {@code [file:/...]} / {@code [audio:/...]} / {@code [video:/...]}，
+     * 模型按需调 readFile / grep / parseDocument 等工具处理（picoclaw 实证）。
+     *
+     * <p>DOCQA 链路独立走 {@code answerAboutDocument} 分流，不经过这里。
      */
     private dev.langchain4j.data.message.UserMessage buildMultimodalMessage(ChatRequest request) {
         String text = request.getMessage() == null || request.getMessage().isBlank()
                 ? "请描述这张图片的内容。" : request.getMessage();
+        return dev.langchain4j.data.message.UserMessage.from(appendAttachmentTags(text, request));
+    }
+
+    /**
+     * 给一段用户文本追加附件路径标签：按 type 分 image/file/audio/video 注入。
+     * 非图附件不再后端自动 parseDocument 注入文本，改为模型按需调工具。
+     *
+     * <p>安全校验走 {@link #safeFilePath}（路径穿越 + 存储根目录 + 文件可读）。
+     */
+    String appendAttachmentTags(String text, ChatRequest request) {
         StringBuilder sb = new StringBuilder(text);
-        for (ChatRequest.Attachment doc : docAttachments(request)) {
-            try {
-                String parsed = documentTools.parseDocument(doc.getPath(), doc.getType());
-                sb.append("\n\n【附件文档：").append(doc.getName() == null ? doc.getPath() : doc.getName()).append("】\n")
-                        .append(parsed);
-            } catch (Exception e) {
-                log.warn("图文混发文档解析失败: {} ({}) {}", doc.getPath(), doc.getType(), e.getMessage());
-                sb.append("\n\n【附件文档：").append(doc.getName() == null ? doc.getPath() : doc.getName())
-                        .append("】解析失败: ").append(e.getMessage());
+        java.util.List<ChatRequest.Attachment> all = allAttachments(request);
+        for (ChatRequest.Attachment a : all) {
+            if (a == null || a.getPath() == null || a.getPath().isBlank()) {
+                continue;
+            }
+            java.nio.file.Path safe = safeFilePath(a.getPath());
+            String label = switch (AttachmentType.of(a.getType())) {
+                case IMAGE -> "image";
+                case AUDIO -> "audio";
+                case VIDEO -> "video";
+                default -> "file";
+            };
+            sb.append("\n[").append(label).append(":").append(safe.toAbsolutePath()).append("]");
+        }
+        return sb.toString();
+    }
+
+    /** 把 ChatRequest.message 兜底 null 为空串后追加附件路径标签（给 chat/research 链路复用）。 */
+    private String messageWithTags(ChatRequest request) {
+        String text = request.getMessage() == null ? "" : request.getMessage();
+        return appendAttachmentTags(text, request);
+    }
+
+    /** 统一收附件：attachments 优先，旧单字段 filePath/fileType 兜底。 */
+    private static java.util.List<ChatRequest.Attachment> allAttachments(ChatRequest request) {
+        java.util.List<ChatRequest.Attachment> all = new java.util.ArrayList<>();
+        if (request.getAttachments() != null) {
+            for (ChatRequest.Attachment a : request.getAttachments()) {
+                if (a != null && a.getPath() != null && !a.getPath().isBlank()) {
+                    all.add(a);
+                }
             }
         }
-        // 注入图片路径标签（替代 ImageContent）
-        for (String path : imagePathList(request)) {
-            java.nio.file.Path safe = safeImagePath(path);
-            sb.append("\n[image:").append(safe.toAbsolutePath()).append("]");
+        if (all.isEmpty() && request.getFilePath() != null && !request.getFilePath().isBlank()) {
+            ChatRequest.Attachment legacy = new ChatRequest.Attachment();
+            legacy.setName(null);
+            legacy.setPath(request.getFilePath());
+            legacy.setType(request.getFileType());
+            all.add(legacy);
         }
-        return dev.langchain4j.data.message.UserMessage.from(sb.toString());
+        return all;
+    }
+
+    /** 附件分类常量：ChannelInboundDispatcher 写入 ChatRequest.Attachment.type 固定用这些值。 */
+    enum AttachmentType {
+        IMAGE, AUDIO, VIDEO, FILE;
+
+        static AttachmentType of(String type) {
+            if (type == null || type.isBlank()) {
+                return FILE;
+            }
+            String t = type.toLowerCase();
+            if (t.equals("image")) {
+                return IMAGE;
+            }
+            if (t.equals("audio")) {
+                return AUDIO;
+            }
+            if (t.equals("video")) {
+                return VIDEO;
+            }
+            // 旧前端 / 历史重发可能传扩展名（pdf/docx/mp3），按扩展名特征归类
+            if (isAudioExt(t)) {
+                return AUDIO;
+            }
+            if (isVideoExt(t)) {
+                return VIDEO;
+            }
+            if (isImageExt(t)) {
+                return IMAGE;
+            }
+            return FILE;
+        }
+
+        private static boolean isImageExt(String ext) {
+            return ext.equals("png") || ext.equals("jpg") || ext.equals("jpeg") || ext.equals("gif")
+                    || ext.equals("webp") || ext.equals("bmp") || ext.equals("ico") || ext.equals("heic");
+        }
+
+        private static boolean isAudioExt(String ext) {
+            return ext.equals("mp3") || ext.equals("ogg") || ext.equals("wav") || ext.equals("flac")
+                    || ext.equals("m4a") || ext.equals("aac") || ext.equals("wma");
+        }
+
+        private static boolean isVideoExt(String ext) {
+            return ext.equals("mp4") || ext.equals("mov") || ext.equals("avi") || ext.equals("mkv")
+                    || ext.equals("webm") || ext.equals("flv") || ext.equals("wmv") || ext.equals("m4v");
+        }
     }
 
     /**
@@ -594,17 +678,17 @@ public class HiMateService {
         }
     }
 
-    /** 解析上传的图片文件绝对路径，校验必须落在存储根目录内。 */
-    private java.nio.file.Path safeImagePath(String fileName) {
+    /** 解析附件文件绝对路径，校验必须落在存储根目录内（防 ../../etc/passwd 穿越）。 */
+    private java.nio.file.Path safeFilePath(String fileName) {
         java.nio.file.Path resolved = fileStorageService.resolve(fileName).toAbsolutePath().normalize();
         String root = fileStorageService.getRootPath();
         java.nio.file.Path rootPath = java.nio.file.Path.of(root).toAbsolutePath().normalize();
         if (!resolved.startsWith(rootPath)) {
-            log.warn("图片路径穿越拦截: file={} resolved={} root={}", fileName, resolved, rootPath);
-            throw new IllegalArgumentException("图片路径不合法");
+            log.warn("附件路径穿越拦截: file={} resolved={} root={}", fileName, resolved, rootPath);
+            throw new IllegalArgumentException("附件路径不合法");
         }
         if (!java.nio.file.Files.isReadable(resolved)) {
-            throw new IllegalArgumentException("图片文件不存在或不可读，请重新上传");
+            throw new IllegalArgumentException("附件文件不存在或不可读，请重新上传");
         }
         return resolved;
     }
@@ -1271,7 +1355,7 @@ public class HiMateService {
                 // 带工具的流式：LLM 可自主调用 MCP + SearXNG + 记忆/技能工具
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.RESEARCH);
                 StreamHub hub = createHub(emitter, sessionId, request, clientId);
-                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
+                streamToken(assistant.chat(messageWithTags(request), sessionId), hub, sessionId, ref,
                         request.getMessage(), "research", request.getAutoResumeSegment());
                 return true;
             } else if (intent == Intent.FILE_QA) {
@@ -1320,7 +1404,7 @@ public class HiMateService {
                 // 简单聊天
                 var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                 StreamHub hub = createHub(emitter, sessionId, request, clientId);
-                streamToken(assistant.chat(request.getMessage(), sessionId), hub, sessionId, ref,
+                streamToken(assistant.chat(messageWithTags(request), sessionId), hub, sessionId, ref,
                         request.getMessage(), "chat", request.getAutoResumeSegment());
                 return true;
             }

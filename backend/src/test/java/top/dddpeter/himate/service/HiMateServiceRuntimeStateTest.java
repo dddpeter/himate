@@ -57,6 +57,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.skills.SkillTools.class),
                 Mockito.mock(top.dddpeter.himate.tools.ShellTools.class),
                 Mockito.mock(top.dddpeter.himate.tools.FileTools.class),
+                Mockito.mock(top.dddpeter.himate.tools.DocumentTools.class),
                 Mockito.mock(top.dddpeter.himate.tools.TodoTools.class),
                 Mockito.mock(top.dddpeter.himate.web.WebFetchTools.class),
                 Mockito.mock(top.dddpeter.himate.tools.ImageTools.class),

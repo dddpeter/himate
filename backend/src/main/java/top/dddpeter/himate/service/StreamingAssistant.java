@@ -14,29 +14,31 @@ import dev.langchain4j.service.V;
 public interface StreamingAssistant {
 
     /** 通用聊天助手（流式）。 */
-    @SystemMessage(HiMateAssistant.ROLE + "\n"
-            + HiMateAssistant.CAPABILITIES + "\n"
-            + HiMateAssistant.TOOL_GUIDE + "\n"
-            + HiMateAssistant.CODING_GUIDE + "\n"
-            + HiMateAssistant.LIMITS
-            + "\n" + HiMateAssistant.INJECTION_GUARD
-            + HiMateAssistant.OUTPUT_FORMAT)
+    @SystemMessage(HiMateAssistant.ROLE + "\n" + HiMateAssistant.CAPABILITIES + "\n"
+            + HiMateAssistant.ATTACHMENT_GUIDE + "\n" + HiMateAssistant.TOOL_GUIDE + "\n"
+            + HiMateAssistant.CODING_GUIDE + "\n" + HiMateAssistant.LIMITS + "\n"
+            + HiMateAssistant.INJECTION_GUARD + HiMateAssistant.OUTPUT_FORMAT)
     TokenStream chat(@UserMessage String message, @MemoryId Object sessionId);
 
     /**
-     * 图片理解（流式）：多模态消息（文字 + 图片）一次性送入。
+     * 图片理解（流式）：UserMessage 里会包含用户文本 + [image:/abs/path] 路径标签。
      *
-     * <p>图片由 {@code ImageContent} 承载，要求所选模型本身支持视觉输入；
-     * 不支持时上游会返回明确错误，由服务层转成可读提示。
+     * <p>图片不再以 ImageContent 形式直接注入 UserMessage（picoclaw 实证：该路线在 LangChain4j → 上游代理
+     * 序列化链路中被压平成纯文本 base64，模型只看到数字串），而是在 Content 里留路径标签，
+     * 由本方法挂有的 loadImage 工具按需调读。
      */
     @SystemMessage(HiMateAssistant.ROLE + "\n"
             + HiMateAssistant.CAPABILITIES + "\n"
-            + "用户会附上一张图片，图片已直接注入本消息（你的视觉能力可直接看到），"
-            + "请直接看图回答；看不清或信息不足时直接说明，不要凭想象补全。\n"
+            + "用户消息里会出现 [image:/abs/path] 标签，表示用户上传了一张图片在本地存储。\n"
+            + "需要看图时调用 loadImage 工具（传入路径标签里的完整路径），它会返回 base64 data URL；\n"
+            + "返回值作为工具结果进入上下文，你拿到 data URL 即可直接看到图片内容。\n"
             + "【图片回合硬性规则】\n"
-            + "- 禁止调用 analyze_image 等任何图片识别/OCR 类工具去「再识别」图片——图已在你的上下文里；\n"
-            + "- 严禁把图片的 base64 数据串当作文件路径或 URL 使用（任何工具参数都不接受它）；\n"
-            + "- 工具参数需要文件路径时，只使用用户消息或历史里出现过的真实路径。\n"
+            + "- 看到 [image:/path] 标签但不需要看图（用户只是提及）时，不要调用 loadImage；\n"
+            + "- 严禁把 [image:/path] 当作文件路径传给其他工具（executeCommand/writeFile 等）；\n"
+            + "- 每次只调 loadImage 看需要的那张图，多张图按需逐一调，不要一次性全读；\n"
+            + "- loadImage 返回 data URL 后，直接基于返回的 base64 数据描述图片即可。\n"
+            + HiMateAssistant.ATTACHMENT_GUIDE + "\n"
+            + HiMateAssistant.TOOL_GUIDE + "\n"
             + HiMateAssistant.LIMITS
             + HiMateAssistant.OUTPUT_FORMAT)
     TokenStream chatWithImage(@UserMessage dev.langchain4j.data.message.UserMessage message,
