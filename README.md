@@ -200,9 +200,9 @@ SSE 事件：`text` / `tool_call`（含 `round` 轮次）/ `tool_result`（含 `
 | `hqai.key-id` / `hqai.secret-key` | 空（环境变量注入） | HQAI 网关凭证（llm 未配置时的回退） |
 | `hqai.llm.model-name` | kimi-k2.6 | 模型名 |
 | `agent.profiles.chat/research/docqa/classify.temperature` | 0.5/0.2/0.2/0.0 | 各链路采样温度 |
-| `agent.tool.chat-round-trips` | 200 | 聊天链路工具轮数预算（设置 → 运行环境可改 1-999，改后即重建 assistant；耗尽自动续跑分段接续） |
-| `agent.tool.research-round-trips` | 300 | 研究链路工具轮数预算（多步调研需求更大） |
-| `agent.tool.auto-resume` | false | 预算耗尽后自动补发「继续当前任务：<目标>」分段续跑（带任务链目标简报；默认手动继续） |
+| `agent.tool.chat-round-trips` | 100 | 聊天链路工具轮数预算（设置 → 运行环境可改 1-999，改后即重建 assistant；耗尽即结束本轮，进度保留，由用户决定是否手动「继续」） |
+| `agent.tool.research-round-trips` | 200 | 研究链路工具轮数预算（多步调研需求更大） |
+| `agent.tool.auto-resume` | false | 预算耗尽后是否自动补发「继续当前任务：<目标>」续跑（默认关闭，对齐 pi「停止=完成」：不无人值守地连烧多段；打开后前端最多续 20 段） |
 | `agent.memory.compact-threshold-tokens` | 24000 | 会话记忆折叠窗口压力门 token 阈值（未配模型窗口时的兜底；CJK 感知估算，含工具输出与调用参数；配了 contextWindow 的模型按窗口×0.6 动态取。另设增长门：未折叠增量 ≥ min(2万， 阈值×0.5) 提前折叠，可调 `agent.memory.fold.growth-gate-tokens`（≤0=自动）。每次折叠只摘要 [上次折叠块之后， 保留区) 的新增原文，旧块不重压；估算越过窗口×0.85 先触发占位降级——旧工具输出整批归档为占位提示，原文整段归档 SQLite 检查点，模型可经 recallHistory 工具回查，接口见 `GET /sessions/{id}/checkpoints`） |
 | `agent.memory.fold.growth-gate-tokens` | 0（自动） | 折叠增长门（token）：未折叠增量达此值提前折叠，防止增量攒到窗口阈值才一次性大输入（旧机制超时根因）。≤0 = 自动取 min(2 万， 窗口压力阈值×0.5)；摘要输出上限自适应增量体量（clamp(增量/4, 400, 3000) 字） |
 | `himate.llm.call-log` | true | 大模型调用日志（logger 名 `LLM_CALL`）：每次模型请求一行流水（档案/协议/模型/消息数/耗时/token 用量），失败记 WARN；`false` 关闭，或 `logging.level.LLM_CALL=OFF` 仅静默本监听（demo 档案与连通性测试不挂） |

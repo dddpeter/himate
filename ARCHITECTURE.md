@@ -1,6 +1,6 @@
 # HiMate 架构设计文档
 
-> 版本：v2.1（2026-12-04） · 适用代码：backend `0.2.75`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
+> 版本：v2.1（2026-12-04） · 适用代码：backend `0.2.76`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
 >
 > 旧名 CoMate（v1.0，2026-12-03）已随平台化演进更名 HiMate；本文档已按 v3 现状全面修订。
 >
@@ -162,7 +162,7 @@ HiMateService.chatStream
 
 **编排层关键机制：**
 
-1. **AssistantRegistry 档案化缓存**：缓存 key 为 `profileId × family(CHAT/RESEARCH/DOCQA) × 同步/流式`，懒加载、上限 32 条。`profileId="default"` 时使用启动期 Bean（行为与档案化之前一致）；其余档案经 `ModelFactory` 动态构建。档案增删改时按 profileId 前缀失效，下次请求懒重建。research 家族挂载 `McpToolProvider`（轮数预算可配 `agent.tool.research-round-trips`，默认 300）+ `GuardedSearchTool` + `MemoryTools`；chat 家族挂 `MemoryTools` + `UserMemoryTools` + MCP 工具，缩小工具面降低误调用；技能清单经 `chatRequestTransformer` 注入 system message，温度按链路家族覆盖（research 0.2 / docqa 0.2 / chat 0.5 / 分类 0.0，界面可改），压缩保护当前回合（最后一条 UserMessage 起不进摘要区，摘要注入进行中任务）。**项目上下文**：会话归属带工作目录的项目时，项目主目录下的 AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md 经 `ProjectDocsReader` 每请求实时读取并注入 system message（单文件 ≤8K 字符、整段 ≤20K、内容相同去重、>2MB 与非 UTF-8 跳过；transformer 只改请求副本，注入不落库不累积）。
+1. **AssistantRegistry 档案化缓存**：缓存 key 为 `profileId × family(CHAT/RESEARCH/DOCQA) × 同步/流式`，懒加载、上限 32 条。`profileId="default"` 时使用启动期 Bean（行为与档案化之前一致）；其余档案经 `ModelFactory` 动态构建。档案增删改时按 profileId 前缀失效，下次请求懒重建。research 家族挂载 `McpToolProvider`（轮数预算可配 `agent.tool.research-round-trips`，默认 200）+ `GuardedSearchTool` + `MemoryTools`；chat 家族挂 `MemoryTools` + `UserMemoryTools` + MCP 工具，缩小工具面降低误调用；技能清单经 `chatRequestTransformer` 注入 system message，温度按链路家族覆盖（research 0.2 / docqa 0.2 / chat 0.5 / 分类 0.0，界面可改），压缩保护当前回合（最后一条 UserMessage 起不进摘要区，摘要注入进行中任务）。**项目上下文**：会话归属带工作目录的项目时，项目主目录下的 AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md 经 `ProjectDocsReader` 每请求实时读取并注入 system message（单文件 ≤8K 字符、整段 ≤20K、内容相同去重、>2MB 与非 UTF-8 跳过；transformer 只改请求副本，注入不落库不累积）。
 2. **会话互斥**：`ConcurrentHashMap<String, ReentrantLock>` 按 sessionId tryLock，同会话并发请求立即返回 SESSION_BUSY，finally 必释放。防止并发写坏聊天记忆与粘滞状态。
 3. **会话上下文传递**：`ThreadLocal<String> CURRENT_SESSION_ID` 把当前会话绑定到工具层（预算守卫按会话计数），请求结束必清理。
 4. **图片粘滞窗口**：成功生图后 5 分钟内，无聊天信号词的短句（≤20 字）延续生图意图；LLM 分类产出的完整 prompt 存入 `pendingImagePrompts`，`handleMedia` 消费后移除。优先级：LLM 融合描述 > 粘滞拼接 > 原始消息。
@@ -251,7 +251,7 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 
 ### 5.3 循环硬终止：预算守卫内建于工具
 
-Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非系统提示词：`GuardedSearchTool` 按会话计数，超 `agent.research.max-searches`（默认 8）后不再执行真实搜索，返回"【系统提示】请立即基于已获取信息收敛输出"；`WebFetchTools` 同模式限 `agent.web.fetch.max-fetches`（默认 12 次/会话）。配合工具轮数预算（`agent.tool.chat-round-trips`=200 / `research-round-trips`=300，运行环境界面可改 1-999，耗尽发 BUDGET_EXHAUSTED 前端自动「继续」分段续跑、上限 20 段）双保险。
+Agent 循环失控（无限搜索/无限抓取）靠**工具层硬约束**而非系统提示词：`GuardedSearchTool` 按会话计数，超 `agent.research.max-searches`（默认 8）后不再执行真实搜索，返回"【系统提示】请立即基于已获取信息收敛输出"；`WebFetchTools` 同模式限 `agent.web.fetch.max-fetches`（默认 12 次/会话）。配合工具轮数预算（`agent.tool.chat-round-trips`=100 / `research-round-trips`=200，运行环境界面可改 1-999，耗尽发 BUDGET_EXHAUSTED 结束本轮、默认不自动续跑——对齐 pi「停止=完成」，由用户点「继续」决定是否再烧一段）双保险。
 
 ### 5.4 会话互斥 + 有界资源
 

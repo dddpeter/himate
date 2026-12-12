@@ -2020,11 +2020,16 @@ public class HiMateService {
         long streamStart = System.nanoTime();
         // 进行中工具的起点（id → nanoTime），onToolExecuted 时算耗时
         java.util.Map<String, Long> toolStarts = new java.util.concurrent.ConcurrentHashMap<>();
+        // 本回合是否产出过任何模型输出（正文/思考/工具调用）：瞬态失败时据此区分
+        // 「跑到一半断了」与「一个字都没产出就失败」——后者是模型不可达或档案配错，
+        // 续跑只会以同样姿势再失败，必须硬错误交人工（2026-12-12 全端续跑风暴）
+        java.util.concurrent.atomic.AtomicBoolean producedAny = new java.util.concurrent.atomic.AtomicBoolean(false);
         roundTracker.register(sessionId, round -> notifyRoundProgress(
                 hub, sessionId, turnId, family, roundStart, round));
         // 链式注册整体包 try：start() 抛异常时 onError 不会再回调，必须显式收尾（见下方 catch）
         try {
         stream.onPartialResponse(token -> {
+                    producedAny.set(true);
                     renewRuntimeStream(sessionId);
                     try {
                         hub.broadcastText(token);
@@ -2038,6 +2043,7 @@ public class HiMateService {
                     notifyObserver(sessionId, o -> o.onToken(token));
                 })
                 .onPartialThinking(thinking -> {
+                    producedAny.set(true);
                     renewRuntimeStream(sessionId);
                     // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
                     // 前端与 <think> 内联拆分并列展示
@@ -2047,6 +2053,7 @@ public class HiMateService {
                     notifyObserver(sessionId, o -> o.onThinking(thinking.text()));
                 })
                 .beforeToolExecution(before -> {
+                    producedAny.set(true);
                     renewRuntimeStream(sessionId);
                     // 工具调用开始：先在上一轮旁白后补段落分隔（多轮文本会被框架直接拼接）
                     try {
@@ -2186,25 +2193,19 @@ public class HiMateService {
                             hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, extras));
                             notifyObserverFinal(sessionId, null, "BUDGET_EXHAUSTED", msg);
                         } else if (!userStopped) {
-                            boolean transientFailure = isTransientStreamError(err);
-                            String msg;
-                            String code;
-                            java.util.Map<String, Object> extras = null;
-                            if (transientFailure) {
-                                // 超时/断连 ≠ 故障终局：进度已落记忆，走自动续跑链路（同 BUDGET_EXHAUSTED）——
-                                // 「不能让会话崩了」：模型端瞬态抖动不该把整个回合打成死错误卡
-                                keepInterjections.set(true);
-                                msg = "模型服务暂时无响应（超时/断连），已完成进度已保留。";
-                                code = "UPSTREAM_TRANSIENT";
-                                extras = autoResumeExtras(turnId);
+                            if (isTransientStreamError(err)) {
+                                // 零产出（首包前就失败）不给续跑：模型不可达/档案配错，重试只会
+                                // 让前端连发多段「继续当前任务」（2026-12-12 全端续跑风暴）
+                                sendTransientOrUnreachable(hub, sessionId, turnId, raw,
+                                        producedAny.get(), keepInterjections);
                             } else {
-                                msg = paramError
+                                String msg = paramError
                                         ? "模型拒绝了本次请求的消息序列（已自动修复并重试仍失败），可点击重试或新开会话。"
                                         : (raw.isBlank() ? err.getClass().getSimpleName() + "，请稍后重试" : raw);
-                                code = paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL";
+                                String code = paramError ? "UPSTREAM_PARAM_ERROR" : "UPSTREAM_FAIL";
+                                hub.send(SseEvent.error(msg, code, raw));
+                                notifyObserverFinal(sessionId, null, code, msg);
                             }
-                            hub.send(SseEvent.error(msg, code, raw, extras));
-                            notifyObserverFinal(sessionId, null, code, msg);
                         }
                         // 先落终态（userStopped 已写 INTERRUPTED；其余写 FAILED）再走收尾器
                         // （收尾的 COMPLETED 兕底被单向终态拦下，不会覆盖）
@@ -2253,6 +2254,37 @@ public class HiMateService {
             hub.send(SseEvent.error(msg, "CONTEXT_OVERFLOW", raw));
             notifyObserverFinal(sessionId, null, "CONTEXT_OVERFLOW", msg);
         }
+    }
+
+    /**
+     * 瞬态失败收口（超时/断连/5xx）：按「本回合是否产出过模型输出」分流。
+     *
+     * <p>有产出说明只是中途抖动，进度已落记忆，走自动续跑（同 BUDGET_EXHAUSTED）是对的；
+     * 零产出说明模型不可达或档案配错（首包前就失败），续跑只会以同样姿势再失败，还必须
+     * 每段写一条「继续当前任务」气泡进历史——表现为聊天窗口自己无限重试（2026-12-12
+     * 全端续跑风暴：模型不可用时每端连发 20 段、退避封顶 30s，像永不停）。这类失败
+     * 下发不带 autoResume 的硬错误，由用户检查模型服务与档案后手动重试。
+     *
+     * @param producedAny 本回合是否已收到过正文/思考/工具调用
+     */
+    private void sendTransientOrUnreachable(StreamHub hub, String sessionId, String turnId, String raw,
+                                            boolean producedAny,
+                                            java.util.concurrent.atomic.AtomicBoolean keepInterjections) {
+        String msg;
+        String code;
+        java.util.Map<String, Object> extras = null;
+        if (producedAny) {
+            keepInterjections.set(true);
+            msg = "模型服务暂时无响应（超时/断连），已完成进度已保留。";
+            code = "UPSTREAM_TRANSIENT";
+            extras = autoResumeExtras(turnId);
+        } else {
+            msg = "模型服务不可用：本轮没有收到任何模型输出（连接失败或模型档案配置有误）。"
+                    + "请检查模型服务与档案设置后手动重试。";
+            code = "UPSTREAM_UNREACHABLE";
+        }
+        hub.send(SseEvent.error(msg, code, raw, extras));
+        notifyObserverFinal(sessionId, null, code, msg);
     }
 
     /**

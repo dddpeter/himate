@@ -59,6 +59,8 @@ const STREAMING_KEY = 'chat-demo-streaming'
  *  后端余热生成期间，旧活跃流不得驱动 spinner/「正在思考」/自动接入 */
 const DISMISSED_KEY = 'chat-demo-dismissed-streams'
 const DISMISSED_TTL_MS = 24 * 3600_000
+/** 自动续跑段数（sessionId → 已续段数；持久化，刷新页面不得把上限清零重来） */
+const AUTO_RESUME_KEY = 'himate-auto-resume-counts'
 /** 每会话选用的模型档案 id（sessionId → 档案 id；空串=服务端默认模型） */
 const ACTIVE_MODELS_KEY = 'himate-active-models'
 /** 每会话选用的推理强度（sessionId → 档位；空串=模型默认） */
@@ -614,7 +616,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     activeStreams: [],
     presenceCounts: {},
     pendingOutbox: {},
-    autoResumeCounts: {},
+    autoResumeCounts: lsGet<Record<string, number>>(AUTO_RESUME_KEY, {}),
     lastInterjection: {},
     dismissedStreams: dismissedInit,
     projects: [],
@@ -887,6 +889,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const next = { ...get().autoResumeCounts }
       const n = (next[sessionId] ?? 0) + 1
       next[sessionId] = n
+      lsSet(AUTO_RESUME_KEY, next)
       set({ autoResumeCounts: next })
       return n
     },
@@ -895,6 +898,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (get().autoResumeCounts[sessionId] === undefined) return
       const next = { ...get().autoResumeCounts }
       delete next[sessionId]
+      lsSet(AUTO_RESUME_KEY, next)
       set({ autoResumeCounts: next })
     },
 

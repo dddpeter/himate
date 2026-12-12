@@ -393,18 +393,21 @@ export function useSSE() {
           }, sid)
           // 长任务自动续跑（PLAN-LONG-TASK + PLAN-CONTEXT-ANCHOR L4）：预算耗尽且开关开启时
           // 自动补发「继续当前任务：<resumeGoal>」，记忆里进度全在（超限检查在循环顶部），
-          // 等效分段执行。段数上限 20，防跑飞；延迟 800ms 等本条流的 busy 状态落定，
-          // 走 InputArea 的 auto-resume 事件通道（带段号与目标，区别于手动「继续」）。
-          // UPSTREAM_TRANSIENT（超时/断连等瞬态故障）同链路：进度已落记忆，不该弹死错误卡
+          // 等效分段执行。UPSTREAM_TRANSIENT（超时/断连等瞬态故障）同链路，但上限压到 3 段：
+          // 提供方抖动值得试几次，提供方真挂掉时续 20 段只是烧钱刷历史（2026-12-12 续跑风暴）。
+          // 只有「拥有这条流的窗口」才续跑：观看端/旁观端也收得到同一个 error 广播，若各自
+          // 重发就变成 N 份并发续跑。watching 由 notice(watching) 置位，是本地最可靠的归属判据。
           // CONTEXT_OVERFLOW（上下文超窗口）：后端已置强制压缩信号，续跑请求进来时先折叠
           // 再发模型——即「压缩一次 + 重试一次」
-          if ((payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
+          const resumeCap = payload.code === 'UPSTREAM_TRANSIENT' ? 3 : 20
+          if (!watching
+              && (payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
               || payload.code === 'CONTEXT_OVERFLOW')
               && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
-            // 分段上限 20（×单段预算 200 轮=4000 轮，实质不设限仍留兜底）；防跑飞靠
-            // GuardedSearchTool/WebFetchTools 的会话级硬约束兜底
-            if (seg <= 20) {
+            // 分段上限（计数持久化，刷新页面不清零）：预算耗尽 20 段（×单段预算 200 轮=
+            // 4000 轮，实质不设限仍留兜底）；瞬态失败 3 段。超限不再续跑，留错误卡给用户手动重试
+            if (seg <= resumeCap) {
               const goal = typeof payload.resumeGoal === 'string' ? payload.resumeGoal : undefined
               // 评审 A1：按段数指数退避（1s/2s/4s…封顶 30s）——上游持续 5xx 时固定 800ms
               // 会在数秒内连发 20 段失败风暴；评审 A2：事件带 sid，续跑必须落回原会话
