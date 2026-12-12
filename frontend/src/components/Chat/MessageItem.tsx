@@ -335,22 +335,26 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
         {/* 回复过程折叠组：思考/工具/技能按发生顺序交替，最下面是最终文本（时序化气泡） */}
         {!isUser && <TurnProcess message={message} />}
 
-        {/* 多附件（files 数组）：图片缩略图 + 文档文件卡片；旧单附件消息已由 loadMessages 迁移 */}
+        {/* 多附件（files 数组）：图片内联预览（缺地址兑底成卡），其余文件一律卡片；
+            未知/脏数据也有默认兑底（2026-12-12 口径：图片预览，其他变卡，无法渲染给兑底卡） */}
         {message.files && message.files.length > 0 && (
           <div className="message-item__attachments">
-            {message.files.filter((f) => f.kind === 'image').map((f) => (
-              <img
-                key={f.path}
-                src={f.url}
-                alt={f.name}
-                className="message-media message-media--image message-media--zoomable"
-                onClick={() => setPreview(f.url!)}
-              />
-            ))}
-            {message.files.filter((f) => f.kind === 'doc').map((f) => (
-              f.path ? (
+            {message.files.map((f) => {
+              const key = f.path || f.name
+              if (f.kind === 'image' && f.url) {
+                return (
+                  <img
+                    key={key}
+                    src={f.url}
+                    alt={f.name}
+                    className="message-media message-media--image message-media--zoomable"
+                    onClick={() => setPreview(f.url!)}
+                  />
+                )
+              }
+              return f.path ? (
                 <button
-                  key={f.path}
+                  key={key}
                   type="button"
                   className="message-item__file message-item__file--link"
                   data-tip="点击预览"
@@ -359,13 +363,15 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
                   <Icon.Doc /> {f.name}
                 </button>
               ) : (
-                <div key={f.name} className="message-item__file"><Icon.Doc /> {f.name}</div>
+                <div key={key} className="message-item__file"><Icon.Doc /> {f.name}</div>
               )
-            ))}
+            })}
           </div>
         )}
 
-        {message.fileName && (
+        {/* 旧单附件字段兜底：仅在无 files 数组时渲染（files 存在时附件已全部渲染，
+            否则图片消息会多出文档图标 chip、doc 消息双卡片；历史旧数据已由 loadMessages 迁移） */}
+        {!message.files?.length && message.fileName && (
           message.filePath ? (
             <button
               type="button"
@@ -407,11 +413,14 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           <Lightbox src={preview} alt="生成图片" onClose={() => setPreview(null)} />
         )}
 
-        {/* 文本气泡（text / file / ppt 均渲染，ppt 大纲也是文本；报错/停止/重试后无正文不渲染壳——语义由错误块/组头徽标承载；
-            流式中 text 型无可见正文（含工具后先吐 \n\n 的瞬态）保留壳 + NineSpinner 占位（用户指定 2026-12-11）；file/ppt 无正文仍不渲染壳（内容走附件/场景卡区） */}
-        {(message.type === 'text' || message.type === 'file' || message.type === 'ppt')
+        {/* 文本气泡（text / file / image / ppt 均渲染，ppt 大纲也是文本；image 型正文是用户随图/随文件输入的文字，
+            2026-12-12 修复：此前 image 型只渲染附件不渲染正文；报错/停止/重试后无正文不渲染壳——语义由错误块/组头徽标承载；
+            流式中 text 型无可见正文（含工具后先吐 \n\n 的瞬态）保留壳 + NineSpinner 占位（用户指定 2026-12-11）；
+            file/image/ppt 无正文仍不渲染壳（生成图片、纯图发送等，内容走附件/场景卡区） */}
+        {(message.type === 'text' || message.type === 'file' || message.type === 'ppt' || message.type === 'image')
           && !(message.error && !message.content) && !(message.stopped && !message.content)
           && !(message.retried && !message.content)
+          && !(message.type === 'image' && !message.content?.trim())
           && (!(!isUser && message.isStreaming && !message.content?.trim()) || message.type === 'text') && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (

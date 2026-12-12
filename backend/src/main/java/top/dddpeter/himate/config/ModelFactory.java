@@ -34,12 +34,19 @@ import java.util.Map;
  * </ul>
  *
  * <p>温度统一取 chat 档；research/docqa 链路由 chatRequestTransformer 覆盖。
+ *
+ * <p>输出上限（maxTokens）四条协议链路都必须有值（pi 同款结构保护）：复读/退化生成烧到上限
+ * 即停，最坏损失一次 maxTokens，不再无界——2026-12-12 事故：openai 分支漏传，弱模型复读烧
+ * 5.7 万字符才被强停。openai/hqai 缺省 8192（思考模型的 reasoning tokens 计入 max_tokens，
+ * 4096 易截断推理），档案显式配置优先。
  */
 @Slf4j
 @Component
 public class ModelFactory {
 
     private static final int ANTHROPIC_DEFAULT_MAX_TOKENS = 4096;
+    /** OpenAI 兼容协议输出上限缺省值：思考模型 reasoning 计入 max_tokens，8192 比 4096 更稳。 */
+    private static final int OPENAI_DEFAULT_MAX_TOKENS = 8192;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(120);
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(15);
 
@@ -91,6 +98,8 @@ public class ModelFactory {
                         .apiKey(p.getApiKey())
                         .modelName(p.getModel())
                         .temperature(temperature)
+                        // 输出上限必须携带：不传则上游给多大烧多大，复读损失无界（档案配置优先）
+                        .maxTokens(openAiMaxTokens(p))
                         // 上游 reasoning 内容映射进 AiMessage.thinking（默认 false 时被静默丢弃）
                         .returnThinking(true)
                         // 真停止：HttpClient 层截获 SSE 取消句柄（同步路径仅消费武装标记防串流）
@@ -103,6 +112,7 @@ public class ModelFactory {
                 if (hasText(reasoningEffort)) {
                     builder.reasoningEffort(reasoningEffort);
                 }
+                applySampling(builder);
                 yield builder.build();
             }
             case ModelProfile.PROTOCOL_ANTHROPIC -> {
@@ -141,6 +151,8 @@ public class ModelFactory {
                         .apiKey(p.getApiKey())
                         .modelName(p.getModel())
                         .temperature(temperature)
+                        // 输出上限必须携带：不传则上游给多大烧多大，复读损失无界（档案配置优先）
+                        .maxTokens(openAiMaxTokens(p))
                         // 上游 reasoning 增量映射到 onPartialThinking（默认 false 时不回调，思考流被静默丢弃）
                         .returnThinking(true)
                         // 真停止：SSE parsingHandle 按会话登记，cancelStream 物理掐断在途生成
@@ -152,6 +164,7 @@ public class ModelFactory {
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
                 }
+                applySampling(builder);
                 yield builder.build();
             }
             case ModelProfile.PROTOCOL_ANTHROPIC -> {
@@ -211,6 +224,7 @@ public class ModelFactory {
                         .apiKey(p.getApiKey())
                         .modelName(p.getModel())
                         .temperature(0.0)
+                        .maxTokens(64)
                         .timeout(TEST_TIMEOUT);
                 if (hasText(p.getBaseUrl())) {
                     builder.baseUrl(p.getBaseUrl());
@@ -258,6 +272,41 @@ public class ModelFactory {
         return p.getProtocol() == null ? "" : p.getProtocol().toLowerCase();
     }
 
+    /** OpenAI 兼容协议输出上限：档案显式配置优先，缺省 8192——复读烧满即停，损失有界（pi 同款结构保护）。 */
+    private static int openAiMaxTokens(ModelProfile p) {
+        return p.getMaxTokens() != null ? p.getMaxTokens() : OPENAI_DEFAULT_MAX_TOKENS;
+    }
+
+    /**
+     * 采样惩罚透传（frequency/presence，db 可配；null = 不设置不透传）：OpenAI 协议兼容接口
+     * 有效（anthropic 协议无对应参数）。生成层预防复读——重复 token 被惩罚，与输出上限
+     * 的「损失有界」互补（pi 同款采样层预防，agentscope 暴露同款参数）。
+     */
+    private OpenAiChatModel.OpenAiChatModelBuilder applySampling(OpenAiChatModel.OpenAiChatModelBuilder builder) {
+        Double freq = aiConfig.frequencyPenaltyOrNull();
+        if (freq != null) {
+            builder.frequencyPenalty(freq);
+        }
+        Double pres = aiConfig.presencePenaltyOrNull();
+        if (pres != null) {
+            builder.presencePenalty(pres);
+        }
+        return builder;
+    }
+
+    private OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder applySampling(
+            OpenAiStreamingChatModel.OpenAiStreamingChatModelBuilder builder) {
+        Double freq = aiConfig.frequencyPenaltyOrNull();
+        if (freq != null) {
+            builder.frequencyPenalty(freq);
+        }
+        Double pres = aiConfig.presencePenaltyOrNull();
+        if (pres != null) {
+            builder.presencePenalty(pres);
+        }
+        return builder;
+    }
+
     /**
      * 大模型调用日志监听器（{@code himate.llm.call-log}，默认开）：正式模型每次请求一行流水
      * （档案/协议/模型/耗时/token），并同步落库用量统计表（{@code LlmUsageStatsStore}）。
@@ -286,29 +335,33 @@ public class ModelFactory {
                 .apiKey("hqai")          // 占位：LangChain4j 要求非 null，真实鉴权由 HqaiHttpClient 注入
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
+                .maxTokens(openAiMaxTokens(p))   // 同 openai 协议：输出上限必须携带
                 .returnThinking(true)    // 同 openai 协议：reasoning 映射进 AiMessage.thinking
                 .timeout(timeout)
                 .listeners(listeners);
         if (hasText(reasoningEffort)) {
             builder.reasoningEffort(reasoningEffort);
         }
+        applySampling(builder);
         return builder.build();
     }
 
     private StreamingChatModel hqaiStreamingChatModel(ModelProfile p, double temperature, Duration timeout,
                                                       List<ChatModelListener> listeners) {
         String[] creds = hqaiCredentialsOf(p);
-        return OpenAiStreamingChatModel.builder()
+        var builder = OpenAiStreamingChatModel.builder()
                 // 真停止：SSE parsingHandle 按会话登记（HQAI 传输层同样走标准 parser/context 协议）
                 .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation,
                         new HqaiHttpClientBuilder(hqaiBaseUrl, creds[0], creds[1])))
                 .apiKey("hqai")
                 .modelName(hasText(p.getModel()) ? p.getModel() : "kimi-k2.6")
                 .temperature(temperature)
+                .maxTokens(openAiMaxTokens(p))   // 同 openai 协议：输出上限必须携带
                 .returnThinking(true)    // 同 openai 协议：reasoning 增量映射到 onPartialThinking
                 .timeout(timeout)
-                .listeners(listeners)
-                .build();
+                .listeners(listeners);
+        applySampling(builder);
+        return builder.build();
     }
 
     /**

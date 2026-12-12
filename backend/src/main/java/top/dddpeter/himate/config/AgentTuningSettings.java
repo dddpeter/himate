@@ -36,8 +36,10 @@ public class AgentTuningSettings {
     public static final String KEY_DEFAULT_REASONING_EFFORT = "agent.default.reasoning-effort";
     /** 意图分类器推理强度（db 键；空 = 不设置，走模型默认）。分类只需一个意图标签，不需思考链。 */
     public static final String KEY_CLASSIFY_REASONING_EFFORT = "agent.classify.reasoning-effort";
-    /** 输出循环防护开关（db 键）：纯推理打转（单响应内同段重复）触发收尾式中断，默认开。 */
-    public static final String KEY_LOOP_GUARD_ENABLED = "agent.loop-guard.enabled";
+    /** 采样惩罚：frequency penalty（db 键；空 = 不设置不透传）。OpenAI 协议兼容接口有效。 */
+    public static final String KEY_SAMPLING_FREQUENCY = "agent.profile.sampling.frequency-penalty";
+    /** 采样惩罚：presence penalty（db 键；空 = 不设置不透传）。OpenAI 协议兼容接口有效。 */
+    public static final String KEY_SAMPLING_PRESENCE = "agent.profile.sampling.presence-penalty";
 
     private final SessionMetaStore store;
     /** yml/env 首次默认值（profile → temperature）。 */
@@ -46,8 +48,6 @@ public class AgentTuningSettings {
     private final int envChatRoundTrips;
     private final int envResearchRoundTrips;
     private final boolean envAutoResume;
-    /** yml/env 首次默认：输出循环防护（收尾式中断）开关。 */
-    private final boolean envLoopGuard;
 
     /** db 期望值；null = 界面从未设置。volatile：保存线程写、请求线程读。 */
     private volatile Double tempChat;
@@ -58,8 +58,9 @@ public class AgentTuningSettings {
     private volatile Integer chatRoundTrips;
     private volatile Integer researchRoundTrips;
     private volatile Boolean autoResume;
-    /** db 值；null = 未设置，走 env 默认。volatile：设置页写、回合回调线程读。 */
-    private volatile Boolean loopGuard;
+    /** db 值；null = 未设置不透传（走上游默认）。volatile：设置页写、模型构建线程读。 */
+    private volatile Double samplingFrequency;
+    private volatile Double samplingPresence;
 
     public AgentTuningSettings(SessionMetaStore store,
                                @Value("${agent.profiles.chat.temperature:0.5}") double envChat,
@@ -69,8 +70,7 @@ public class AgentTuningSettings {
                                @Value("${agent.research.max-searches:8}") int envMaxSearches,
                                @Value("${agent.tool.chat-round-trips:200}") int envChatRoundTrips,
                                @Value("${agent.tool.research-round-trips:300}") int envResearchRoundTrips,
-                               @Value("${agent.tool.auto-resume:true}") boolean envAutoResume,
-                               @Value("${agent.loop-guard.enabled:true}") boolean envLoopGuard) {
+                               @Value("${agent.tool.auto-resume:true}") boolean envAutoResume) {
         // 构造器初始化 db 现值（启动时读一次；设置页保存经 saveClassifyProfileId 同步内存）
         this.classifyProfileId = normalizeProfileId(store.getConfig(KEY_CLASSIFY_PROFILE_ID));
         this.store = store;
@@ -82,7 +82,6 @@ public class AgentTuningSettings {
         this.envChatRoundTrips = envChatRoundTrips;
         this.envResearchRoundTrips = envResearchRoundTrips;
         this.envAutoResume = envAutoResume;
-        this.envLoopGuard = envLoopGuard;
         this.tempChat = parseDouble(store.getConfig(KEY_TEMP_CHAT), 0.0, 2.0);
         this.tempResearch = parseDouble(store.getConfig(KEY_TEMP_RESEARCH), 0.0, 2.0);
         this.tempDocqa = parseDouble(store.getConfig(KEY_TEMP_DOCQA), 0.0, 2.0);
@@ -93,9 +92,8 @@ public class AgentTuningSettings {
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
-        String rawLoopGuard = store.getConfig(KEY_LOOP_GUARD_ENABLED);
-        this.loopGuard = rawLoopGuard == null || rawLoopGuard.isBlank() ? null
-                : Boolean.parseBoolean(rawLoopGuard.strip());
+        this.samplingFrequency = parseSampling(store.getConfig(KEY_SAMPLING_FREQUENCY));
+        this.samplingPresence = parseSampling(store.getConfig(KEY_SAMPLING_PRESENCE));
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
         if (rawEffort == null) {
             // 出厂兜底：db 无记录（全新实例）默认 low；显式清除落空串记录，重启后不会被兜底覆盖
@@ -214,20 +212,57 @@ public class AgentTuningSettings {
         return autoResume != null;
     }
 
-    /** 输出循环防护（收尾式中断）是否开启：默认开。回合开启时读取，改后下一回合生效。 */
-    public boolean loopGuardEnabled() {
-        Boolean v = loopGuard;
-        return v != null ? v : envLoopGuard;
+    // ==================== 采样惩罚（frequency/presence penalty，pi/agentscope 同款采样预防） ====================
+
+    /** frequency penalty（-2.0~2.0；null = 未设置不透传，走上游默认）。模型构建期读取。 */
+    public Double frequencyPenaltyOrNull() {
+        return samplingFrequency;
     }
 
-    public boolean dbLoopGuardSet() {
-        return loopGuard != null;
+    /** presence penalty（-2.0~2.0；null = 未设置不透传，走上游默认）。模型构建期读取。 */
+    public Double presencePenaltyOrNull() {
+        return samplingPresence;
     }
 
-    /** 保存输出循环防护开关。先落库后改内存。 */
-    public void saveLoopGuardEnabled(boolean value) {
-        persist(KEY_LOOP_GUARD_ENABLED, String.valueOf(value));
-        loopGuard = value;
+    public boolean dbSamplingPenaltySet(String kind) {
+        return "frequency".equalsIgnoreCase(kind) ? samplingFrequency != null : samplingPresence != null;
+    }
+
+    /**
+     * 保存采样惩罚（kind：frequency/presence）。value 为 null/空串 = 显式清除（落空串记录，
+     * 不透传）；数值须在 -2.0~2.0。先落库后改内存。改后需 AssistantRegistry.invalidateAllProfiles()
+     * 才对缓存的 assistant 生效（这是 assistant 构建期参数，非请求期）。
+     */
+    public void saveSamplingPenalty(String kind, Double value) {
+        String key = switch (kind == null ? "" : kind.toLowerCase()) {
+            case "frequency" -> KEY_SAMPLING_FREQUENCY;
+            case "presence" -> KEY_SAMPLING_PRESENCE;
+            default -> throw new IllegalArgumentException("未知采样惩罚类型：" + kind);
+        };
+        if (value == null) {
+            persist(key, "");
+            if ("frequency".equalsIgnoreCase(kind)) {
+                samplingFrequency = null;
+            } else {
+                samplingPresence = null;
+            }
+            return;
+        }
+        if (value < -2.0 || value > 2.0) {
+            throw new IllegalArgumentException("采样惩罚须为 -2.0~2.0");
+        }
+        persist(key, String.valueOf(value));
+        if ("frequency".equalsIgnoreCase(kind)) {
+            samplingFrequency = value;
+        } else {
+            samplingPresence = value;
+        }
+    }
+
+    /** db 采样惩罚值解析：null/空白 → null；越界（手改库/旧版本写入）视为未设置。 */
+    private static Double parseSampling(String raw) {
+        Double v = parseDouble(raw, -2.0, 2.0);
+        return v;
     }
 
     /** 意图分类模型档案 id（db 可配；null/空 = default 档案）。volatile：设置页写、分类线程读。 */

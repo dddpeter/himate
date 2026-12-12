@@ -313,8 +313,9 @@ export default function SettingsRuntimeTab() {
   const [chatRoundTripsDraft, setChatRoundTripsDraft] = useState('')
   const [researchRoundTripsDraft, setResearchRoundTripsDraft] = useState('')
   const [autoResumeDraft, setAutoResumeDraft] = useState(false)
-  /** 输出循环防护开关草稿（收尾式中断） */
-  const [loopGuardDraft, setLoopGuardDraft] = useState(true)
+  /** 采样惩罚草稿（''=不设置不透传，走上游默认；OpenAI 兼容协议有效） */
+  const [freqPenaltyDraft, setFreqPenaltyDraft] = useState('')
+  const [presPenaltyDraft, setPresPenaltyDraft] = useState('')
   /** 意图分类模型档案草稿（''=跟随 default 档案）+ 档案清单供下拉 */
   const [classifyProfileDraft, setClassifyProfileDraft] = useState('')
   const [profileOptions, setProfileOptions] = useState<{ id: string; name: string; model?: string }[]>([])
@@ -346,7 +347,8 @@ export default function SettingsRuntimeTab() {
       setChatRoundTripsDraft(String(t.chatRoundTrips))
       setResearchRoundTripsDraft(String(t.researchRoundTrips))
       setAutoResumeDraft(t.autoResume)
-      setLoopGuardDraft(t.loopGuard)
+      setFreqPenaltyDraft(t.frequencyPenalty == null ? '' : String(t.frequencyPenalty))
+      setPresPenaltyDraft(t.presencePenalty == null ? '' : String(t.presencePenalty))
       setClassifyProfileDraft(t.classifyProfileId ?? '')
       setDefaultEffortDraft(t.defaultReasoningEffort ?? '')
       setClassifyEffortDraft(t.classifyReasoningEffort ?? '')
@@ -395,7 +397,9 @@ export default function SettingsRuntimeTab() {
         body.researchRoundTrips = Number(researchRoundTripsDraft)
       }
       body.autoResume = autoResumeDraft
-      body.loopGuard = loopGuardDraft
+      // 采样惩罚：空串 = 显式清除（落空串记录，不透传）；数值须 -2.0~2.0
+      body.frequencyPenalty = freqPenaltyDraft.trim() === '' ? null : Number(freqPenaltyDraft)
+      body.presencePenalty = presPenaltyDraft.trim() === '' ? null : Number(presPenaltyDraft)
       body.classifyProfileId = classifyProfileDraft
       body.defaultReasoningEffort = defaultEffortDraft
       body.classifyReasoningEffort = classifyEffortDraft
@@ -408,7 +412,8 @@ export default function SettingsRuntimeTab() {
       setChatRoundTripsDraft(String(next.chatRoundTrips))
       setResearchRoundTripsDraft(String(next.researchRoundTrips))
       setAutoResumeDraft(next.autoResume)
-      setLoopGuardDraft(next.loopGuard)
+      setFreqPenaltyDraft(next.frequencyPenalty == null ? '' : String(next.frequencyPenalty))
+      setPresPenaltyDraft(next.presencePenalty == null ? '' : String(next.presencePenalty))
       setClassifyProfileDraft(next.classifyProfileId ?? '')
       setDefaultEffortDraft(next.defaultReasoningEffort ?? '')
       setClassifyEffortDraft(next.classifyReasoningEffort ?? '')
@@ -830,25 +835,38 @@ export default function SettingsRuntimeTab() {
               <option value="high">高</option>
             </select>
           </label>
-          <div className="settings-shell__switch-row">
-            <div>
-              <div>输出循环防护</div>
-              <span className="settings-memory__meta">
-                检测到模型重复输出相同内容时，跳过后续重复并收尾本回合（已完成进度保留，发「继续」接着做）。保存后下一回合生效
-              </span>
-            </div>
-            <button
-              type="button"
-              className={`settings-switch ${loopGuardDraft ? 'settings-switch--on' : ''}`}
-              aria-pressed={loopGuardDraft}
+          <label className="settings-field">
+            <span>
+              采样惩罚 · frequency（重复 token 被惩罚，降低复读概率；OpenAI 兼容协议有效，改后需重启生效）
+              {tuning && (tuning.frequencyPenaltySource ?? '') === 'db' ? '' : '（未设置，走上游默认）'}
+            </span>
+            <input
+              type="number"
+              min={-2}
+              max={2}
+              step={0.1}
+              placeholder="-2.0 ~ 2.0，留空不设置"
+              value={freqPenaltyDraft}
+              onChange={(e) => setFreqPenaltyDraft(e.target.value)}
               disabled={tuningBusy}
-              onClick={() => setLoopGuardDraft(!loopGuardDraft)}
-            >
-              <span className="settings-switch__track">
-                <span className="settings-switch__thumb" />
-              </span>
-            </button>
-          </div>
+            />
+          </label>
+          <label className="settings-field">
+            <span>
+              采样惩罚 · presence（已出现 token 整体抑制，与 frequency 互补）
+              {tuning && (tuning.presencePenaltySource ?? '') === 'db' ? '' : '（未设置，走上游默认）'}
+            </span>
+            <input
+              type="number"
+              min={-2}
+              max={2}
+              step={0.1}
+              placeholder="-2.0 ~ 2.0，留空不设置"
+              value={presPenaltyDraft}
+              onChange={(e) => setPresPenaltyDraft(e.target.value)}
+              disabled={tuningBusy}
+            />
+          </label>
           <div className="settings-shell__switch-row">
             <div>
               <div>长任务自动续跑</div>

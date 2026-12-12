@@ -5,6 +5,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -219,13 +220,18 @@ public final class SseEvent {
         return of("error", data);
     }
 
-    /** 通知事件：观看模式（携带发起端消息 id，观看端复用同一 id 保证合并去重）。 */
-    public static SseEmitter.SseEventBuilder watching(String userMessageId, String assistantId, String userMessage) {
-        return of("notice", Map.of(
-                "type", "watching",
-                "userMessageId", userMessageId == null ? "" : userMessageId,
-                "assistantId", assistantId == null ? "" : assistantId,
-                "userMessage", userMessage == null ? "" : userMessage));
+    /** 通知事件：观看模式（携带发起端消息 id，观看端复用同一 id 保证合并去重）。
+     *  userFiles 为发起端附件清单（name/path/kind，可空列表）：观看端据此重建附件气泡
+     *  （图片内联预览 + 文档卡），访问 url 由前端按 kind 拼 /files/（2026-12-12）。 */
+    public static SseEmitter.SseEventBuilder watching(String userMessageId, String assistantId, String userMessage,
+            List<Map<String, String>> userFiles) {
+        java.util.Map<String, Object> data = new java.util.HashMap<>();
+        data.put("type", "watching");
+        data.put("userMessageId", userMessageId == null ? "" : userMessageId);
+        data.put("assistantId", assistantId == null ? "" : assistantId);
+        data.put("userMessage", userMessage == null ? "" : userMessage);
+        data.put("userFiles", userFiles == null ? List.of() : userFiles);
+        return of("notice", data);
     }
 
     /**

@@ -168,6 +168,16 @@ public class AiConfig {
         return tuningSettings.temperatureOf(profile);
     }
 
+    /** frequency penalty（null = 未设置不透传）：OpenAI 兼容协议构建模型时读取。 */
+    public Double frequencyPenaltyOrNull() {
+        return tuningSettings.frequencyPenaltyOrNull();
+    }
+
+    /** presence penalty（null = 未设置不透传）：OpenAI 兼容协议构建模型时读取。 */
+    public Double presencePenaltyOrNull() {
+        return tuningSettings.presencePenaltyOrNull();
+    }
+
     /** 默认通道是否支持真流式：仅 demo 档案不支持（流式返回 '?'，降级为同步分句推送）。 */
     public boolean realStreamingAvailable() {
         ModelProfile p = defaultProfile();

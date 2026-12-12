@@ -17,7 +17,7 @@ import static org.mockito.Mockito.when;
 class AgentTuningSettingsTest {
 
     private AgentTuningSettings newSettings(SessionMetaStore store) {
-        return new AgentTuningSettings(store, 0.5, 0.2, 0.2, 0.0, 8, 200, 300, true, true);
+        return new AgentTuningSettings(store, 0.5, 0.2, 0.2, 0.0, 8, 200, 300, true);
     }
 
     @Test
@@ -90,23 +90,44 @@ class AgentTuningSettingsTest {
     }
 
     @Test
-    void 循环防护默认开且保存生效() {
+    void 采样惩罚未设置时不透传且保存生效() {
         SessionMetaStore store = mock(SessionMetaStore.class);
         AgentTuningSettings s = newSettings(store);
-        // env 传入 true（helper 末位参数）→ 默认开
-        org.junit.jupiter.api.Assertions.assertTrue(s.loopGuardEnabled());
-        s.saveLoopGuardEnabled(false);
-        org.junit.jupiter.api.Assertions.assertFalse(s.loopGuardEnabled());
-        verify(store).putConfig(AgentTuningSettings.KEY_LOOP_GUARD_ENABLED, "false");
+        // 出厂无记录 → null 不透传，走上游默认
+        org.junit.jupiter.api.Assertions.assertNull(s.frequencyPenaltyOrNull());
+        org.junit.jupiter.api.Assertions.assertNull(s.presencePenaltyOrNull());
+        s.saveSamplingPenalty("frequency", 0.5);
+        s.saveSamplingPenalty("presence", -0.2);
+        org.junit.jupiter.api.Assertions.assertEquals(0.5, s.frequencyPenaltyOrNull());
+        org.junit.jupiter.api.Assertions.assertEquals(-0.2, s.presencePenaltyOrNull());
+        verify(store).putConfig(AgentTuningSettings.KEY_SAMPLING_FREQUENCY, "0.5");
+        verify(store).putConfig(AgentTuningSettings.KEY_SAMPLING_PRESENCE, "-0.2");
     }
 
     @Test
-    void 循环防护db记录优先于env默认() {
+    void 采样惩罚越界拒绝且清除落空串() {
         SessionMetaStore store = mock(SessionMetaStore.class);
-        when(store.getConfig(AgentTuningSettings.KEY_LOOP_GUARD_ENABLED)).thenReturn("false");
-        // env 默认 true，但 db 有记录 false → db 优先
         AgentTuningSettings s = newSettings(store);
-        org.junit.jupiter.api.Assertions.assertFalse(s.loopGuardEnabled());
-        org.junit.jupiter.api.Assertions.assertTrue(s.dbLoopGuardSet());
+        s.saveSamplingPenalty("frequency", 0.5);
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> s.saveSamplingPenalty("frequency", 2.5));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> s.saveSamplingPenalty("presence", -2.1));
+        s.saveSamplingPenalty("frequency", null);
+        org.junit.jupiter.api.Assertions.assertNull(s.frequencyPenaltyOrNull());
+        org.junit.jupiter.api.Assertions.assertFalse(s.dbSamplingPenaltySet("frequency"));
+        // 显式清除落空串记录（重启后不会被兜底覆盖）
+        verify(store).putConfig(AgentTuningSettings.KEY_SAMPLING_FREQUENCY, "");
+    }
+
+    @Test
+    void 采样惩罚db记录启动即生效且越界记录忽略() {
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_SAMPLING_FREQUENCY)).thenReturn("1.0");
+        when(store.getConfig(AgentTuningSettings.KEY_SAMPLING_PRESENCE)).thenReturn("9.9");
+        AgentTuningSettings s = newSettings(store);
+        org.junit.jupiter.api.Assertions.assertEquals(1.0, s.frequencyPenaltyOrNull());
+        // db 越界记录（手改库）视为未设置
+        org.junit.jupiter.api.Assertions.assertNull(s.presencePenaltyOrNull());
     }
 }

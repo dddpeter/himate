@@ -176,18 +176,22 @@ public class RuntimeController {
         m.put("researchRoundTripsSource", tuningSettings.dbRoundTripsSet("research") ? "db" : "default");
         m.put("autoResume", tuningSettings.autoResumeEnabled());
         m.put("autoResumeSource", tuningSettings.dbAutoResumeSet() ? "db" : "default");
-        m.put("loopGuard", tuningSettings.loopGuardEnabled());
-        m.put("loopGuardSource", tuningSettings.dbLoopGuardSet() ? "db" : "default");
+        m.put("frequencyPenalty", tuningSettings.frequencyPenaltyOrNull());
+        m.put("frequencyPenaltySource", tuningSettings.dbSamplingPenaltySet("frequency") ? "db" : "default");
+        m.put("presencePenalty", tuningSettings.presencePenaltyOrNull());
+        m.put("presencePenaltySource", tuningSettings.dbSamplingPenaltySet("presence") ? "db" : "default");
         m.put("classifyProfileId", tuningSettings.classifyProfileIdOrDefault());
         m.put("defaultReasoningEffort", tuningSettings.defaultReasoningEffortOrEmpty());
         m.put("classifyReasoningEffort", tuningSettings.classifyReasoningEffortOrEmpty());
         return m;
     }
 
-    /** 保存 Agent 参数（temperatures.{chat|research|docqa|classify} + researchMaxSearches 任意子集）。 */
+    /** 保存 Agent 参数（全量校验再落库，保证原子性）。 */
     @PutMapping("/runtime/agent-tuning")
     public Map<String, Object> putAgentTuning(@RequestBody Map<String, Object> body) {
         try {
+            // ===== 阶段一：全量解析校验（任何一个失败 → 不落库 → catch 返回 ok=false） =====
+            java.util.List<Map.Entry<String, Double>> tempsToSave = new java.util.ArrayList<>();
             if (body.get("temperatures") instanceof Map<?, ?> temps) {
                 for (Map.Entry<?, ?> e : temps.entrySet()) {
                     if (e.getKey() == null || e.getValue() == null) {
@@ -195,65 +199,109 @@ public class RuntimeController {
                     }
                     double v = e.getValue() instanceof Number n ? n.doubleValue()
                             : Double.parseDouble(String.valueOf(e.getValue()).strip());
-                    tuningSettings.saveTemperature(String.valueOf(e.getKey()), v);
+                    tempsToSave.add(Map.entry(String.valueOf(e.getKey()), v));
                 }
             }
-            if (body.containsKey("researchMaxSearches")) {
+            int researchMax = Integer.MIN_VALUE;
+            boolean hasResearchMax = body.containsKey("researchMaxSearches");
+            if (hasResearchMax) {
                 Object v = body.get("researchMaxSearches");
-                int n = v instanceof Number num ? num.intValue()
+                researchMax = v instanceof Number num ? num.intValue()
                         : Integer.parseInt(String.valueOf(v).strip());
-                tuningSettings.saveResearchMaxSearches(n);
             }
-            boolean roundTripsChanged = false;
+            java.util.Map<String, Integer> roundsToSave = new java.util.HashMap<>();
             for (String family : List.of("chat", "research")) {
                 String key = family + "RoundTrips";
                 if (body.containsKey(key)) {
                     Object v = body.get(key);
                     int n = v instanceof Number num ? num.intValue()
                             : Integer.parseInt(String.valueOf(v).strip());
-                    tuningSettings.saveRoundTrips(family, n);
-                    roundTripsChanged = true;
+                    roundsToSave.put(family, n);
                 }
             }
+            Boolean autoResume = null;
             if (body.containsKey("autoResume")) {
                 Object v = body.get("autoResume");
-                boolean b = v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
-                tuningSettings.saveAutoResume(b);
+                autoResume = v instanceof Boolean bool ? bool
+                        : Boolean.parseBoolean(String.valueOf(v).strip());
             }
-            if (body.containsKey("loopGuard")) {
-                Object v = body.get("loopGuard");
-                boolean b = v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
-                tuningSettings.saveLoopGuardEnabled(b);
+            Double freqPenalty = null;
+            boolean hasFreq = body.containsKey("frequencyPenalty");
+            if (hasFreq) {
+                Object v = body.get("frequencyPenalty");
+                freqPenalty = v == null ? null
+                        : (v instanceof Number num ? num.doubleValue()
+                                : Double.parseDouble(String.valueOf(v).strip()));
             }
-            if (body.containsKey("classifyProfileId")) {
-                // 空串=清除回 default 档案；非空须是存在的档案 id（防手滑存错值，分类请求一直报错）
-                Object v = body.get("classifyProfileId");
-                String pid = String.valueOf(v == null ? "" : v).strip();
-                if (!pid.isEmpty() && profileCatalog.findById(pid) == null) {
-                    return Map.of("ok", false, "error", "模型档案不存在：" + pid);
+            Double presPenalty = null;
+            boolean hasPres = body.containsKey("presencePenalty");
+            if (hasPres) {
+                Object v = body.get("presencePenalty");
+                presPenalty = v == null ? null
+                        : (v instanceof Number num ? num.doubleValue()
+                                : Double.parseDouble(String.valueOf(v).strip()));
+            }
+            String classifyProfileId = null;
+            boolean hasClassifyProfile = body.containsKey("classifyProfileId");
+            if (hasClassifyProfile) {
+                classifyProfileId = String.valueOf(body.get("classifyProfileId") == null ? ""
+                        : body.get("classifyProfileId")).strip();
+                if (!classifyProfileId.isEmpty() && profileCatalog.findById(classifyProfileId) == null) {
+                    return Map.of("ok", false, "error", "模型档案不存在：" + classifyProfileId);
                 }
-                tuningSettings.saveClassifyProfileId(pid);
-                // 分类器缓存按 profileId 失效（getClassifier 双检锁自带），无需手动清
             }
-            if (body.containsKey("defaultReasoningEffort")) {
-                Object v = body.get("defaultReasoningEffort");
-                String effort = String.valueOf(v == null ? "" : v).strip();
-                // 档位合法性由 saveDefaultReasoningEffort 校验（非法值抛 IllegalArgumentException → 下方 catch）
-                tuningSettings.saveDefaultReasoningEffort(effort);
+            String defaultEffort = null;
+            boolean hasDefaultEffort = body.containsKey("defaultReasoningEffort");
+            if (hasDefaultEffort) {
+                defaultEffort = String.valueOf(body.get("defaultReasoningEffort") == null ? ""
+                        : body.get("defaultReasoningEffort")).strip();
             }
-            if (body.containsKey("classifyReasoningEffort")) {
-                Object v = body.get("classifyReasoningEffort");
-                String effort = String.valueOf(v == null ? "" : v).strip();
-                tuningSettings.saveClassifyReasoningEffort(effort);
+            String classifyEffort = null;
+            boolean hasClassifyEffort = body.containsKey("classifyReasoningEffort");
+            if (hasClassifyEffort) {
+                classifyEffort = String.valueOf(body.get("classifyReasoningEffort") == null ? ""
+                        : body.get("classifyReasoningEffort")).strip();
             }
-            if (roundTripsChanged) {
-                // 轮数预算是 assistant 构建期参数：失效全部缓存，下轮对话按新预算重建
+
+            // ===== 阶段二：全量落库 =====
+            for (Map.Entry<String, Double> e : tempsToSave) {
+                tuningSettings.saveTemperature(e.getKey(), e.getValue());
+            }
+            if (hasResearchMax) {
+                tuningSettings.saveResearchMaxSearches(researchMax);
+            }
+            for (Map.Entry<String, Integer> e : roundsToSave.entrySet()) {
+                tuningSettings.saveRoundTrips(e.getKey(), e.getValue());
+            }
+            if (autoResume != null) {
+                tuningSettings.saveAutoResume(autoResume);
+            }
+            if (hasFreq) {
+                tuningSettings.saveSamplingPenalty("frequency", freqPenalty);
+            }
+            if (hasPres) {
+                tuningSettings.saveSamplingPenalty("presence", presPenalty);
+            }
+            if (hasClassifyProfile) {
+                tuningSettings.saveClassifyProfileId(classifyProfileId);
+            }
+            if (hasDefaultEffort) {
+                tuningSettings.saveDefaultReasoningEffort(defaultEffort);
+            }
+            if (hasClassifyEffort) {
+                tuningSettings.saveClassifyReasoningEffort(classifyEffort);
+            }
+
+            // assistant 构建期参数变化 → 失效缓存（轮数预算 / 采样惩罚 / 分类器档案）
+            boolean needInvalidate = !roundsToSave.isEmpty()
+                    || hasFreq || hasPres || hasClassifyProfile;
+            if (needInvalidate) {
                 registry.invalidateAllProfiles();
-                log.info("工具轮数预算已更新，assistant 缓存已全部失效");
+                log.info("assistant 构建期参数已更新（轮数/采样/分类器档案），缓存全部失效");
             }
             return agentTuning();
         } catch (IllegalArgumentException e) {
-            // 含 NumberFormatException（数值格式错）与参数范围校验失败
+            // 含 NumberFormatException（数值格式错）、saveXxx 显式抛（范围/档位校验）
             return Map.of("ok", false, "error", e.getMessage());
         }
     }

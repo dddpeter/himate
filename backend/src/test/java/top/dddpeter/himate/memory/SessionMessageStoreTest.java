@@ -49,10 +49,8 @@ class SessionMessageStoreTest {
     private SessionMessageStore newStore(Db db) {
         StoragePathService paths = mock(StoragePathService.class);
         when(paths.root()).thenReturn(tempDir);
-        AgentTuningSettings settings = new AgentTuningSettings(
-                mock(SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 200, 300, true, true);
         return new SessionMessageStore(paths, new ObjectMapper(), db.jdbc(),
-                new DataSourceTransactionManager(db.ds()), settings);
+                new DataSourceTransactionManager(db.ds()));
     }
 
     private static String dirtyContent() {
@@ -75,19 +73,19 @@ class SessionMessageStoreTest {
     }
 
     @Test
-    void save清洗循环墙且其余字段保留() throws Exception {
+    void save循环墙消息原样落库() throws Exception {
+        // 2026-12-12 砍除内容检测后的口径：展示副本不再改写文本，循环处置收敛到结构层
         Db db = newDb();
         ObjectMapper om = new ObjectMapper();
         Map<String, Object> user = message("m1", "user", "帮我看看这张图");
-        Map<String, Object> ai = message("m2", "assistant", dirtyContent());
+        String dirty = dirtyContent();
+        Map<String, Object> ai = message("m2", "assistant", dirty);
         newStore(db).save("s-1", List.of(user, ai));
 
         String payload = db.jdbc().queryForObject(
                 "SELECT payload FROM messages WHERE session_id = ? AND id = ?", String.class, "s-1", "m2");
         Map<?, ?> saved = om.readValue(payload, Map.class);
-        String content = (String) saved.get("content");
-        assertTrue(content.contains("【输出循环保护】"), "清洗后应带保护说明");
-        assertTrue(content.length() < dirtyContent().length() / 2, "循环墙不应落库");
+        assertEquals(dirty, saved.get("content"), "副本原样落库，不改写文本");
         assertEquals(false, saved.get("isStreaming"), "其余字段原样保留");
         assertEquals(true, saved.get("stopped"));
 
@@ -98,19 +96,17 @@ class SessionMessageStoreTest {
     }
 
     @Test
-    void load清洗存量循环墙() throws Exception {
+    void load存量消息原样返回() throws Exception {
         Db db = newDb();
         ObjectMapper om = new ObjectMapper();
-        // 直接插存量脏数据（模拟防护上线前的历史）
+        String dirty = dirtyContent();
         db.jdbc().update("INSERT INTO messages (session_id, id, payload, timestamp) VALUES (?, ?, ?, ?)",
-                "s-1", "m1", om.writeValueAsString(message("m1", "assistant", dirtyContent())), 1L);
+                "s-1", "m1", om.writeValueAsString(message("m1", "assistant", dirty)), 1L);
 
         List<Object> loaded = newStore(db).load("s-1");
         assertEquals(1, loaded.size());
         Map<?, ?> msg = (Map<?, ?>) loaded.get(0);
-        String content = (String) msg.get("content");
-        assertTrue(content.contains("【输出循环保护】"), "存量循环墙应在读出时清洗");
-        assertTrue(content.length() < dirtyContent().length() / 2);
+        assertEquals(dirty, msg.get("content"), "读出原样返回，不改写文本");
     }
 
     @Test

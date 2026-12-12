@@ -363,6 +363,8 @@ export interface SsePayload {
   /** notice(watching)：发起端用户消息 id 与内容（观看端复用） */
   userMessageId?: string
   userMessage?: string
+  /** notice(watching)：发起端附件清单（name/path/kind；观看端重建附件气泡，url 前端拼） */
+  userFiles?: { name: string; path: string; kind: 'image' | 'doc' }[]
   /** notice(watching)：发起端 assistant 消息 id（观看端复用） */
   assistantId?: string
   /** usage 事件：本轮 token 用量 */
@@ -962,9 +964,11 @@ export interface AgentTuningDto {
   /** 预算耗尽后前端自动补发「继续」分段续跑（默认关） */
   autoResume: boolean
   autoResumeSource?: string
-  /** 输出循环防护（收尾式中断，默认开）：检测到输出内容重复时跳过后续重复并收尾 */
-  loopGuard: boolean
-  loopGuardSource?: string
+  /** 采样惩罚（OpenAI 兼容协议；null=未设置不透传，走上游默认） */
+  frequencyPenalty?: number
+  frequencyPenaltySource?: string
+  presencePenalty?: number
+  presencePenaltySource?: string
   /** 意图分类轻量模型档案 id（空=走 default 档案；分类是无工具单轮小请求，主档案 prefill 慢） */
   classifyProfileId: string
   /** 默认推理强度（空=不设置，走上游默认；会话级下拉显式选值优先） */

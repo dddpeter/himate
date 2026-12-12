@@ -508,12 +508,24 @@ export function useSSE() {
         }
         await consumeSSE(resp, targetSessionId, ids, (payload) => {
           // 复用发起端消息 id 建立本地气泡（id 相同 → 多窗口消息合并去重）
-          if (payload.userMessageId && payload.userMessage) {
+          // 纯附件场景正文为空但有 userFiles，也要渲染附件气泡（条件不能卡正文非空）
+          if (payload.userMessageId && (payload.userMessage || payload.userFiles?.length)) {
+            // 附件清单随 watching 事件同步（2026-12-12）：观看端重建与发起端同构的附件气泡
+            // （图片内联预览 + 文档卡），url 按 image kind 拼 /files/ 访问地址
+            const watchFiles = payload.userFiles?.length
+              ? payload.userFiles.map((f) => ({
+                  ...f,
+                  url: f.kind === 'image' ? `/files/${f.path}` : undefined,
+                }))
+              : undefined
             addMessage({
               id: payload.userMessageId,
               role: 'user',
               content: payload.userMessage,
-              type: 'text',
+              type: watchFiles?.length
+                ? (watchFiles.some((f) => f.kind === 'image') ? 'image' : 'file')
+                : 'text',
+              files: watchFiles,
             }, targetSessionId)
           }
           ids.assistantId = payload.assistantId || `watch-a-${Date.now()}`

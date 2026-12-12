@@ -1261,4 +1261,17 @@ class AutoCompactingChatMemoryTest {
         f.memory().add(UserMessage.from("解除叫停后再试"));
         assertTrue(phases(f).contains("compacted"), "解除叫停后压缩立即可用: " + phases(f));
     }
+
+    @Test
+    void add循环墙AiMessage原样入记忆() {
+        // 2026-12-12 砍除内容检测后的口径：循环防护收敛到结构层（输出上限有界 + 采样惩罚），
+        // 记忆层不再清洗文本——循环墙的处置交给 pi 同款结构信号，不靠内容检测兜底
+        Fixture f = fixture("摘要", List.of(), null, 1_000_000);
+        String dirty = "分析完成，确认节点连接与采样参数正确。";
+        f.memory().add(AiMessage.from(dirty));
+
+        List<ChatMessage> msgs = f.memory().messages();
+        AiMessage ai = (AiMessage) msgs.get(msgs.size() - 1);
+        assertEquals(dirty, ai.text(), "记忆层不再改写文本内容");
+    }
 }

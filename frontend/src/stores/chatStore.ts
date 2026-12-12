@@ -998,6 +998,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         content: msg.content ?? '',
         fileName: msg.fileName,
         fileUrl: msg.fileUrl,
+        // 附件数组：不透传会全链路丢失——本地气泡靠旧字段只显示第一个附件，
+        // localStorage/后端副本落盘同样无 files，刷新/跨窗口后多附件只剰一个（2026-12-12）
+        files: msg.files,
         // 尊重传入时间戳：重建同一消息 id 的副本（观看端重放/插话广播）若固定取
         // Date.now() 会拿到迟到时间戳，合并排序时可能压到其后 assistant 回复之后
         timestamp: msg.timestamp ?? Date.now(),

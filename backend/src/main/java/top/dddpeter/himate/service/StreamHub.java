@@ -62,6 +62,8 @@ class StreamHub {
     private final long startedAt = System.currentTimeMillis();
     /** 触发本流的消息（前端自动接入时用于合成用户气泡）。 */
     private final String userMessage;
+    /** 发起端附件清单（name/path/kind）：watching 通知带给观看端重建附件气泡（可空）。 */
+    private final List<Map<String, String>> userFiles;
     /** 发起端的消息 id（观看端复用，保证合并去重）。 */
     private final String userMessageId;
     private final String assistantId;
@@ -69,7 +71,13 @@ class StreamHub {
     private final String ownerId;
 
     StreamHub(SseEmitter mainEmitter, String userMessage, String userMessageId, String assistantId, String ownerId) {
+        this(mainEmitter, userMessage, userMessageId, assistantId, ownerId, null);
+    }
+
+    StreamHub(SseEmitter mainEmitter, String userMessage, String userMessageId, String assistantId, String ownerId,
+            List<Map<String, String>> userFiles) {
         this.userMessage = userMessage == null ? "" : userMessage;
+        this.userFiles = userFiles == null ? List.of() : List.copyOf(userFiles);
         this.userMessageId = userMessageId == null || userMessageId.isBlank() ? "watch-u-" + startedAt : userMessageId;
         this.assistantId = assistantId == null || assistantId.isBlank() ? "watch-a-" + startedAt : assistantId;
         this.ownerId = ownerId == null ? "" : ownerId.trim();
@@ -117,7 +125,7 @@ class StreamHub {
             processReplay = new ArrayList<>(processSnapshots.values());
         }
         try {
-            emitter.send(SseEvent.watching(userMessageId, assistantId, userMessage));
+            emitter.send(SseEvent.watching(userMessageId, assistantId, userMessage, userFiles));
             // 过程快照先于正文重放：前端按事件到达顺序消费，快照补齐 round/progress/工具
             // 轨迹后再拼正文，观看端的 turn-process 头部与发起端同源同构
             for (SseEmitter.SseEventBuilder event : processReplay) {

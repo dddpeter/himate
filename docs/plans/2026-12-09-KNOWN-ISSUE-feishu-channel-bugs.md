@@ -40,4 +40,5 @@
 
 ## 状态
 - [x] BUG-1 已修（8455bd6）：isStreaming 含余热流，余热期「停止」幂等加速掐断
-- [x] BUG-2 已修（8455bd6）：chatWithImage 提示词明示图已注入视觉+禁识别工具+禁 base64 当路径
+- [ ] BUG-2 复发（2026-12-12）：8455bd6 只改了提示词、没动数据链路，属假修；详见
+  `docs/plans/2026-12-12-KNOWN-ISSUE-feishu-image-base64.md`

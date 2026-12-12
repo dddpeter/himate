@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
+import top.dddpeter.himate.config.AgentTuningSettings;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -46,8 +47,7 @@ class SessionMetaStoreTest {
                 new top.dddpeter.himate.tools.StoragePathService(
                         org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
                         tempDir.resolve("storage").toString()),
-                new com.fasterxml.jackson.databind.ObjectMapper(), jdbc, txManager);
-    }
+                new com.fasterxml.jackson.databind.ObjectMapper(), jdbc, txManager);    }
 
     @Test
     void 建库幂等且表存在() throws Exception {
