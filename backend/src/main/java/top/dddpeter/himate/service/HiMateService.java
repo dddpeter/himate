@@ -537,9 +537,15 @@ public class HiMateService {
     }
 
     /**
-     * 构建多模态 UserMessage：文本（含文档附件解析文本拼接，图文混发场景）+ 全部图片。
-     * 每张图逐一 safeImagePath 校验（防路径穿越）+ imageContentOf 读字节。
-     * 图片路径或读取非法时抛 IllegalArgumentException，由调用方转可读提示。
+     * 构建带图片路径标签的 UserMessage：文本（含文档附件解析拼接）+ [image:/abs/path] 标签。
+     *
+     * <p>不再以 {@code ImageContent} 形式直接注入图片——该路线经 LangChain4j → 上游代理
+     * 序列化时被压平成纯文本 base64，模型只看到数字串、看不到图。
+     * 改为在 Content 里留 {@code [image:/abs/path]} 路径标签，由模型按需调
+     * {@code ImageTools.loadImage} 把图片读成 base64 data URL。
+     *
+     * <p>picoclaw 实证：这个策略规避了所有框架层序列化问题，且与 tool result 链路天然兼容——
+     * loadImage 的结果作为 tool output 进入上下文，上游代理原样透传文本给模型。
      */
     private dev.langchain4j.data.message.UserMessage buildMultimodalMessage(ChatRequest request) {
         String text = request.getMessage() == null || request.getMessage().isBlank()
@@ -556,13 +562,12 @@ public class HiMateService {
                         .append("】解析失败: ").append(e.getMessage());
             }
         }
-        java.util.List<dev.langchain4j.data.message.Content> contents = new java.util.ArrayList<>();
-        contents.add(dev.langchain4j.data.message.TextContent.from(sb.toString()));
+        // 注入图片路径标签（替代 ImageContent）
         for (String path : imagePathList(request)) {
-            contents.add(imageContentOf(safeImagePath(path)));
+            java.nio.file.Path safe = safeImagePath(path);
+            sb.append("\n[image:").append(safe.toAbsolutePath()).append("]");
         }
-        return dev.langchain4j.data.message.UserMessage.from(
-                contents.toArray(new dev.langchain4j.data.message.Content[0]));
+        return dev.langchain4j.data.message.UserMessage.from(sb.toString());
     }
 
     /**
@@ -622,8 +627,9 @@ public class HiMateService {
     /**
      * 把本地图片读成 {@code ImageContent}（字节 + MIME）。
      *
-     * <p>不用 URL 形式：file:// 不被上游接受，走字节最稳；MIME 由扩展名推断，
-     * 未知扩展名回退 image/png（上传白名单已限制为常见位图格式）。
+     * <p>不用 URL 形式：file:// 不被上游接受，走字节最稳。
+     * <p><b>MIME 按 magic bytes 嗅探</b>（AttachmentMime.sniff），不再按文件名扩展名猜——
+     * 文件名可伪造、缺失或错误；嗅探不到才回退文件名推断，未知扩展名回落 image/png（上传白名单已限制为常见位图格式）。
      */
     private static dev.langchain4j.data.message.ImageContent imageContentOf(java.nio.file.Path path) {
         try {
@@ -633,11 +639,16 @@ public class HiMateService {
                         + "MB），请压缩到 20MB 以内再上传");
             }
             byte[] bytes = java.nio.file.Files.readAllBytes(path);
+            // MIME 嗅探优先：按 magic bytes 判定真实类型，嗅探不出才回退文件名
+            String mime = top.dddpeter.himate.channel.AttachmentMime.sniff(bytes);
+            if (mime == null || mime.isBlank()) {
+                mime = mimeTypeOf(path.getFileName().toString());
+            }
             // ImageContent 只接受 URI/String(base64)/Image；用 Image.base64Data + mimeType 构造，
             // OpenAI 兼容网关会转成 image_url 的 data URI
             dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
                     .base64Data(java.util.Base64.getEncoder().encodeToString(bytes))
-                    .mimeType(mimeTypeOf(path.getFileName().toString()))
+                    .mimeType(mime)
                     .build();
             return dev.langchain4j.data.message.ImageContent.from(image);
         } catch (java.io.IOException e) {
@@ -1456,10 +1467,30 @@ public class HiMateService {
         hub.send(SseEvent.scene(scene.getString("type"), scene.get("data")));
     }
 
+    /** 请求附件 → 观看端附件清单（name/path/kind）：kind 与前端 files 渲染口径一致（image/doc）。
+     *  无附件/无有效路径返回空列表；name 缺省回退 path（2026-12-12 观看端附件同步）。 */
+    private static List<Map<String, String>> userFilesOf(ChatRequest request) {
+        List<ChatRequest.Attachment> atts = request.getAttachments();
+        if (atts == null || atts.isEmpty()) {
+            return List.of();
+        }
+        List<Map<String, String>> out = new ArrayList<>(atts.size());
+        for (ChatRequest.Attachment a : atts) {
+            if (a == null || a.getPath() == null || a.getPath().isBlank()) {
+                continue;
+            }
+            out.add(Map.of(
+                    "name", a.getName() == null || a.getName().isBlank() ? a.getPath() : a.getName(),
+                    "path", a.getPath(),
+                    "kind", "image".equalsIgnoreCase(a.getType()) ? "image" : "doc"));
+        }
+        return out;
+    }
+
     /** 创建会话流广播器并登记（流结束后由 streamToken 回调移除）；同时接上压缩进度通知。 */
     private StreamHub createHub(SseEmitter emitter, String sessionId, ChatRequest request, String clientId) {
         StreamHub hub = new StreamHub(emitter, request.getMessage(),
-                request.getClientUserMessageId(), request.getClientAssistantId(), clientId);
+                request.getClientUserMessageId(), request.getClientAssistantId(), clientId, userFilesOf(request));
         streamHubs.put(sessionId, hub);
         beginRuntimeStream(sessionId, clientId, "chat", request.getMessage());
         registry.setCompactionListener(sessionId,
@@ -1907,22 +1938,10 @@ public class HiMateService {
         java.util.Map<String, Long> toolStarts = new java.util.concurrent.ConcurrentHashMap<>();
         roundTracker.register(sessionId, round -> notifyRoundProgress(
                 hub, sessionId, turnId, family, roundStart, round));
-        // 输出循环防护（收尾式中断，2026-12-12）：thinking/content 双通道重复检测，触发后
-        // 只做三件事——停止向用户转发该通道后续内容、正文说明一次、下一轮请求注入换行动
-        // 引导（AssistantRegistry.injectSystemGuidance，无下一轮时静默丢弃）——不抛异常不发
-        // error，流自然 onComplete 收尾，收尾链路零改动。检测与静音状态封装在 OutputLoopGuard。
-        final OutputLoopGuard loopGuard = new OutputLoopGuard(tuningSettings.loopGuardEnabled());
         // 链式注册整体包 try：start() 抛异常时 onError 不会再回调，必须显式收尾（见下方 catch）
         try {
         stream.onPartialResponse(token -> {
                     renewRuntimeStream(sessionId);
-                    OutputLoopGuard.Step step = loopGuard.onContent(token);
-                    if (step != OutputLoopGuard.Step.PASS) {
-                        if (step == OutputLoopGuard.Step.TRIGGERED) {
-                            handleOutputLoopDetected(hub, sessionId, turnId, loopGuard.noticeSent);
-                        }
-                        return; // 输出循环止损：重复内容不再转发/通知
-                    }
                     try {
                         hub.broadcastText(token);
                     } catch (Exception e) {
@@ -1936,13 +1955,6 @@ public class HiMateService {
                 })
                 .onPartialThinking(thinking -> {
                     renewRuntimeStream(sessionId);
-                    OutputLoopGuard.Step step = loopGuard.onThinking(thinking.text());
-                    if (step != OutputLoopGuard.Step.PASS) {
-                        if (step == OutputLoopGuard.Step.TRIGGERED) {
-                            handleOutputLoopDetected(hub, sessionId, turnId, loopGuard.noticeSent);
-                        }
-                        return; // 输出循环止损：重复思考不再转发
-                    }
                     // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
                     // 前端与 <think> 内联拆分并列展示
                     try {
@@ -1973,7 +1985,6 @@ public class HiMateService {
                     } catch (Exception ignored) {}
                 })
                 .onIntermediateResponse(resp -> {
-                    loopGuard.resetResponse(); // 响应边界：新响应独立判定，不复用上一响应历史
                     // 每轮中间响应（工具轮完成、最终作答前）：该轮耗时与 token 小计，
                     // ToolTrace 按轮分组的小计展示用；token 上游未返回时缺省
                     try {
@@ -2173,32 +2184,6 @@ public class HiMateService {
         log.warn("回合因工具重复调用死循环熔断终止: sessionId={} turnId={}", sessionId, turnId);
         hub.send(SseEvent.error(msg, "REPEAT_LOOP_ABORTED", null, null));
         notifyObserverFinal(sessionId, null, "REPEAT_LOOP_ABORTED", msg);
-    }
-
-    /**
-     * 输出循环防护触发（收尾式中断）：正文说明一次 + 下一轮注入换行动引导。
-     * 不抛异常不发 error——触发方（onPartialResponse/onPartialThinking）已停止转发
-     * 后续重复内容，流自然 onComplete 收尾，回合终态正常 COMPLETED；不同于
-     * {@code ToolRepetitionGuard} 的 ToolLoopAbortedError 异常升级，这里是温柔收尾。
-     * 引导挂在 system 通道：无下一轮时经 drainUnconsumedInterjections 静默丢弃，
-     * 绝不进 interjection_undelivered（引导不是用户输入，不能被前端补发）。
-     */
-    private void handleOutputLoopDetected(StreamHub hub, String sessionId, String turnId,
-            java.util.concurrent.atomic.AtomicBoolean noticeSent) {
-        if (noticeSent.compareAndSet(false, true)) {
-            String msg = "\n\n【输出循环保护】检测到模型输出内容在重复，已跳过后续重复内容。"
-                    + "已完成进度已保留，发送「继续」可接着做。\n\n";
-            try {
-                hub.broadcastText(msg);
-            } catch (Exception ignored) {}
-            log.warn("输出循环保护触发: sessionId={} turnId={}", sessionId, turnId);
-        }
-        try {
-            registry.injectSystemGuidance(sessionId,
-                    "【系统提醒·输出循环防护】你刚在重复输出几乎相同的内容，没有产生新信息。"
-                            + "请立即换行动：①换不同工具或参数核实关键事实；②信息已足够则直接基于"
-                            + "已有结果收尾作答；③无法推进就说明卡点后收尾。不要重复相同内容。");
-        } catch (Exception ignored) {}
     }
 
     /** 活跃回合的任务链目标（压缩摘要注入用；无活跃回合返回 null）。 */

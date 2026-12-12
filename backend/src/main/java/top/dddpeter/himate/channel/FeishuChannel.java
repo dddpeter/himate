@@ -60,6 +60,11 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     static final int MAX_OUT_CHARS = 4000;
     /** 飞书开放平台频控错误码（频率受限）：退避后重试一次（PLAN-FEISHU-UPGRADE §二.10）。 */
     static final int RATE_LIMIT_CODE = 99991400;
+    /** tenant_access_token 被吊销/失效错误码：飞书密钥轮转、偶发失效时触发；
+     *  Lark SDK 内置 token 缓存**不会**自动清掉吊销的 token（picoclaw 实证），
+     *  必须手动置 null apiClient 让下次 api() 重建 Client 拿新鲜 token。
+     *  不清的后果：所有出站 API（发消息、卡片更新、reaction）持续失败直到自然刷新 token（~2h）。 */
+    static final int TOKEN_INVALID_CODE = 99991663;
     private static final long RATE_LIMIT_BACKOFF_MS = 1500;
     /** 凭证预检端点（拿一次 tenant_access_token；比 SDK auth 服务更薄，失败原因直读 code）。 */
     private static final String TOKEN_ENDPOINT =
@@ -171,7 +176,10 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     @Override
     public void stop() {
         listeners.clear();
-        wsClient = null; // SDK WS Client 无显式 close：进程内引用即弃，连接由 SDK 生命周期管理
+        // SDK 2.5.3 的 com.lark.oapi.ws.Client 只有 start()，无 close/stop/shutdown（javap 实锤）。
+        // 置 null 是该 SDK 版本下唯一选择——让 WS 线程变成孤儿线程，等 GC 回收。
+        // 若未来 SDK 升级后提供 close API，替换此处。
+        wsClient = null;
         state = State.DISABLED;
         lastError = null;
         log.info("飞书 WS 长连接已停止");
@@ -345,6 +353,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 if (resp.success()) {
                     return true;
                 }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
@@ -378,6 +389,17 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     }
 
     /**
+     * token 失效时手动清掉 apiClient——让下次 api() 重建 Client 拿新鲜 token。
+     *  Java SDK 2.5.3 的 Client 内置 token 缓存不知道吊销事件，必须手动。
+     *  并发安全：置 null 后下个 api() 调用会重建（两个实例都合法，后写者胜，与 api() 自身并发模型一致）。
+     */
+    private void invalidateTokenCache() {
+        log.warn("飞书 token 已失效（99991663），重建 Client");
+        apiClient = null;
+        apiClientKey = null;
+    }
+
+    /**
      * 「正在处理」视觉反馈：给用户原消息加 Typing 表情回应（飞书无原生 bot typing API，
      * 社区通行方案即 reaction 模拟：OpenClaw/Hermes/CherryStudio 同款）。
      *
@@ -399,6 +421,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 CreateMessageReactionResp resp = api().im().v1().messageReaction().create(req);
                 if (resp.success() && resp.getData() != null) {
                     return resp.getData().getReactionId();
+                }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
                 }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
@@ -611,6 +636,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                     .build();
             GetMessageResourceResp resp = api().im().v1().messageResource().get(req);
             if (!resp.success() || resp.getData() == null) {
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 log.warn("飞书附件下载失败: msg={} key={} code={} msg={}",
                         messageId, fileKey, resp.getCode(), resp.getMsg());
                 return AttachmentDownloadResult.failed(resp.getMsg());
@@ -698,6 +726,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 }
                 ListMessageResp resp = api.im().v1().message().list(req.build());
                 if (!resp.success() || resp.getData() == null) {
+                    if (resp.getCode() == TOKEN_INVALID_CODE) {
+                        invalidateTokenCache();
+                    }
                     log.warn("飞书历史消息拉取失败: chat={} code={} msg={}",
                             chatId, resp.getCode(), resp.getMsg());
                     return List.of();
@@ -742,8 +773,10 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                     .sortType("ByCreateTimeDesc")
                     .pageSize(1)
                     .build());
-            if (!resp.success() || resp.getData() == null
-                    || resp.getData().getItems() == null || resp.getData().getItems().length == 0) {
+            if (!resp.success() || resp.getData() == null) {
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 return List.of();
             }
             var m = resp.getData().getItems()[0];
@@ -929,6 +962,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 if (resp.success() && resp.getData() != null && resp.getData().getCardId() != null) {
                     return FeishuCardApi.ApiResult.ok(resp.getData().getCardId());
                 }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
@@ -979,6 +1015,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                     // deleteMessage，此前恒回 null 导致撤回必失败、「正在思考…」卡永久残留
                     return FeishuCardApi.ApiResult.ok(extractMessageId(resp));
                 }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
@@ -1022,6 +1061,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 if (resp.success()) {
                     return FeishuCardApi.ApiResult.ok(null);
                 }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
@@ -1050,6 +1092,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 if (resp.success()) {
                     return FeishuCardApi.ApiResult.ok(null);
                 }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
@@ -1077,6 +1122,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 if (resp.success()) {
                     return FeishuCardApi.ApiResult.ok(null);
                 }
+                if (resp.getCode() == TOKEN_INVALID_CODE) {
+                    invalidateTokenCache();
+                }
                 if (resp.getCode() == RATE_LIMIT_CODE && attempt == 1) {
                     Thread.sleep(RATE_LIMIT_BACKOFF_MS);
                     continue;
@@ -1097,6 +1145,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         try {
             DeleteMessageResp resp = api().im().v1().message().delete(
                     DeleteMessageReq.newBuilder().messageId(messageId).build());
+            if (resp.getCode() == TOKEN_INVALID_CODE) {
+                invalidateTokenCache();
+            }
             return resp.success()
                     ? FeishuCardApi.ApiResult.ok(null)
                     : FeishuCardApi.ApiResult.fail(resp.getCode(), resp.getMsg());
