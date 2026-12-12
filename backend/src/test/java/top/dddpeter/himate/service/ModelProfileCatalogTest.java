@@ -240,29 +240,24 @@ class ModelProfileCatalogTest {
     }
 
     @Test
-    void visionPassthrough默认关闭且可按档案开启() throws Exception {
+    void visionPassthrough默认开启且可按档案关闭() throws Exception {
         ModelProfileCatalog catalog = newCatalog();
         ModelProfile saved = catalog.upsert(profile("glm"));
-        assertFalse(saved.visionPassthroughEnabled(), "未标注 = 关闭（默认走路径标签路线）");
+        assertTrue(saved.visionPassthroughEnabled(),
+                "未标注 = 开启（2026-12-12 行为探针实证主用网关不压平，pi 同款默认直注）");
 
-        ModelProfile on = profile("glm");
-        on.setId(saved.getId());
-        on.setApiKey(null);
-        on.setVisionPassthrough(true);
-        assertTrue(catalog.upsert(on).visionPassthroughEnabled(), "显式开启后 ImageContent 直注");
+        ModelProfile off = profile("glm");
+        off.setId(saved.getId());
+        off.setApiKey(null);
+        off.setVisionPassthrough(false);
+        assertFalse(catalog.upsert(off).visionPassthroughEnabled(), "压平网关可显式关闭回退标签路线");
 
         // null = 保留原值：编辑其他字段不重置开关（读回落库值验证）
         ModelProfile edit = profile("glm");
         edit.setId(saved.getId());
         edit.setApiKey(null);
         ModelProfile afterEdit = catalog.upsert(edit);
-        assertTrue(afterEdit.visionPassthroughEnabled(), "visionPassthrough 为 null 时保留原值");
-
-        ModelProfile off = profile("glm");
-        off.setId(saved.getId());
-        off.setApiKey(null);
-        off.setVisionPassthrough(false);
-        assertFalse(catalog.upsert(off).visionPassthroughEnabled(), "可显式关闭");
+        assertFalse(afterEdit.visionPassthroughEnabled(), "visionPassthrough 为 null 时保留原值");
     }
 
     @Test

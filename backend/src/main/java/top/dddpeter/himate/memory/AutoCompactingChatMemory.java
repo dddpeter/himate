@@ -359,11 +359,58 @@ public class AutoCompactingChatMemory implements ChatMemory {
         this.listener = listener;
     }
 
-    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列。 */
+    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列与超大工具结果。 */
     public void bindStore(dev.langchain4j.store.memory.chat.ChatMemoryStore store) {
         this.store = store;
         messages.set(new ArrayList<>(store.getMessages(memoryId)));
         sanitize();
+        capOversizedResultOnBind();
+    }
+
+    /**
+     * 恢复存量时扫一遍：单条工具结果估算 token ≥ 窗口 25% OR 纯长度 ≥ 100K chars →
+     * 整条 tombstone 占位 + 原文归档（与 {@link #add} 当刻即时占位同机制）。
+     * 旧会话存量大图 data URL 若原样进 provider 请求必爆窗口。
+     */
+    private void capOversizedResultOnBind() {
+        List<ChatMessage> cur = messages.get();
+        if (cur.isEmpty()) {
+            return;
+        }
+        refreshWindowCache();
+        int windowTokens = (int) Math.min(cachedWindow > 0 ? cachedWindow : estimateTokens(cur), Integer.MAX_VALUE);
+        int perResultBudget = Math.max(4_000, windowTokens / 4);
+        List<ChatMessage> next = null;
+        int healed = 0;
+        for (int i = 0; i < cur.size(); i++) {
+            if (!(cur.get(i) instanceof ToolExecutionResultMessage tr)
+                    || tr.text() == null || isDegraded(tr)) {
+                continue;
+            }
+            int len = tr.text().length();
+            int estTokens = ChatMessageText.tokensOf(tr.text());
+            if (estTokens < perResultBudget && len < 100_000) {
+                continue;
+            }
+            if (next == null) {
+                next = new ArrayList<>(cur);
+            }
+            int seq = 0;
+            try {
+                seq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
+            } catch (Exception e) {
+                log.error("存量超大工具结果归档失败，仍保留原文: id={} len={} error={}",
+                        memoryId, len, e.getMessage());
+            }
+            next.set(i, replaceToolResultText(tr, instantPlaceholder(tr, seq, estTokens, len)));
+            healed++;
+        }
+        if (next != null) {
+            messages.set(next);
+            persist();
+            log.warn("恢复会话记忆时占位存量超大工具结果: id={} {} 条（单条预算 {} token）",
+                    memoryId, healed, perResultBudget);
+        }
     }
 
     @Override
@@ -385,11 +432,37 @@ public class AutoCompactingChatMemory implements ChatMemory {
         List<ToolExecutionResultMessage> emergencyPicked = null;
         java.util.IdentityHashMap<ChatMessage, String> emergencyPlaceholders = null;
         int emergencySeq = 0;
+        // 单条超大工具结果即时占位：不依赖过时的 realContextTokens 锚点——大图 tool result 进窗
+        // 当下，上一轮锚点还没覆盖这轮体量，降级条件永远不触发（2026-12-12 图片爆窗 164 万 token）
+        String instantPlaceholder = null;
+        int instantSeq = 0;
         // CAS 重试：与压缩写回共用 AtomicReference，避免谁后 set 谁覆盖另一端的结果
         do {
             cur = messages.get();
             // 缺 id 的工具调用/结果就地归一化：源头消除脏数据，压缩配对（按 id）才能正常工作
             ChatMessage normalized = normalizeToolIds(message, cur);
+            // 即时占位：单条工具结果估算 ≥ 窗口 25% OR 纯长度 ≥ 100K chars → 整条 tombstone + 归档
+            if (instantPlaceholder == null && normalized instanceof ToolExecutionResultMessage tr
+                    && tr.text() != null) {
+                refreshWindowCache();
+                int windowTokens = (int) Math.min(
+                        cachedWindow > 0 ? cachedWindow : estimateTokens(cur), Integer.MAX_VALUE);
+                int perResultBudget = Math.max(4_000, windowTokens / 4);
+                int len = tr.text().length();
+                int estTokens = ChatMessageText.tokensOf(tr.text());
+                if (estTokens >= perResultBudget || len >= 100_000) {
+                    try {
+                        instantSeq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
+                    } catch (Exception e) {
+                        log.error("单条超大工具结果归档失败，仍保留原文（可能进窗即爆 provider）: id={} len={} error={}",
+                                memoryId, len, e.getMessage());
+                    }
+                    instantPlaceholder = instantPlaceholder(tr, instantSeq, estTokens, len);
+                }
+            }
+            if (instantPlaceholder != null && normalized instanceof ToolExecutionResultMessage tr) {
+                normalized = replaceToolResultText(tr, instantPlaceholder);
+            }
             if (normalized instanceof SystemMessage) {
                 // 框架语义：system 唯一且在首位，重复 add 视为替换
                 next = new ArrayList<>(cur.size() + 1);
@@ -461,6 +534,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 trimmedAway = ht.dropped();
             }
         } while (!messages.compareAndSet(cur, next));
+        if (instantSeq > 0) {
+            realContextTokens = 0;
+            log.warn("单条工具结果过大即时占位: id={} 已完整归档为检查点 #{}（整条 tombstone，原文可 recallHistory）",
+                    memoryId, instantSeq);
+        }
         if (degradeSeq > 0) {
             // 锚点已不描述降级后的上下文：清零等下一轮真实上报再武装（防同一旧锚反复触发）
             realContextTokens = 0;
@@ -774,6 +852,22 @@ public class AutoCompactingChatMemory implements ChatMemory {
             }
         }
         return out;
+    }
+
+    /** 即时占位文案：整条 tombstone + 归档原文（非半截截断），模型能识别并按需调 recallHistory。 */
+    private static String instantPlaceholder(ToolExecutionResultMessage tr, int checkpointSeq,
+                                              int estTokens, int len) {
+        StringBuilder sb = new StringBuilder("…【").append(tr.toolName())
+                .append(" 输出过大：≈").append(estTokens).append(" token / ").append(len)
+                .append(" 字符；完整原文");
+        if (checkpointSeq > 0) {
+            sb.append("已归档为检查点 #").append(checkpointSeq)
+                    .append("，需要完整内容时调用 recallHistory 检索关键词");
+        } else {
+            sb.append("因归档失败未保存（请重新执行该工具）");
+        }
+        sb.append("】");
+        return sb.toString();
     }
 
     /** 以新正文重建工具结果（占位降级与超预算截断共用）。 */

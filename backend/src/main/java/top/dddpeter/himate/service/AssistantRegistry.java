@@ -28,7 +28,6 @@ import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
 import top.dddpeter.himate.tools.DocumentTools;
 import top.dddpeter.himate.tools.FileTools;
-import top.dddpeter.himate.tools.ImageTools;
 import top.dddpeter.himate.tools.TodoTools;
 import top.dddpeter.himate.tools.ShellTools;
 import top.dddpeter.himate.web.WebFetchTools;
@@ -123,7 +122,6 @@ public class AssistantRegistry {
     private final DocumentTools documentTools;
     private final TodoTools todoTools;
     private final WebFetchTools webFetchTools;
-    private final ImageTools imageTools;
     private final CouponTools couponTools;
     private final top.dddpeter.himate.cron.CronTools cronTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
@@ -199,7 +197,6 @@ public class AssistantRegistry {
                              DocumentTools documentTools,
                              TodoTools todoTools,
                              WebFetchTools webFetchTools,
-                             ImageTools imageTools,
                              CouponTools couponTools,
                              top.dddpeter.himate.cron.CronTools cronTools,
                              FileChatMemoryStore fileChatMemoryStore,
@@ -229,7 +226,6 @@ public class AssistantRegistry {
         this.documentTools = documentTools;
         this.todoTools = todoTools;
         this.webFetchTools = webFetchTools;
-        this.imageTools = imageTools;
         this.couponTools = couponTools;
         this.cronTools = cronTools;
         this.fileChatMemoryStore = fileChatMemoryStore;
@@ -899,7 +895,6 @@ public class AssistantRegistry {
                 tools.add(documentTools);
                 tools.add(todoTools);
                 tools.add(webFetchTools);
-                tools.add(imageTools);
                 tools.add(couponTools);
                 tools.add(cronTools);
             }
@@ -914,7 +909,6 @@ public class AssistantRegistry {
                 tools.add(documentTools);
                 tools.add(todoTools);
                 tools.add(webFetchTools);
-                tools.add(imageTools);
             }
             case DOCQA -> {
                 // 无工具链路

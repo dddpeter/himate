@@ -41,13 +41,13 @@ public class ModelProfile {
     private Boolean vision;
 
     /**
-     * 图片直注开关（visionPassthrough）：开启时图片以 {@code ImageContent} 直注 UserMessage，
-     * 关闭（默认）时走 {@code [image:/abs/path]} 路径标签 + loadImage 工具。
+     * 图片直注开关（visionPassthrough）：开启（默认）时图片以 {@code ImageContent} 直注
+     * UserMessage（pi 同款多模态路线，vision 计价 ~1-2K token/图，模型真看图）；
+     * 关闭时走 {@code [image:/abs/path]} 路径标签（模型无法看图，如实告知用户）。
      *
-     * <p>echo 探针（EchoFlattenProbeTest）实证 LangChain4j 1.18 出站序列化 ImageContent 为
-     * 规范的 {@code {"type":"image_url"}} multipart——压平只发生在个别网关。直注延迟低
-     * （模型直接看到图），但网关压平档案会退化成数字串；路径标签路线对网关零要求。
-     * 按档案开关而不是全局：哪个网关支持直注由用户实测勾选。
+     * <p>2026-12-12 行为探针实证：agnes 网关 image_url 直注正常（1x1 红 PNG 答 Red，
+     * usage.image_tokens=64），旧「压平成数字串」结论已过时。直注对网关零特殊要求后
+     * 默认开启（pi 不做按档案开关）；个别仍压平的网关由用户显式关闭回退标签路线。
      */
     private Boolean visionPassthrough;
 
@@ -94,9 +94,9 @@ public class ModelProfile {
         return vision == null || vision;
     }
 
-    /** 图片直注是否开启；默认关闭（走 [image:/path] 路径标签 + loadImage 工具）。 */
+    /** 图片直注是否开启；默认开启（未标注按直注处理，2026-12-12 探针实证主用网关不压平）。 */
     public boolean visionPassthroughEnabled() {
-        return visionPassthrough != null && visionPassthrough;
+        return visionPassthrough == null || visionPassthrough;
     }
 
     /** 是否启用；未标注按启用处理。 */

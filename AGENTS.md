@@ -35,7 +35,7 @@
 - **飞书通道硬约束（picoclaw 对比实证）**：
   - Java SDK 2.5.3 的 `com.lark.oapi.ws.Client` 只有 `start()`，**无 close/stop/shutdown**（javap 实锤）。`FeishuChannel.stop()` 把 `wsClient` 置 null 是该版本下唯一选择，不是偷懒。将来 SDK 升级后才可能换优雅关闭。
   - **Token 失效不自动恢复**：飞书 tenant_access_token 被吊销（密钥轮转 / 偶发失效，错误码 `99991663`）时，SDK 内置 token 缓存**不会自动清**。所有出站 API（发消息、卡片更新、reaction、附件下载）持续失败直到自然刷新 token（~2h）。修法：检测到 99991663 就置 `apiClient = null`，下次 `api()` 自动重建 Client 拿新鲜 token。`FeishuChannel.java` 的 API 方法已有统一处理，新增 API 必须保持同等处理。
-  - **图片不走 ImageContent 直注 UserMessage**：LangChain4j → 上游代理序列化链路会把 `ImageContent(base64)` 压平成纯文本 base64 数字串，模型只看到 1 兆+ 数字、看不到图。改走 picoclaw 路线：图片存本地 → UserMessage 里留 `[image:/abs/path]` 标签 → 模型按需调 `ImageTools.loadImage(path)` 把图片读成 data URL，tool result 走纯文本链路不会被压平。`buildMultimodalMessage` 已实现路径标签方案，`FeishuCardJsonTest` / `AssistantRegistryTest` 已有对应测试覆盖。
+  - **图片走 ImageContent 多模态直注（2026-12-12 行为探针推翻旧结论）**：旧结论「上游压平 ImageContent 成数字串」已过时——真实探针（8x8 红 PNG 问颜色）实证 agnes 网关直注正常（模型答 Red、usage.image_tokens=64，vision 计价）。图片现在默认 ImageContent 直注（pi 同款多模态路线，进上下文前经 `ImageScale` 图像域缩放：长边 2000px/5MB，触发条件是像素/字节等 provider 事实域而非 chars 估算）；个别仍压平的网关由档案显式关闭 visionPassthrough 回退 `[image:/path]` 标签路线（标签明示模型无法看图）。**严禁再造返回 base64 文本的图片工具**——loadImage 曾把一张图变成 164 万 token 的乱码 tool result 爆掉 524K 窗口。`AutoCompactingChatMemory.add()` 有单条超大工具结果即时占位兜底（估算 ≥ 窗口 25% 或 ≥100K chars → 整条 tombstone + 归档，非半截截断）。
   - **MIME 嗅探优先于文件名推断**：`AttachmentMime.sniff(bytes)` 按 magic bytes 判类型比 `FileTypeDetector.imageMimeType(fileName)` 按扩展名猜靠谱得多——文件名可伪造、缺失或错误。`HiMateService.imageContentOf` 已改为嗅探优先回退文件名。
 - 安全敏感面（ShellTools / ShellGuard / LocalOnlyFilter / 日志目录）改动必须跑对应单测，并在提交说明里讲清威胁模型
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
