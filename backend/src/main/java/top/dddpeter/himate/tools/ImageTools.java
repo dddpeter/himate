@@ -6,13 +6,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import javax.imageio.ImageIO;
-import java.awt.Color;
-import java.awt.Graphics2D;
-import java.awt.RenderingHints;
-import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -31,8 +24,10 @@ import java.util.Base64;
  * <p>路径安全：只允许读取 FileStorageService 的存储根目录内的文件（防路径穿越）。
  * 文件类型防注入：只允许 image/* MIME，其他一律拒绝。
  *
- * <p>输出有界：返回的 data URL 受 {@link #MAX_DATA_URL_CHARS}（128KB，picoclaw 工具输出
- * 预算同口径）约束，超预算先缩放重编码——图片进的是上下文，无界即爆窗。
+ * <p>输出无界：不再按 chars 估算截断——估算驱动的半截 base64 是错误封装（2026-12-12 飞书
+ * 图片压成半截，模型拿到垃圾数据）。爆窗兜底由上层真实用量锚点 + 占位降级 + provider
+ * 400 overflow 恢复链路接管（同 OutboundBudgetTrimmer 删除口径：估算不可信，真实用量才信）。
+ * 文件级硬限 {@link #MAX_IMAGE_BYTES}（20MB）挡恶意上传超大文件，不是 chars 估算。
  *
  * <p>与 MediaTools.generateImage 不同：那个是模型主动生成图片（返回 URL），
  * 本工具是模型主动看用户/系统已有的图片（返回 data URL）。
@@ -42,24 +37,8 @@ public class ImageTools {
 
     private static final Logger log = LoggerFactory.getLogger(ImageTools.class);
 
-    /** 单张图片上限（与 HiMateService.MAX_IMAGE_BYTES 一致）。 */
+    /** 单张图片文件大小上限（与 HiMateService.MAX_IMAGE_BYTES 一致）——纯文件级硬限，防恶意上传。 */
     private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
-
-    /**
-     * 单张图片进上下文的 data URL 字符上限（≈128KB 原始字节）。对齐 picoclaw 的
-     * {@code tools.DefaultToolOutputBytes = 128KB}：任何一条工具输出都不得无界进窗。
-     *
-     * <p>2026-12-12 事故实证：一张 2.25MB 的 PNG 以 {@code data:image/png;base64,...} 作为
-     * 一条 tool result 进窗 = 56 万 token；同一回合两张即 167 万 token，直接把 524K 窗口
-     * 的 agnes-3.0-flash 打爆（{@code ContextWindowExceededError}）。图片必须先压到预算内。
-     */
-    static final int MAX_DATA_URL_CHARS = 128 * 1024;
-
-    /** 缩放后长边上限（视觉模型建议尺寸，像素再大只是白烧 token）。 */
-    static final int MAX_EDGE_PX = 1568;
-
-    /** 压缩时允许的最小长边：再小就看不清内容了，宁可直接报错让用户换图。 */
-    private static final int MIN_EDGE_PX = 320;
 
     /** 路径安全校验用的存储根目录（注入时用 FileStorageService.getRootPath）。 */
     private final Path storageRoot;
@@ -114,12 +93,7 @@ public class ImageTools {
                 mime = guessed;
             }
 
-            // 预算内直接内联原图；超出则缩放重编码，绝不让 base64 原图无界进上下文
-            String dataUrl = toDataUrl(bytes, mime, MAX_DATA_URL_CHARS);
-            if (dataUrl == null) {
-                return "loadImage: 图片过大且无法压缩进上下文预算（原图 " + (size / 1024) + "KB），"
-                        + "请压缩或缩小后重新上传";
-            }
+            String dataUrl = "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
             log.debug("loadImage OK: path={} mime={} size={}b dataUrlChars={}",
                     path, mime, size, dataUrl.length());
             return dataUrl;
@@ -130,103 +104,15 @@ public class ImageTools {
     }
 
     /**
-     * 图片字节 → 预算内 data URL（跨包入口：HiMateService 的 visionPassthrough 直注路线复用）。
+     * 图片字节 → data URL（跨包入口：HiMateService 的 visionPassthrough 直注路线复用）。
+     * 无 chars 估算截断——真实用量锚点 + 占位降级 + provider overflow 接管爆窗兜底。
      *
-     * <p>直注 {@code ImageContent} 与 loadImage 工具输出同受 {@link #MAX_DATA_URL_CHARS} 预算约束——
-     * 图片无论以哪条路线进上下文都不得无界（2026-12-12 爆窗事故口径）。
-     *
-     * @return 预算内 data URL；图片无法解码且超预算时返回 null
+     * @return data URL；传入 null 时返回 null
      */
-    public static String dataUrlWithinBudget(byte[] bytes, String mime) {
-        return toDataUrl(bytes, mime, MAX_DATA_URL_CHARS);
-    }
-
-    /**
-     * 图片字节 → data URL；超出字符预算时按「长边上限 → 逐级缩小重编码 JPEG」压到预算内。
-     *
-     * @param maxChars data URL 字符上限（≈每 4 字符 1 token）
-     * @return 预算内 data URL；图片无法解码（如 ImageIO 不支持的 WebP）且超预算时返回 null
-     */
-    static String toDataUrl(byte[] bytes, String mime, int maxChars) {
-        String original = "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
-        if (original.length() <= maxChars) {
-            return original;
-        }
-        BufferedImage src;
-        try {
-            src = ImageIO.read(new ByteArrayInputStream(bytes));
-        } catch (IOException e) {
+    public static String dataUrlOf(byte[] bytes, String mime) {
+        if (bytes == null || mime == null || mime.isBlank()) {
             return null;
         }
-        if (src == null) {
-            return null;
-        }
-        int edge = Math.min(MAX_EDGE_PX, Math.max(src.getWidth(), src.getHeight()));
-        while (edge >= MIN_EDGE_PX) {
-            BufferedImage scaled = scaleTo(src, edge);
-            // 先降质量再降分辨率：同等体积下分辨率对视觉模型更重要
-            for (float quality : JPEG_QUALITIES) {
-                byte[] jpeg = encodeJpeg(scaled, quality);
-                if (jpeg != null) {
-                    String url = "data:image/jpeg;base64," + Base64.getEncoder().encodeToString(jpeg);
-                    if (url.length() <= maxChars) {
-                        return url;
-                    }
-                }
-            }
-            edge = edge * 3 / 4;
-        }
-        return null;
-    }
-
-    /** JPEG 质量档：逐档下探，仍超预算才缩分辨率。 */
-    private static final float[] JPEG_QUALITIES = {0.8f, 0.65f, 0.5f};
-
-    /** 等比缩放到长边 maxEdge；透明区铺白底（PNG → JPEG 不变黑块）。 */
-    private static BufferedImage scaleTo(BufferedImage src, int maxEdge) {
-        int w = src.getWidth();
-        int h = src.getHeight();
-        double ratio = Math.min(1.0, (double) maxEdge / Math.max(w, h));
-        int tw = Math.max(1, (int) Math.round(w * ratio));
-        int th = Math.max(1, (int) Math.round(h * ratio));
-        BufferedImage dst = new BufferedImage(tw, th, BufferedImage.TYPE_INT_RGB);
-        Graphics2D g = dst.createGraphics();
-        try {
-            g.setColor(Color.WHITE);
-            g.fillRect(0, 0, tw, th);
-            g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR);
-            g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-            g.drawImage(src, 0, 0, tw, th, null);
-        } finally {
-            g.dispose();
-        }
-        return dst;
-    }
-
-    private static byte[] encodeJpeg(BufferedImage image, float quality) {
-        java.util.Iterator<javax.imageio.ImageWriter> writers = ImageIO.getImageWritersByFormatName("jpeg");
-        if (!writers.hasNext()) {
-            return null;
-        }
-        javax.imageio.ImageWriter writer = writers.next();
-        try (ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            javax.imageio.stream.ImageOutputStream ios = ImageIO.createImageOutputStream(out);
-            if (ios == null) {
-                return null;
-            }
-            try (ios) {
-                writer.setOutput(ios);
-                javax.imageio.ImageWriteParam param = writer.getDefaultWriteParam();
-                param.setCompressionMode(javax.imageio.ImageWriteParam.MODE_EXPLICIT);
-                param.setCompressionQuality(quality);
-                writer.write(null, new javax.imageio.IIOImage(image, null, null), param);
-                ios.flush();
-            }
-            return out.toByteArray();
-        } catch (IOException e) {
-            return null;
-        } finally {
-            writer.dispose();
-        }
+        return "data:" + mime + ";base64," + Base64.getEncoder().encodeToString(bytes);
     }
 }

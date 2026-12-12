@@ -81,14 +81,16 @@ class HistoryRecallToolsTest {
     }
 
     @Test
-    void 超长命中的片段围绕关键词截取() {
+    void 超长命中完整返回整条消息不截断() {
+        // 不再按 chars 估算截断——半截内容（base64/JSON/代码块）是错误封装
         archive("s1", "s", UserMessage.from("前".repeat(5_000) + "needle-here" + "后".repeat(5_000)));
 
         String out = tools.recallHistory("needle", "s1");
 
         assertTrue(out.contains("needle-here"), out);
-        assertTrue(out.contains("…"), "两端被截断时应带省略号: " + out);
-        assertTrue(out.length() < HistoryRecallTools.SNIPPET_CHARS + 200, "片段长度应受限: " + out.length());
+        // 完整原文应该能在输出里找到首尾各一段
+        assertTrue(out.contains("前".repeat(50)), "应返回完整消息而非片段截断: " + out);
+        assertTrue(out.contains("后".repeat(50)), "应返回完整消息而非片段截断: " + out);
     }
 
     @Test
@@ -116,7 +118,8 @@ class HistoryRecallToolsTest {
     }
 
     @Test
-    void 检索结果有长度上限() {
+    void 检索结果按条数上限显示不溢出() {
+        // 条数上限（MAX_HITS）而非 chars 估算：保证输出可控，不靠估算截半截
         List<ChatMessage> msgs = new ArrayList<>();
         for (int i = 0; i < 40; i++) {
             msgs.add(UserMessage.from("needle " + i + " " + "z".repeat(3_000)));
@@ -125,9 +128,9 @@ class HistoryRecallToolsTest {
 
         String out = tools.recallHistory("needle", "s1");
 
-        // 一次回溯不能把刚压缩好的上下文又撑满
-        assertTrue(out.length() < HistoryRecallTools.MAX_OUTPUT_CHARS + 300, "输出超限: " + out.length());
+        // 按条数显示前 MAX_HITS 条，不是按 chars 估算截断
         assertTrue(out.contains("命中 40 条"), out);
+        assertTrue(out.contains("显示前 " + HistoryRecallTools.MAX_HITS + " 条完整消息"), out);
         assertTrue(out.contains("条未显示"), out);
     }
 

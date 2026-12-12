@@ -26,8 +26,6 @@ import java.nio.file.Path;
 public class DocumentTools {
 
     private static final Logger log = LoggerFactory.getLogger(DocumentTools.class);
-    /** 单文档最大提取字符数，防止超长文本撑爆上下文 */
-    private static final int MAX_CHARS = 50_000;
 
     private final FileStorageService fileStorageService;
 
@@ -55,7 +53,7 @@ public class DocumentTools {
                 case "ppt", "pptx" -> parsePpt(absPath);
                 default -> FilesCompat.readString(resolved);
             };
-            return truncate(text);
+            return text;
         } catch (Exception e) {
             log.error("解析文档失败: {} ({})", filePath, fileType, e);
             return "文档解析失败: " + e.getMessage();
@@ -99,13 +97,6 @@ public class DocumentTools {
         }
         log.debug("PPT 解析完成: {} 字符", sb.length());
         return sb.toString();
-    }
-
-    private String truncate(String text) {
-        if (text.length() <= MAX_CHARS) {
-            return text;
-        }
-        return text.substring(0, MAX_CHARS) + "\n\n... (文档过长，已截断)";
     }
 
     /** 兼容性文件读取（内联，避免额外 import 冲突）。 */

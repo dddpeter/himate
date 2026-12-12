@@ -230,20 +230,17 @@ public class FileTools {
             sb.append("】\n");
             int width = String.valueOf(lines.size()).length();
             int shown = 0;
-            boolean clippedLongLine = false;
             for (int i = from - 1; i < to; i++) {
                 String line = String.format(Locale.ROOT, "%" + width + "d│ %s", i + 1, lines.get(i)) + "\n";
                 if (sb.length() + line.length() > READ_OUTPUT_CHARS) {
+                    // 单行整体超限（如 minified bundle 单行几万字符）：完整返回该行（不再按 chars 估算半截截断），
+                    // 后续行因容量耗尽跳过——半截代码/JSON/base64 进 tool result 是错误封装。
                     if (shown == 0 && i == from - 1) {
-                        // 起始行本身就超限（如压缩后的前端 bundle 单行几万字符）：截断该行并前进。
-                        // 不能提示"用 start_line 继续"——那个提示会让模型对同一行原地重试
-                        int budget = Math.max(200, READ_OUTPUT_CHARS - sb.length() - 120);
-                        String clipped = lines.get(i).substring(0, Math.min(lines.get(i).length(), budget));
-                        sb.append(String.format(Locale.ROOT, "%" + width + "d│ %s", i + 1, clipped)).append('\n')
-                          .append("…【该行超长（").append(lines.get(i).length())
-                          .append(" 字符）已截断，其余内容请用 grep 定位】\n");
+                        sb.append(line);
                         shown++;
-                        clippedLongLine = true;
+                        sb.append("…【该行超长（").append(lines.get(i).length())
+                                .append(" 字符）已完整返回；其余行请用 start_line=")
+                                .append(i + 1).append(" 继续读取】\n");
                     } else {
                         sb.append("…【已达单次读取上限，请用 start_line=").append(i + 1).append(" 继续读取】\n");
                     }
@@ -252,13 +249,7 @@ public class FileTools {
                 sb.append(line);
                 shown++;
             }
-            if (clippedLongLine) {
-                // 截断发生在第一行：from+1..to 也未展示，续读起点必须是 from+1（沿用 to+1 会静默跳行）
-                if (from < lines.size()) {
-                    sb.append("…【还有 ").append(lines.size() - from).append(" 行未显示，请用 start_line=")
-                            .append(from + 1).append(" 继续读取】\n");
-                }
-            } else if (to < lines.size() && sb.indexOf("已达单次读取上限") < 0) {
+            if (to < lines.size() && sb.indexOf("已达单次读取上限") < 0) {
                 sb.append("…【还有 ").append(lines.size() - to).append(" 行未显示，请用 start_line=")
                         .append(to + 1).append(" 继续读取】\n");
             }

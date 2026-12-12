@@ -234,15 +234,9 @@ public class WebFetchTools {
     }
 
     private String withSource(String url, String content, boolean viaJina) {
-        String header = "来源: " + url + (viaJina ? "（经 Jina Reader 转换）" : "");
-        return truncate(header + "\n\n" + content);
-    }
-
-    /** 截断到 maxContentLength，控制 Observation token 体积。 */
-    private String truncate(String content) {
-        int max = properties.getMaxContentLength();
-        return content.length() <= max ? content
-                : content.substring(0, max) + "\n…（内容过长已截断）";
+        // 不再按 chars 估算截断——半截网页内容（HTML/Markdown 被切坏）进 tool result 是错误封装。
+        // HTTP client 层本身有默认 buffer 限（≈2MB），防 OOM 足够；爆窗由上层真实用量锚点 + 降级兜底。
+        return "来源: " + url + (viaJina ? "（经 Jina Reader 转换）" : "") + "\n\n" + content;
     }
 
     // ==================== 预算与缓存 ====================

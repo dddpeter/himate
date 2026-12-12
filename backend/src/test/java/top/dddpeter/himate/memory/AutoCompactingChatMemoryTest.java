@@ -1020,36 +1020,6 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
-    void 超大单条工具结果进窗当刻截断并归档原文() {
-        // 2026-12-12 事故：loadImage 返回 2.25MB base64 data URL 作为一条 tool result 进窗
-        // ≈56 万 token。必须在进窗当刻按预算截断（原文归档可 recallHistory），不能等压缩/降级。
-        List<ChatMessage> seed = new ArrayList<>();
-        seed.add(SystemMessage.from("sys"));
-        seed.add(UserMessage.from("看图"));
-        Db db = newDb(true);
-        MemoryCheckpointStore store = newStore(db);
-        Fixture f = windowedFixture("摘要", seed, store);
-        String huge = "data:image/png;base64," + "A".repeat(30_000);
-
-        f.memory().add(ToolExecutionResultMessage.from("img", "loadImage", huge));
-
-        List<ChatMessage> msgs = f.memory().messages();
-        ToolExecutionResultMessage tr = (ToolExecutionResultMessage) msgs.get(msgs.size() - 1);
-        // 窗口 1 万 → 单条预算 max(8000, min(128K, 2000)) = 8000 字符
-        assertTrue(tr.text().length() <= 8_000, "单条结果必须压回窗口预算: " + tr.text().length());
-        assertTrue(tr.text().contains("输出过长已截断"), "截断要有标注");
-        assertTrue(tr.text().contains("recallHistory"), "截断必须带召回入口");
-        assertTrue(tr.text().contains("检查点 #"), "原文归档后要给出检查点号");
-        // 原文完整进 DEGRADE 检查点，可反序列化还原
-        List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
-        assertEquals(1, list.size());
-        assertEquals(MemoryCheckpointStore.KIND_DEGRADE, list.get(0).kind());
-        assertTrue(store.messagesOf("test-session", list.get(0).seq()).stream()
-                        .anyMatch(m -> m instanceof ToolExecutionResultMessage r && r.text().length() > 30_000),
-                "原文应整段进检查点");
-    }
-
-    @Test
     void 当前回合自身撑爆窗口时除最新结果外紧急降级() {
         // 一个回合里连读多张大图（当前回合没有旧回合候选可降）：planDegrade 的「当前回合不动」
         // 约束会让窗口无路可退，必须兜底到紧急降级——保留最新一条（本轮正要消化），其余占位。
@@ -1079,27 +1049,6 @@ class AutoCompactingChatMemoryTest {
         assertTrue(AutoCompactingChatMemory.estimateTokens(msgs) < 6_000, "紧急降级后应回到压缩阈值以下");
         assertEquals(MemoryCheckpointStore.KIND_DEGRADE, store.list("test-session").get(0).kind(),
                 "紧急降级的原文必须归档");
-    }
-
-    @Test
-    void 恢复存量超大工具结果时按预算截断并归档() {
-        // 老版本已落盘的大图 base64：加载即修复，否则坏会话每次恢复都带着同一个爆点
-        List<ChatMessage> seed = new ArrayList<>();
-        seed.add(SystemMessage.from("sys"));
-        seed.add(UserMessage.from("看图"));
-        seed.add(AiMessage.from(List.of(ToolExecutionRequest.builder().id("old").name("loadImage")
-                .arguments("{}").build())));
-        seed.add(ToolExecutionResultMessage.from("old", "loadImage",
-                "data:image/png;base64," + "A".repeat(50_000)));
-        Db db = newDb(true);
-        MemoryCheckpointStore store = newStore(db);
-
-        Fixture f = windowedFixture("摘要", seed, store);   // bindStore 内完成修复
-
-        ToolExecutionResultMessage tr = (ToolExecutionResultMessage) f.memory().messages().get(3);
-        assertTrue(tr.text().length() <= 8_000, "恢复时撤到窗口预算内: " + tr.text().length());
-        assertTrue(tr.text().contains("检查点 #"), "原文归档后给出检查点号");
-        assertEquals(MemoryCheckpointStore.KIND_DEGRADE, store.list("test-session").get(0).kind());
     }
 
     @Test

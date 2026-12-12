@@ -79,18 +79,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 保留区条数兜底上限：token 预算失效（比如单条 readFile 就 50K token 突破预算）时退回按条数，
      *  确保极端场景也能继续折叠而不是永远卡在"起点等于 list.size()"。 */
     static final int KEEP_RECENT = 8;
-    /**
-     * 单条工具结果进入上下文的最大字符数（picoclaw {@code DefaultToolOutputBytes=128KB} 同口径）：
-     * 任何工具输出（尤其 loadImage 的 base64 图片）都不得无界进窗。2026-12-12 事故实证：一张
-     * 2.25MB 的 PNG data URL 作为一条 tool result ≈56 万 token，同回合两张即 167 万 token，
-     * 直接打爆 524K 窗口模型——估算、降级、摘要都来不及介入，只能在进窗当刻截断。
-     */
-    static final int MAX_TOOL_RESULT_CHARS = 128 * 1024;
-    /** 单条工具结果字符预算下限：小窗口也至少保留这么多字符，避免正常输出被切碎。 */
-    static final int MIN_TOOL_RESULT_CHARS = 8_000;
-    /** 截断标注预留字符数：正文预算 = 上限 - 该值，保证截断后总长仍在上限内。 */
-    private static final int TOOL_RESULT_NOTE_RESERVE = 300;
-
     /** legacy 展示估算常数：每条消息固定开销（正文走 {@link ChatMessageText#tokenEstimate}）。仅展示口径，禁止参与任何决策。 */
     static final int PER_MESSAGE_OVERHEAD = 8;
     /** 单块摘要输入字符预算（超出分块，防摘要请求自身爆窗）。30K 字符流式 ~10-20s 级回完，120s 总限下 6 块从容。 */
@@ -371,48 +359,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
         this.listener = listener;
     }
 
-    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列与超大工具结果。 */
+    /** 绑定持久化 store 并恢复历史（构建后调用一次）；恢复时顺带修复存量畸形序列。 */
     public void bindStore(dev.langchain4j.store.memory.chat.ChatMemoryStore store) {
         this.store = store;
         messages.set(new ArrayList<>(store.getMessages(memoryId)));
         sanitize();
-        capRestoredOversizedResults();
-    }
-
-    /**
-     * 恢复历史时给存量超大工具结果补做进窗预算（老版本遗留的 base64 原图/超大输出）：
-     * 不留这一步，坏会话每次加载都会带着同一个爆点进上下文，改代码也救不回来。
-     * 原文照例先进 DEGRADE 检查点，再截断。
-     */
-    private void capRestoredOversizedResults() {
-        List<ChatMessage> cur = messages.get();
-        int cap = effectiveToolResultCharCap();
-        List<ChatMessage> next = null;
-        int healed = 0;
-        for (int i = 0; i < cur.size(); i++) {
-            if (!(cur.get(i) instanceof ToolExecutionResultMessage tr)
-                    || tr.text() == null || isDegraded(tr) || tr.text().length() <= cap) {
-                continue;
-            }
-            if (next == null) {
-                next = new ArrayList<>(cur);
-            }
-            int seq = 0;
-            try {
-                seq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
-            } catch (Exception e) {
-                log.error("存量超大工具结果归档失败，仍按预算截断: id={} len={} error={}",
-                        memoryId, tr.text().length(), e.getMessage());
-            }
-            next.set(i, replaceToolResultText(tr, capToolResultText(tr, cap, seq)));
-            healed++;
-        }
-        if (next != null) {
-            messages.set(next);
-            persist();
-            log.warn("恢复会话记忆时截断存量超大工具结果: id={} {} 条（单条上限 {} 字符）",
-                    memoryId, healed, cap);
-        }
     }
 
     @Override
@@ -434,30 +385,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
         List<ToolExecutionResultMessage> emergencyPicked = null;
         java.util.IdentityHashMap<ChatMessage, String> emergencyPlaceholders = null;
         int emergencySeq = 0;
-        // 单条工具结果预算：进窗当刻就截断（base64 原图等超大输出的唯一兜底点），只算一次
-        boolean capChecked = false;
-        String cappedText = null;
-        int capSeq = 0;
         // CAS 重试：与压缩写回共用 AtomicReference，避免谁后 set 谁覆盖另一端的结果
         do {
             cur = messages.get();
             // 缺 id 的工具调用/结果就地归一化：源头消除脏数据，压缩配对（按 id）才能正常工作
             ChatMessage normalized = normalizeToolIds(message, cur);
-            if (!capChecked && normalized instanceof ToolExecutionResultMessage tr
-                    && tr.text() != null && tr.text().length() > effectiveToolResultCharCap()) {
-                capChecked = true;
-                // 先归档后截断：宁可不截，也不能在没有检查点的情况下丢原文
-                try {
-                    capSeq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
-                } catch (Exception e) {
-                    log.error("超大工具结果归档失败，仍按预算截断（原文无检查点）: id={} len={} error={}",
-                            memoryId, tr.text().length(), e.getMessage());
-                }
-                cappedText = capToolResultText(tr, effectiveToolResultCharCap(), capSeq);
-            }
-            if (cappedText != null && normalized instanceof ToolExecutionResultMessage tr) {
-                normalized = replaceToolResultText(tr, cappedText);
-            }
             if (normalized instanceof SystemMessage) {
                 // 框架语义：system 唯一且在首位，重复 add 视为替换
                 next = new ArrayList<>(cur.size() + 1);
@@ -542,10 +474,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
             realContextTokens = 0;
             log.warn("当前回合工具输出超出窗口预算，紧急占位降级: id={} {} 条已归档为检查点 #{}（展示水位 {} → {}）",
                     memoryId, emergencyPicked.size(), emergencySeq, estimateTokens(cur), estimateTokens(next));
-        }
-        if (cappedText != null) {
-            log.info("单条工具结果超出进窗预算已截断: id={} 截断后 {} 字符（检查点 #{}）",
-                    memoryId, cappedText.length(), capSeq);
         }
         // 归档在 CAS 成功后执行：并发 add 各自重算裁剪时，只有写入成功的这份归档（重复归档
         // 会让检查点出现同批原文的两份，recallHistory 检索出重复段落）
@@ -800,32 +728,6 @@ public class AutoCompactingChatMemory implements ChatMemory {
         }
         candidates.sort(java.util.Comparator.comparingInt(ChatMessageText::textLength).reversed());
         return new DegradePlan(new ArrayList<>(candidates));
-    }
-
-    // ==================== 单条工具结果预算（picoclaw 工具输出预算同口径） ====================
-
-    /**
-     * 单条工具结果的字符预算：绝对上限 {@link #MAX_TOOL_RESULT_CHARS}（128KB），并按窗口
-     * 收紧到 1/5、下限 {@link #MIN_TOOL_RESULT_CHARS}。窗口未知（档案未配/探测失败）时用绝对上限。
-     */
-    private int effectiveToolResultCharCap() {
-        refreshWindowCache();
-        if (cachedWindow <= 0) {
-            return MAX_TOOL_RESULT_CHARS;
-        }
-        long byWindow = cachedWindow / 5;
-        return (int) Math.max(MIN_TOOL_RESULT_CHARS, Math.min(MAX_TOOL_RESULT_CHARS, byWindow));
-    }
-
-    /** 截断后的工具结果正文：保留头部 + 截断标注（含检查点号与 recallHistory 指引）。 */
-    static String capToolResultText(ToolExecutionResultMessage tr, int cap, int checkpointSeq) {
-        String text = tr.text() == null ? "" : tr.text();
-        int keep = Math.max(cap - TOOL_RESULT_NOTE_RESERVE, cap / 2);
-        String note = "…【输出过长已截断：原始 " + text.length() + " 字符，仅保留前 " + keep + " 字符"
-                + (checkpointSeq > 0
-                ? "；完整原文已归档为检查点 #" + checkpointSeq + "，需要时调用 recallHistory 工具检索" : "")
-                + "】";
-        return text.substring(0, Math.min(keep, text.length())) + note;
     }
 
     /** 单条消息候选收集：工具结果（未降级）+ 非已读 readFile。 */

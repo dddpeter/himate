@@ -274,13 +274,14 @@ class WebFetchToolsTest {
     }
 
     @Test
-    void 超长内容被截断() {
+    void 超长内容完整返回不截断() {
+        // 不再按 chars 估算截断——半截网页内容进 tool result 是错误封装（同 DocumentTools 截断删除口径）
         WebFetchProperties p = props();
-        p.setMaxContentLength(300);
+        p.setMaxContentLength(300);  // 配置保留但不再驱动截断
         String result = tools(p, new WebFetchSettings(memoryStore(), p))
-                .webFetch(url("/gbk"), "s-trunc");
-        assertTrue(result.contains("内容过长已截断"));
-        assertTrue(result.length() < 500, "截断后总长应显著小于原文");
+                .webFetch(url("/gbk"), "s-full");
+        assertTrue(result.contains("GBK"), "应完整返回原文而非截断");
+        assertFalse(result.contains("已截断"), "不再出现截断提示");
     }
 
     @Test

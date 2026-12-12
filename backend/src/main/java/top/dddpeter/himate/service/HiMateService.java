@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -752,13 +753,13 @@ public class HiMateService {
     private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
 
     /**
-     * 把本地图片读成 {@code ImageContent}（字节 + MIME，预算内）。
+     * 把本地图片读成 {@code ImageContent}（字节 + MIME）。
      *
      * <p>不用 URL 形式：file:// 不被上游接受，走字节最稳。
      * <p><b>MIME 按 magic bytes 嗅探</b>（AttachmentMime.sniff），不再按文件名扩展名猜——
-     * 文件名可伪造、缺失或错误；嗅探不到才回退文件名推断，未知扩展名回落 image/png（上传白名单已限制为常见位图格式）。
-     * <p><b>128KB data URL 预算</b>（对齐 ImageTools 工具输出预算）：超预算先缩放重编码 JPEG，
-     * 压不进则明确报错——直注路线同样不允许无界 base64 进上下文（2026-12-12 爆窗事故口径）。
+     * 文件名可伪造、缺失或错误；嗅探不到才回退文件名推断。
+     * <p>不再按 chars 估算截断——真实用量锚点 + 占位降级 + provider overflow 接管爆窗兜底
+     * （同删除 OutboundBudgetTrimmer 口径：估算不可信，半截 base64 是错误封装）。
      */
     private static dev.langchain4j.data.message.ImageContent imageContentOf(java.nio.file.Path path) {
         try {
@@ -773,19 +774,10 @@ public class HiMateService {
             if (mime == null || mime.isBlank()) {
                 mime = mimeTypeOf(path.getFileName().toString());
             }
-            String dataUrl = top.dddpeter.himate.tools.ImageTools.dataUrlWithinBudget(bytes, mime);
-            if (dataUrl == null) {
-                throw new IllegalArgumentException("图片过大且无法压缩进上下文预算（原图 "
-                        + (size / 1024) + "KB），请压缩或缩小后重新上传");
-            }
-            // 重编码后 MIME 可能变为 image/jpeg：从 data URL 头拆回真实 MIME + base64 载荷
-            int sep = dataUrl.indexOf(";base64,");
-            String payloadMime = dataUrl.substring("data:".length(), sep);
-            String base64 = dataUrl.substring(sep + ";base64,".length());
             // Image.base64Data + mimeType 构造，OpenAI 兼容网关转成 image_url 的 data URI
             dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
-                    .base64Data(base64)
-                    .mimeType(payloadMime)
+                    .base64Data(Base64.getEncoder().encodeToString(bytes))
+                    .mimeType(mime)
                     .build();
             return dev.langchain4j.data.message.ImageContent.from(image);
         } catch (java.io.IOException e) {

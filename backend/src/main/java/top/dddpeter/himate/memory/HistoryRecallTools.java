@@ -25,15 +25,17 @@ import java.util.Locale;
  * 依据）时，模型靠本工具回到检查点取原文。会话 ID 由 {@code @ToolMemoryId} 注入（同
  * {@code top.dddpeter.himate.tools.GuardedSearchTool}，流式/同步链路均可靠）。
  * 失败绝不抛异常，返回可读提示。
+ *
+ * <p>返回内容是<b>完整的命中消息原文</b>，不按 chars 估算截断——估算驱动的半截截断（同
+ * capToolResultText 删除口径：半截 base64 / JSON / 代码块是错误封装，模型拿到会瞎编）。
+ * 总条目数按 {@link #MAX_HITS} 硬限，扫描范围按 {@link #maxScanChars} 硬限。爆窗兜底由
+ * 真实用量锚点 + 占位降级 + provider 400 overflow 恢复链路接管。
  */
 @Component
 public class HistoryRecallTools {
 
-    /** 返回给模型的片段条数与总字符上限：一次回溯不能把刚压缩好的上下文又撑满。 */
-    static final int MAX_HITS = 12;
-    static final int MAX_OUTPUT_CHARS = 6_000;
-    /** 单条命中片段的最大字符数（关键词前后各取一段）。 */
-    static final int SNIPPET_CHARS = 600;
+    /** 返回给模型的命中条数上限：一次回溯不能把刚压缩好的上下文又撑满。 */
+    static final int MAX_HITS = 5;
     private static final int MAX_KEYWORDS = 8;
     /**
      * 单次检索的扫描上限（字符）：从最新的检查点往前扫，够了就停。
@@ -100,7 +102,7 @@ public class HistoryRecallTools {
 
     private static String listCheckpoints(List<MemoryCheckpointStore.Checkpoint> checkpoints) {
         StringBuilder sb = new StringBuilder("本会话共有 ").append(checkpoints.size())
-                .append(" 个归档检查点（按时间先后）。传关键词可检索其中的原文片段：\n");
+                .append(" 个归档检查点（按时间先后）。传关键词可检索其中的完整消息原文：\n");
         for (MemoryCheckpointStore.Checkpoint cp : checkpoints) {
             sb.append("#").append(cp.seq())
                     .append(" · ").append(TIME.format(Instant.ofEpochMilli(cp.createdAt())))
@@ -119,8 +121,8 @@ public class HistoryRecallTools {
         return sb.toString();
     }
 
-    /** 一条命中：检查点序号、检查点内序号（从 1 起）、角色标签、原文、命中关键词数。 */
-    private record Hit(int seq, int index, String label, String text, int score) {}
+    /** 一条命中：检查点序号、检查点内序号（从 1 起）、角色标签、完整原文、命中关键词数。 */
+    private record Hit(int seq, int index, String label, String fullText, int score) {}
 
     private String search(String sessionId, List<MemoryCheckpointStore.Checkpoint> checkpoints,
                           List<String> words) {
@@ -167,23 +169,19 @@ public class HistoryRecallTools {
         hits.sort(Comparator.comparingInt(Hit::score).reversed()
                 .thenComparing(Comparator.comparingInt(Hit::seq).thenComparingInt(Hit::index).reversed()));
 
-        // 先按总字符上限装片段，再报实际显示条数
-        int budget = MAX_OUTPUT_CHARS;
-        int shown = 0;
+        // 按条数上限返回完整命中消息：不按 chars 估算截断——半截 JSON/base64/代码块是错误封装
+        int shown = Math.min(hits.size(), MAX_HITS);
         StringBuilder body = new StringBuilder();
-        for (int k = 0; k < Math.min(hits.size(), MAX_HITS) && budget > 200; k++) {
+        for (int k = 0; k < shown; k++) {
             Hit hit = hits.get(k);
-            String snippet = snippet(hit.text(), words, Math.min(SNIPPET_CHARS, budget));
             body.append("【检查点 #").append(hit.seq()).append(" · 第 ").append(hit.index())
                     .append(" 条 · ").append(hit.label())
                     .append("，命中 ").append(hit.score()).append(" 个关键词】\n")
-                    .append(snippet).append('\n');
-            budget -= snippet.length() + 60;
-            shown++;
+                    .append(hit.fullText()).append('\n');
         }
         StringBuilder sb = new StringBuilder("归档检查点 ").append(checkpoints.size()).append(" 个，扫描 ")
                 .append(scanned).append(" 条消息，命中 ").append(hits.size()).append(" 条");
-        sb.append(shown < hits.size() ? "（显示前 " + shown + " 条）：" : "：").append('\n').append(body);
+        sb.append(shown < hits.size() ? "（显示前 " + shown + " 条完整消息）：" : "：").append('\n').append(body);
         if (shown < hits.size()) {
             sb.append("（另有 ").append(hits.size() - shown).append(" 条未显示，可换更具体的关键词缩小范围）");
         }
@@ -191,26 +189,5 @@ public class HistoryRecallTools {
             sb.append(unsearchedNote);
         }
         return sb.toString();
-    }
-
-    /** 取第一个关键词命中位置附近的片段，两端被截断时加省略号。 */
-    static String snippet(String text, List<String> words, int max) {
-        if (text.length() <= max) {
-            return text;
-        }
-        String lower = text.toLowerCase(Locale.ROOT);
-        int at = -1;
-        for (String word : words) {
-            int pos = lower.indexOf(word);
-            if (pos >= 0 && (at < 0 || pos < at)) {
-                at = pos;
-            }
-        }
-        int start = Math.max(0, at - max / 3);
-        int end = Math.min(text.length(), start + max);
-        if (end == text.length()) {
-            start = Math.max(0, end - max);
-        }
-        return (start > 0 ? "…" : "") + text.substring(start, end) + (end < text.length() ? "…" : "");
     }
 }
