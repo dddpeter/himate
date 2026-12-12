@@ -371,14 +371,34 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 恢复存量时扫一遍：单条工具结果估算 token ≥ 窗口 25% OR 纯长度 ≥ 100K chars →
      * 整条 tombstone 占位 + 原文归档（与 {@link #add} 当刻即时占位同机制）。
      * 旧会话存量大图 data URL 若原样进 provider 请求必爆窗口。
+     *
+     * <p>委托 {@link #evictOversizedToolResults()}：恢复（bind）与 provider 400 兜底
+     * （{@link #markContextOverflow}）共用同一套占位逻辑，幂等可反复调用。
      */
     private void capOversizedResultOnBind() {
+        evictOversizedToolResults();
+    }
+
+    /**
+     * 占位窗口内所有超预算的工具结果（幂等，可反复调用）：单条估算 ≥ 窗口 25% OR 纯长度 ≥
+     * 100K chars → 整条 tombstone + 原文归档。已占位的跳过（{@link #isDegraded}）。
+     *
+     * <p>不止 {@code bindStore} 恢复时用：provider 报 400 后由 {@link #markContextOverflow}
+     * 也调它——超大纯文本工具结果（如多轮累积的 recallHistory 输出）钉在保留区跨轮原样重放，
+     * 是「400 → 强制折叠 → 保留区原样重放 → 再 400」死循环的元凶（图片 part 由
+     * {@link #evictImageParts()} 单独兜底，此处管文本）。窗口取档案值、无档案用
+     * {@link #FALLBACK_CONTEXT_WINDOW}，不信过时的 {@code realContextTokens} 锚点。
+     *
+     * @return 实际占位的工具结果条数（0 = 窗口内无超标结果）
+     */
+    public int evictOversizedToolResults() {
         List<ChatMessage> cur = messages.get();
         if (cur.isEmpty()) {
-            return;
+            return 0;
         }
         refreshWindowCache();
-        int windowTokens = (int) Math.min(cachedWindow > 0 ? cachedWindow : estimateTokens(cur), Integer.MAX_VALUE);
+        int windowTokens = (int) Math.min(cachedWindow > 0 ? cachedWindow : FALLBACK_CONTEXT_WINDOW,
+                Integer.MAX_VALUE);
         int perResultBudget = Math.max(4_000, windowTokens / 4);
         List<ChatMessage> next = null;
         int healed = 0;
@@ -399,18 +419,22 @@ public class AutoCompactingChatMemory implements ChatMemory {
             try {
                 seq = archive(List.<ChatMessage>of(tr), MemoryCheckpointStore.KIND_DEGRADE, null);
             } catch (Exception e) {
-                log.error("存量超大工具结果归档失败，仍保留原文: id={} len={} error={}",
+                log.error("超大工具结果归档失败，仍保留原文: id={} len={} error={}",
                         memoryId, len, e.getMessage());
             }
             next.set(i, replaceToolResultText(tr, instantPlaceholder(tr, seq, estTokens, len)));
             healed++;
         }
         if (next != null) {
+            // 调用方仅 bindStore（启动恢复，无并发）与 markContextOverflow（400 onError，
+            // session 互斥锁保证该 session 无并发 add）——直接 set 即可，无需 CAS。
             messages.set(next);
             persist();
-            log.warn("恢复会话记忆时占位存量超大工具结果: id={} {} 条（单条预算 {} token）",
+            realContextTokens = 0; // 锚点已不描述占位后的上下文：清零等下一轮真实上报
+            log.warn("占位窗口内超大工具结果: id={} {} 条（单条预算 {} token）",
                     memoryId, healed, perResultBudget);
         }
+        return healed;
     }
 
     @Override
@@ -681,14 +705,21 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * （token ≠ 字符，估算无法对齐网关实际计价），只有 provider 的 400 才暴露真实水位。
      * 强制折叠绕过退避与成功冷却，避免同一窗口被反复拒绝；成功后信号自动清除。
      *
-     * <p>同时回收图片 base64（{@link #evictImageParts()}）：识别失败时超窗元凶往往是直注的
-     * 图片 part——它钉在 UserMessage（保留区不可折叠）永久重放，会话就此砖死。400 已证明
-     * 当前窗口装不下，image part 留着只会让下一轮继续被拒；path 标签仍在文本里，
-     * 模型后续可用 loadImage 重新查看。
+     * <p>同时回收两类"钉在保留区、跨轮原样重放"的超窗元凶（400 已证明当前窗口装不下，留着只会
+     * 让下一轮继续被拒）：
+     * <ul>
+     *   <li>图片 base64（{@link #evictImageParts()}）：直注的 image part 钉在 UserMessage 永久
+     *       重放；回收后 path 标签仍在文本里，模型后续可用 loadImage 重新查看。</li>
+     *   <li>超大纯文本工具结果（{@link #evictOversizedToolResults()}）：多轮累积的巨型 tool result
+     *       （如递归自嵌套的 recallHistory 输出）同样钉在保留区原样重放，是 400 → 强制折叠 → 再 400
+     *       死循环的元凶（2026-12-12 实证：单条 37.9MB 会话消息 = 34 轮 recallHistory 递归，
+     *       切到大窗口模型后撞 262K 报 700K）。占位为 tombstone，原文可 recallHistory 找回。</li>
+     * </ul>
      */
     public void markContextOverflow() {
         contextOverflowSeen = true;
         evictImageParts();
+        evictOversizedToolResults();
     }
 
     /**
