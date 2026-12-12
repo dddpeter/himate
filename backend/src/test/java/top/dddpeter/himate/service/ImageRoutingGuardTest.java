@@ -34,6 +34,10 @@ class ImageRoutingGuardTest {
         assertTrue(HiMateService.isStructureDiagramRequest("画一张流程示意图"));
         assertTrue(HiMateService.isStructureDiagramRequest("用SVG画一张部署图"),
                 "大小写不敏感");
+        assertTrue(HiMateService.isStructureDiagramRequest("用 matplotlib 绘制一张折线图"),
+                "统计图表交代码绘制，不走文生图");
+        assertTrue(HiMateService.isStructureDiagramRequest("帮我画个柱状图"),
+                "统计图表交代码绘制，不走文生图");
     }
 
     @Test

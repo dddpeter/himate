@@ -957,6 +957,12 @@ public class HiMateService {
         MediaKind kind = resolveMediaKind(msg, announced,
                 imageSticky.containsKey(sessionId) || pendingImagePrompts.containsKey(sessionId));
         if (kind == MediaKind.IMAGE) {
+            // 否定否决（零成本最后一道）：语义分类器也可能被「不要画图」带偏，
+            // 走到这里再拦一次——明确拒绝远好于烧一张没人要的图
+            if (isNegatedMediaRequest(stripCodeContent(desc), IMAGE_KEYS)) {
+                log.info("[trace] media=image 否定语境拒生成 sessionId={}", sessionId);
+                return ChatResponse.text("好的，这次不生成图片。需要我帮你查或分析什么，直接说。", sessionId);
+            }
             // 读取即过期清理（原 containsKey 命中过期条目后会走"粘滞拼接"分支，把新描述
             // 拼到 5 分钟前的旧 prompt 上生成错图）——过期口径统一收敛到 recentImageSticky
             ImageSticky sticky = recentImageSticky(sessionId);
@@ -992,6 +998,11 @@ public class HiMateService {
             return mediaResponse(sessionId, r, "已为你生成图片", "图片生成失败");
         }
         if (kind == MediaKind.TTS) {
+            // 否定否决（同 image）：讨论语音技术 ≠ 要合成语音
+            if (isNegatedMediaRequest(stripCodeContent(desc), SPEECH_KEYS)) {
+                log.info("[trace] media=tts 否定语境拒生成 sessionId={}", sessionId);
+                return ChatResponse.text("好的，这次不做语音。需要我帮你查或分析什么，直接说。", sessionId);
+            }
             return mediaResponse(sessionId, tracedGenerate(trace, "textToSpeech",
                     Map.of("text", desc, "voiceType", "female"),
                     () -> mediaTools.generateSpeechFile(desc, "female")), "已为你生成语音", "语音生成失败");
@@ -2515,23 +2526,19 @@ public class HiMateService {
         return data;
     }
 
-    // ======================== 意图识别（规则） ========================
+    // ======================== 意图识别（语义优先，规则只做否决/兜底） ========================
 
-    /** 调研意图关键词（命中走联网搜索链路）。
-     *  代码评审/审查/排查类是本地长任务（多轮 shell+读文件），误走 chat 预算 15 轮必耗尽
-     *  （2026-12-06 会话 1796453088240-f3sfmq 实锤），故并入 research 链路吃更大预算。 */
-    private static final List<String> RESEARCH_KEYS = List.of(
-            "调研", "研究", "分析", "research", "调查", "查一下", "帮我查",
-            "评审", "审查", "走查", "排查", "重构", "review");
-
-    /** 图片生成意图关键词：覆盖口语化表达，避免单字"图"误伤（如"图神经网络"）。 */
+    /** 图片生成意图关键词。
+     *  2026-12-12 起<b>不再</b>用于路由直判（旧实现命中即生图，docker image / 绘制折线图 /
+     *  怎么换头像 全被烧图），只在语义分类器不可用时作兜底，见 {@link #fallbackMediaKind}。 */
     private static final List<String> IMAGE_KEYS = List.of(
             "生成图片", "生成图", "画图", "画一", "画个", "画张", "画只", "帮我画", "给我画",
             "来一张", "来张", "一张图", "配图", "插画", "海报", "头像", "壁纸", "绘制",
             "image", "draw", "paint");
 
     /**
-     * 结构图关键词：命中即视为「分析 + 绘制结构图」任务，不走文生图链路。
+     * 结构图关键词：命中即视为「分析 + 绘制结构图」任务，不走文生图链路（否决类规则，
+     * 仍参与路由——这是少数"语义上就是画图，但必须交代码绘制"的确定性场景）。
      * 事故案例：「画一张线框图准确描述我们这个软件的架构」命中"画一"进媒体链路，
      * 生图提示词润色器反问架构细节，整段问句被当描述喂给文生图，产出废图。
      * 2026-12-06 二连事故（会话 1796541903871-st3cmj）：「现在画一张技术图，说明本软件
@@ -2540,12 +2547,15 @@ public class HiMateService {
      * "svg"不在词表，润色器把 svg 当美术风格，画出山间湖景风景画，答非所问两连击。
      * 补"技术图/示意图/svg"：svg 是代码绘图信号（本会话上文即以 writeFile 落盘 SVG），
      * 代价是「svg 格式插画」也走 chat——agent 手写真 SVG 反而更符合预期。
+     * 2026-12-12 补折线图/柱状图/饼图等统计图表：它们同样该由 matplotlib/echarts 代码绘制，
+     * 而不是交给文生图画一张"看着像图表"的废图。
      */
     private static final List<String> DIAGRAM_KEYS = List.of(
             "线框图", "架构图", "流程图", "时序图", "顺序图", "类图", "用例图", "状态图",
             "组件图", "部署图", "泳道图", "拓扑图", "结构图", "框图", "思维导图", "脑图",
             "鱼骨图", "甘特图", "er图", "uml", "mermaid", "线框", "原型图",
-            "技术图", "示意图", "svg");
+            "技术图", "示意图", "svg",
+            "折线图", "柱状图", "条形图", "饼图", "散点图", "雷达图", "面积图", "热力图");
 
     /** 同时命中画图词与结构图词 → chat 链路绘制（包内可见供单测）。 */
     static boolean isStructureDiagramRequest(String msg) {
@@ -2575,7 +2585,7 @@ public class HiMateService {
         return msg != null && containsAny(msg, PATH_SIGNAL_KEYS) && containsAny(msg, FILE_OP_VERB_KEYS);
     }
 
-    /** 语音合成意图关键词。 */
+    /** 语音合成意图关键词（2026-12-12 起同 image：不再直判路由，只在分类器不可用时兜底）。 */
     private static final List<String> SPEECH_KEYS = List.of(
             "语音", "朗读", "tts", "转语音", "读出来", "念出来", "读一遍", "念一遍",
             "配音", "播报", "audio", "speech", "voice");
@@ -2673,13 +2683,10 @@ public class HiMateService {
     }
 
     /**
-     * 领券意图关键词（PLAN-MEITUAN-COUPON）：放在 RESEARCH 之前命中——
-     * 「查一下领券记录」应走券查询而不是调研。目标链路是 chat（CouponTools 承接），
-     * 规则词适度宽松的代价只是遥测口径，不会改变行为。
+     * 券查询关键词：语义分类器判 coupon 后，用它把「查记录」与「领券」区分开——
+     * 只影响遥测口径（两条路都进 chat + CouponTools，工具层话术自会区分）；
+     * 2026-12-12 起「领券」字样不再直判领券场景，避免「领券活动有哪些」被强推领券流程。
      */
-    private static final List<String> COUPON_CLAIM_KEYS = List.of(
-            "领美团券", "美团领券", "领外卖券", "领券", "领红包", "薅羊毛", "领优惠");
-
     private static final List<String> COUPON_QUERY_KEYS = List.of(
             "领券记录", "我领的券", "领了什么券", "美团券记录", "我的美团券", "领过哪些券");
 
@@ -2823,74 +2830,48 @@ public class HiMateService {
             return Intent.FILE_QA;
         }
         String msg = request.getMessage() == null ? "" : request.getMessage();
-        if (containsAny(msg, COUPON_QUERY_KEYS)) {
-            intentTelemetry.recordIntent("coupon_query(规则)");
-            log.info("[trace] intent=coupon_query reason=规则关键词 sessionId={}", request.getSessionId());
-            return Intent.COUPON_QUERY;
-        }
-        if (containsAny(msg, COUPON_CLAIM_KEYS)) {
-            intentTelemetry.recordIntent("coupon_claim(规则)");
-            log.info("[trace] intent=coupon_claim reason=规则关键词 sessionId={}", request.getSessionId());
-            return Intent.COUPON_CLAIM;
-        }
-        if (containsAny(msg, RESEARCH_KEYS)) {
-            intentTelemetry.recordIntent("research(规则)");
-            log.info("[trace] intent=research reason=规则关键词 sessionId={}", request.getSessionId());
-            return Intent.RESEARCH;
-        }
-        // 结构图排除（先于媒体关键词）：「画一张线框图/架构图」语义是分析软件+绘制结构图，
-        // 文生图画不准结构关系——改走 chat（agent 用 SVG/Mermaid 代码绘制，必要时 writeFile 落盘）
+        // 2026-12-12：图片/语音/调研/领券的关键词直判全部取消（与 PPT 2026-12-11 改造同构）。
+        // 旧实现「命中 IMAGE_KEYS 就生图」完全不看意图：用 matplotlib 绘制折线图、docker image、
+        // 怎么换头像、海报设计技巧 都会直接烧一张图；「分析」一句话就把请求塞进联网调研链路。
+        // 路由判定权统一交给语义分类器，这里只保留<b>否决类</b>规则——它们从不判生成，
+        // 只把明显不是生成的请求拦回聊天：结构图（SVG/Mermaid 等代码绘制）与本地文件操作。
         if (isStructureDiagramRequest(msg)) {
             intentTelemetry.recordIntent("chat(结构图排除)");
             log.info("[trace] intent=chat reason=结构图排除 sessionId={}", request.getSessionId());
             return Intent.SIMPLE_CHAT;
         }
-        // 文件操作排除（先于媒体关键词）：「把 ppt-master 替换到 xx/skills 下」含"ppt"字样但语义是
-        // 目录替换——改走 chat，由有本地命令/文件工具的主 agent 承接真实文件操作
+        // 文件操作排除：「把 ppt-master 替换到 xx/skills 下」含"ppt"字样但语义是目录替换——
+        // 改走 chat，由有本地命令/文件工具的主 agent 承接真实文件操作
         if (isFileOperationRequest(msg)) {
             intentTelemetry.recordIntent("chat(文件操作排除)");
             log.info("[trace] intent=chat reason=文件操作排除 sessionId={}", request.getSessionId());
             return Intent.SIMPLE_CHAT;
         }
-        // 媒体关键词判定用「剥代码后的正文」：围栏块/行内代码里的图、svg 字样是讨论素材，
-        // 不是生成指令（排查类消息整段贴代码，一句 @Tool("…PDF/Word/PPT…") 就能带偏整轮路由）。
-        // 两道排除（2026-12-11 事故回归）：
-        // ①超长文本（> LONG_TEXT_MEDIA_GUARD_CHARS）是粘贴来的分析素材，不可能是生成指令；
-        // ②关键词全部处于否定语境（「不要画图」）——旧实现只看子串，用户越拒绝系统越生成。
-        //
-        // PPT<b>不走</b>这里的规则短路（2026-12-11 二次改造）：PPT 请求的表达方式太多
-        // （「做个汇报」「出一份给客户的方案」「整理成十分钟能讲完的东西」），关键词表
-        // 永远覆盖不全，而误命中的代价是生成一份没人要的演示文稿。判定权交给语义分类器
-        // （IntentClassifier 的 ppt 分支），规则只在 handleMedia 里留一道零成本否决。
-        String prose = stripCodeContent(msg);
-        if (msg.length() <= LONG_TEXT_MEDIA_GUARD_CHARS
-                && (containsAny(prose, IMAGE_KEYS) || containsAny(prose, SPEECH_KEYS))) {
-            if (isNegatedMediaRequest(prose, IMAGE_KEYS) || isNegatedMediaRequest(prose, SPEECH_KEYS)) {
-                intentTelemetry.recordIntent("chat(否定语境)");
-                log.info("[trace] intent=chat reason=否定语境 sessionId={}", request.getSessionId());
-                return Intent.SIMPLE_CHAT;
-            }
-            intentTelemetry.recordIntent("media(规则)");
-            log.info("[trace] intent=media reason=规则关键词 sessionId={}", request.getSessionId());
-            return Intent.MEDIA_GENERATION;
-        }
-        // 无明确意图：交给 LLM 理解自然语言（常"换个蓝色""帮我把刚才那张改改"，以及全部 PPT 请求）；
-        // 失败降级短句粘滞
+        // 无明确否决：交给语义分类器理解自然语言（含图片/语音/PPT/调研/领券全部场景）
         return classifyByLlm(request, msg);
     }
 
     /**
      * 分类器不可用时的规则兜底（包内可见供单测）：语义判定是主路径，但分类器调用失败/输出
-     * 解析失败时，不能让一句明确的「做一份 AI 趋势的 ppt」落进聊天链路——主 agent 没有
-     * 演示生成工具，用户会得到一段热情的文字而不是文件。
+     * 解析失败时，不能让一句明确的「画一张猫」「做一份 AI 趋势的 ppt」落进聊天链路——主 agent
+     * 没有生图/演示生成工具，用户会得到一段热情的文字而不是文件。
      *
-     * <p>只在降级分支使用：正常路径绝不因关键词判 ppt（那是 2026-12-11 连生三份无关 PPT 的根源）。
-     * 超长文本与否定语境同样排除。
+     * <p>只在降级分支使用：正常路径绝不因关键词判生成（2026-12-12 起图片/语音也改为语义判定，
+     * 关键词误命中不再有任何机会直接烧图/烧语音）。超长文本、结构图、文件操作与否定语境同样排除。
      */
     static MediaKind fallbackMediaKind(String msg) {
         String prose = stripCodeContent(msg);
         if (prose.isBlank() || prose.length() > LONG_TEXT_MEDIA_GUARD_CHARS) {
             return null;
+        }
+        if (isStructureDiagramRequest(prose) || isFileOperationRequest(prose)) {
+            return null;
+        }
+        if (containsAny(prose, IMAGE_KEYS) && !isNegatedMediaRequest(prose, IMAGE_KEYS)) {
+            return MediaKind.IMAGE;
+        }
+        if (containsAny(prose, SPEECH_KEYS) && !isNegatedMediaRequest(prose, SPEECH_KEYS)) {
+            return MediaKind.TTS;
         }
         if (containsAny(prose, PPT_KEYS) && !isNegatedMediaRequest(prose, PPT_KEYS)) {
             return MediaKind.PPT;
@@ -2970,9 +2951,11 @@ public class HiMateService {
                     return Intent.RESEARCH;
                 }
                 case "coupon" -> {
-                    // LLM 兜底无法区分领/查，统一按领券处理（工具层话术自会区分）
-                    intentTelemetry.recordIntent("coupon_claim");
-                    return Intent.COUPON_CLAIM;
+                    // 语义分类器只判「券场景」，领/查按关键词细分给遥测（两条链路都进 chat +
+                    // CouponTools，工具层话术自会区分，误分只影响统计口径不影响行为）
+                    boolean query = containsAny(stripCodeContent(msg), COUPON_QUERY_KEYS);
+                    intentTelemetry.recordIntent(query ? "coupon_query" : "coupon_claim");
+                    return query ? Intent.COUPON_QUERY : Intent.COUPON_CLAIM;
                 }
                 default -> {
                     intentTelemetry.recordIntent("chat");
