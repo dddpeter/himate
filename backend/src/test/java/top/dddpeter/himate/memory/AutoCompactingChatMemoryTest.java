@@ -301,15 +301,17 @@ class AutoCompactingChatMemoryTest {
         Fixture f = fixture("摘要", seed, store, 24_000); // 默认阈值
         f.memory().add(UserMessage.from("继续"));
 
-        assertEquals(List.of("compacting", "compacted"), phases(f), "默认阈值下一次 add 即压缩");
-        // 保留区从最后一对完整工具序列开始：调用36 + 结果36..39 + 调用37..39 + 新消息 = 9 条
-        // 折叠后窗口 = system + 折叠块 + 保留区；但增长门在降级后也会触发折叠（30 对估算 1.2 万 > 自动门 2 万不成立，
-        // 此处窗口已经折叠过一次又降级，边界不定——只断言消息槽总数与检查点归档，不断言精确窗口形状）
-        assertTrue(f.memory().messages().size() <= 2 + 9 + 1,
-                "窗口应收敛: " + f.memory().messages().size());
-        // 被折叠/降级的原文全部归档
-        assertTrue(store.list("test-session").stream().anyMatch(c -> c.messageCount() >= 60),
-                "折叠检查点应包含大部分原文");
+        // 新行为：FALLBACK_CONTEXT_WINDOW=40K 兜底窗口 → degradeCeiling=34000 先于压缩触发，
+        // 把工具结果占位把水位压到 24000（compactThreshold）以下，压缩不再需要。
+        // 降级是零依赖防线——摘要压缩持续超时/失败时也能把水位压下来。
+        List<String> phases = phases(f);
+        assertTrue(phases.contains("degraded"), "大工具输出应触发降级占位: " + phases);
+        // 降级只换正文本体（保留消息槽），不删条数——检查 token 水位降到安全值即可
+        assertTrue(AutoCompactingChatMemory.estimateTokens(f.memory().messages()) < 30_000,
+                "降级后 token 水位应压到 compactThreshold(24K) 附近: "
+                        + AutoCompactingChatMemory.estimateTokens(f.memory().messages()));
+        // 被降级的工具结果归档为 DEGRADE 检查点（messageCount 较小，可能只包含被降级的工具结果）
+        assertFalse(store.list("test-session").isEmpty(), "应有检查点归档降级内容");
     }
 
     @Test

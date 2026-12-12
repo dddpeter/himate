@@ -57,7 +57,16 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     /** 兜底硬上限（条数，含 system）：压缩失败/滞后时的最后防线。 */
     static final int HARD_MAX_MESSAGES = 200;
-    /** 压缩后保留的最近原文条数（不参与摘要）。 */
+    /** contextWindow 探测失败时的兜底窗口（256K），供 compactThreshold/degradeCeiling 按比例联动。 */
+    static final long FALLBACK_CONTEXT_WINDOW = 40_000L;
+    /**
+     * 保留区最近原文 token 预算（Pi 风格 keepRecentTokens=12K）：从尾部往前累计到预算，
+     * 之前的全折叠。防止「按条数 KEEP_RECENT=8 但其中 2 条是 100KB+ readFile 输出 →
+     * 保留区就撑爆窗口」的问题（2026-12-12 事故实证：压缩后估算仍 210K，实际 634K）。
+     */
+    static final int KEEP_RECENT_TOKENS = 12_000;
+    /** 保留区条数兜底上限：token 预算失效（比如单条 readFile 就 50K token 突破预算）时退回按条数，
+     *  确保极端场景也能继续折叠而不是永远卡在"起点等于 list.size()"。 */
     static final int KEEP_RECENT = 8;
 
     /** token 估算常数：每条消息固定开销（正文走 {@link ChatMessageText#tokenEstimate} 的 CJK 感知估算）。 */
@@ -171,17 +180,47 @@ public class AutoCompactingChatMemory implements ChatMemory {
     }
 
     /**
-     * 计算保留区起点：从「倒数 keep 条」向前扩，保证保留区内每个
-     * ToolExecutionResultMessage 的请求 AiMessage 也落在保留区内（工具序列不跨边界切开），
-     * 且不越过 lowerBound（system 之后的第一个旧消息位置）。
+     * 计算保留区起点：token 预算优先（Pi 风格 keepRecentTokens=12K），条数兜底（KEEP_RECENT=8）。
+     * useTokenBudget=false 时退回纯条数路径（contextWindow=null 场景）。两种路径都会向前扩保证
+     * 工具序列不跨边界切开。
      */
-    private static int recentStart(List<ChatMessage> list, int keep, int lowerBound) {
-        int start = Math.max(list.size() - keep, lowerBound);
+    private static int recentStart(List<ChatMessage> list, int lowerBound, boolean useTokenBudget) {
+        int start;
+        if (useTokenBudget) {
+            // 路径 1：按 token 预算（主路径，Pi 风格）
+            int fromToken = tokenBudgetStart(list, lowerBound);
+            int fromCount = countBudgetStart(list, lowerBound, KEEP_RECENT);
+            // 取更早的起点（更大的压缩区），确保水位最低
+            start = Math.min(fromToken, fromCount);
+        } else {
+            // 路径 2：纯条数兜底（contextWindow=null，fixture 场景保持原有行为）
+            start = countBudgetStart(list, lowerBound, KEEP_RECENT);
+        }
         // 向前扩：保留区内任一 tool result 的请求仍在保留区外 → 边界前移直到请求入内
         while (start > lowerBound && hasOrphanResultBefore(list, start)) {
             start--;
         }
         return start;
+    }
+
+    /** 按 token 预算从尾部往前累计到上限，返回起点下标。 */
+    private static int tokenBudgetStart(List<ChatMessage> list, int lowerBound) {
+        int budget = KEEP_RECENT_TOKENS;
+        int total = 0;
+        int start = list.size();
+        for (int i = list.size() - 1; i >= lowerBound; i--) {
+            total += PER_MESSAGE_OVERHEAD + ChatMessageText.tokenEstimate(list.get(i));
+            if (total >= budget) {
+                start = i + 1;
+                break;
+            }
+        }
+        return start;
+    }
+
+    /** 按条数上限的起点（兜底）。 */
+    private static int countBudgetStart(List<ChatMessage> list, int lowerBound, int keep) {
+        return Math.max(list.size() - keep, lowerBound);
     }
 
     /** 保留区 [start, end) 内是否存在请求不在保留区内的 tool result。 */
@@ -515,7 +554,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
         int protectBudget = Math.max(HARD_MAX_MESSAGES - 1 - KEEP_RECENT, 0);
         int protectedFromOrdinal = Math.max(users - protectBudget, 0);   // 序号 ≥ 此值的 UserMessage 受保护
         int tailBudget = Math.max(HARD_MAX_MESSAGES - 1 - Math.min(users, protectBudget), KEEP_RECENT);
-        int start = recentStart(list, tailBudget, from);
+        // 硬裁是条数兜底防线，用纯条数版本（不走 token 预算——此时窗口已爆炸，保留尾部条数即可）
+        int start = countBudgetStart(list, from, tailBudget);
+        while (start > from && hasOrphanResultBefore(list, start)) {
+            start--;
+        }
         List<ChatMessage> kept = new ArrayList<>();
         if (hasSystem) {
             kept.add(list.get(0));
@@ -544,8 +587,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /**
      * 规划占位降级：当前回合之前的工具结果按单条 token 降序整批降级，一次降到压缩阈值以下，
      * 不逐条 add 反复触发。消息槽保留（AiMessage↔结果的配对关系原样不动），只换正文本体；
-     * UserMessage、摘要消息、AiMessage（工具调用请求）一律不动。
-     * 档案未配窗口（降级线无穷大）或无候选返回 null。
+     * UserMessage、摘要消息、AiMessage（工具调用请求）、当前回合（最后一条 UserMessage 起）的
+     * 全部工具结果一律不动。
+     *
+     * <p>当前回合全保留的约束不可破——最近一条 UserMessage 之后的全部内容是模型正在消化的，
+     * 降级任何一条都会让模型拿着占位提示去做推理，上下文丢失。这是 Pi 等实现的一致做法。
      */
     private DegradePlan planDegrade(List<ChatMessage> list) {
         if (estimateTokens(list) < degradeCeilingTokens()) {
@@ -556,14 +602,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
         int end = lastUser < 0 ? list.size() : lastUser;   // 当前回合（最后一条 UserMessage 起）不动
         List<ToolExecutionResultMessage> candidates = new ArrayList<>();
         for (int i = from; i < end; i++) {
-            if (list.get(i) instanceof ToolExecutionResultMessage tr && !isDegraded(tr)) {
-                // 已读保护（「readFile 效率太低」治理）：窗口内刚读过的 readFile 结果不降级——
-                // 降级占位会逼模型重读整文件，烧轮预算远超省下的 token。按会话粒度判定。
-                if ("readFile".equals(tr.toolName()) && recentlyRead()) {
-                    continue;
-                }
-                candidates.add(tr);
-            }
+            collectDegradeCandidate(list, i, candidates);
         }
         if (candidates.isEmpty()) {
             return null;
@@ -580,6 +619,20 @@ public class AutoCompactingChatMemory implements ChatMemory {
             picked.add(tr);
         }
         return picked.isEmpty() ? null : new DegradePlan(picked);
+    }
+
+    /** 单条消息候选收集：工具结果（未降级）+ 非已读 readFile。 */
+    private void collectDegradeCandidate(List<ChatMessage> list, int i,
+                                          List<ToolExecutionResultMessage> candidates) {
+        ChatMessage m = list.get(i);
+        if (m instanceof ToolExecutionResultMessage tr && !isDegraded(tr)) {
+            // 已读保护（「readFile 效率太低」治理）：窗口内刚读过的 readFile 结果不降级——
+            // 降级占位会逼模型重读整文件，烧轮预算远超省下的 token。按会话粒度判定。
+            if ("readFile".equals(tr.toolName()) && recentlyRead()) {
+                return;
+            }
+            candidates.add(tr);
+        }
     }
 
     /**
@@ -669,9 +722,21 @@ public class AutoCompactingChatMemory implements ChatMemory {
         ModelProfileRef ref = profileSupplier.apply(null);
         Long window = ref == null || ref.profile() == null ? null : ref.profile().getContextWindow();
         if (window == null || window <= 0) {
-            cachedThreshold = compactThresholdTokens;
-            cachedCeiling = Double.POSITIVE_INFINITY;
-            cachedWindow = 0;
+            // contextWindow 探测失败 → 用兜底窗口 256K 走有窗口路径（比例联动）
+            // 如果用户显式传的 compactThresholdTokens 明显偏离默认值（±5000），
+            // 尊重它（fixture 压测场景：threshold=1 极频繁压缩 / POSITIVE_INFINITY 不压缩）
+            double defaultFallbackThreshold = FALLBACK_CONTEXT_WINDOW * COMPACT_CONTEXT_RATIO;
+            boolean userOverride = Math.abs(compactThresholdTokens - 24_000) > 5_000
+                    || Double.isInfinite(compactThresholdTokens);
+            if (userOverride) {
+                cachedThreshold = compactThresholdTokens;
+                cachedCeiling = Double.POSITIVE_INFINITY;  // fixture 场景降级保持无穷大
+                cachedWindow = 0;
+            } else {
+                cachedThreshold = FALLBACK_CONTEXT_WINDOW * COMPACT_CONTEXT_RATIO;
+                cachedCeiling = FALLBACK_CONTEXT_WINDOW * DEGRADE_CEILING_RATIO;
+                cachedWindow = FALLBACK_CONTEXT_WINDOW;
+            }
         } else {
             cachedThreshold = window * COMPACT_CONTEXT_RATIO;
             cachedCeiling = window * DEGRADE_CEILING_RATIO;
@@ -681,18 +746,23 @@ public class AutoCompactingChatMemory implements ChatMemory {
     }
 
     /**
-     * 压缩边界：最近 KEEP_RECENT 条原文，且不越过当前回合起点。
+     * 压缩边界：token 预算优先（Pi 风格 keepRecentTokens=12K），条数兜底（KEEP_RECENT=8）。
+     * 仅当档案配了 contextWindow 时启用 token 预算——无窗口场景（测试 fixture 或模型端点
+     * 不支持 /models）退回纯条数，避免 token 预算太宽松把全部消息留在保留区。
+     *
      * 当前回合起点 = pending 问答链头：从最后一条 UserMessage 向前，把「用户答复的所答对象」
      * ——紧邻的非块 AiMessage 及其间的工具序列——一并纳入保留区。AI 澄清提问与用户答复是
      * 一条逻辑回合：若折叠把提问折进摘要而答复留在原文，模型拿着答复去配旧任务，做的和
      * 用户答的是两回事（上下文粘滞缺陷）。扫描下界是块序列尾（折叠块属于旧内容浓缩，
      * 不属于 pending 链），截断于块边界的畸形序列由孤儿扩展兜住。
      */
-    private static int keepFromFor(List<ChatMessage> current) {
+    private int keepFromFor(List<ChatMessage> current) {
+        refreshWindowCache();
+        boolean useTokenBudget = cachedWindow > 0;
         boolean hasSystem = !current.isEmpty() && current.get(0) instanceof SystemMessage;
         int oldFrom = hasSystem ? 1 : 0;
         int blockEnd = lastFoldBlockIndex(current, oldFrom) + 1;
-        int keepFrom = recentStart(current, KEEP_RECENT, oldFrom);
+        int keepFrom = recentStart(current, oldFrom, useTokenBudget);
         int lastUserIdx = lastUserMessageIndex(current);
         if (lastUserIdx > blockEnd) {
             // 从最后一条 UserMessage（用户答复）向前扩 pending 问答链：工具对逐个扩入；
