@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
@@ -39,11 +39,10 @@ function sessionTooltip(s: SessionMeta, projectName?: string): string {
 }
 
 /** 会话状态指示器：三态常驻占位（条件渲染会让标题左右跳动）。
- *  loading=渐变弧线轨道旋转 + 中心呼吸核（agent loading 风格）；
+ *  loading=环形轨道 + 缺口弧线旋转（ring spinner）；
  *  done=成功勾（--color-success 主题色，静态）——本轮对话完成后的稳定终态；
  *  空闲=不显示。切换只动 opacity/类名，位置不跳。 */
 function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
-  const gradId = useId()
   return (
     <svg
       className={`sidebar__session-live ${on ? 'sidebar__session-live--on' : ''} ${done && !on ? 'sidebar__session-live--done' : ''}`}
@@ -53,12 +52,6 @@ function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
       fill="none"
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient id={gradId} x1="2" y1="2" x2="22" y2="22" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="var(--color-cyan)" />
-          <stop offset="100%" stopColor="var(--color-cyan)" stopOpacity="0.15" />
-        </linearGradient>
-      </defs>
       {/* 成功勾：终态专用（与 loading 互斥渲染） */}
       {done && !on ? (
         <path
@@ -72,20 +65,17 @@ function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
       ) : (
         <>
           {/* 底环：淡色轨道 */}
-          <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.18" strokeWidth="2.4" />
-          {/* 旋转弧：渐变缺口光弧 */}
-          <circle
-            className="sidebar__session-live-arc"
-            cx="12"
-            cy="12"
-            r="9"
-            stroke={`url(#${gradId})`}
-            strokeWidth="2.4"
-            strokeLinecap="round"
-            strokeDasharray="40 17"
+          <path
+            d="M12,1A11,11,0,1,0,23,12,11,11,0,0,0,12,1Zm0,19a8,8,0,1,1,8-8A8,8,0,0,1,12,20Z"
+            fill="currentColor"
+            opacity="0.25"
           />
-          {/* 中心呼吸核 */}
-          <circle className="sidebar__session-live-core" cx="12" cy="12" r="2.6" fill="var(--color-cyan)" />
+          {/* 旋转弧：缺口光弧 */}
+          <path
+            className="sidebar__session-live-arc"
+            d="M10.14,1.16a11,11,0,0,0-9,8.92A1.59,1.59,0,0,0,2.46,12,1.52,1.52,0,0,0,4.11,10.7a8,8,0,0,1,6.66-6.61A1.42,1.42,0,0,0,12,2.69h0A1.57,1.57,0,0,0,10.14,1.16Z"
+            fill="currentColor"
+          />
         </>
       )}
     </svg>
@@ -399,14 +389,14 @@ const SessionRow = memo(function SessionRow({
           data-tip={sessionTooltip(s, projectName)}
         >
           <span className="sidebar__session-title-wrap">
-            <LiveIndicator on={live} done={done} />
             <span className="sidebar__session-title">{s.title}</span>
+            <LiveIndicator on={live} done={done} />
           </span>
         </button>
       )}
       {!renamingValue && (
         /* 行尾唯一入口 ⋯：打开根级操作菜单（重命名/移动/压缩/归档+确认态）。
-           选中行与菜单打开的行常显，其余行 hover 显形（2026-12-11：操作不再仅限选中会话） */
+           hover / 菜单打开 / 键盘聚焦时显形，占掉标题尾部 loading 的位置（2026-12-12） */
         <button
           type="button"
           className="sidebar__session-del sidebar__session-more"
@@ -510,8 +500,8 @@ const RailSessionRow = memo(function RailSessionRow({
         <button type="button" className="sidebar__flyout-main-btn" onClick={() => onSwitch(s.id)} data-tip={tip}>
           <span className="sidebar__flyout-main">
             <span className="sidebar__flyout-title">
+              <span className="sidebar__flyout-title-text">{s.title}</span>
               {variant !== 'archived' && <LiveIndicator on={live} done={done} />}
-              {s.title}
             </span>
           </span>
         </button>

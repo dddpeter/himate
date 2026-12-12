@@ -228,6 +228,10 @@
   background: var(--color-hover);
   color: var(--color-text);
 }
+/* 悬停行：标题尾部 loading 让位给行尾操作键 */
+.sidebar__flyout-item:hover .sidebar__session-live {
+  opacity: 0;
+}
 .sidebar__flyout-act:disabled {
   opacity: 0.18;
   cursor: not-allowed;
@@ -296,6 +300,13 @@
   align-items: center;
   gap: 5px;
   color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 标题文本独立承载省略：loading 移到尾部后文本不再是 flex 匿名项 */
+.sidebar__flyout-title-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -627,23 +638,26 @@
 }
 /* 会话时间不占行内：悬停在行 tooltip 里看（title 属性，见 Sidebar.tsx） */
 
-/* 正在聊天动效：orbit 渐变弧线旋转 + 中心呼吸核（agent loading 风格）。
-   位置始终占着：图标显隐只动透明度，标题不会被前后推 */
+/* 正在聊天动效：环形轨道 + 缺口弧线旋转（ring spinner）。
+   位置贴标题尾部且始终占着：图标显隐只动透明度，标题不会被前后推。
+   悬停/行操作菜单打开/键盘聚焦操作键时让位给行尾 ⋯（两者同在右缘，不同时出现） */
 .sidebar__session-live {
   flex-shrink: 0;
-  color: inherit;
+  color: var(--color-cyan);
   opacity: 0;
   transition: opacity 0.2s ease;
 }
 .sidebar__session-live--on {
   opacity: 1;
 }
-/* 动画只在"正在聊天"时运行：图标常驻后，空闲会话不该白跑旋转/呼吸 */
-.sidebar__session-live--on .sidebar__session-live-arc {
-  animation: spin 1s linear infinite;
+.sidebar__session:hover .sidebar__session-live,
+.sidebar__session--menu-open .sidebar__session-live,
+.sidebar__session:has(.sidebar__session-del:focus-visible) .sidebar__session-live {
+  opacity: 0;
 }
-.sidebar__session-live--on .sidebar__session-live-core {
-  animation: breathe 1.2s ease-in-out infinite;
+/* 动画只在"正在聊天"时运行：图标常驻后，空闲会话不该白跑旋转 */
+.sidebar__session-live--on .sidebar__session-live-arc {
+  animation: spin 0.75s linear infinite;
 }
 /* 完成勾：静态、主题 success 色（勾路径 inline stroke），淡入即可见 */
 .sidebar__session-live--done {
@@ -668,7 +682,7 @@
 .sidebar__session-live-arc {
   transform-origin: 12px 12px;
 }
-/* sessionLiveSpin / sessionLiveCore 已统一到 index.css 的 spin / breathe */
+/* sessionLiveSpin 已统一到 index.css 的 spin */
 .sidebar__session-del {
   background: none;
   border: none;
@@ -682,7 +696,6 @@
   transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease;
 }
 .sidebar__session:hover .sidebar__session-del,
-.sidebar__session--active .sidebar__session-del,
 .sidebar__session--menu-open .sidebar__session-del,
 .sidebar__session-del:focus-visible {
   opacity: 1;
