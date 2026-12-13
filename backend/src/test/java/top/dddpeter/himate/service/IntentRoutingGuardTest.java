@@ -43,11 +43,53 @@ class IntentRoutingGuardTest {
     @Test
     void 无未过期生图上下文的_image_判定缺乏锚点() {
         long now = System.currentTimeMillis();
-        assertTrue(HiMateService.imageIntentUnanchored(null), "无粘滞 → 降级 chat");
+        assertTrue(HiMateService.imageIntentUnanchored(null), "无粘滞 → 需要其他放行依据");
         assertFalse(HiMateService.imageIntentUnanchored(
                 new HiMateService.ImageSticky("一只橘猫坐在窗台", now - 60 * 1000L)),
                 "窗口内有生图上下文 → image 判定有锚，放行");
     }
+
+    // ==================== explicitImageIntent（2026-12-13 柴犬法师图事故回归） ====================
+
+    @Test
+    void 首次明确生图请求凭动词直通_不需要锚点() {
+        assertAll(
+                () -> assertTrue(HiMateService.explicitImageIntent("帮我生成同一个系列的另外一张这种图片"),
+                        "事故原句：分类器判对 image，守门因无上下文一刀切拦死"),
+                () -> assertTrue(HiMateService.explicitImageIntent("帮我画一张日落海滩"),
+                        "「画一张」是明确生图动词"),
+                () -> assertTrue(HiMateService.explicitImageIntent("来一张赛博朋克风的猫"),
+                        "「来一张」是 IMAGE_KEYS 命中的口语生图动词"));
+    }
+
+    @Test
+    void 首次否定语境不直通() {
+        assertAll(
+                () -> assertFalse(HiMateService.explicitImageIntent("不用生成图片了"),
+                        "否定语境不算明确意图，维持守门"),
+                () -> assertFalse(HiMateService.explicitImageIntent("别画了，先看这个"),
+                        "「别画」是拒绝生成"));
+    }
+
+    @Test
+    void 无动词短句不直通_锚点守门保留() {
+        assertFalse(HiMateService.explicitImageIntent("再来一张"),
+                "「再来一张」无生成动词——2026-12-06「移动过去」事故：无锚点不能凭短句放行");
+        assertFalse(HiMateService.explicitImageIntent("换个颜色"),
+                "延续调图短句仍需粘滞上下文做锚");
+        assertFalse(HiMateService.explicitImageIntent("移动过去"),
+                "事故句重放：对 chat 提议的确认句，无动词无锚点 → 降级 chat");
+    }
+
+    @Test
+    void 超长文本与空消息不直通() {
+        assertAll(
+                () -> assertFalse(HiMateService.explicitImageIntent("帮我生成一张图 ".repeat(2000)),
+                        "超长文本是分析素材（2026-12-11 口径），不算明确生图"),
+                () -> assertFalse(HiMateService.explicitImageIntent(null)),
+                () -> assertFalse(HiMateService.explicitImageIntent("   ")));
+    }
+
 
     // ==================== recentConversationBlock ====================
 

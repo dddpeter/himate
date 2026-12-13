@@ -2996,11 +2996,12 @@ public class HiMateService {
             String intent = j.getString("intent");
             switch (intent == null ? "chat" : intent) {
                 case "image" -> {
-                    // 锚点守门：无未过期生图上下文时 image 判定缺乏依附——真·延续调图
-                    // （换个颜色/再来一张）只发生在刚生图后的粘滞窗口内；窗口外硬判 media
-                    // 会把「移动过去」这类对 chat 提议的确认句脑补成生图（2026-12-06 事故，
-                    // 同一句话连错两轮）。降级 chat，交回有完整记忆与本地命令/文件工具的主 agent。
-                    if (imageIntentUnanchored(s)) {
+                    // 锚点守门（2026-12-15 修正）：无未过期生图上下文时，只拦「无明确生图动词」的
+                    // 判定——「移动过去」这类对 chat 提议的确认句会被脑补成生图（2026-12-06 事故），
+                    // 必须有锚；但首次明确生图请求（「帮我生成一张图」）天然无上下文，一刀切会把
+                    // 明确意图也拦死（2026-12-13 柴犬法师图事故：分类器判对 image 却被降级 chat）。
+                    // 有明确生图动词且非否定语境 → 放行，守门只管短句脑补。
+                    if (imageIntentUnanchored(s) && !explicitImageIntent(msg)) {
                         log.info("[trace] intent=chat reason=image降级_无未过期生图上下文 sessionId={}", sessionId);
                         intentTelemetry.recordIntent("image降级chat(无生图上下文)");
                         return Intent.SIMPLE_CHAT;
@@ -3076,6 +3077,46 @@ public class HiMateService {
     /** LLM 判 image 的锚点守门（包内可见供单测）：无未过期生图上下文 → 降级 chat。 */
     static boolean imageIntentUnanchored(ImageSticky sticky) {
         return sticky == null;
+    }
+
+    /** 明确生图动词强命中（连续词形；「来一张」类可作代词延续的短语不在此列，见 MEASURE_WITH_CONTENT）。 */
+    private static final List<String> EXPLICIT_IMAGE_VERBS = List.of(
+            "画一", "画个", "画张", "画只", "画几", "画幅", "帮我画", "给我画", "画图", "文生图");
+
+    /** 生成类动词后 16 字内出现图像名词——修饰语拆开的长句（事故原句形态）也能命中。 */
+    private static final java.util.regex.Pattern VERB_THEN_IMAGE_NOUN = java.util.regex.Pattern
+            .compile("(生成|做|出|整)[^，。！？!?\n]{0,16}(图|图片|插画|海报|头像|壁纸)");
+
+    /** 「来/出/整 + 量词张/幅 + ≥3 字实体内容」：口语明确请求；「再来一张」量词后无内容不命中。 */
+    private static final java.util.regex.Pattern MEASURE_WITH_CONTENT = java.util.regex.Pattern
+            .compile("(来|出|整)(一)?[张幅][^\\s，。！？、!?\n]{3,}");
+
+    /**
+     * 消息是否带<b>明确</b>生图意图（包内可见供单测）。锚点守门的放行口——首次明确生图请求
+     * 天然无粘滞上下文，凭消息本身的动词形态直通（2026-12-13 柴犬法师图事故：分类器判对
+     * image 却被「无上下文」一刀切降级 chat）。IMAGE_KEYS 词表两向不可用：「来一张/一张图」
+     * 会放「再来一张」这类代词延续（正是要拦的脑补形态），而「生成…图片」被修饰语拆开后
+     * 一个都命中不了——改认动词形态。护栏同 fallbackMediaKind：否定语境（「不用生成
+     * 图片了」）、超长文本（2026-12-11 分析素材口径）、结构图/文件操作（虽然
+     * classifyIntent 否决规则先行排除，此处防御式复读）都不算明确意图。
+     */
+    static boolean explicitImageIntent(String msg) {
+        if (msg == null || msg.isBlank()) {
+            return false;
+        }
+        String prose = stripCodeContent(msg);
+        if (prose.isBlank() || prose.length() > LONG_TEXT_MEDIA_GUARD_CHARS) {
+            return false;
+        }
+        if (isStructureDiagramRequest(prose) || isFileOperationRequest(prose)) {
+            return false;
+        }
+        if (isNegatedMediaRequest(prose, IMAGE_KEYS)) {
+            return false;
+        }
+        return containsAny(prose, EXPLICIT_IMAGE_VERBS)
+                || VERB_THEN_IMAGE_NOUN.matcher(prose).find()
+                || MEASURE_WITH_CONTENT.matcher(prose).find();
     }
 
     /**
