@@ -126,9 +126,10 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /**
      * 单次压缩（全部分块合计）的时间上限。压缩在 {@code add()} 里同步执行、挡着下一次模型请求，
      * 摘要模型迟迟不回时不能让整轮聊天跟着等：超时按压缩失败处理（窗口不动、退避后再试）。
-     * 取值要小于前端 SSE 的 5 分钟超时。
+     * 取值要小于前端 SSE 的 5 分钟超时。240s：trae-cn/glm-5.3-flash 实测单块摘要 47~90s，
+     * 120s 时大增量第三块必超时→退避重试循环失败（2026-12-13 实证），放宽一倍留足余量。
      */
-    static final long SUMMARY_TIMEOUT_MS = 120_000L;
+    static final long SUMMARY_TIMEOUT_MS = 240_000L;
     /** 停止信号轮询切片：等待摘要期间每隔这么久检查一次叫停，被停则立即让路。 */
     private static final long STOP_POLL_SLICE_MS = 500L;
     /** 摘要调用线程池：有界，避免超时后线程无限泄漏；队列满时拒绝（按摘要失败处理）。 */
@@ -161,7 +162,8 @@ public class AutoCompactingChatMemory implements ChatMemory {
             【关键决定】决定 + 一句话理由
             【下一步】按顺序列出接下来该做什么（接续时最要紧的一段，尽量具体）
             【关键上下文】文件路径、命令、数字、报错原文等可复用信息
-            要求：保留执行过的关键操作及其结果；忽略寒暄与重复内容；直接输出摘要正文，不要任何前后缀说明。
+            要求：精炼输出以加快生成——各小节内容用分号分隔的短语（电报体），不写长句、不复述原文、不解释；
+            保留执行过的关键操作及其结果；忽略寒暄与重复内容；直接输出摘要正文，不要任何前后缀说明。
 
             【对话记录】
             %s""";
@@ -1271,10 +1273,27 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 regionChars, cachedWindow, 0, reason));
 
         // 摘要输出上限的体量参数按 CJK 口径传字符数（汉字 ~1 token/字），保持旧上限尺度
-        String summary = summarize(incrementMessages, currentTaskText(), regionChars);
+        String currentTask = currentTaskText();
+        String summary;
+        try {
+            summary = summarize(incrementMessages, currentTask, regionChars);
+        } catch (IllegalStateException chunkFailed) {
+            // 分块摘要失败（超时/模型错误）以异常上行：转入机械兜底而非整体作废走退避
+            log.info("LLM 分块摘要失败，转入机械兜底: id={} error={}", memoryId, chunkFailed.getMessage());
+            summary = null;
+        }
         if (summary == null || summary.isBlank()) {
-            log.info("折叠摘要为空/失败，跳过本次折叠: id={}", memoryId);
-            throw new IllegalStateException("折叠摘要为空");
+            // LLM 摘要失败 → 机械兜底（hermes 的 deterministic fallback summary 口径）：
+            // 正则收割用户诉求/动作/工具调用/文件/报错，套 FOLD_PROMPT 同款小节结构。原实现
+            // 整次作废走退避——慢网关下「超时→退避→输入更大→再超时」无限循环（2026-12-13
+            // 会话 1797077756117-3tlpwp 实证）。机械块虽粗但保证压缩落盘、水位立即回落；
+            // 全无锚点（无诉求、无动作、无工具调用）才保留原失败路径。
+            summary = buildMechanicalFallbackSummary(incrementMessages, currentTask);
+            if (summary == null) {
+                log.info("折叠摘要为空/失败且无机械锚点可收割，跳过本次折叠: id={}", memoryId);
+                throw new IllegalStateException("折叠摘要为空");
+            }
+            log.warn("LLM 摘要失败，采用机械兜底摘要（{} 字符）继续折叠: id={}", summary.length(), memoryId);
         }
         consecutiveFailures = 0;
         // 折叠成功即认为窗口已回到可控水位：清掉 provider 超限信号，避免每轮都强制折
@@ -1308,6 +1327,117 @@ public class AutoCompactingChatMemory implements ChatMemory {
         notify(new CompactionEvent("compacted", latest.size(), estBefore,
                 next.size(), estimateTokens(next), checkpointSeq, regionChars, cachedWindow, 0, reason));
         return true;
+    }
+
+    // ==================== 机械兜底摘要（hermes deterministic fallback 口径） ====================
+
+    /** 机械锚点：文件路径（含扩展名，Windows/Unix 分隔符都收；hermes 同款正则思路）。 */
+    private static final java.util.regex.Pattern MECHANICAL_FILE_PATTERN = java.util.regex.Pattern
+            .compile("[\\w./\\\\-]+/\\w[\\w.-]*\\.(?:java|ts|tsx|js|jsx|rs|md|yaml|yml|json|toml|sh|py"
+                    + "|xml|html|css|sql|kt|go|properties|bat|ps1)");
+
+    /** 机械锚点：报错关键词——Error/Exception 类名片段，或中文「失败/超时/异常/拒绝/未找到」片段。 */
+    private static final java.util.regex.Pattern MECHANICAL_ERROR_PATTERN = java.util.regex.Pattern
+            .compile("\\b(?:[A-Z][a-zA-Z]{2,}(?:Error|Exception)|ENOSPC|EACCES|SIGKILL|Traceback)\\b[^\n]{0,80}"
+                    + "|(?:失败|超时|异常|拒绝|未找到)[^\n]{0,60}");
+
+    /** 各类机械锚点的容量上限（满员即停收，防一条超大摘要）。 */
+    private static final int MECHANICAL_ANCHOR_CAP = 12;
+    /** 机械摘要单条锚点的最大字符数。 */
+    private static final int MECHANICAL_ANCHOR_MAX_CHARS = 200;
+    /** 机械摘要阻塞项（报错片段）上限：与 FOLD_PROMPT【进度·阻塞】的容量一致。 */
+    private static final int MECHANICAL_BLOCKER_CAP = 5;
+
+    /**
+     * 机械兜底摘要（hermes 的 deterministic fallback summary 口径，零 LLM）：正则收割
+     * 用户诉求/助手动作/工具调用/文件路径/报错五类锚点，套 FOLD_PROMPT 同款小节结构——
+     * 模型后续轮次拿到的块结构一致。没有任何诉求/动作/工具调用锚点时返回 null
+     * （无信息量的空块不如不压，保留原失败路径走退避）。
+     */
+    private String buildMechanicalFallbackSummary(List<ChatMessage> region, String currentTask) {
+        java.util.Set<String> files = new java.util.LinkedHashSet<>();
+        List<String> userAsks = new ArrayList<>();
+        List<String> toolCalls = new ArrayList<>();
+        List<String> actions = new ArrayList<>();
+        java.util.Set<String> blockers = new java.util.LinkedHashSet<>();
+        for (ChatMessage m : region) {
+            if (m instanceof ToolExecutionResultMessage tr) {
+                if (!isDegraded(tr)) {
+                    toolCalls.add(mechanicalLine(tr.toolName(), tr.text()));
+                }
+            } else {
+                String text = ChatMessageText.fullText(m);
+                if (m instanceof UserMessage) {
+                    // 占位降级行不是用户说的话（原文已归档检查点），不进【目标】
+                    if (!text.startsWith(DEGRADE_MARK)) {
+                        userAsks.add(mechanicalLine(null, text));
+                    }
+                } else if (m instanceof AiMessage ai) {
+                    if (ai.hasToolExecutionRequests()) {
+                        for (dev.langchain4j.agent.tool.ToolExecutionRequest req : ai.toolExecutionRequests()) {
+                            toolCalls.add(mechanicalLine(req.name(), req.arguments()));
+                        }
+                    } else if (ai.text() != null && !ai.text().isBlank()
+                            && !ai.text().startsWith(FOLD_BLOCK_HEAD)) {
+                        actions.add(mechanicalLine(null, ai.text()));
+                    }
+                }
+            }
+            collectMechanicalAnchors(ChatMessageText.fullText(m), files, blockers);
+        }
+        if (userAsks.isEmpty() && actions.isEmpty() && toolCalls.isEmpty()) {
+            return null;
+        }
+        // 套 FOLD_PROMPT 同款小节结构（占位行说明是机械生成，模型知道该去检查点找细节）
+        StringBuilder sb = new StringBuilder("（本块由机械兜底生成：摘要模型失败，本机正则收割关键信息，"
+                + "无叙述细节，原文已归档检查点，需要细节时调用 recallHistory 工具检索）\n");
+        sb.append("【目标】").append(userAsks.isEmpty() ? "无" : userAsks.get(userAsks.size() - 1)).append('\n');
+        sb.append("【约束与偏好】无\n");
+        sb.append("【进度·已完成】").append(joinedPreview(actions, MECHANICAL_ANCHOR_CAP)).append('\n');
+        sb.append("【进度·进行中】").append(currentTask == null || currentTask.isBlank()
+                ? "无" : mechanicalLine(null, currentTask)).append('\n');
+        sb.append("【进度·阻塞】").append(joinedPreview(List.copyOf(blockers), MECHANICAL_BLOCKER_CAP)).append('\n');
+        sb.append("【关键决定】无\n");
+        sb.append("【下一步】接续时先调用 recallHistory 检索检查点原文，恢复细节上下文\n");
+        sb.append("【关键上下文】文件: ").append(joinedPreview(List.copyOf(files), MECHANICAL_ANCHOR_CAP))
+                .append("；工具调用: ").append(joinedPreview(toolCalls, MECHANICAL_ANCHOR_CAP));
+        return sb.toString();
+    }
+
+    /** 锚点单条净化：压平换行 + 截断 + 报错识别加 FAILED 标（hermes 口径：失败动作不能压成成功）。 */
+    private static String mechanicalLine(String toolName, String raw) {
+        String text = raw == null ? "" : raw.replace('\n', ' ').strip();
+        if (text.length() > MECHANICAL_ANCHOR_MAX_CHARS) {
+            text = text.substring(0, MECHANICAL_ANCHOR_MAX_CHARS) + "…";
+        }
+        String prefix = toolName == null || toolName.isBlank() ? "" : "[" + toolName + "] ";
+        String suffix = raw != null && MECHANICAL_ERROR_PATTERN.matcher(raw).find() ? "（FAILED）" : "";
+        return prefix + text + suffix;
+    }
+
+    /** 单条文本的文件/报错锚点收割（各自封顶，满员即跳过）。 */
+    private static void collectMechanicalAnchors(String text, java.util.Set<String> files,
+                                                 java.util.Set<String> blockers) {
+        if (text == null || text.isEmpty()) {
+            return;
+        }
+        java.util.regex.Matcher fm = MECHANICAL_FILE_PATTERN.matcher(text);
+        while (fm.find() && files.size() < MECHANICAL_ANCHOR_CAP) {
+            files.add(fm.group());
+        }
+        java.util.regex.Matcher em = MECHANICAL_ERROR_PATTERN.matcher(text);
+        while (em.find() && blockers.size() < MECHANICAL_BLOCKER_CAP) {
+            blockers.add(em.group().strip());
+        }
+    }
+
+    /** 空列表显示「无」，非空取前 limit 条分号拼接，超出注明「其余略」。 */
+    private static String joinedPreview(List<String> items, int limit) {
+        if (items.isEmpty()) {
+            return "无";
+        }
+        String joined = String.join("；", items.subList(0, Math.min(limit, items.size())));
+        return items.size() > limit ? joined + "…（其余略）" : joined;
     }
 
     private int archive(List<ChatMessage> dropped, String kind, String summary) {

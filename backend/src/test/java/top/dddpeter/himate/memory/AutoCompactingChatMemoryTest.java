@@ -265,14 +265,20 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
-    void failedSummaryKeepsWindowIntact() {
+    void failedSummaryFallsBackToMechanicalSummary() {
         List<ChatMessage> seed = bigHistory(6);
-        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 模型返回 null → 压缩失败
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 模型返回 null → 机械兜底
 
         armRealUsage(f.memory());
         f.memory().add(UserMessage.from("新问题"));
 
-        assertEquals(seed.size() + 1, f.memory().messages().size(), "摘要失败时窗口不裁剪");
+        List<ChatMessage> msgs = f.memory().messages();
+        assertInstanceOf(AiMessage.class, msgs.get(1), "机械兜底块紧随 system");
+        String block = ((AiMessage) msgs.get(1)).text();
+        assertTrue(block.startsWith(AutoCompactingChatMemory.FOLD_BLOCK_HEAD), block);
+        assertTrue(block.contains("机械兜底生成"), "块应标注机械兜底来源: " + block.substring(0, 120));
+        assertTrue(block.contains("问题2"), "折叠区内最后一条用户诉求应进【目标】: " + block.substring(0, 200));
+        assertEquals(List.of("compacting", "compacted"), phases(f), "机械兜底走成功路径");
     }
 
     @Test
@@ -398,20 +404,19 @@ class AutoCompactingChatMemoryTest {
         }
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
-        Fixture f = fixture(null, seed, store, 1); // 摘要失败：留下硬裁剪 + 失败诊断两个检查点
+        Fixture f = fixture("摘要", seed, store, 1);
+        f.memory().setStopCheck(() -> true); // 折叠让路：本用例只验硬裁归档
         f.memory().add(UserMessage.from("latest"));
 
         // 222 条裁到 ~192：UserMessage 受保护（保留最新 191 条），最旧的 30 条进检查点（无摘要），
-        // 而不是静默丢弃；摘要失败的诊断另落一行 COMPACT_FAIL
+        // 而不是静默丢弃（折叠被叫停跳过，不产生 COMPACT 检查点）
         List<MemoryCheckpointStore.Checkpoint> list = store.list("test-session");
-        assertEquals(2, list.size(), "kinds=" + list.stream()
+        assertEquals(1, list.size(), "kinds=" + list.stream()
                 .map(c -> c.kind() + "#" + c.seq() + " count=" + c.messageCount()).toList());
         assertEquals(MemoryCheckpointStore.KIND_HARD_TRIM, list.get(0).kind());
         assertEquals(30, list.get(0).messageCount());
         assertNull(list.get(0).summary());
         assertEquals("消息内容占位行第0行", ((UserMessage) store.messagesOf("test-session", 1).get(0)).singleText());
-        assertEquals(MemoryCheckpointStore.KIND_COMPACT_FAIL, list.get(1).kind());
-        assertTrue(list.get(1).summary().contains("摘要失败"));
     }
 
     @Test
@@ -474,7 +479,8 @@ class AutoCompactingChatMemoryTest {
         }
         Db db = newDb(true);
         MemoryCheckpointStore store = newStore(db);
-        Fixture f = fixture(null, seed, store, 1); // 摘要失败，走纯硬裁
+        Fixture f = fixture("摘要", seed, store, 1);
+        f.memory().setStopCheck(() -> true); // 折叠让路：本用例只验硬裁不吞 UserMessage
         f.memory().add(UserMessage.from("latest"));
 
         List<ChatMessage> msgs = f.memory().messages();
@@ -573,17 +579,18 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
-    void failedSummaryBacksOffInsteadOfCallingModelOnEveryAdd() {
+    void 机械兜底后窗口收缩且冷却期内不再调模型() {
         List<ChatMessage> seed = bigHistory(6);
-        Fixture f = fixture(null, seed, newStore(newDb(true)), 1);
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 模型返回 null → 机械兜底折叠
 
         armRealUsage(f.memory());
         f.memory().add(UserMessage.from("第一条"));
         f.memory().add(UserMessage.from("第二条"));
 
-        assertEquals(1, f.model().prompts.size(), "冷却期内不再调用摘要模型");
-        assertEquals(seed.size() + 2, f.memory().messages().size(), "窗口保持不丢消息");
-        assertEquals(List.of("compacting", "compaction_failed"), phases(f));
+        assertEquals(1, f.model().prompts.size(), "成功冷却期内不再调用摘要模型");
+        assertEquals(3 + AutoCompactingChatMemory.KEEP_RECENT, f.memory().messages().size(),
+                "首次 add 已机械兜底折叠，第二条留在保留区");
+        assertEquals(List.of("compacting", "compacted"), phases(f));
     }
 
     @Test
@@ -737,8 +744,9 @@ class AutoCompactingChatMemoryTest {
         m.add(UserMessage.from("第一条"));
 
         assertTrue(System.currentTimeMillis() - start < 2_000, "超时后应很快返回，不能等模型睡醒");
-        assertEquals(seed.size() + 1, m.messages().size(), "压缩失败窗口不动");
-        assertEquals(List.of("compacting", "compaction_failed"), phases(new Fixture(m, null, null, events)));
+        assertEquals(2 + AutoCompactingChatMemory.KEEP_RECENT, m.messages().size(), "超时后机械兜底完成折叠");
+        assertTrue(((AiMessage) m.messages().get(1)).text().contains("机械兜底生成"), "超时应转机械兜底块");
+        assertEquals(List.of("compacting", "compacted"), phases(new Fixture(m, null, null, events)));
     }
 
     @Test
@@ -869,28 +877,18 @@ class AutoCompactingChatMemoryTest {
     }
 
     @Test
-    void 摘要失败指数退避间隔递增() {
+    void 机械兜底走成功路径且重置连续失败计数() {
         List<ChatMessage> seed = bigHistory(6);
-        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 流式返回空 → 摘要失败
+        Fixture f = fixture(null, seed, newStore(newDb(true)), 1); // 流式返回空 → 机械兜底成功
         armRealUsage(f.memory());
 
-        long t1 = System.currentTimeMillis();
         f.memory().add(UserMessage.from("第一条"));
-        long backoff1 = f.memory().noCompactBeforeAt - t1;
-        assertTrue(backoff1 >= 59_000 && backoff1 <= 61_500, "首次失败冷却≈60s: " + backoff1);
 
-        f.memory().noCompactBeforeAt = 0; // 模拟冷却过期
-        long t2 = System.currentTimeMillis();
-        f.memory().add(UserMessage.from("第二条"));
-        long backoff2 = f.memory().noCompactBeforeAt - t2;
-        assertTrue(backoff2 >= 119_000 && backoff2 <= 121_500, "第二次失败冷却≈120s: " + backoff2);
-
-        f.memory().noCompactBeforeAt = 0;
-        long t3 = System.currentTimeMillis();
-        f.memory().add(UserMessage.from("第三条"));
-        long backoff3 = f.memory().noCompactBeforeAt - t3;
-        assertTrue(backoff3 >= 239_000 && backoff3 <= 241_500, "第三次失败冷却≈240s: " + backoff3);
-        assertEquals(3, f.model().prompts.size(), "每次冷却过期后才再试一次（关流式档案走同步 fake）");
+        List<ChatMessage> msgs = f.memory().messages();
+        assertInstanceOf(AiMessage.class, msgs.get(1), "机械兜底块应入窗");
+        assertTrue(((AiMessage) msgs.get(1)).text().contains("机械兜底生成"));
+        assertTrue(f.memory().noCompactBeforeAt > System.currentTimeMillis(),
+                "走成功路径：应置成功冷却而非退避冷却");
     }
 
     @Test
@@ -1215,17 +1213,15 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void manualCompactFailureReturnsFailedAndKeepsWindow() {
-        MemoryCheckpointStore store = newStore(newDb(true));
         List<ChatMessage> seed = bigHistory(6);
-        Fixture f = fixture("", seed, store, 1); // 摘要模型返回空 → 压缩失败
+        // 没建表的库：摘要成功但归档必然失败 → 压缩失败（宁可不折叠也不丢原文）
+        Fixture f = fixture("摘要", seed, newStore(newDb(false)), 1);
 
         var outcome = f.memory().compactNow();
 
         assertEquals(AutoCompactingChatMemory.CompactOutcome.FAILED, outcome);
         assertEquals(seed.size(), f.memory().messages().size(), "失败时窗口不裁剪");
         assertTrue(phases(f).contains("compaction_failed"), "失败事件应推送: " + phases(f));
-        assertTrue(store.list("test-session").stream().anyMatch(c -> "COMPACT_FAIL".equals(c.kind())),
-                "失败应落 COMPACT_FAIL 检查点");
     }
 
     /** 慢响应同步模型：模拟摘要调用长时间不回（验证停止让路的切片轮询能中断死等）。 */
