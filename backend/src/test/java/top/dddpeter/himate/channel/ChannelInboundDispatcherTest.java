@@ -51,15 +51,15 @@ class ChannelInboundDispatcherTest {
     @Test
     void 补投递单条直发不加头部() {
         String batch = ChannelInboundDispatcher.buildCatchUpBatch(List.of(
-                new FeishuChannel.HistoryMessage("om_2", 2L, "ou_a", "帮我查下天气")));
+                new FeishuChannel.HistoryMessage("om_2", 2L, "ou_a", "帮我查下天气", null, null)));
         assertEquals("帮我查下天气", batch);
     }
 
     @Test
     void 补投递多条加头部与列表() {
         String batch = ChannelInboundDispatcher.buildCatchUpBatch(List.of(
-                new FeishuChannel.HistoryMessage("om_1", 1L, "ou_a", "第一条"),
-                new FeishuChannel.HistoryMessage("om_2", 2L, "ou_a", "第二条")));
+                new FeishuChannel.HistoryMessage("om_1", 1L, "ou_a", "第一条", null, null),
+                new FeishuChannel.HistoryMessage("om_2", 2L, "ou_a", "第二条", null, null)));
         assertTrue(batch.startsWith("[飞书补投递：距上次处理新增 2 条]"), batch);
         assertTrue(batch.contains("\n- 第一条"));
         assertTrue(batch.contains("\n- 第二条"));
@@ -69,7 +69,7 @@ class ChannelInboundDispatcherTest {
     void 补投递超上限保留最新并注明省略() {
         List<FeishuChannel.HistoryMessage> missed = new java.util.ArrayList<>();
         for (int i = 1; i <= 60; i++) {
-            missed.add(new FeishuChannel.HistoryMessage("om_" + i, i, "ou_a", "消息" + i));
+            missed.add(new FeishuChannel.HistoryMessage("om_" + i, i, "ou_a", "消息" + i, null, null));
         }
         String batch = ChannelInboundDispatcher.buildCatchUpBatch(missed);
         assertTrue(batch.contains("新增 60 条"), batch);
@@ -248,5 +248,46 @@ class ChannelInboundDispatcherTest {
         assertFalse(ChannelInboundDispatcher.allowed(on,
                 new InboundMessage("feishu", "oc_1", "external", "ou_a", "hi", true, 1L, "om_g7", null, null)),
                 "非法 chatType 拒");
+    }
+
+    // ==================== 补投递附件分轨（2026-12-13-PLAN-FEISHU-CATCHUP-ATTACHMENTS） ====================
+
+    @Test
+    void 补投递附件消息判定有附件即入列() {
+        var file = new FeishuChannel.HistoryMessage("om_f1", 1L, "ou_a", "",
+                "file", "{\"file_key\":\"file_v3_x\",\"file_name\":\"月度汇报.pptx\"}");
+        var text = new FeishuChannel.HistoryMessage("om_t1", 2L, "ou_a", "纯文本", null, null);
+        var empty = new FeishuChannel.HistoryMessage("om_e1", 3L, "ou_a", "", null, null);
+        assertTrue(ChannelInboundDispatcher.catchUpHasContent(file), "file 消息 text 空但附件在列");
+        assertTrue(ChannelInboundDispatcher.catchUpHasContent(text));
+        assertFalse(ChannelInboundDispatcher.catchUpHasContent(empty), "无文本无附件不触发");
+    }
+
+    @Test
+    void 补投递附件提取与类型解析() {
+        var file = new FeishuChannel.HistoryMessage("om_f2", 1L, "ou_a", "",
+                "file", "{\"file_key\":\"file_v3_x\",\"file_name\":\"季度报告.pdf\"}");
+        List<ChannelAttachment> atts = ChannelInboundDispatcher.attachmentsOf(file);
+        assertEquals(1, atts.size());
+        assertEquals("file_v3_x", atts.get(0).resourceKey());
+        assertEquals("季度报告.pdf", atts.get(0).fileName());
+        assertEquals("file", atts.get(0).msgType());
+        // 旧数据/无附件：msgType 或 content 缺失返回空列表，不抛异常
+        assertTrue(ChannelInboundDispatcher.attachmentsOf(
+                new FeishuChannel.HistoryMessage("om_o1", 1L, "ou_a", "旧格式", null, null)).isEmpty(),
+                "旧格式无 msgType 不会白解析");
+        assertTrue(ChannelInboundDispatcher.attachmentsOf(
+                new FeishuChannel.HistoryMessage("om_o2", 1L, "ou_a", "", "file", null)).isEmpty(),
+                "content 缺失安全返回空");
+    }
+
+    @Test
+    void 补投递图片消息同样独立分轨() {
+        var image = new FeishuChannel.HistoryMessage("om_i1", 1L, "ou_a", "",
+                "image", "{\"image_key\":\"img_v1_abc\"}");
+        List<ChannelAttachment> atts = ChannelInboundDispatcher.attachmentsOf(image);
+        assertEquals(1, atts.size());
+        assertEquals("image", atts.get(0).msgType());
+        assertTrue(ChannelInboundDispatcher.catchUpHasContent(image), "图片消息入列，重启后不再丢图");
     }
 }

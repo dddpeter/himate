@@ -254,7 +254,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         List<FeishuChannel.HistoryMessage> candidates = history.stream()
                 .filter(m -> m.createTimeMs() > from
                         || (m.createTimeMs() == from && !m.messageId().equals(cursorId)))
-                .filter(m -> m.text() != null && !m.text().isBlank())
+                .filter(ChannelInboundDispatcher::catchUpHasContent)
                 .filter(m -> parseCommand(m.text()) == null) // 命令是过期即弃的（对齐 Pi），不触发也不进批
                 .toList();
         // 原子判重入批（评审 P1-5）：markSeen 返回 false 即被 WS 实时事件抢先派发，剔除出批
@@ -267,8 +267,23 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         if (missed.isEmpty()) {
             return;
         }
-        String batch = buildCatchUpBatch(missed);
-        FeishuChannel.HistoryMessage trigger = missed.get(missed.size() - 1);
+        // 附件消息与文本消息分轨（2026-12-13 补投递 pptx 事故修复）：
+        // 文本消息照旧合成批；附件消息独立派发（单条信封挂不了多条消息的附件，且
+        // InboundMessage.text 为空时 dispatch 侧 defaultAttachmentPrompt 已有兜底）
+        List<FeishuChannel.HistoryMessage> textMsgs = new ArrayList<>();
+        for (FeishuChannel.HistoryMessage m : missed) {
+            List<ChannelAttachment> atts = attachmentsOf(m);
+            if (atts.isEmpty()) {
+                textMsgs.add(m);
+                continue;
+            }
+            dispatchCatchUpAttachment(m, atts, chatId);
+        }
+        if (textMsgs.isEmpty()) {
+            return;
+        }
+        String batch = buildCatchUpBatch(textMsgs);
+        FeishuChannel.HistoryMessage trigger = textMsgs.get(textMsgs.size() - 1);
         InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
                 trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId(),
                 null, null);
@@ -276,12 +291,51 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             log.info("渠道补投递被白名单拦截: chat={}", chatId);
             return;
         }
-        log.info("渠道补投递: chat={} 新增 {} 条", chatId, missed.size());
+        log.info("渠道补投递: chat={} 新增 {} 条", chatId, textMsgs.size());
         try {
             // 游标由 dispatch 内部推进（实时/补投递共用同一推进点，避免双写口径漂移）
             executor.execute(() -> dispatch(inbound));
         } catch (java.util.concurrent.RejectedExecutionException e) {
             log.warn("渠道补投递被忙队列拒绝（跳过，等下轮触发）: chat={}", chatId);
+        }
+    }
+
+    /** 补投递候选判定：有正文文本，或有可提取的附件（附件消息 text 经 extractText 已为空）。 */
+    static boolean catchUpHasContent(FeishuChannel.HistoryMessage m) {
+        boolean hasText = m.text() != null && !m.text().isBlank();
+        return hasText || !attachmentsOf(m).isEmpty();
+    }
+
+    /** 附件提取空安全包装：msgType/content 缺失（旧数据）时返回空列表。 */
+    static List<ChannelAttachment> attachmentsOf(FeishuChannel.HistoryMessage m) {
+        if (m.msgType() == null || m.content() == null || m.content().isBlank()) {
+            return List.of();
+        }
+        try {
+            return FeishuChannel.extractAttachments(m.msgType(), m.content(), 0);
+        } catch (Exception e) {
+            log.warn("补投递附件解析失败: msg={} type={}", m.messageId(), m.msgType());
+            return List.of();
+        }
+    }
+
+    /** 补投递附件消息独立派发：text 取原文（附件消息为空串），附件与 msgType 齐备。 */
+    private void dispatchCatchUpAttachment(FeishuChannel.HistoryMessage m,
+                                           List<ChannelAttachment> atts, String chatId) {
+        InboundMessage inbound = new InboundMessage(FeishuChannel.TYPE, chatId, "p2p",
+                m.senderId(), m.text(), true, m.createTimeMs(), m.messageId(),
+                m.msgType(), atts);
+        if (!allowed(inbound)) {
+            log.info("渠道补投递附件被白名单拦截: chat={} msg={}", chatId, m.messageId());
+            return;
+        }
+        log.info("渠道补投递附件消息: chat={} msg={} type={} atts={}",
+                chatId, m.messageId(), m.msgType(), atts.size());
+        try {
+            executor.execute(() -> dispatch(inbound));
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            log.warn("渠道补投递附件被忙队列拒绝（跳过，等下轮触发）: chat={} msg={}",
+                    chatId, m.messageId());
         }
     }
 

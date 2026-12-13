@@ -43,8 +43,12 @@ class FeishuChannelTest {
 
     @Test
     void 非文本content回退原文() {
-        assertEquals("{\"image_key\":\"k\"}", FeishuChannel.extractText("{\"image_key\":\"k\"}"));
+        // 未知类型维持原文兜底（不丢新类型信息）；附件类（image_key/file_key）返回空串，
+        // 不再把资源描述 JSON 当正文喂模型（2026-12-13 补投递 pptx 事故，行为变更）
+        assertEquals("{\"unknown_type\":\"x\"}", FeishuChannel.extractText("{\"unknown_type\":\"x\"}"));
         assertEquals("", FeishuChannel.extractText(null));
+        assertEquals("", FeishuChannel.extractText("{\"image_key\":\"k\"}"), "图片消息正文为空");
+        assertEquals("", FeishuChannel.extractText("{\"file_key\":\"f\",\"file_name\":\"a.pptx\"}"), "文件消息正文为空");
     }
 
     // ==================== extractText：post 富文本 ====================

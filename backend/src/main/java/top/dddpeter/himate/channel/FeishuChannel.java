@@ -810,7 +810,8 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     }
 
     /** 历史消息（补投递用）：已提取纯文本。 */
-    public record HistoryMessage(String messageId, long createTimeMs, String senderId, String text) {
+    public record HistoryMessage(String messageId, long createTimeMs, String senderId, String text,
+                                 String msgType, String content) {
     }
 
     /**
@@ -859,7 +860,8 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                         }
                         String senderId = m.getSender() == null ? "" : m.getSender().getId();
                         result.add(new HistoryMessage(m.getMessageId(),
-                                toEpochMs(m.getCreateTime(), 0L), senderId, extractText(m.getBody().getContent())));
+                                toEpochMs(m.getCreateTime(), 0L), senderId, extractText(m.getBody().getContent()),
+                                m.getMsgType(), m.getBody().getContent()));
                     }
                 }
                 if (data.getHasMore() == null || !data.getHasMore() || data.getPageToken() == null) {
@@ -896,7 +898,8 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             }
             String senderId = m.getSender() == null ? "" : m.getSender().getId();
             return List.of(new HistoryMessage(m.getMessageId(), toEpochMs(m.getCreateTime(), 0L),
-                    senderId, extractText(m.getBody().getContent())));
+                    senderId, extractText(m.getBody().getContent()),
+                    m.getMsgType(), m.getBody().getContent()));
         } catch (Exception e) {
             log.warn("飞书最新消息拉取失败（基线不锚定）: chat={} {}", chatId, e.getMessage());
             return List.of();
@@ -906,9 +909,15 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     /**
      * content JSON 里取纯文本：post 富文本（递归收集 text tag）优先，
      * 其次 {@code {"text":"..."}} 纯文本结构，解析失败回退原文。
+     * 附件类消息（image/file/media/audio，content 顶层含 image_key/file_key）返回空串——
+     * 正文与附件分轨：附件由 extractAttachments 提取下载，原始 JSON 不是正文，
+     * 回退原文会把资源描述当文本喂给模型（2026-12-13 补投递 pptx 事故实证）。
      */
     static String extractText(String content) {
         if (content == null) {
+            return "";
+        }
+        if (isAttachmentContent(content)) {
             return "";
         }
         if (content.contains("\"post\"")) {
@@ -961,6 +970,14 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             }
         }
         return sb.toString();
+    }
+
+    /**
+     * 附件类消息判定：content 顶层为 {@code {"image_key":..}} / {@code {"file_key":..}} 结构。
+     * post 富文本内嵌图（带 text tag 之外的 image tag）不走此判定，仍由 post 分支收集文本。
+     */
+    static boolean isAttachmentContent(String content) {
+        return content.contains("\"image_key\"") || content.contains("\"file_key\"");
     }
 
     /**
