@@ -73,7 +73,7 @@ export default function InputArea() {
   // （另一窗口/浏览器生成中）。busy 且非观看端 = 本端就是发起端（owner），发送走插话。
   // 本端刚发起时 activeStreams 3s 轮询尚未返回，busySessions 已置位 → 该窗口按 owner 处理
   const activeStream = visibleActiveStreams({ activeStreams, dismissedStreams })
-    .find((s) => s.sessionId === sessionId)
+    .find((s) => s.sessionId === sessionId && !s.closing)
   const isViewer = !!activeStream?.ownerId && activeStream.ownerId !== getClientId()
   const ownerBusy = currentBusy || (!isViewer && !!activeStream)
   // 有待确认操作时锁输入（coworker ask-user 同款：先拍板再继续，拒绝/允许即解锁）
@@ -338,7 +338,7 @@ export default function InputArea() {
     }
 
     // 生成中发送 = 插话（不打断）：注入活跃流，模型从下一轮看到；气泡带「已插话」标记。
-    // 服务端无活跃流（刚收尾）→ 落到下方普通发送（等价排队语义）；
+    // 服务端无活跃流（刚收尾/收尾期条目带 closing 标记）→ 落到下方普通发送（等价排队语义）；
     // 其余失败（网络抖动/请求错误）→ 原地提示并终止，绝不静默落进打断重发路径
     // （旧口径会把"以为插上了话"的用户变成打断正在跑的任务）。
     // 插话仅支持纯文本（附件会丢上下文），带附件时仍走打断重发（steer）。

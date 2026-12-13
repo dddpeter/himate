@@ -132,6 +132,9 @@ export interface ActiveStream {
   /** 回合类型：chat=流式对话，media=媒体生成（图/PPT/TTS，不建 hub）。
    *  媒体回合此前不进活跃列表——观看端全程错显「已处理」（PLAN-UNIFIED-RUNTIME-STATE R6.1） */
   kind?: 'chat' | 'media'
+  /** 收尾期标记（2026-12-15 收尾期降级排队）：done 已发出、后端 detach 与登记表出表之间的窗口——
+   *  插话一律拒绝（NO_ACTIVE_STREAM），ownerBusy 判定须排除本条目（发送落回排队链路） */
+  closing?: boolean
 }
 
 /** 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）；失败返回空。

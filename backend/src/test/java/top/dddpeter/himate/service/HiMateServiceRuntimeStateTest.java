@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.mock.env.MockEnvironment;
 
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -124,6 +125,36 @@ class HiMateServiceRuntimeStateTest {
         entry.stoppedAtStamp(); // 用户已叫停 → 余热态
         Map<String, Object> res = svc.interject("s-stopped", "补充指示", "device-A");
         assertEquals("NO_ACTIVE_STREAM", res.get("error"), "余热流不接受插话（幽灵流不该再被牵引）");
+    }
+
+    @Test
+    void 收尾期条目插话NO_ACTIVE_STREAM() {
+        // 2026-12-15 收尾期降级排队：done/error 终态已发出（detach 开工 markClosing），
+        // 登记表出表放锁之前的窗口内——插话既送不到模型（无下一轮）、undelivered 也已
+        // 摘发完毕，受理只会让气泡黑洞挂起。拒绝 → 前端回退普通发送 → 撞锁 SESSION_BUSY 自动排队
+        AssistantRegistry registry = newRegistry();
+        HiMateService svc = newService(registry);
+        registry.openInterjectionGate("s-closing"); // 闸门未关（detach 未走到关闸），正是竞态窗口形态
+        HiMateService.RuntimeEntry entry = svc.beginRuntimeStreamForTest("s-closing", "device-A", "chat");
+        entry.markClosing();
+        Map<String, Object> res = svc.interject("s-closing", "补充指示", "device-A");
+        assertEquals("NO_ACTIVE_STREAM", res.get("error"), "收尾期条目（closing）不接受插话——降级排队语义");
+        assertEquals(0, registry.pendingInterjectionCount("s-closing"), "插话不得入队（黑洞预防）");
+    }
+
+    @Test
+    void 收尾期标记幂等且载荷透出() {
+        HiMateService.RuntimeEntry entry = new HiMateService.RuntimeEntry("owner-1", "chat", 1, "消息");
+        assertFalse(entry.isClosing(), "运行中未收尾");
+        entry.markClosing();
+        entry.markClosing(); // 幂等：重复置位无害
+        assertTrue(entry.isClosing());
+        Map<String, HiMateService.RuntimeEntry> streams = new java.util.LinkedHashMap<>();
+        streams.put("sess-closing", entry);
+        List<Map<String, Object>> payloads = HiMateService.runtimeStreamPayloads(streams, false);
+        assertEquals(1, payloads.size(), "收尾期条目仍在活跃列表（前端排队轮询需要看到条目何时消失）");
+        assertEquals(Boolean.TRUE, payloads.get(0).get("closing"), "载荷必须透出 closing 标记（前端 ownerBusy 判定排除依据）");
+        assertFalse(payloads.get(0).containsKey("stopped"), "收尾期 ≠ 已叫停，stopped 标记不得误带");
     }
 
     @Test

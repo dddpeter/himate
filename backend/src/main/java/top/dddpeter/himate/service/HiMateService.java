@@ -196,7 +196,7 @@ public class HiMateService {
 
     // ======================== 运行态登记表（PLAN-UNIFIED-RUNTIME-STATE R6.1） ========================
 
-    /** 运行态条目：一次占锁回合（chat 流或媒体回合）。续租戳/叫停戳可变，其余登记即固定。 */
+    /** 运行态条目：一次占锁回合（chat 流或媒体回合）。续租戳/叫停戳/收尾戳可变，其余登记即固定。 */
     static final class RuntimeEntry {
         final String ownerId;
         final String kind;
@@ -206,6 +206,8 @@ public class HiMateService {
         volatile long lastRenewedAt;
         /** 用户叫停时刻（余热态标记）；0=未叫停。 */
         volatile long stoppedAt;
+        /** 收尾期标记：detach 开工即置位（done/error 终态已发出或即将发出）——此后 interject 一律拒绝（收尾期降级排队，2026-12-15）。 */
+        volatile boolean closing;
 
         RuntimeEntry(String ownerId, String kind, long startedAt, String userMessage) {
             this.ownerId = ownerId == null ? "" : ownerId.trim();
@@ -227,6 +229,15 @@ public class HiMateService {
             }
             stoppedAt = System.currentTimeMillis();
             return true;
+        }
+
+        boolean isClosing() {
+            return closing;
+        }
+
+        /** 收尾期置位（幂等）：detach 与登记表出表放锁之间的窗口内，interject 一律拒绝（降级排队）。 */
+        void markClosing() {
+            closing = true;
         }
     }
 
@@ -1273,9 +1284,11 @@ public class HiMateService {
          // 与 chat 流不一致。登记表覆盖两类回合，插话影响的是 agent 出站上下文，
          // 媒体回合同样生效（收尾统一下发 undelivered 转补发）。
          RuntimeEntry running = runtimeStreams.get(sid);
-         if (running == null || running.userStopped()) {
-             // 无活跃回合或已叫停的余热流（幽灵流不该再被牵引）——前端回退普通发送，
-             // 撞余热锁走 blockedByStopped 自动排队
+         if (running == null || running.userStopped() || running.isClosing()) {
+             // 无活跃回合 / 已叫停余热流（幽灵流不该再被牵引）/ 收尾期条目（done 已发出、
+            // detach 与出表放锁之间的窗口）——前端回退普通发送，撞锁走 SESSION_BUSY 自动排队。
+             // 撞余热锁走 blockedByStopped 自动排队；收尾期窗口内插话送不到模型（无下一轮）、
+            // undelivered 已摘发完毕，受理只会让气泡黑洞挂起——收尾期一律降级排队（2026-12-15）
              return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
          }
          // owner 收口（PLAN-MULTI-CLIENT-SESSION R1）：只有发起端（或未声明身份的无头端）可插话；
@@ -1750,6 +1763,10 @@ public class HiMateService {
             if (stopped) {
                 item.put("stopped", true);
             }
+            if (entry.isClosing()) {
+                // 收尾期标记（2026-12-15）：前端 ownerBusy 判定排除 closing 条目——done 已发出但登记表未出表的窗口内，输入框不再走插话语义
+                item.put("closing", true);
+            }
             result.add(item);
         }
         return result;
@@ -2028,9 +2045,10 @@ public class HiMateService {
                     // joinStream 重连后仍能看到幽灵流的实时进度
                 },
                 () -> {
-                    // 未送达插话先摘先发（completeAll 后通道关闭，事件再也出不去）：
-                    // 最终作答轮注入的插话没有下一轮可携带、从未到达模型——发
-                    // interjection_undelivered 事件，前端把气泡标记未送达并自动补发
+                    // 未送达插话先摘先发（事件通道随后关闭）；收尾期标记（2026-12-15）：终态已发出，此后 interject 一律拒绝
+                    if (rtEntry != null) {
+                        rtEntry.markClosing();
+                    }
                     if (!keepInterjections.get()) {
                         registry.closeInterjectionGate(sessionId); // 关闸先于摘队列：此后迟到插话拒绝，不再吞掉
                         var undelivered = registry.drainUnconsumedInterjections(sessionId);
