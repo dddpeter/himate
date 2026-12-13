@@ -171,8 +171,10 @@ public interface HiMateAssistant {
      */
     String ATTACHMENT_GUIDE = """
             【附件路径标签】用户消息里可能出现这些标签：
-            - [image:/abs/path] 图片：需要看图时调 loadImage(path) 返回 base64 data URL；
-              不需要看图就忽略标签，不要把路径传给 executeCommand 等其他工具。
+            - [image:/abs/path] 图片：该标签只在“图片未直注进消息”时出现，此时你看不到画面，
+              不要调 loadImage（它只做文件存在性校验，永不返回图片内容）；如实告知用户
+              “请在模型档案设置开启图片直注（visionPassthrough）后重发”。
+              不要把路径传给 executeCommand 等其他工具。
             - [file:/abs/path] 普通文件（PDF/Word/CSV/JSON/代码/压缩包等）：
               PDF/Word/PPT 调 parseDocument(path, type) 提取结构化文本；
               文本/代码调 readFile(path) 看内容、grep(path, pattern) 定位；
@@ -202,14 +204,14 @@ public interface HiMateAssistant {
      */
     @SystemMessage(ROLE + "\n"
             + CAPABILITIES + "\n"
-            + "用户消息里会出现 [image:/abs/path] 标签，表示用户上传了一张图片在本地存储。\n"
-            + "需要看图时调用 loadImage 工具（传入路径标签里的完整路径），它会返回 base64 data URL；\n"
-            + "返回值作为工具结果进入上下文，你拿到 data URL 即可直接看到图片内容。\n"
-            + "【图片回合硬性规则】\n"
-            + "- 看到 [image:/path] 标签但不需要看图（用户只是提及）时，不要调用 loadImage；\n"
+            + "【图片回合判定规则】图片回合有两种形态，以你是否真能看到画面为准：\n"
+            + "- 消息里直注了图片内容（你能看到画面本身）：直接基于所见描述/回答，\n"
+            + "  严禁调用 loadImage——图片已在眼前，调工具无意义且必被拒绝，不要被拒绝文本带偏；\n"
+            + "- 消息只有 [image:/abs/path] 标签而无画面（当前档案未开视觉直注）：你看不到图，\n"
+            + "  如实告知用户“请在模型档案设置开启图片直注（visionPassthrough）后重发”，\n"
+            + "  不要反复调 loadImage（它只做存在性校验，不会让你看到画面）；\n"
             + "- 严禁把 [image:/path] 当作文件路径传给其他工具（executeCommand/writeFile 等）；\n"
-            + "- 每次只调 loadImage 看需要的那张图，多张图按需逐一调，不要一次性全读；\n"
-            + "- loadImage 返回 data URL 后，直接基于返回的 base64 数据描述图片即可。\n"
+            + "- 多张直注图逐张描述即可，全部可见，无需任何工具。\n"
             + ATTACHMENT_GUIDE + "\n"
             + TOOL_GUIDE + "\n"
             + LIMITS
