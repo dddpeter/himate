@@ -104,8 +104,10 @@ COUNT=$(unzip -l "$JAR" | grep -cE 'static/assets/index-.*\.js')
 [ "$COUNT" = "1" ] || die "jar 内 index bundle 数量=$COUNT（期望 1，多则旧产物残留未清）"
 JAR_HASH=$(unzip -p "$JAR" BOOT-INF/classes/static/index.html | grep -o 'index-[^"]*\.js' | head -1)
 [ "$JAR_HASH" = "index-$NEW_HASH.js" ] || die "jar hash=$JAR_HASH 与 dist=index-$NEW_HASH.js 不一致"
-unzip -l "$JAR" | grep -q 'controller/ProjectController.class' || die "ProjectController.class 缺失"
-unzip -l "$JAR" | grep -q 'tools/StoragePathService.class' || die "StoragePathService.class 缺失（新功能未进包）"
+# unzip 清单几千行，grep -q 提前退出会让 unzip 吃 SIGPIPE（141），pipefail 判管道失败——落盘一次再 grep
+unzip -l "$JAR" > /tmp/release-jar-list.txt
+grep -q 'controller/ProjectController.class' /tmp/release-jar-list.txt || die "ProjectController.class 缺失"
+grep -q 'tools/StoragePathService.class' /tmp/release-jar-list.txt || die "StoragePathService.class 缺失（新功能未进包）"
 echo "唯一 bundle $JAR_HASH ✓ 新类在 ✓"
 
 # ==================== 8. jlink + MSI ====================
