@@ -703,7 +703,7 @@ public class HiMateService {
         }
         try {
             String answer = registry.syncAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT)
-                    .chatWithImage(um, sessionId);
+                    .chatWithImage(um.contents(), sessionId);
             return ChatResponse.text(answer, sessionId);
         } catch (RuntimeException e) {
             if (top.dddpeter.himate.llm.MessageSanitizer.isContextOverflow(e)) {
@@ -1398,7 +1398,7 @@ public class HiMateService {
                             ? "请描述这张图片的内容。" : request.getMessage();
                     var assistant = registry.streamAssistant(ref.id(), ref.profile(), AssistantRegistry.Family.CHAT);
                     StreamHub hub = createHub(emitter, sessionId, request, clientId);
-                    streamToken(assistant.chatWithImage(um, sessionId), hub, sessionId, ref, text, "chat",
+                    streamToken(assistant.chatWithImage(um.contents(), sessionId), hub, sessionId, ref, text, "chat",
                             request.getAutoResumeSegment());
                     return true;
                 } catch (IllegalArgumentException e) {

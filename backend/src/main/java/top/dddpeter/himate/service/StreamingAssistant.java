@@ -21,11 +21,13 @@ public interface StreamingAssistant {
     TokenStream chat(@UserMessage String message, @MemoryId Object sessionId);
 
     /**
-     * 图片理解（流式）：UserMessage 里会包含用户文本 + [image:/abs/path] 路径标签。
+     * 图片理解（流式）：contents 含用户文本（含 [image:/abs/path] 路径标签）+ ImageContent 直注 part。
      *
-     * <p>图片不再以 ImageContent 形式直接注入 UserMessage（picoclaw 实证：该路线在 LangChain4j → 上游代理
-     * 序列化链路中被压平成纯文本 base64，模型只看到数字串），而是在 Content 里留路径标签，
-     * 由本方法挂有的 loadImage 工具按需调读。
+     * <p>参数类型必须保持 {@code List<Content>}（2026-12-13 实证根因）：1.18.0 DefaultAiServices 对
+     * 带 {@code @UserMessage} 的非 Content/List&lt;Content&gt; 参数一律 toString() 压成文本模板——
+     * 曾用 UserMessage 类型导致整条消息压平成单 TextContent（base64 全文按文本计价 51.7 万 token、
+     * 记忆里无 image part 致 stripImageParts 永远扫不到）。{@code List<Content>} 走
+     * prepareUserMessage 的 isListOfContents 分支，多模态 contents 原样进 ChatRequest。
      */
     @SystemMessage(HiMateAssistant.ROLE + "\n"
             + HiMateAssistant.CAPABILITIES + "\n"
@@ -41,7 +43,7 @@ public interface StreamingAssistant {
             + HiMateAssistant.TOOL_GUIDE + "\n"
             + HiMateAssistant.LIMITS
             + HiMateAssistant.OUTPUT_FORMAT)
-    TokenStream chatWithImage(@UserMessage dev.langchain4j.data.message.UserMessage message,
+    TokenStream chatWithImage(@UserMessage java.util.List<dev.langchain4j.data.message.Content> contents,
                               @MemoryId Object sessionId);
 
     /** 文档问答（流式）：注入解析后的文档文本，仅基于文档内容回答。 */
