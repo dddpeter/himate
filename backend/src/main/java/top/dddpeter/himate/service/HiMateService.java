@@ -1352,7 +1352,10 @@ public class HiMateService {
                     notifyObserverFinal(sessionId, deniedText, null, null);
                     return false;
                 }
-                // 媒体生成不走 LLM 流式，先推状态再执行，最后推 media 事件；
+                // 媒体生成不走 LLM 流式，直接执行，最后推 text+media 事件收口；
+                // 占位文案（「正在生成，请稍候…」）已于 2026-12-15 移除——前端 text 事件是
+                // 追加语义，占位会永久残留在媒体卡上方（收口文案「已为你生成图片」变双句）；
+                // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见。
                 // 过程步骤（润色提示词/生成媒体）以 tool_call/tool_result 透出，前端思考过程 UI 可见。
                 // 登记 turn 类型：叫停放锁只认 media（sync 聊天写记忆不能早放锁）
                 noHubTurnKinds.put(sessionId, "media");
@@ -1362,9 +1365,6 @@ public class HiMateService {
                 // 受理），生成链路无轮次消费——收尾 drain 统一走 undelivered 补发
                 resetInterjectionStateForTurn(sessionId, request.getMessage());
                 try {
-                    try {
-                        emitter.send(SseEvent.text("正在生成，请稍候…"));
-                    } catch (Exception ignored) {}
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 叫停发生在生成开跑前：直接静默收尾（锁已被 cancelStream 提前释放），不再烧生图配额
                         drainMediaInterjections(emitter, sessionId);
