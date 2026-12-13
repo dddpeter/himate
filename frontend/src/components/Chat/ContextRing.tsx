@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { UsageInfo } from '../../types'
 import './ContextRing.css'
@@ -24,19 +24,21 @@ export function fmtTokens(n: number): string {
  */
 export default function ContextRing() {
   const messages = useChatStore((s) => s.messages)
-  const busy = useChatStore((s) => Object.keys(s.busySessions).length > 0)
-    || Object.keys(useChatStore.getState().streamingSessions).length > 0
+  // 本会话 busy（响应式订阅）：任一层计数 >0 即生成中。不再读全局 busySessions 总表，
+  // 也不再 getState() 非响应式读 streamingSessions——旧写法把别的会话的生成当本会话
+  // 呼吸动画，且跨标签页流式更新不触发重渲染（2026-12-15 排查实证）
+  const busy = useChatStore((s) => (s.busySessions[s.sessionId] ?? 0) > 0
+    || (s.streamingSessions[s.sessionId] ?? 0) > 0)
   const [hover, setHover] = useState(false)
-  const lastUsageRef = useRef<UsageInfo | null>(null)
 
-  // 取最近一条带 usage 的 assistant 消息（本会话最近一轮的真实用量）
-  let latest: UsageInfo | null = null
+  // 取最近一条带 usage 的 assistant 消息（本会话最近一轮的真实用量）。
+  // 纯派生、不落 ref：切会话/清空/删除消息后自然回落到「无 usage」空态，
+  // 不会残留上一个会话的占用数字（旧 lastUsageRef 跨会话残留事故，2026-12-15）
+  let usage: UsageInfo | null = null
   for (let i = messages.length - 1; i >= 0; i--) {
     const u = messages[i]?.usage
-    if (u) { latest = u; break }
+    if (u) { usage = u; break }
   }
-  if (latest) lastUsageRef.current = latest
-  const usage = lastUsageRef.current
 
   const estimated = !usage?.contextWindow
   const windowTokens = usage?.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : ESTIMATED_WINDOW
@@ -102,6 +104,8 @@ export default function ContextRing() {
               <i>本轮累计输入 {fmtTokens(usage.inputTokens)}（含工具循环的各次调用）</i>
             </>
           )}
+          <br />
+          <i>按服务端记忆窗口水位计算，不含系统提示与工具定义的固定开销</i>
           <br />
           <i>{usage.model}</i>
         </span>
