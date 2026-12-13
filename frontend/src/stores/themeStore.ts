@@ -40,8 +40,16 @@ export function resolveTheme(pref: ThemePref, systemDark: boolean): ResolvedThem
 }
 
 /** 把主题写到 <html data-theme>（非颜色 token 只在 :root，覆盖块只管颜色） */
-export function applyTheme(theme: ResolvedTheme) {
-  document.documentElement.dataset.theme = theme
+let switchTimer: number | undefined
+export function applyTheme(theme: ResolvedTheme, animate = false) {
+  const root = document.documentElement
+  if (animate) {
+    // 切换瞬间挂过渡类：颜色在 300ms 内平滑渐变，避免明暗剧变闪屏；320ms 后摘除
+    root.classList.add('theme-switching')
+    if (switchTimer !== undefined) window.clearTimeout(switchTimer)
+    switchTimer = window.setTimeout(() => root.classList.remove('theme-switching'), 320)
+  }
+  root.dataset.theme = theme
 }
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -60,7 +68,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   setThemePref: (pref) => {
     lsSet(THEME_KEY, pref)
     set({ themePref: pref })
-    applyTheme(resolveTheme(pref, get().systemDark))
+    applyTheme(resolveTheme(pref, get().systemDark), true)
   },
 }))
 
@@ -72,7 +80,7 @@ export function initTheme() {
   media.addEventListener('change', (e) => {
     useThemeStore.setState({ systemDark: e.matches })
     const pref = useThemeStore.getState().themePref
-    if (pref === 'system') applyTheme(e.matches ? 'dark-klein' : 'light-klein')
+    if (pref === 'system') applyTheme(e.matches ? 'dark-klein' : 'light-klein', true)
   })
 }
 

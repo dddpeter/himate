@@ -245,18 +245,18 @@
 [data-theme='light-green'] {
   color-scheme: light;
 
-  /* 亮底压暗 + 微增色度：近白底刺眼，纸感灰绿更耐看 */
-  --color-bg: oklch(0.93 0.012 162);
-  --color-surface: oklch(0.965 0.008 162);
-  --color-surface-2: oklch(0.915 0.014 162);
-  --color-hover: oklch(0.83 0.016 162);
-  --color-sidebar: oklch(0.86 0.02 162);
+  /* 亮底压暗更灰 + 文本梯度压深：纸感灰绿更耐看 */
+  --color-bg: oklch(0.87 0.007 162);
+  --color-surface: oklch(0.95 0.005 162);
+  --color-surface-2: oklch(0.885 0.01 162);
+  --color-hover: oklch(0.8 0.012 162);
+  --color-sidebar: oklch(0.83 0.014 162);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.22 0.03 162);
-  --color-text-secondary: oklch(0.34 0.03 162);
-  --color-muted: oklch(0.43 0.025 162);
-  --color-faint: oklch(0.5 0.02 162);
+  --color-text: oklch(0.18 0.02 162);
+  --color-text-secondary: oklch(0.28 0.022 162);
+  --color-muted: oklch(0.36 0.02 162);
+  --color-faint: oklch(0.43 0.016 162);
 
   --color-border: rgba(40, 110, 80, 0.18);
   --color-border-light: rgba(40, 110, 80, 0.1);
@@ -311,18 +311,18 @@
 [data-theme='light-klein'] {
   color-scheme: light;
 
-  /* 亮底压暗 + 微增色度：近白底刺眼，纸感灰蓝更耐看 */
-  --color-bg: oklch(0.93 0.012 262);
-  --color-surface: oklch(0.965 0.008 262);
-  --color-surface-2: oklch(0.915 0.014 262);
-  --color-hover: oklch(0.83 0.016 262);
-  --color-sidebar: oklch(0.86 0.02 262);
+  /* 亮底压暗更灰 + 文本梯度压深：纸感灰蓝更耐看 */
+  --color-bg: oklch(0.87 0.007 262);
+  --color-surface: oklch(0.95 0.005 262);
+  --color-surface-2: oklch(0.885 0.01 262);
+  --color-hover: oklch(0.8 0.012 262);
+  --color-sidebar: oklch(0.83 0.014 262);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.22 0.03 262);
-  --color-text-secondary: oklch(0.34 0.03 262);
-  --color-muted: oklch(0.43 0.025 262);
-  --color-faint: oklch(0.5 0.02 262);
+  --color-text: oklch(0.18 0.02 262);
+  --color-text-secondary: oklch(0.28 0.022 262);
+  --color-muted: oklch(0.36 0.02 262);
+  --color-faint: oklch(0.43 0.016 262);
 
   --color-border: rgba(59, 76, 133, 0.18);
   --color-border-light: rgba(59, 76, 133, 0.1);
@@ -377,18 +377,18 @@
 [data-theme='light-warm'] {
   color-scheme: light;
 
-  /* 亮底压暗 + 微增色度：近白底刺眼，纸感暖灰更耐看 */
-  --color-bg: oklch(0.93 0.014 60);
-  --color-surface: oklch(0.965 0.009 60);
-  --color-surface-2: oklch(0.915 0.015 60);
-  --color-hover: oklch(0.83 0.018 60);
-  --color-sidebar: oklch(0.86 0.02 60);
+  /* 亮底压暗更灰 + 文本梯度压深：纸感暖灰更耐看 */
+  --color-bg: oklch(0.87 0.008 60);
+  --color-surface: oklch(0.95 0.006 60);
+  --color-surface-2: oklch(0.885 0.011 60);
+  --color-hover: oklch(0.8 0.013 60);
+  --color-sidebar: oklch(0.83 0.014 60);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.22 0.03 45);
-  --color-text-secondary: oklch(0.34 0.03 45);
-  --color-muted: oklch(0.43 0.025 50);
-  --color-faint: oklch(0.5 0.02 50);
+  --color-text: oklch(0.18 0.02 45);
+  --color-text-secondary: oklch(0.28 0.022 45);
+  --color-muted: oklch(0.36 0.02 50);
+  --color-faint: oklch(0.43 0.016 50);
 
   --color-border: rgba(133, 90, 60, 0.18);
   --color-border-light: rgba(133, 90, 60, 0.1);
@@ -571,18 +571,18 @@
 [data-theme='light-pink'] {
   color-scheme: light;
 
-  /* 亮底压暗 + 微增色度：近白底刺眼，纸感灰粉更耐看 */
-  --color-bg: oklch(0.93 0.014 350);
-  --color-surface: oklch(0.965 0.009 350);
-  --color-surface-2: oklch(0.915 0.015 350);
-  --color-hover: oklch(0.83 0.017 350);
-  --color-sidebar: oklch(0.86 0.02 350);
+  /* 亮底压暗更灰 + 文本梯度压深：纸感灰粉更耐看 */
+  --color-bg: oklch(0.87 0.008 350);
+  --color-surface: oklch(0.95 0.006 350);
+  --color-surface-2: oklch(0.885 0.011 350);
+  --color-hover: oklch(0.8 0.013 350);
+  --color-sidebar: oklch(0.83 0.014 350);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.22 0.03 350);
-  --color-text-secondary: oklch(0.34 0.03 350);
-  --color-muted: oklch(0.43 0.025 350);
-  --color-faint: oklch(0.5 0.02 350);
+  --color-text: oklch(0.18 0.02 350);
+  --color-text-secondary: oklch(0.28 0.022 350);
+  --color-muted: oklch(0.36 0.02 350);
+  --color-faint: oklch(0.43 0.016 350);
 
   --color-border: rgba(150, 60, 105, 0.18);
   --color-border-light: rgba(150, 60, 105, 0.1);
@@ -637,18 +637,18 @@
 [data-theme='light-purple'] {
   color-scheme: light;
 
-  /* 亮底压暗 + 微增色度：近白底刺眼，纸感灰紫更耐看 */
-  --color-bg: oklch(0.93 0.013 300);
-  --color-surface: oklch(0.965 0.008 300);
-  --color-surface-2: oklch(0.915 0.014 300);
-  --color-hover: oklch(0.83 0.016 300);
-  --color-sidebar: oklch(0.86 0.02 300);
+  /* 亮底压暗更灰 + 文本梯度压深：纸感灰紫更耐看 */
+  --color-bg: oklch(0.87 0.007 300);
+  --color-surface: oklch(0.95 0.005 300);
+  --color-surface-2: oklch(0.885 0.01 300);
+  --color-hover: oklch(0.8 0.012 300);
+  --color-sidebar: oklch(0.83 0.014 300);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.22 0.03 300);
-  --color-text-secondary: oklch(0.34 0.03 300);
-  --color-muted: oklch(0.43 0.025 300);
-  --color-faint: oklch(0.5 0.02 300);
+  --color-text: oklch(0.18 0.02 300);
+  --color-text-secondary: oklch(0.28 0.022 300);
+  --color-muted: oklch(0.36 0.02 300);
+  --color-faint: oklch(0.43 0.016 300);
 
   --color-border: rgba(105, 70, 160, 0.18);
   --color-border-light: rgba(105, 70, 160, 0.1);
@@ -747,6 +747,20 @@ a:hover {
 
 ::selection {
   background: color-mix(in srgb, var(--color-primary) 32%, transparent);
+}
+
+/* 主题切换过渡（themeStore.applyTheme(…, true) 挂 .theme-switching，320ms 后摘除）：
+   明暗互换时颜色平滑渐变防闪屏；!important 仅在这 320ms 内覆盖组件自有 transition */
+.theme-switching *,
+.theme-switching *::before,
+.theme-switching *::after {
+  transition:
+    background-color 300ms ease,
+    border-color 300ms ease,
+    color 300ms ease,
+    fill 300ms ease,
+    stroke 300ms ease,
+    box-shadow 300ms ease !important;
 }
 
 /* 滚动条美化（色随主题 token） */
