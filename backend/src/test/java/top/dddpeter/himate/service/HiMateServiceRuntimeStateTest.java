@@ -158,6 +158,17 @@ class HiMateServiceRuntimeStateTest {
     }
 
     @Test
+    void 终态前置标记空安全与幂等() {
+        // PLAN-INTERJECT-TAIL-QUEUE：终态事件发送前 markClosingQuietly 前置置位——
+        // rtEntry 快照可能为 null（登记早于条目入表的窗口），null 必须安全跳过不抛
+        HiMateService.markClosingQuietly(null);
+        HiMateService.RuntimeEntry entry = new HiMateService.RuntimeEntry("owner-1", "chat", 1, "消息");
+        HiMateService.markClosingQuietly(entry);
+        HiMateService.markClosingQuietly(entry); // 重复调用幂等（detach 后续再置位无害）
+        assertTrue(entry.isClosing(), "终态前置标记必须生效");
+    }
+
+    @Test
     void chat流观看端插话NOT_OWNER_登记表为准() {
         HiMateService svc = newService(newRegistry());
         svc.beginRuntimeStreamForTest("s-chat", "device-A", "chat");

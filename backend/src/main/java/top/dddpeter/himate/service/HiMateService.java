@@ -1367,6 +1367,7 @@ public class HiMateService {
                 try {
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 叫停发生在生成开跑前：直接静默收尾（锁已被 cancelStream 提前释放），不再烧生图配额
+                        rtMedia.markClosing(); // 终态前置标记：done 落地后插话即拒，前端落回排队
                         drainMediaInterjections(emitter, sessionId);
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
@@ -1377,6 +1378,7 @@ public class HiMateService {
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 用户已叫停本媒体回合（cancelStream 已提前放锁）：结果弃用静默收尾。
                         // 媒体不写会话记忆，早放锁无污染风险——「停止后继续」可即刻开新流
+                        rtMedia.markClosing(); // 终态前置标记
                         drainMediaInterjections(emitter, sessionId);
                         emitter.send(SseEvent.done(sessionId));
                         emitter.complete();
@@ -1392,6 +1394,7 @@ public class HiMateService {
                         mediaText = mediaText + "\n\n[" + (r.getMediaType() == null ? "媒体" : r.getMediaType())
                                 + "](" + r.getFileUrl() + ")";
                     }
+                    rtMedia.markClosing(); // 终态前置标记：done 落地后插话即拒，前端落回排队
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
                     notifyObserverFinal(sessionId, mediaText, null, null);
@@ -2023,32 +2026,25 @@ public class HiMateService {
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
                              ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
         resetInterjectionStateForTurn(sessionId, userMessage);
-        // 压缩摘要注入进行中任务：压缩发生时供给器查活跃回合的任务链目标（续跑回合继承的
-        // 原始目标，旧数据回退 user_message）——摘要由此带上当前任务目标与进展
+        // 压缩摘要注入进行中任务：供给器查活跃回合的任务链目标（续跑回合继承原始目标，旧数据回退 user_message）
         registry.setCurrentTaskSupplier(sessionId, () -> activeTaskGoalOf(sessionId));
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
         final String turnId = startTurnQuietly(sessionId, userMessage, autoResumeSegment, family);
         final RuntimeEntry rtEntry = runtimeStreams.get(sessionId); // 快照：release 时两参 remove 出表
-        // 预算耗尽时 detach 保留插话队列（onError 置位），未消化的插话随「继续」续跑注入；
-        // 正常结束/超时摘除路径照旧清理
+        // 预算耗尽 detach 保留插话队列（onError 置位）随「继续」续跑注入；正常结束/超时照旧清理
         final java.util.concurrent.atomic.AtomicBoolean keepInterjections =
                 new java.util.concurrent.atomic.AtomicBoolean(false);
-        // 收尾控制三段分离：abort（幽灵期轻量，不摘任何挂件）/ detach（真正结束的完整摘除）/
-        // release（放锁+终态）。
-        // 自然结束（onComplete/onError）走 self → finish()（完整摘除+放锁）；SSE 超时走
-        // abortStream → abort()——幽灵流保活：hub/轮次追踪/确认通知器/任务供给器全部留下，
-        // 重连的观看窗口继续收实时事件（不再秒收 done 假终态）、预算表继续真实落库；
+        // 收尾控制三段分离：abort（幽灵期轻量，不摘任何挂件）/ detach（真正结束的完整摘除）/ release（放锁+终态）。
+        // 自然结束（onComplete/onError）走 self → finish()（完整摘除+放锁）；SSE 超时走 abortStream → abort()——幽灵流保活：
+        // hub/轮次追踪/确认通知器/任务供给器全部留下，重连的观看窗口继续收实时事件、预算表继续真实落库；
         // 锁与终态留给幽灵流自然收尾（防"放锁的幽灵流"并发写记忆），看门狗兜底强制终结。
         final StreamFinale finale = new StreamFinale(turnId, ghostWatchdog,
                 () -> {
-                    // 幽灵期刻意什么都不摘：死掉的旧 SSE 订阅者由 hub 广播失败时自清理，
-                    // joinStream 重连后仍能看到幽灵流的实时进度
+                    // 幽灵期刻意什么都不摘：死掉的旧订阅者由 hub 广播失败自清理，joinStream 重连仍能看到幽灵流实时进度
                 },
                 () -> {
-                    // 未送达插话先摘先发（事件通道随后关闭）；收尾期标记（2026-12-15）：终态已发出，此后 interject 一律拒绝
-                    if (rtEntry != null) {
-                        rtEntry.markClosing();
-                    }
+                    // 未送达插话先摘先发（事件通道随后关闭）；收尾期标记：终态已发出，此后 interject 一律拒绝
+                    markClosingQuietly(rtEntry);
                     if (!keepInterjections.get()) {
                         registry.closeInterjectionGate(sessionId); // 关闸先于摘队列：此后迟到插话拒绝，不再吞掉
                         var undelivered = registry.drainUnconsumedInterjections(sessionId);
@@ -2209,6 +2205,8 @@ public class HiMateService {
                 .onCompleteResponse(resp -> {
                     long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
                     emitUsage(hub, ref, sessionId, resp, totalMs);
+                    // 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：先置 closing 再发 done——done 后插话即拒，前端落回排队
+                    markClosingQuietly(rtEntry);
                     try {
                         hub.send(SseEvent.done(sessionId));
                     } catch (Exception ignored) {}
@@ -2216,6 +2214,8 @@ public class HiMateService {
                     self.run();
                 })
                 .onError(err -> {
+                    // 收尾期标记前置（终态 error 发出前）：此后插话一律 NO_ACTIVE_STREAM 落回排队；预算耗尽保留队列供续跑注入不受影响
+                    markClosingQuietly(rtEntry);
                     try {
                         String raw = err.getMessage() == null ? "" : err.getMessage();
                         boolean paramError = top.dddpeter.himate.llm.MessageSanitizer.isMessageParamError(err);
@@ -2309,6 +2309,7 @@ public class HiMateService {
             // start() 失败（如模型客户端构建异常）：onError 不会再回调，走显式收尾
             // ——否则锁与 hub 永久悬挂、回合永远 RUNNING
             log.error("流启动失败: sessionId={}", sessionId, e);
+            markClosingQuietly(rtEntry); // 终态前置标记（PLAN-INTERJECT-TAIL-QUEUE）
             try {
                 hub.send(SseEvent.error("流启动失败：" + e.getMessage(), "INTERNAL", String.valueOf(e)));
                 hub.send(SseEvent.done(sessionId));
@@ -2318,6 +2319,13 @@ public class HiMateService {
                 turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.FAILED, String.valueOf(e));
             }
             self.run();
+        }
+    }
+
+    /** 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：终态事件发送前置位 closing；rtEntry 快照可能为 null。 */
+    static void markClosingQuietly(RuntimeEntry entry) {
+        if (entry != null) {
+            entry.markClosing();
         }
     }
 

@@ -297,13 +297,13 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
               <span
                 className={`message-item__interjected ${message.interjectionUndelivered ? 'message-item__interjected--undelivered' : message.interjectedConsumed ? 'message-item__interjected--consumed' : ''}`}
                 data-tip={message.interjectionUndelivered
-                  ? '插话在回复收尾时注入，模型没有看到；文本已转正式消息自动补发（若当时正在生成则请手动重发）'
+                  ? '生成已收尾，插话未被模型看到：文本已自动转为正式消息排队发出（若自动排队被中止可手动重发）'
                   : message.interjectedConsumed
                   ? '插话已被模型看到（不打断原回复）'
                   : '生成中插话：排队等待注入，模型从下一轮起看到本条'}
               >
                 {message.interjectionUndelivered
-                  ? '插话未送达'
+                  ? '收尾插话 · 已排队'
                   : message.interjectedConsumed
                   ? (message.interjectedRound != null && message.interjectedRound > 0 ? `已注入 · 第 ${message.interjectedRound} 轮` : '已注入')
                   : '已插话'}
