@@ -320,7 +320,7 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           )}
           {isUser && message.queued && (
             <span className="message-item__meta-end">
-              <span className="message-item__queued" data-tip="当前会话在另一窗口生成中，本条排队等待自动发出">
+              <span className="message-item__queued" data-tip="当前会话正在生成（另一窗口生成中 / 本轮收尾中 / 媒体生成占锁），本条排队等待自动发出">
                 排队中
               </span>
             </span>

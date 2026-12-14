@@ -138,12 +138,14 @@ export default function InputArea() {
     const idx = messages.findIndex((m) => m.id === messageId)
     let userText: string | undefined
     let userSkills: string[] | undefined
+    let userId: string | undefined
     for (let i = idx - 1; idx >= 0 && i >= 0; i--) {
       if (messages[i].role === 'user') {
         userText = messages[i].content?.trim() || undefined
         // 原消息指定的技能随重试保留（悄悄丢掉技能卡等于改写了用户意图）
         const skillsArr = messages[i].skills
         userSkills = skillsArr?.length ? [...skillsArr] : undefined
+        userId = messages[i].id
         break
       }
     }
@@ -154,6 +156,9 @@ export default function InputArea() {
       message: userText,
       sessionId,
       skills: userSkills,
+      // 重试撞锁入箱（PLAN-SESSION-BUSY-QUEUE 2.1b）：复用原 user 气泡 id 挂「排队中」
+      // 徽章——缺 id 会在箱内消息旁补一条重复内容的排队气泡；后端对该字段纯透传
+      clientUserMessageId: userId,
       modelId: currentModelId || undefined,
       reasoningEffort: currentEffort || undefined,
       // craft 必须显式发送：后端会话粘滞值可能残留 plan/ask（上一轮收紧），craft 不带

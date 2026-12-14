@@ -124,6 +124,35 @@ function lsDel(key: string) {
   try { localStorage.removeItem(key) } catch { /* ignore */ }
 }
 
+/** 发件箱启动水合（PLAN-SESSION-BUSY-QUEUE 2.3）：outbox 此前只写不读——刷新即丢箱，
+ *  「排队中」徽章却随消息持久化复活成悬死状态。此处扫 chat-demo-outbox-* 键恢复内存态；
+ *  超期条目不在此丢弃（超时/叫停判定统一在 drainOutbox 出箱时做，徽章与箱内条目保持
+ *  一一对应，永不悬死）；坏数据（非数组/非对象项）直接清键不救。 */
+function hydrateOutbox(): Record<string, ChatRequest[]> {
+  const out: Record<string, ChatRequest[]> = {}
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i)
+      if (!key || !key.startsWith(OUTBOX_KEY_PREFIX)) continue
+      const sid = key.slice(OUTBOX_KEY_PREFIX.length)
+      if (!sid) continue
+      const box = lsGet<ChatRequest[] | null>(key, null)
+      if (!Array.isArray(box) || box.length === 0) {
+        lsDel(key)
+        continue
+      }
+      // 逐项过滤：只保留看着像 ChatRequest 的对象（至少有 message 或 model 字段）
+      const valid = box.filter((r) => r && typeof r === 'object')
+      if (valid.length === 0) {
+        lsDel(key)
+        continue
+      }
+      out[sid] = valid
+    }
+  } catch { /* ignore：隐私模式/存储被禁时返回空箱 */ }
+  return out
+}
+
 /** 初始化会话列表；无历史则从「草稿会话」起步（不落盘，首条消息才真正创建） */
 function initSessions(): { list: SessionMeta[]; activeId: string; draft: SessionMeta | null } {
   const saved = lsGet<{ list: SessionMeta[]; activeId: string }>(SESSIONS_KEY, {
@@ -210,6 +239,12 @@ interface ChatState {
   pendingOutbox: Record<string, ChatRequest[] | undefined>
   /** viewer 被拦截的消息入箱并渲染「排队中」气泡 */
   enqueueOutbox: (sessionId: string, req: ChatRequest) => void
+  /** 给用户消息挂「排队中」徽章（PLAN-SESSION-BUSY-QUEUE 2.1b/2.1c）：乐观气泡已上屏
+   *  → 就地改 queued；无气泡（auto-resume 等调用方）→ 补一条。id 复用 clientUserMessageId。
+   *  独立成 action 而非放调用方：判定「气泡是否存在」必须走 loadMessages 兜底（会话未加载
+   *  时 messagesBySession 为空，调用方自判会误判为不存在 → addMessage 幂等 return →
+   *  徽章丢失）。 */
+  markUserQueued: (sessionId: string, req: ChatRequest) => void
   /** 取出最早排队请求（先进先出）；空箱返回 undefined */
   dequeueOutbox: (sessionId: string) => ChatRequest | undefined
   /** 用户已叫停的会话（sessionId → 叫停时刻毫秒）：旧活跃流不再驱动 spinner/「正在思考」，
@@ -650,7 +685,9 @@ export const useChatStore = create<ChatState>((set, get) => {
     streamingSessions: streamingInit,
     activeStreams: [],
     presenceCounts: {},
-    pendingOutbox: {},
+    // 发件箱启动水合（PLAN-SESSION-BUSY-QUEUE 2.3）：恢复刷新前的排队条目，
+    // 徽章与箱内条目一一对应；超期/叫停判定延后到 drainOutbox 出箱时
+    pendingOutbox: hydrateOutbox(),
     autoResumeCounts: lsGet<Record<string, number>>(AUTO_RESUME_KEY, {}),
     lastInterjection: {},
     dismissedStreams: dismissedInit,
@@ -894,7 +931,14 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!sessionId) return
       // ≤OUTBOX_CAPACITY 条上限防积压（plan §6.1）：满员丢弃最早一条。被挤掉的不静默吞——
       // 在目标会话补一条本地系统气泡说明哪条没发出（跟随观看端占位气泡先例，不写服务端记忆）。
+      // 去重豁免（PLAN-SESSION-BUSY-QUEUE 2.3）：同 clientUserMessageId 已在箱中 → 不重复
+      // 入、不占容量（出箱撞锁重入 / busy 路径重入均不该挤掉更早的用户消息；保留最早
+      // _enqueuedAt，超时与叫停守卫的计时基准不变）。
       const cur = get().pendingOutbox[sessionId] ?? []
+      if (req.clientUserMessageId
+          && cur.some((r) => r.clientUserMessageId === req.clientUserMessageId)) {
+        return
+      }
       const dropped = cur.length >= OUTBOX_CAPACITY ? cur[0] : undefined
       const next = [...cur, req].slice(-OUTBOX_CAPACITY)
       lsSet(OUTBOX_KEY_PREFIX + sessionId, next)
@@ -909,6 +953,30 @@ export const useChatStore = create<ChatState>((set, get) => {
           error: `排队过长：最早一条排队消息（「${snippet}」）已被新消息挤出队列，未能发出。请等当前回复结束后重新发送。`,
         }, sessionId)
       }
+    },
+
+    markUserQueued: (sessionId, req) => {
+      if (!sessionId) return
+      const st = get()
+      const queuedId = req.clientUserMessageId ?? uid()
+      const inCurrent = sessionId === st.sessionId
+      // 会话未加载时 loadMessages 兜底（messagesBySession 为空 ≠ 气泡不存在）
+      const source = inCurrent ? st.messages : (st.messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const hit = source.find((m) => m.id === queuedId)
+      if (hit) {
+        // 乐观气泡已上屏：就地改 queued（行内 meta，不引起列表 re-mount → 零闪烁）
+        st.updateMessage(queuedId, { queued: true }, sessionId)
+        return
+      }
+      // 无乐观气泡的调用方（auto-resume / 非当前会话首次入箱）：补一条排队气泡
+      st.addMessage({
+        id: queuedId,
+        role: 'user',
+        type: 'text',
+        content: req.message ?? '',
+        isStreaming: false,
+        queued: true,
+      }, sessionId)
     },
 
     dequeueOutbox: (sessionId) => {

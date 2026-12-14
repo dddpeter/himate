@@ -50,9 +50,6 @@ export function useSSE() {
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
-  // 静默重发次数（真停止语义）：按会话计数——重发走 streamChat 每次生成新 assistantId，
-  // 按消息键控计数永不达上限（评审 P0-1）；上限 5 次防打转，超限补错误气泡
-  const watchRetries = useRef<Map<string, number>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
   const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
 
@@ -390,6 +387,13 @@ export function useSSE() {
         }
         case 'error':
           errored = true
+          // SESSION_BUSY 不污染占位气泡（PLAN-SESSION-BUSY-QUEUE 2.1a）：busy 是可排队
+          // 瞬态而非终态错误，气泡由 streamChat 侧收尾统一处理（dropMessage + 转可见排队）；
+          // 此处只置 errored 防流关闭兜底给气泡填 EMPTY_REPLY，也不走自动续跑（不属于其范畴）
+          if (payload.code === 'SESSION_BUSY') {
+            onBusyStopped?.()
+            break
+          }
           updateMessage(ids.assistantId, {
             isStreaming: false,
             error: payload.message ?? '未知错误',
@@ -423,11 +427,6 @@ export function useSSE() {
                 window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid } }))
               }, delayMs)
             }
-          }
-          // 会话忙（停止后的余热收尾 / 媒体生成占锁 / 跨窗口并发）：一律自动排队等收尾
-          // 后重发，不再弹「请稍候再发送」的手动重试卡（2026-12-06 用户反馈：继续要立马响应）
-          if (payload.code === 'SESSION_BUSY') {
-            onBusyStopped?.()
           }
           break
         default:
@@ -568,59 +567,48 @@ export function useSSE() {
   )
 
   /**
-   * 静默重发（真停止语义）：停止后旧流秒级死亡（工具边界自杀 / LLM 尾流流完），撞锁
-   * 只需短暂等待后原样重发——无横幅、无排队态、无消息合并，占位气泡由重发的
-   * streamChat 重建。按会话计数上限 5 次防打转（重发走 streamChat 每次生成新
-   * assistantId，按消息键控计数永不达上限——评审 P0-1）；等待期间用户再发新消息
-   * （abortRefs 命中）→ 旧消息作废安静放弃，绝不顶替新流；再次叫停（dismissedStreams
-   * 晚于本次进队时刻）→ 放弃重发并补取消提示气泡。setTimeout 即忘，无令牌/合并机器。
+   * SESSION_BUSY / viewer 撞锁转可见排队（PLAN-SESSION-BUSY-QUEUE 2.1b/c/e）：撞会话锁
+   * （余热收尾 / 媒体生成占锁 / 跨窗口并发）不再盲重试闪屏——用户消息入发件箱挂
+   * 「排队中」徽章（FIFO 串行 + localStorage 持久化），入箱后 1s 快速探测锁空即出箱发出。
    */
-  const silentRetryAfterStop = (sid: string, req: ChatRequest) => {
-    const retried = watchRetries.current.get(sid) ?? 0
-    if (retried >= 5) {
-      watchRetries.current.delete(sid)
-      useChatStore.getState().addMessage({
-        id: uid(),
-        role: 'assistant',
-        type: 'text',
-        content: '',
-        isStreaming: false,
-        error: '该会话仍在处理上一条回复，本条消息未能发出，请稍候重试。',
-        errorCode: 'SESSION_BUSY',
-      }, sid)
-      return
+  const enqueueQueued = (sid: string, req: ChatRequest) => {
+    // clientUserMessageId 归一化：无 id 的调用方（auto-resume 续跑段）补生成——出箱时
+    // 依赖它清「排队中」徽章，缺 id 则 updateMessage 找不到气泡、徽章悬死。
+    // _enqueuedAt 保留原值：出箱撞锁重入（dequeue→发送→SESSION_BUSY→再入箱）若重置
+    // 计时，60s 超时守卫永远等不到，锁挂死时变成无限重入循环——计时基准必须是
+    // 该消息首次入箱时刻（plan 隐患 4）
+    const queuedReq = {
+      ...req,
+      clientUserMessageId: req.clientUserMessageId ?? uid(),
+      _enqueuedAt: req._enqueuedAt ?? Date.now(),
     }
-    watchRetries.current.set(sid, retried + 1)
-    const enqueuedAt = Date.now()
-    // 指数退避：800ms 起步保「立马响应」（2026-12-06 用户反馈），封顶 12.8s——后端看门狗
-    // 承诺 15s 归还锁，前 3 次重试（~5.6s 内）覆盖常规窗口；后端真被拖死（如压缩卡死）
-    // 时不再 1.5s 一次硬轮询刷出请求风暴（2026-12-08 事故：81s 内上百条 chatStream）
-    const delayMs = Math.min(800 * 2 ** (retried - 1), 12_800)
-    setTimeout(() => {
-      const st = useChatStore.getState()
-      // 窗口内用户已发新消息：旧消息作废，安静放弃——此时重发会在 streamChat 开头
-      // abort 掉新流，把用户刚发的内容连同服务端回合一起杀掉（评审 P0-1）
-      if (abortRefs.current.has(sid)) {
-        watchRetries.current.delete(sid)
-        return
-      }
-      const dismissedAt = st.dismissedStreams[sid]
-      if (dismissedAt !== undefined && dismissedAt > enqueuedAt) {
-        // 等待期间用户再次叫停：放弃重发，补一条独立的取消提示气泡
-        watchRetries.current.delete(sid)
-        st.addMessage({
-          id: uid(),
-          role: 'assistant',
-          type: 'text',
-          content: '',
-          isStreaming: false,
-          error: '该消息已因停止操作取消，不再发送。如仍需要请重新发送。',
-          errorCode: 'SESSION_BUSY',
-        }, sid)
-        return
-      }
-      void streamChatRef.current?.(req, sid)
-    }, delayMs)
+    useChatStore.getState().enqueueOutbox(sid, queuedReq)
+    // 排队徽章统一走 store（markUserQueued）：会话未加载时判定存在性须 loadMessages
+    // 兜底，调用方自判会误判「气泡不存在」→ addMessage 幂等 return → 徽章丢失
+    useChatStore.getState().markUserQueued(sid, queuedReq)
+    // 快速探测（2.1e）：1s 间隔派事件让 ChatWindow 刷新活跃流并立即尝试出箱——
+    // 只刷不排出箱仍要等 3s 常驻轮询（不达 plan 的 1–2s 目标）。锁空即发（「立马
+    // 响应」，2026-12-06 用户反馈）；自终止：该会话箱子清空或探测超 15s（对齐后端
+    // 看门狗放锁承诺），之后交棒 3s 常驻轮询。出箱由 drainOutbox 判定，
+    // dequeueOutbox 同步原子无双发。
+    const probeStartedAt = Date.now()
+    const probe = () => {
+      const s = useChatStore.getState()
+      const box = s.pendingOutbox[sid]
+      if (!box || box.length === 0) return
+      if (Date.now() - probeStartedAt > 15_000) return
+      void s.refreshActiveStreams?.()
+      window.dispatchEvent(new CustomEvent('outbox-probe', { detail: { sessionId: sid } }))
+      setTimeout(probe, 1_000)
+    }
+    setTimeout(probe, 1_000)
+  }
+
+  /** busy 路径（2.1b）：占位气泡删除（流已关闭无人喂事件，留着是永久假动画，接受
+   *  一次性跳动）后转可见排队 */
+  const enqueueBusyMessage = (sid: string, req: ChatRequest, assistantId: string) => {
+    dropMessage(assistantId, sid)
+    enqueueQueued(sid, req)
   }
 
   const streamChat = useCallback(
@@ -637,29 +625,9 @@ export function useSSE() {
         .getState()
         .activeStreams.find((s) => s.sessionId === sid)
       if (active && active.ownerId && active.ownerId !== getClientId()) {
-        useChatStore.getState().enqueueOutbox(sid, req)
-        // 排队气泡：发送流程的乐观气泡（send 已上屏）就地转「排队中」，不再追加第二条；
-        // 无乐观气泡的调用方（auto-resume 等）补一条。id 复用 clientUserMessageId 保证去重
-        const queuedId = req.clientUserMessageId ?? uid()
-        const st = useChatStore.getState()
-        const inCurrent = sid === st.sessionId
-        const exists = (inCurrent ? st.messages : (st.messagesBySession[sid] ?? []))
-          .some((m) => m.id === queuedId)
-        if (exists) {
-          updateMessage(queuedId, { queued: true }, sid)
-        } else {
-          addMessage(
-            {
-              id: queuedId,
-              role: 'user',
-              type: 'text',
-              content: req.message ?? '',
-              isStreaming: false,
-              queued: true,
-            },
-            sid,
-          )
-        }
+        // viewer 撞锁转可见排队（2.1c）：入箱 + 徽章 + 快速探测统一走 enqueueQueued
+        // （_enqueuedAt 与 clientUserMessageId 归一化都在 helper 内，出箱守卫据此判定）
+        enqueueQueued(sid, req)
         return
       }
       // steer 模式：该会话已有流在进行时打断它，新消息立即接管（而非忽略本次提交）；
@@ -699,7 +667,7 @@ export function useSSE() {
               ? { Authorization: `Bearer ${localStorage.getItem('himate.auth.token')}` }
               : {}),
           },
-          body: JSON.stringify({ ...req, sessionId: sid, clientAssistantId: assistantId }),
+          body: JSON.stringify({ ...req, _enqueuedAt: undefined, sessionId: sid, clientAssistantId: assistantId }),
           signal: controller.signal,
         })
 
@@ -713,23 +681,17 @@ export function useSSE() {
 
         watching = await consumeSSE(resp, sid, { assistantId }, undefined, () => controller.signal.aborted,
           () => {
-            // busy 路径（评审 P0-1）：占位气泡已被 error 事件污染，重发前撤掉——
-            // 否则每次碰撞残留一条错误气泡，无限重试时堆积
-            dropMessage(assistantId, sid)
-            silentRetryAfterStop(sid, req)
+            // busy 路径（PLAN-SESSION-BUSY-QUEUE 2.1b）：撞余热锁转可见排队——删占位
+            // 气泡 + 入发件箱挂「排队中」徽章 + 快速探测，不再盲重试闪屏
+            enqueueBusyMessage(sid, req, assistantId)
           }, true)
         if (watching) {
-          // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。真停止语义下旧流
-          // 秒级死亡（工具边界自杀 / token 尾流流完），撤掉占位气泡后静默重发即可——
-          // 无横幅、无排队态、无 90 秒轮询。占位气泡由重发的 streamChat 重建。
-          // 「观看」本身已消费了旧流的尾流事件（含 done），结束即代表旧流收尾推进过；
-          // 若重发仍撞锁（尾流未死透），会再次进入观看/SESSION_BUSY 路径，计数器兜底。
-          dropMessage(assistantId, sid)
-          silentRetryAfterStop(sid, req)
+          // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。转可见排队
+          // （2.1c）——「观看」已消费旧流尾流事件（含 done），结束即代表收尾推进过；
+          // 出箱若仍撞锁（尾流未死透）会再次入箱，快速探测 + 3s 轮询双驱动兑底
+          enqueueBusyMessage(sid, req, assistantId)
           return
         }
-        // 真正受理（非观看）：清本会话的重试计数
-        watchRetries.current.delete(sid)
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           // 用户主动取消（真停止语义）：气泡无条件保留并标 stopped——已发生的思考/工具调用

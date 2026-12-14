@@ -162,7 +162,8 @@ export interface Message {
   error?: string
   /** 错误码（SESSION_BUSY/FILE_PARSE/IMAGE_INVALID/UPSTREAM_PARAM_ERROR/UPSTREAM_FAIL/INTERNAL） */
   errorCode?: string
-  /** 排队中（观看端发件箱 PLAN-MULTI-CLIENT-SESSION R3）：气泡显示「排队中」，流收尾自动发出 */
+  /** 排队中（观看端发件箱 R3 + SESSION_BUSY 转排队 PLAN-SESSION-BUSY-QUEUE）：会话忙
+   *  （另一窗口生成中 / 本端余热收尾 / 媒体生成占锁）时气泡挂「排队中」徽章，锁空自动发出 */
   queued?: boolean
   /** 上游原始错误 body（错误事件的 detail，折叠展示用于排障） */
   errorDetail?: string
@@ -322,6 +323,9 @@ export interface ChatRequest {
   skills?: string[]
   /** 自动续跑段号（BUDGET_EXHAUSTED 自动续跑时透传；后端据此继承任务链目标，不重新立目标） */
   autoResumeSegment?: number
+  /** 入发件箱时刻（毫秒）：SESSION_BUSY 转排队时写入，drainOutbox 出箱守卫据此判定
+   *  叫停/超时；纯前端字段，随 body 上行后端按未知字段忽略（clientAssistantId 先例） */
+  _enqueuedAt?: number
   /** 断点续跑的回合 id（中断横幅「从断点继续」时透传；后端校验后按存档家族直派，绕过意图重分类） */
   resumeTurnId?: string
   /** 对话模式（ask=只答不干 / plan=只出计划 / craft=自由执行；空=沿用会话粘滞值，显式传入即写回粘滞） */

@@ -36,25 +36,65 @@ export default function ChatWindow() {
   }, [])
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
 
-  /** 观看端发件箱出箱（R3）：箱非空 && 该会话流已收尾 && 本端没在生成 → 发出最早一条。
-   *  每轮 interval 最多发一条（串行）；queued 气泡随入箱消息保留为历史。
-   *  出箱时摘掉气泡的「排队中」徽章（R6.3）——消息此刻真正发出，不再是待发状态。 */
+  /** 观看端发件箱出箱（R3 + PLAN-SESSION-BUSY-QUEUE 2.2）：箱非空 && 该会话流已收尾
+   *  && 本端没在生成 → 发出最早一条。每轮 interval 最多发一条（串行）；queued 气泡随
+   *  入箱消息保留为历史。出箱时摘掉气泡的「排队中」徽章（R6.3）——消息此刻真正发出，
+   *  不再是待发状态。
+   *  守卫（2.2）：① closing 条目不挡出箱（收尾期残留只多卡一拍）；② 排队期间用户已
+   *  叫停该会话 → 弃发并补取消提示（对齐旧盲重试的再叫停语义）；③ 排队超 60s → 弃发
+   *  并补错误卡（对齐旧 5 次重试 ~28s 必有反馈的兜底，防「永远排队中」）。
+   *  守卫判定必须在「阻挠分支」之前：流一直 active 时本函数直接 return，若守卫只在出箱
+   *  路径判定，超时/叫停永远走不到——徽章会永久挂在「排队中」（守卫失效）。故先 peek
+   *  箱头做守卫判定，命中即弃发（dequeue 出的正是箱头）。 */
   function drainOutbox() {
     const st = useChatStore.getState()
+    let sent = false // 每轮最多发一条（串行）：发出后本轮不再发，下轮续发
     for (const sid of Object.keys(st.pendingOutbox ?? {})) {
       const queued = st.pendingOutbox[sid]
       if (!queued || queued.length === 0) continue
-      const stillStreaming = st.activeStreams.some((s) => s.sessionId === sid)
+      const peek = queued[0]
+      const enqueuedAt = peek._enqueuedAt ?? 0
+      const dismissedAt = st.dismissedStreams[sid]
+      // 排队等待期间用户叫停了该会话的流：该条不再发出（叫停语义覆盖入箱时刻）
+      // 仅当入箱时刻可知（enqueuedAt > 0）才判定——老数据/水合数据缺该字段，
+      // 此时任何 dismissed 记录都会误判「叫停」而误杀待发消息
+      const stoppedWhileQueued = enqueuedAt > 0
+        && dismissedAt !== undefined && dismissedAt > enqueuedAt
+      // 排队超时（锁被长时间占着 / 出箱条件迟迟不满足）：放弃并给出可见反馈
+      const timedOut = enqueuedAt > 0 && Date.now() - enqueuedAt > 60_000
+      if (stoppedWhileQueued || timedOut) {
+        const head = st.dequeueOutbox(sid)
+        if (head) {
+          if (head.clientUserMessageId) {
+            st.updateMessage(head.clientUserMessageId, { queued: false }, sid)
+          }
+          st.addMessage({
+            id: `qdrop-${head.clientUserMessageId ?? Date.now()}`,
+            role: 'assistant',
+            type: 'text',
+            content: '',
+            isStreaming: false,
+            error: stoppedWhileQueued
+              ? '该消息已因停止操作取消，不再发送。如仍需要请重新发送。'
+              : '排队超时：当前会话长时间被占用，本条消息未能自动发出，请稍后重试。',
+            errorCode: 'SESSION_BUSY',
+          }, sid)
+        }
+        continue
+      }
+      // 该会话仍被占着 → continue 看下一个会话（return 会挡住其他会话的排队消息，
+      // 多会话并排时第一个 busy 会话饥饿后面所有会话）
+      const stillStreaming = st.activeStreams.some((s) => s.sessionId === sid && !s.closing)
       const localBusy = (st.busySessions[sid] ?? 0) > 0
-      if (stillStreaming || localBusy) return
+      if (stillStreaming || localBusy || sent) continue
       const head = st.dequeueOutbox(sid)
       if (head) {
         if (head.clientUserMessageId) {
           st.updateMessage(head.clientUserMessageId, { queued: false }, sid)
         }
         void streamChat(head, sid)
+        sent = true
       }
-      return
     }
   }
 
@@ -160,13 +200,26 @@ export default function ChatWindow() {
   // 顺带驱动观看端发件箱（PLAN-MULTI-CLIENT-SESSION R3）：流收尾（不在 activeStreams）
   // 且本端没在生成时，串行逐条发出排队消息（每轮最多一条，下轮续发，天然串行）
   useEffect(() => {
-    void refreshActiveStreams()
+    // 挂载即先刷一次并立刻尝试出箱：刷新页面后水合的箱子若锁已空，不必等 3s 首 tick
+    void refreshActiveStreams().then(() => drainOutbox())
     const timer = setInterval(() => {
       void refreshActiveStreams()
       void drainOutbox()
     }, 3000)
     return () => clearInterval(timer)
   }, [refreshActiveStreams])
+
+  // 入箱后 1s 快速探测事件桥（PLAN-SESSION-BUSY-QUEUE 2.1e）：useSSE 探测派
+  // outbox-probe → 先刷新活跃流（await，守卫判定基于最新状态）再立即出箱——
+  // 只靠 3s 常驻轮询最快要等 3s，达不到 plan §5「锁空 ~1–2s 自动发出」目标。
+  // 与常驻轮询双驱动：drainOutbox 内 dequeueOutbox 同步原子，天然防并发双发
+  useEffect(() => {
+    const onProbe = () => {
+      void useChatStore.getState().refreshActiveStreams().then(() => drainOutbox())
+    }
+    window.addEventListener('outbox-probe', onProbe)
+    return () => window.removeEventListener('outbox-probe', onProbe)
+  }, [])
 
   // 会话连线窗口数心跳（/chat/presence：调用即续期本窗口在场）：随 3s 轮询刷新，
   // 顶栏徽章显示；切会话立即拉一次，interval 随 sessionId 重建
