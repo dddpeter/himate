@@ -250,6 +250,8 @@ interface ChatState {
   /** 各会话选用的模型档案 id（会话隔离；空串=服务端默认模型） */
   sessionModels: Record<string, string>
   setSessionModel: (sessionId: string, id: string) => void
+  /** 会话偏好（模型/强度/模式三表）防抖推送服务端 KV：localStorage 随桌面壳端口漂移可整库丢失，服务端是持久副本 */
+  pushSessionPrefs: () => void
   /** 各会话选用的推理强度（会话隔离；空串=模型默认） */
   sessionEfforts: Record<string, string>
   setSessionEffort: (sessionId: string, effort: string) => void
@@ -599,8 +601,41 @@ export const useChatStore = create<ChatState>((set, get) => {
       lsSet(SESSIONS_KEY, { list: merged, activeId: serverActive })
       void hydrateFromServer(serverActive)
     }
+    await hydrateSessionPrefs()
   }
   void syncServerSessions()
+
+  /** 会话偏好（模型/强度/对话模式）服务端水合：桌面壳端口漂移换 origin 后 localStorage
+   *  整库清空，纯本地存的这三张表全丢（模型选择回落默认）。三表落 app_config KV，
+   *  启动时拉回并合并（服务端条目补本地缺失；本地已有条目优先——可能是更新的选择）。 */
+  async function hydrateSessionPrefs() {
+    const [models, efforts, modes] = await Promise.all([
+      getConfig('sessionModels'),
+      getConfig('sessionEfforts'),
+      getConfig('sessionChatModes'),
+    ])
+    const parse = (raw: string | null): Record<string, string> | null => {
+      if (!raw) return null
+      try { return JSON.parse(raw) as Record<string, string> } catch { return null }
+    }
+    const rModels = parse(models)
+    const rEfforts = parse(efforts)
+    const rModes = parse(modes)
+    const merge = (local: Record<string, string>, remote: Record<string, string> | null) => {
+      if (!remote) return local
+      const next = { ...remote, ...local }
+      for (const k of Object.keys(next)) if (!next[k]) delete next[k]
+      return next
+    }
+    set({
+      sessionModels: merge(get().sessionModels, rModels),
+      sessionEfforts: merge(get().sessionEfforts, rEfforts),
+      sessionChatModes: merge(get().sessionChatModes, rModes),
+    })
+    if (rModels) lsSet(ACTIVE_MODELS_KEY, get().sessionModels)
+    if (rEfforts) lsSet(ACTIVE_EFFORTS_KEY, get().sessionEfforts)
+    if (rModes) lsSet(ACTIVE_CHAT_MODES_KEY, get().sessionChatModes)
+  }
 
   return {
     messages: loadMessages(init.activeId),
@@ -694,22 +729,41 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
     },
 
+    /** 会话偏好统一推送服务端 KV（600ms 防抖合并）：桌面壳端口漂移换 origin 后 localStorage
+     *  整库清空，偏好只剩服务端这份——每次变更都要落服务端，不能只写本地 */
+    pushSessionPrefs: (() => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      return () => {
+        if (timer !== undefined) return
+        timer = setTimeout(() => {
+          timer = undefined
+          const s = useChatStore.getState()
+          void putConfig('sessionModels', JSON.stringify(s.sessionModels))
+          void putConfig('sessionEfforts', JSON.stringify(s.sessionEfforts))
+          void putConfig('sessionChatModes', JSON.stringify(s.sessionChatModes))
+        }, 600)
+      }
+    })(),
+
     setSessionModel: (sessionId, id) => {
       const next = { ...get().sessionModels, [sessionId]: id }
       lsSet(ACTIVE_MODELS_KEY, next)
       set({ sessionModels: next })
+      get().pushSessionPrefs()
     },
 
     setSessionEffort: (sessionId, effort) => {
       const next = { ...get().sessionEfforts, [sessionId]: effort }
       lsSet(ACTIVE_EFFORTS_KEY, next)
       set({ sessionEfforts: next })
+      get().pushSessionPrefs()
     },
 
     setSessionChatMode: (sessionId, mode) => {
       const next = { ...get().sessionChatModes, [sessionId]: mode }
       lsSet(ACTIVE_CHAT_MODES_KEY, next)
       set({ sessionChatModes: next })
+      get().pushSessionPrefs()
     },
 
     setCompaction: (sessionId, notice) => {
