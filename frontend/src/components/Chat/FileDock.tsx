@@ -3,7 +3,7 @@ import { usePreviewStore } from '../../stores/previewStore'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchPreview, PreviewBody } from './FilePreview'
 import type { PreviewFetch } from './FilePreview'
-import './FileDock.css'
+import './FileDock.scss';
 
 /**
  * 聊天侧边文件预览 dock（复刻 Octop 的 ChatDockPanel，单 agent 简化版）：

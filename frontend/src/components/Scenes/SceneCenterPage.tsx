@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { SceneBadge } from '../../scenes/registry'
 import { DEFAULT_CATEGORY, SCENES } from '../../scenes/registry'
-import '../../scenes/scenes.css'
+import '../../scenes/scenes.scss';
 
 /**
  * 场景中心页面（v2：原右侧抽屉升级为独立页面，占满侧栏以外的整个主区；

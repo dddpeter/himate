@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
@@ -156,9 +156,9 @@ export function CodeBlock({ className, children }: { className?: string; childre
   )
 }
 
-/** hover 浮出的轻量「复制」按钮：外链/本地文件链接/附件卡共用。
- *  宿主容器挂 .md-copy-host（relative 定位），CSS 悬停规则驱动浮现。 */
-export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
+/** hover/右键浮出的轻量「复制」按钮：外链/本地文件链接/附件卡共用。
+ *  必须挂在 .md-copy-host（relative 定位）容器里，CSS 悬停/pinned 规则驱动浮现。 */
+export function CopyButton({ text, label = '复制', pinned = false }: { text: string; label?: string; pinned?: boolean }) {
   const [copied, setCopied] = useState(false)
   const copy = async (e: React.MouseEvent) => {
     e.preventDefault()
@@ -168,21 +168,61 @@ export function CopyButton({ text, label = '复制' }: { text: string; label?: s
     setTimeout(() => setCopied(false), 1500)
   }
   return (
-    <button type="button" className="md-copy-btn" onClick={copy}>
+    <button
+      type="button"
+      className={`md-copy-btn${pinned ? ' md-copy-btn--pinned' : ''}`}
+      onClick={copy}
+    >
       {copied ? '已复制' : label}
     </button>
   )
 }
 
+/** 可复制宿主：hover 浮复制按钮；右键弹出并钉住浮层（pinned，点宿主之外任意处收起）——
+ *  触屏/触控板长按等手势不产生 hover 态，右键是可靠的替代入口。 */
+export function CopyableHost({ text, label, className = '', children }: {
+  text: string
+  label?: string
+  className?: string
+  children: React.ReactNode
+}) {
+  const [pinned, setPinned] = useState(false)
+  const hostRef = useRef<HTMLSpanElement>(null)
+  // pinned 时全局监听 pointerdown：落在本宿主之外即收起（capture 先于业务 handler 跑）
+  useEffect(() => {
+    if (!pinned) return
+    const onDocPointerDown = (e: PointerEvent) => {
+      const el = hostRef.current
+      if (!el || (e.target instanceof Node && el.contains(e.target))) return
+      setPinned(false)
+    }
+    window.addEventListener('pointerdown', onDocPointerDown, true)
+    return () => window.removeEventListener('pointerdown', onDocPointerDown, true)
+  }, [pinned])
+  return (
+    <span
+      ref={hostRef}
+      className={`md-copy-host${className ? ` ${className}` : ''}`}
+      onContextMenu={(e) => {
+        e.preventDefault()
+        setPinned(true)
+      }}
+    >
+      {children}
+      <CopyButton text={text} label={label} pinned={pinned} />
+    </span>
+  )
+}
+
 /** 可点击的本地文件链接（路径文本/行内代码/markdown 链接共用）：点击直开预览，
- *  hover 浮「复制路径」——复制纯路径文本，可直接粘贴到资源管理器/终端。 */
+ *  hover/右键浮「复制路径」——复制纯路径文本，可直接粘贴到资源管理器/终端。 */
 function LocalFileLink({ path, children }: { path: string; children: React.ReactNode }) {
   return (
-    <span className="md-copy-host">
+    <CopyableHost text={path} label="复制路径">
       <a
         href="#"
         className="local-file-link"
-        data-tip="点击预览 · 悬停可复制路径"
+        data-tip="点击预览 · 右键可复制路径"
         onClick={(e) => {
           e.preventDefault()
           openFilePreview(path)
@@ -190,8 +230,7 @@ function LocalFileLink({ path, children }: { path: string; children: React.React
       >
         {children}
       </a>
-      <CopyButton text={path} label="复制路径" />
-    </span>
+    </CopyableHost>
   )
 }
 
@@ -229,14 +268,14 @@ async function openExternalUrl(href: string): Promise<void> {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-/** 外链视图：点击经系统默认应用打开；hover 浮出「复制」，一键复制规范化后的真实 URL
+/** 外链视图：点击经系统默认应用打开；hover/右键浮出「复制」，一键复制规范化后的真实 URL
  *  （选中链接文字复制只能拿到显示文本，[标题](url) 形式的 markdown 链接尤其如此）。 */
 function ExternalLinkView({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <span className="md-copy-host md-ext-link">
+    <CopyableHost className="md-ext-link" text={normalizeExternalUrl(href)} label="复制链接">
       <a
         href={normalizeExternalUrl(href)}
-        data-tip="系统默认浏览器打开 · 悬停可复制链接"
+        data-tip="系统默认浏览器打开 · 右键可复制链接"
         onClick={(e) => {
           e.preventDefault()
           void openExternalUrl(href)
@@ -244,8 +283,7 @@ function ExternalLinkView({ href, children }: { href: string; children: React.Re
       >
         {children}
       </a>
-      <CopyButton text={normalizeExternalUrl(href)} label="复制链接" />
-    </span>
+    </CopyableHost>
   )
 }
 

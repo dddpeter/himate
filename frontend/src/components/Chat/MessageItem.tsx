@@ -3,7 +3,7 @@ import type { Message } from '../../types'
 import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
 import { copyText } from '../../utils/clipboard'
-import MarkdownContent, { CopyButton } from './MarkdownContent'
+import MarkdownContent, { CopyableHost } from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
 import NineSpinner from './NineSpinner'
@@ -13,7 +13,7 @@ import ProviderBadge from '../ProviderBadge'
 import userAvatar from '../../assets/user-avatar.jpg'
 import himateAvatar from '../../assets/himate-avatar.png'
 import dayjs from 'dayjs'
-import './MessageItem.css'
+import './MessageItem.scss';
 
 /** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
 const EMPTY_REPLY = '(回复为空)'
@@ -78,7 +78,7 @@ const DocArtifactCards = memo(function DocArtifactCards({ message }: { message: 
   return (
     <div className="doc-artifacts" aria-label="本次写出的文档">
       {docs.map((p) => (
-        <span key={p} className="md-copy-host doc-artifacts__host">
+        <CopyableHost key={p} className="doc-artifacts__host" text={p} label="复制路径">
           <button
             type="button"
             className="doc-artifacts__card"
@@ -94,8 +94,7 @@ const DocArtifactCards = memo(function DocArtifactCards({ message }: { message: 
               <path d="M9 18l6-6-6-6" />
             </svg>
           </button>
-          <CopyButton text={p} label="复制路径" />
-        </span>
+        </CopyableHost>
       ))}
     </div>
   )
@@ -359,17 +358,16 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
                 )
               }
               return f.path ? (
-                <span key={key} className="md-copy-host">
+                <CopyableHost key={key} text={f.path} label="复制路径">
                   <button
                     type="button"
                     className="message-item__file message-item__file--link"
-                    data-tip="点击预览 · 悬停可复制路径"
+                    data-tip="点击预览 · 右键可复制路径"
                     onClick={() => openFilePreview(f.path, f.name)}
                   >
                     <Icon.Doc /> {f.name}
                   </button>
-                  <CopyButton text={f.path} label="复制路径" />
-                </span>
+                </CopyableHost>
               ) : (
                 <div key={key} className="message-item__file"><Icon.Doc /> {f.name}</div>
               )
@@ -381,17 +379,16 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             否则图片消息会多出文档图标 chip、doc 消息双卡片；历史旧数据已由 loadMessages 迁移） */}
         {!message.files?.length && message.fileName && (
           message.filePath ? (
-            <span className="md-copy-host">
+            <CopyableHost text={message.filePath} label="复制路径">
               <button
                 type="button"
                 className="message-item__file message-item__file--link"
-                data-tip="点击预览 · 悬停可复制路径"
+                data-tip="点击预览 · 右键可复制路径"
                 onClick={() => openFilePreview(message.filePath!, message.fileName)}
               >
                 <Icon.Doc /> {message.fileName}
               </button>
-              <CopyButton text={message.filePath} label="复制路径" />
-            </span>
+            </CopyableHost>
           ) : (
             <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
           )

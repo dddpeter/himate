@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { UsageInfo } from '../../types'
-import './ContextRing.css'
+import './ContextRing.scss';
 
 /** 环形图半径与周长（SVG viewBox 20x20，r=8） */
 const R = 8

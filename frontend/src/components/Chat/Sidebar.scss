@@ -525,6 +525,8 @@
   gap: 2px;
   padding: 0 10px 8px;
   overflow-y: auto;
+  /* 纵向列表永不横滚：绝对定位尾巴/缩进行这类亚像素溢出不允许挂出水平滚动条 */
+  overflow-x: hidden;
   flex: 1;
   min-height: 0;
 }
@@ -1030,8 +1032,9 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  width: calc(100% - 18px);
-  /* 10(容器) + 20(margin) + 6(pad) = 36，对齐会话行轨道 */
+  /* 100% - 20：与 margin-left 20px 相抵后恰满一行（旧 -18px 曾多溢 2px 挂出横向滚动条）；
+     10(容器) + 20(margin) + 6(pad) = 36，对齐会话行轨道 */
+  width: calc(100% - 20px);
   margin: 2px 0 2px 20px;
   padding: 3px 6px;
   background: none;

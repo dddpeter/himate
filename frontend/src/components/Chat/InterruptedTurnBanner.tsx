@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchLastInterruptedTurn } from '../../api/client'
 import type { InterruptedTurn } from '../../types'
-import './InterruptedTurnBanner.css'
+import './InterruptedTurnBanner.scss';
 
 /**
  * 会话中断横幅：上次回复因进程重启/崩溃被打断（服务端启动对账标记为 INTERRUPTED）时，

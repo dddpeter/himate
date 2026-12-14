@@ -1,6 +1,6 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
-import './Lightbox.css'
+import './Lightbox.scss';
 
 /** 全屏灯箱预览：点遮罩 / ESC / 关闭按钮收起。 */
 export default function Lightbox({ src, alt, onClose }: { src: string; alt?: string; onClose: () => void }) {

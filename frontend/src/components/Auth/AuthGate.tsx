@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import './auth.css'
+import './auth.scss';
 
 const TOKEN_KEY = 'himate.auth.token'
 

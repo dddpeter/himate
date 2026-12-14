@@ -4,7 +4,7 @@ import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
-import './Sidebar.css'
+import './Sidebar.scss';
 // 新会话按钮图标：coworker 设计稿 SVG（fill=currentColor，可吃主题色）
 import newSessionIcon from '../../assets/icon-new-session.svg?raw'
 

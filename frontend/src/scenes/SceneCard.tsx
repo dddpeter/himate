@@ -1,6 +1,6 @@
 import type { ScenePayload } from '../types'
 import { findScene } from './registry'
-import './scenes.css'
+import './scenes.scss';
 
 /**
  * 消息内场景卡分发器（MessageItem 渲染链路挂载点）。

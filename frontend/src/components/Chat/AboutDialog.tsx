@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchRuntimeInfo } from '../../api/client'
 import type { RuntimeInfo } from '../../types'
-import './AboutDialog.css'
+import './AboutDialog.scss';
 
 interface Props {
   open: boolean

@@ -6,7 +6,7 @@ import { useThemeStore, resolveTheme } from '../../stores/themeStore'
 import { openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
 import { sanitizeSvg } from '../../utils/svgSanitize'
-import './FilePreview.css'
+import './FilePreview.scss';
 
 /**
  * 文件预览共享渲染件：md / html / svg / docx / 文本·代码 / 图片 / 二进制下载卡。

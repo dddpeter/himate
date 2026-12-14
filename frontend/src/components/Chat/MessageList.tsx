@@ -5,7 +5,7 @@ import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
-import './MessageList.css'
+import './MessageList.scss';
 
 /** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。 */
 function DraftOwnerPicker() {

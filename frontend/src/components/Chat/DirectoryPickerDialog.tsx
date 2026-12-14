@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fsBrowseDirs, type FsDirEntry } from '../../api/client'
-import './DirectoryPickerDialog.css'
+import './DirectoryPickerDialog.scss';
 
 interface Props {
   open: boolean

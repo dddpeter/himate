@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
-import '@xterm/xterm/css/xterm.css'
+import '@xterm/xterm/css/xterm.css';
 import { resolveTheme, useThemeStore } from '../../stores/themeStore'
 import { useUiStore } from '../../stores/uiStore'
-import './TerminalPanel.css'
+import './TerminalPanel.scss';
 
 /** 从当前主题 token 读 xterm 配色（ANSI 16 色先用 xterm 默认，逐主题精调属后续打磨）。 */
 function readTerminalTheme(): Record<string, string> {

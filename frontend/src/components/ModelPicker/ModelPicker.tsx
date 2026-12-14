@@ -3,7 +3,7 @@ import { useChatStore } from '../../stores/chatStore'
 import { fetchModelProfiles } from '../../api/client'
 import type { ModelProfileView } from '../../types'
 import ProviderBadge from '../ProviderBadge'
-import './ModelPicker.css'
+import './ModelPicker.scss';
 
 const PROTOCOL_LABEL: Record<string, string> = {
   openai: 'OpenAI 兼容',

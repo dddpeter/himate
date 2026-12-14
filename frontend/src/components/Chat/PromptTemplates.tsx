@@ -7,7 +7,7 @@ import {
   useTemplates,
   randomTemplateId,
 } from '../../stores/promptTemplateStore'
-import './PromptTemplates.css'
+import './PromptTemplates.scss';
 
 /** 把模板内容填入输入框（复用 InputArea 的 quick-prompt 事件通道，场景中心同款）。 */
 function fillInput(prompt: string) {

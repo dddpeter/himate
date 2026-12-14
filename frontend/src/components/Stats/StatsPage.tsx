@@ -15,7 +15,7 @@ import {
   type StatsToolDayRow,
   type StatsToolRankRow,
 } from '../../api/client'
-import './StatsPage.css'
+import './StatsPage.scss';
 
 /**
  * 用量统计页面（PLAN-USAGE-STATS）：LLM token 与工具调用两维度的账本视图。

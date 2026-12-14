@@ -12,7 +12,7 @@ import {
 } from '../../api/client'
 import ModelImportWizard from './ModelImportWizard'
 import ProviderBadge from '../ProviderBadge'
-import './SettingsModelProviders.css'
+import './SettingsModelProviders.scss';
 
 const PROTOCOLS: { value: ModelProtocol; label: string }[] = [
   { value: 'openai', label: 'OpenAI 兼容' },

@@ -20,7 +20,7 @@ import TerminalPanel from './TerminalPanel'
 import PanelErrorBoundary from './PanelErrorBoundary'
 import { usePreviewStore } from '../../stores/previewStore'
 import { useSSE } from '../../hooks/useSSE'
-import './ChatWindow.css'
+import './ChatWindow.scss';
 
 /** 聊天主窗口: 侧边栏 + 主区(Header + 消息列表 + 输入区)。
  *

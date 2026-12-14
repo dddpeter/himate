@@ -808,24 +808,31 @@ a:hover {
 }
 .md-copy-btn {
   position: absolute;
-  top: -1.5em;
+  top: -2.2em;
   right: 0;
   z-index: 30;
   display: none;
-  padding: 1px 7px;
-  font-size: 11px;
-  line-height: 1.5;
+  padding: 4px 14px;
+  font-size: 13px;
+  line-height: 1.6;
   color: var(--color-text);
   background: var(--color-hover);
   border: 1px solid color-mix(in oklch, var(--color-text) 16%, transparent);
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
   white-space: nowrap;
-  box-shadow: rgba(0, 0, 0, 0.18) 0 2px 8px;
+  box-shadow: rgba(0, 0, 0, 0.22) 0 4px 14px;
 }
 .md-copy-host:hover .md-copy-btn,
+.md-copy-btn--pinned,
 .md-copy-btn:focus-visible {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+/* pinned（右键弹出钉住）态加主色描边提示可点 */
+.md-copy-btn--pinned {
+  border-color: var(--color-primary);
 }
 
 /* 全局快速 tooltip（data-tip 属性驱动，utils/tooltip.ts 挂载）：替代原生 title 的约 1s 延迟。

@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchShellStatus, settleShellConfirm } from '../../api/client'
 import type { ConfirmRequest } from '../../types'
-import './ConfirmPanel.css'
+import './ConfirmPanel.scss';
 
 /**
  * 确认浮卡：常驻聊天输入框正上方（coworker ask-user 同款位置——卡片在滚动流里会被

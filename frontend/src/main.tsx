@@ -3,8 +3,8 @@ import ReactDOM from 'react-dom/client'
 import App from './App'
 import { initTheme } from './stores/themeStore'
 import { initPromptTemplates } from './stores/promptTemplateStore'
-import 'normalize.css'
-import './index.css'
+import 'normalize.css';
+import './index.scss';
 import { initGlobalTooltip } from './utils/tooltip'
 
 // render 前同步应用主题（读 localStorage / 系统深浅色 → <html data-theme>），防首帧闪烁

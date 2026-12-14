@@ -10,7 +10,7 @@ import { QUICK_ACTIONS, Icon } from './Sidebar'
 import { TemplatePickerButton } from './PromptTemplates'
 import { useTemplates, usePromptTemplateStore } from '../../stores/promptTemplateStore'
 import type { SkillItem } from '../../types'
-import './InputArea.css'
+import './InputArea.scss';
 
 /** 整理输入：去空行、行内连续空白折叠为单空格、去行首尾空白（全角空格一并折叠）。 */
 function tidyInput(text: string): string {

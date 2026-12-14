@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useThemeStore, resolveTheme, type ThemePref } from '../../stores/themeStore'
-import './ThemePicker.css'
+import './ThemePicker.scss';
 
 /** 各主题的 accent 预览色（swatch 用，静态值——它展示的就是目标主题自己的主色） */
 const ACCENT_SWATCH: Record<Exclude<ThemePref, 'system'>, string> = {

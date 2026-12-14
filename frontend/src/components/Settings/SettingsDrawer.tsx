@@ -10,8 +10,8 @@ import SettingsWebTab from './SettingsWebTab'
 import SettingsMediaTab from './SettingsMediaTab'
 import SettingsInterfaceTab from './SettingsInterfaceTab'
 import SettingsRuntimeTab from './SettingsRuntimeTab'
-import './Settings.css'
-import './SettingsDrawer.css'
+import './Settings.scss';
+import './SettingsDrawer.scss';
 
 const TABS = [
   { key: 'interface', label: '界面' },

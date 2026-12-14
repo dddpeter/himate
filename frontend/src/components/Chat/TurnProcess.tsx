@@ -4,7 +4,7 @@ import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
 import BarsSpinner from './BarsSpinner'
-import './TurnProcess.css'
+import './TurnProcess.scss';
 
 /**
  * 回复过程时序流（2026-12-11 重设计）：思考/解说/工具/技能按真实发生顺序交替平铺在
