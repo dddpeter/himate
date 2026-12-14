@@ -316,6 +316,8 @@ src/
 └── types/index.ts         → Message / ToolCall / ChatRequest / SsePayload / ModelProfile 类型契约
 ```
 
+样式体系：SCSS（sass 预处理器，devDependency）——27 个 `.scss` 全局引入（非 CSS Modules），全局主题令牌在 `src/index.scss`（10 套主题的 CSS 变量），组件样式只引用令牌不硬编码颜色；SCSS 编译期拦截语法错（此前纯 CSS 时代解析容错会吞掉写坏的样式块）。
+
 状态流：`InputArea → useSSE.streamChat → store(addMessage 占位) → SSE 事件逐条更新（appendToMessage / addToolCall / updateToolCall / media / scene）→ done 关流`。会话与消息双轨持久化：localStorage 即时恢复 + 服务端 SQLite 收口；另一窗口观看同会话流时经 `/chat/stream/join` 自动接入。
 
 ### 6.1 场景化框架（场景信封协议）

@@ -4,7 +4,7 @@
 
 ## 项目速览
 
-- 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite，桌面端 Tauri 2 壳 + Java sidecar（唯一分发形态；jar+bat 打包链路已退役）
+- 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite + SCSS（样式一律 .scss，非 CSS Modules），桌面端 Tauri 2 壳 + Java sidecar（唯一分发形态；jar+bat 打包链路已退役）
 - 目录：backend/（后端）、frontend/（前端，npm）、desktop/（桌面壳：Rust src-tauri + 兜底页 dist）、scripts/（dev-backend.sh / dev-backend.bat 开发辅助）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
 
 ## 构建与测试（Windows 本机）
@@ -15,6 +15,7 @@
     mvn test -DargLine=-Djava.io.tmpdir=D:/code/himate/backend/target
 
 - 前端构建：cd frontend && npm run build（tsc -b && vite build）
+- 前端样式：**SCSS**（sass 已是 devDependency），组件样式一律 `import './Xxx.scss'`；全局令牌在 `src/index.scss`（10 套主题的 CSS 变量），组件样式只引用令牌不硬编码颜色。**SCSS 编译期会拦下语法错**——写坏样式时 build 直接红，别只靠「build 绿灯」判断样式没问题（CSS 解析容错，vite 不做完整校验）
 - **后端单测分级规则（2026-12-09 定，所有 agent 必须遵守——888 例全量 ≈5 分钟，日常开发不许全量）**：
   1. **编码中（验证单类）**：只跑改动类的测试，`mvn test -Dtest='XxxTest' -DargLine=...`（单类实测 14s）——同包协作者用包通配 `top.dddpeter.himate.<pkg>.*Test`
   2. **commit 前（本仓库 Linux 环境默认入口）**：`bash backend/devtest.sh`——按 git diff 自动推导受影响测试（实测 ≈15s）；`--dry` 只看推导，`--all` 手动全量
@@ -38,6 +39,7 @@
   - **图片字节永远不走文本通道（2026-12-12 双网关对照探针裁定）**：同一张 601KB / 1024×1024 照片，书生网关 image_url 直注按 vision 计价 1024 token（模型真看图），agnes 网关按文本计 base64 计 62.7 万 token 超窗拒绝。OpenAI 兼容协议的 tool 消息不支持 image part（LangChain4j AiServices 的 tool result 仅文本），故任何「工具返回图片数据」的路线在任何网关都必爆。看图唯一通道 = visionPassthrough=1 档案的 UserMessage 直注（只允许在 vision 计价正常的网关开启，按文本计价的网关开启即砖死会话——UserMessage 处于压缩保留区不可折叠）。`ImageTools.loadImage` 只做存在性校验 + 诚实告知无法查看，绝不返回图片字节（**严禁再造返回 base64 的图片工具**——164 万 token 事故 + 2026-12-12 复证）。小图行为探针（8x8=64 token）不可外推大图计价。
   - **`upstream_request_rejected` 不是上下文超限**：agnes 上游自身故障返回的无特征 400，与对话水位无关，严禁误触强制压缩/自动续跑链路（MessageSanitizerTest.upstreamRequestRejectedIsNotContextOverflow 钉住）。
   - **MIME 嗅探优先于文件名推断**：`AttachmentMime.sniff(bytes)` 按 magic bytes 判类型比 `FileTypeDetector.imageMimeType(fileName)` 按扩展名猜靠谱得多——文件名可伪造、缺失或错误。`HiMateService.imageContentOf` 已改为嗅探优先回退文件名。
+- **样式改动坑（2026-12-15 实证）**：同一文件多处替换优先用**单条 editFile 逐个改**，别用 editFileBatch 批量编辑——该工具曾报「已修改」但落盘拼接错乱（选择器截断成 `.sideba`、属性值中段被相邻行拼接 `stroke-linejoi color:`），CSS 解析容错不报错、vite build 照样绿灯，表现为「样式大面积丢失」。改完必须 grep 扫损坏碎片复核落盘真实内容；现在 SCSS 编译期能拦下语法错，但**截断的选择器名/拼接残渣未必是语法错**，仍要人工读回
 - 安全敏感面（ShellTools / ShellGuard / LocalOnlyFilter / 日志目录）改动必须跑对应单测，并在提交说明里讲清威胁模型
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
 - 本机 shellCommand 走 cmd /c，无 heredoc；写多行文件用 bash -c 配合 printf 逐行拼接
