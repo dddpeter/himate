@@ -168,6 +168,19 @@ const Icon = {
       <path d="M13 5v2" /><path d="M13 11v2" /><path d="M13 17v2" />
     </svg>
   ),
+  /** 开发快捷动作（lucide git-branch）：分支+提交点 */
+  Git: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="6" y1="3" x2="6" y2="15" /><circle cx="18" cy="6" r="3" /><circle cx="6" cy="18" r="3" />
+      <path d="M18 9a9 9 0 0 1-9 9" />
+    </svg>
+  ),
+  /** 开发快捷动作（lucide terminal）：终端窗口提示符 */
+  Terminal: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
+    </svg>
+  ),
   /** 项目分区头（lucide layers）：层叠表示一个项目聚合多个工作目录 */
   Folder: () => (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -237,6 +250,14 @@ export const QUICK_ACTIONS: QuickAction[] = [
   { key: 'image', label: '画图', prompt: '帮我画一只在月球上的猫', icon: <Icon.Image /> },
   { key: 'ppt', label: 'PPT', prompt: '帮我生成一份关于产品发布的 PPT 大纲', icon: <Icon.Slides /> },
   { key: 'coupon', label: '领美团券', prompt: '帮我领美团券', icon: <Icon.Ticket /> },
+  // 开发常用（师兄日常：git 操作、构建验证、测试）。提示词刻意不写死具体命令/端口/脚本
+  // ——先探测项目约定文档（AGENTS.md/README，会话归属项目时自动注入）与构建清单，
+  // 再按项目自身约定执行，跨语言跨项目通用；无项目会话时模型会如实告知缺上下文
+  { key: 'commit', label: '提交代码', prompt: '提交并 push 所有改动：先 git status + git diff 复查归属，只提交本任务相关文件（并行开发的他人改动不代提不回滚），按主题拆分 commit（遵循项目提交约定），push 完汇报提交清单', icon: <Icon.Git /> },
+  { key: 'build', label: '构建验证', prompt: '构建当前项目：先从项目约定文档（AGENTS.md/README）或构建清单（pom.xml/package.json/Cargo.toml/go.mod 等）确认构建命令与前置条件，执行构建并汇报结果；失败时贴首条报错并给修复方向，不虚构构建通过', icon: <Icon.Terminal /> },
+  { key: 'dev-env', label: '起开发环境', prompt: '启动本项目开发环境：从项目约定文档确认启动命令、端口与前置依赖（JDK/Node 版本等），拉起各服务并做健康检查，汇报访问地址与日志位置；端口被占时按约定顺延或提示', icon: <Icon.Terminal /> },
+  { key: 'diff', label: '看改动', prompt: '查看工作区改动：git status + git diff 汇总每个文件的改动内容与主题归属，标出哪些属于本次任务、哪些是他人并行开发的改动', icon: <Icon.Git /> },
+  { key: 'tests', label: '跑单测', prompt: '跑受本次改动影响的测试：先从项目约定文档确认测试命令与分级规则（定向单类/受影响集/全量各自的触发时机），按改动范围选择级别执行，汇报失败用例与首条失败原因', icon: <Icon.Terminal /> },
 ]
 
 interface SidebarProps {
