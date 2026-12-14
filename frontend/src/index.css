@@ -791,10 +791,14 @@ a:hover {
   text-decoration: underline;
 }
 
-/* 聊天正文外链（http/https/mailto）：hover 浮出「复制」按钮，一键复制真实 URL */
-.md-ext-link {
+/* 聊天正文外链（http/https/mailto）与本地文件链接：hover 浮出「复制」按钮，一键复制真实 URL/纯路径 */
+.md-copy-host {
   position: relative;
   display: inline-block;
+  max-width: 100%;
+}
+.md-ext-link {
+  /* md-copy-host 已设 inline-block + relative，这里只保留外链语义标记（样式全走 md-copy-host 体系） */
   max-width: 100%;
 }
 .md-ext-link a {
@@ -802,7 +806,7 @@ a:hover {
   text-decoration: underline;
   word-break: break-all;
 }
-.md-ext-link__copy {
+.md-copy-btn {
   position: absolute;
   top: -1.5em;
   right: 0;
@@ -819,8 +823,8 @@ a:hover {
   white-space: nowrap;
   box-shadow: rgba(0, 0, 0, 0.18) 0 2px 8px;
 }
-.md-ext-link:hover .md-ext-link__copy,
-.md-ext-link__copy:focus-visible {
+.md-copy-host:hover .md-copy-btn,
+.md-copy-btn:focus-visible {
   display: inline-block;
 }
 

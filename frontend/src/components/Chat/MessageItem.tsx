@@ -3,7 +3,7 @@ import type { Message } from '../../types'
 import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
 import { copyText } from '../../utils/clipboard'
-import MarkdownContent from './MarkdownContent'
+import MarkdownContent, { CopyButton } from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
 import NineSpinner from './NineSpinner'
@@ -78,22 +78,24 @@ const DocArtifactCards = memo(function DocArtifactCards({ message }: { message: 
   return (
     <div className="doc-artifacts" aria-label="本次写出的文档">
       {docs.map((p) => (
-        <button
-          key={p}
-          type="button"
-          className="doc-artifacts__card"
-          data-tip={`点击预览 ${p}`}
-          onClick={() => openFilePreview(p, docNameOf(p))}
-        >
-          <span className="doc-artifacts__icon"><Icon.Doc /></span>
-          <span className="doc-artifacts__info">
-            <span className="doc-artifacts__name">{docNameOf(p)}</span>
-            <span className="doc-artifacts__hint">点击预览</span>
-          </span>
-          <svg className="doc-artifacts__arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M9 18l6-6-6-6" />
-          </svg>
-        </button>
+        <span key={p} className="md-copy-host doc-artifacts__host">
+          <button
+            type="button"
+            className="doc-artifacts__card"
+            data-tip={`点击预览 ${p}`}
+            onClick={() => openFilePreview(p, docNameOf(p))}
+          >
+            <span className="doc-artifacts__icon"><Icon.Doc /></span>
+            <span className="doc-artifacts__info">
+              <span className="doc-artifacts__name">{docNameOf(p)}</span>
+              <span className="doc-artifacts__hint">点击预览</span>
+            </span>
+            <svg className="doc-artifacts__arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 18l6-6-6-6" />
+            </svg>
+          </button>
+          <CopyButton text={p} label="复制路径" />
+        </span>
       ))}
     </div>
   )
@@ -357,15 +359,17 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
                 )
               }
               return f.path ? (
-                <button
-                  key={key}
-                  type="button"
-                  className="message-item__file message-item__file--link"
-                  data-tip="点击预览"
-                  onClick={() => openFilePreview(f.path, f.name)}
-                >
-                  <Icon.Doc /> {f.name}
-                </button>
+                <span key={key} className="md-copy-host">
+                  <button
+                    type="button"
+                    className="message-item__file message-item__file--link"
+                    data-tip="点击预览 · 悬停可复制路径"
+                    onClick={() => openFilePreview(f.path, f.name)}
+                  >
+                    <Icon.Doc /> {f.name}
+                  </button>
+                  <CopyButton text={f.path} label="复制路径" />
+                </span>
               ) : (
                 <div key={key} className="message-item__file"><Icon.Doc /> {f.name}</div>
               )
@@ -377,14 +381,17 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             否则图片消息会多出文档图标 chip、doc 消息双卡片；历史旧数据已由 loadMessages 迁移） */}
         {!message.files?.length && message.fileName && (
           message.filePath ? (
-            <button
-              type="button"
-              className="message-item__file message-item__file--link"
-              data-tip="点击预览"
-              onClick={() => openFilePreview(message.filePath!, message.fileName)}
-            >
-              <Icon.Doc /> {message.fileName}
-            </button>
+            <span className="md-copy-host">
+              <button
+                type="button"
+                className="message-item__file message-item__file--link"
+                data-tip="点击预览 · 悬停可复制路径"
+                onClick={() => openFilePreview(message.filePath!, message.fileName)}
+              >
+                <Icon.Doc /> {message.fileName}
+              </button>
+              <CopyButton text={message.filePath} label="复制路径" />
+            </span>
           ) : (
             <div className="message-item__file"><Icon.Doc /> {message.fileName}</div>
           )

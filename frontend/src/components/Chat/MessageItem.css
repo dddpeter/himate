@@ -444,6 +444,23 @@
   color: var(--color-primary);
 }
 
+/* 产物卡复制宿主（md-copy-host）：填满网格单元，卡片随宿主拉满宽，复制按钮浮卡片右上角 */
+.doc-artifacts__host {
+  display: block;
+  min-width: 0;
+}
+
+.doc-artifacts__host .doc-artifacts__card {
+  width: 100%;
+}
+
+/* 附件 chip 复制宿主：flex 列容器里 inline-block 会被块化拉满整行，
+   收回自适应宽，让 hover 浮现范围贴合 chip 本体 */
+.message-item__attachments .md-copy-host,
+.message-item__main > .md-copy-host {
+  align-self: flex-start;
+}
+
 /* 多附件容器：图片缩略图与文档卡片纵向排列 */
 .message-item__attachments {
   display: flex;

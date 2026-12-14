@@ -156,20 +156,42 @@ export function CodeBlock({ className, children }: { className?: string; childre
   )
 }
 
-/** 可点击的本地文件链接（路径文本/行内代码/markdown 链接共用） */
+/** hover 浮出的轻量「复制」按钮：外链/本地文件链接/附件卡共用。
+ *  宿主容器挂 .md-copy-host（relative 定位），CSS 悬停规则驱动浮现。 */
+export function CopyButton({ text, label = '复制' }: { text: string; label?: string }) {
+  const [copied, setCopied] = useState(false)
+  const copy = async (e: React.MouseEvent) => {
+    e.preventDefault()
+    e.stopPropagation()
+    await copyText(text)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 1500)
+  }
+  return (
+    <button type="button" className="md-copy-btn" onClick={copy}>
+      {copied ? '已复制' : label}
+    </button>
+  )
+}
+
+/** 可点击的本地文件链接（路径文本/行内代码/markdown 链接共用）：点击直开预览，
+ *  hover 浮「复制路径」——复制纯路径文本，可直接粘贴到资源管理器/终端。 */
 function LocalFileLink({ path, children }: { path: string; children: React.ReactNode }) {
   return (
-    <a
-      href="#"
-      className="local-file-link"
-      data-tip="点击预览"
-      onClick={(e) => {
-        e.preventDefault()
-        openFilePreview(path)
-      }}
-    >
-      {children}
-    </a>
+    <span className="md-copy-host">
+      <a
+        href="#"
+        className="local-file-link"
+        data-tip="点击预览 · 悬停可复制路径"
+        onClick={(e) => {
+          e.preventDefault()
+          openFilePreview(path)
+        }}
+      >
+        {children}
+      </a>
+      <CopyButton text={path} label="复制路径" />
+    </span>
   )
 }
 
@@ -210,16 +232,11 @@ async function openExternalUrl(href: string): Promise<void> {
 /** 外链视图：点击经系统默认应用打开；hover 浮出「复制」，一键复制规范化后的真实 URL
  *  （选中链接文字复制只能拿到显示文本，[标题](url) 形式的 markdown 链接尤其如此）。 */
 function ExternalLinkView({ href, children }: { href: string; children: React.ReactNode }) {
-  const [copied, setCopied] = useState(false)
-  const copy = async () => {
-    await copyText(normalizeExternalUrl(href))
-    setCopied(true)
-    setTimeout(() => setCopied(false), 1500)
-  }
   return (
-    <span className="md-ext-link">
+    <span className="md-copy-host md-ext-link">
       <a
         href={normalizeExternalUrl(href)}
+        data-tip="系统默认浏览器打开 · 悬停可复制链接"
         onClick={(e) => {
           e.preventDefault()
           void openExternalUrl(href)
@@ -227,17 +244,7 @@ function ExternalLinkView({ href, children }: { href: string; children: React.Re
       >
         {children}
       </a>
-      <button
-        type="button"
-        className="md-ext-link__copy"
-        onClick={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-          void copy()
-        }}
-      >
-        {copied ? '已复制' : '复制'}
-      </button>
+      <CopyButton text={normalizeExternalUrl(href)} label="复制链接" />
     </span>
   )
 }
