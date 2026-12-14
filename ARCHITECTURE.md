@@ -1,6 +1,6 @@
 # HiMate 架构设计文档
 
-> 版本：v2.1（2026-12-04） · 适用代码：backend `0.2.92`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
+> 版本：v2.1（2026-12-04） · 适用代码：backend `0.2.95`（Spring Boot 3.4.1 / Java 21 / LangChain4j 1.18）
 >
 > 旧名 CoMate（v1.0，2026-12-03）已随平台化演进更名 HiMate；本文档已按 v3 现状全面修订。
 >
@@ -306,7 +306,7 @@ src/
 ├── scenes/                → 场景化功能框架（PLAN-MEITUAN-COUPON）
 │   ├── registry.ts        → 场景注册表（id/Card/Panel；新场景=一文件夹+一行注册）
 │   ├── SceneCard.tsx      → 消息内场景卡分发器（MessageItem 挂载；未知场景兜底卡）
-│   ├── scenes.css         → 场景卡视觉规范（票据卡/状态徽章/CTA，全走现有令牌）
+│   ├── scenes.scss        → 场景卡视觉规范（票据卡/状态徽章/CTA，全走现有令牌）
 │   └ coupon/              → 美团领券场景（CouponCard 七变体 + CouponPanel 状态/记录/开关）
 ├── hooks/useSSE.ts        → fetch+ReadableStream SSE 解析、AbortController、防重入、join 观看
 ├── stores/chatStore.ts    → zustand：消息/会话状态；localStorage 持久化（隐私模式降级内存态）
