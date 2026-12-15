@@ -60,6 +60,55 @@ public class LessonPendingStore {
         }
     }
 
+    // ==================== 状态流转（PLAN-LESSON-CONFIRM-LITE） ====================
+
+    /** 按主键取一条候选（不存在/读失败返回 null）。 */
+    public Map<String, Object> findById(Long id) {
+        try {
+            List<Map<String, Object>> rows = jdbc.queryForList(
+                    "SELECT * FROM lessons_pending WHERE id = ?", id);
+            return rows.isEmpty() ? null : rows.get(0);
+        } catch (Exception e) {
+            log.warn("教训候选读取失败（返 null）: id={} error={}", id, e.getMessage());
+            return null;
+        }
+    }
+
+    /** 单条候选置为已采纳（同步改 scope：采纳时用户可纠正蒸馏的误判）。非 PENDING 幂等返 false。 */
+    public boolean markAdopted(long id, String scope) {
+        try {
+            return jdbc.update("""
+                    UPDATE lessons_pending SET status = 'ADOPTED', scope = ?
+                    WHERE id = ? AND status = 'PENDING'""",
+                    scope, id) > 0;
+        } catch (Exception e) {
+            log.warn("教训候选采纳落库失败: id={} error={}", id, e.getMessage());
+            return false;
+        }
+    }
+
+    /** 单条候选置为已丢弃。非 PENDING 幂等返 false。 */
+    public boolean markDiscarded(long id) {
+        try {
+            return jdbc.update("UPDATE lessons_pending SET status = 'DISCARDED' WHERE id = ? AND status = 'PENDING'",
+                    id) > 0;
+        } catch (Exception e) {
+            log.warn("教训候选丢弃落库失败: id={} error={}", id, e.getMessage());
+            return false;
+        }
+    }
+
+    /** 本会话 PENDING 候选（旧→新，确认卡数据源）。读失败返空集合。 */
+    public List<Map<String, Object>> listPending(String sessionId) {
+        try {
+            return jdbc.queryForList(
+                    "SELECT * FROM lessons_pending WHERE session_id = ? AND status = 'PENDING' ORDER BY id", sessionId);
+        } catch (Exception e) {
+            log.warn("教训候选读取失败（返空）: session={} error={}", sessionId, e.getMessage());
+            return List.of();
+        }
+    }
+
     // ==================== 读取（失败返空） ====================
 
     /** 本会话候选清单（旧→新）。读失败返空集合。 */

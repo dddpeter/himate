@@ -65,6 +65,10 @@ public class HiMateController {
     private final top.dddpeter.himate.db.ProjectStore projectStore;
     /** Agent 回合持久化（最近中断回合查询，会话横幅用）。 */
     private final top.dddpeter.himate.db.AgentTurnStore agentTurnStore;
+    /** 教训候选待确认清单（PLAN-LESSON-CONFIRM-LITE：拉取为主，SSE 推不出去不补推）。 */
+    private final top.dddpeter.himate.db.LessonPendingStore lessonPendingStore;
+    /** 教训候选采纳落盘（PLAN-LESSON-CONFIRM-LITE）。 */
+    private final top.dddpeter.himate.service.LessonAdoptService lessonAdoptService;
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
@@ -75,7 +79,9 @@ public class HiMateController {
                                      top.dddpeter.himate.service.SessionTitleService titleService,
                                      top.dddpeter.himate.service.PromptSuggestionService promptSuggestionService,
                                      top.dddpeter.himate.db.ProjectStore projectStore,
-                                     top.dddpeter.himate.db.AgentTurnStore agentTurnStore) {
+                                     top.dddpeter.himate.db.AgentTurnStore agentTurnStore,
+                                     top.dddpeter.himate.db.LessonPendingStore lessonPendingStore,
+                                     top.dddpeter.himate.service.LessonAdoptService lessonAdoptService) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
@@ -86,6 +92,8 @@ public class HiMateController {
         this.promptSuggestionService = promptSuggestionService;
         this.projectStore = projectStore;
         this.agentTurnStore = agentTurnStore;
+        this.lessonPendingStore = lessonPendingStore;
+        this.lessonAdoptService = lessonAdoptService;
     }
 
     /** 健康检查。 */
@@ -281,6 +289,54 @@ public class HiMateController {
     @PostMapping("/sessions/{sessionId}/compact")
     public Map<String, Object> compactSession(@PathVariable String sessionId) {
         return service.compactSession(sessionId);
+    }
+
+    // ==================== 教训候选确认（PLAN-LESSON-CONFIRM-LITE） ====================
+
+    /** 本会话待确认教训候选（旧→新；拉取为主——蒸馏是收尾后异步跑的，SSE 推不出去不补推）。 */
+    @GetMapping("/sessions/{sessionId}/lessons/pending")
+    public Map<String, Object> listLessonPending(@PathVariable String sessionId) {
+        return Map.of("pending", lessonPendingStore.listPending(sessionId));
+    }
+
+    /** 采纳一条教训候选（body.scope 可覆盖蒸馏误判）：project 落 docs/lessons+AGENTS 指针行、global 落 MEMORY.md；无归属项目降级 global。 */
+    @PostMapping("/lessons/adopt")
+    public Map<String, Object> adoptLesson(@RequestBody Map<String, Object> body) {
+        Long id = asLong("id", body);
+        if (id == null) {
+            throw new IllegalArgumentException("id 必填");
+        }
+        String scope = body.get("scope") == null ? null : String.valueOf(body.get("scope"));
+        String outcome = lessonAdoptService.adopt(id, scope);
+        if (outcome == null) {
+            throw new IllegalArgumentException("候选不存在或已处置: id=" + id);
+        }
+        return Map.of("status", "adopted", "outcome", outcome);
+    }
+
+    /** 丢弃一条教训候选（幂等：不存在/已处置返回 not_found）。 */
+    @PostMapping("/lessons/discard")
+    public Map<String, Object> discardLesson(@RequestBody Map<String, Object> body) {
+        Long id = asLong("id", body);
+        if (id == null) {
+            throw new IllegalArgumentException("id 必填");
+        }
+        return lessonAdoptService.discard(id)
+                ? Map.of("status", "discarded")
+                : Map.of("status", "not_found");
+    }
+
+    /** body 数字参数解析（JSON 数字/字符串两种形态都收）。 */
+    private static Long asLong(String key, Map<String, Object> body) {
+        Object v = body.get(key);
+        if (v instanceof Number n) {
+            return n.longValue();
+        }
+        try {
+            return v == null ? null : Long.parseLong(String.valueOf(v).trim());
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException(key + " 必须是数字: " + v);
+        }
     }
 
     /** 某个检查点的原文：上下文压缩前被移出记忆窗口的原始消息。 */
