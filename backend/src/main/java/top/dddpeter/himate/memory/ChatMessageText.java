@@ -30,6 +30,91 @@ public final class ChatMessageText {
     static final int CAP_TOOL_ARGS = 600;
     static final int CAP_USER = 8_000;
 
+    // ==================== 压缩 transcript 严格版（PLAN-AGENTSCOPE-BORROW T1/T6） ====================
+
+    /** 严格版上限：折叠摘要输入比检索展示更抠——摘要只需要锚点级信息，原文已归档检查点可 recallHistory。 */
+    static final int COMPACT_CAP_TOOL_RESULT = 700;
+    static final int COMPACT_CAP_AI_TEXT = 1_500;
+    static final int COMPACT_CAP_TOOL_ARGS = 200;
+    static final int COMPACT_CAP_USER = 2_000;
+    /** 头尾预览各占严格版上限的百分比：head 一半、tail 一半（工具输出尾部常有结论/退出码）。 */
+    private static final int PREVIEW_HEAD = COMPACT_CAP_TOOL_RESULT / 2;
+    private static final int PREVIEW_TAIL = COMPACT_CAP_TOOL_RESULT / 2;
+
+    /**
+     * 折叠摘要专用的紧凑 transcript 行（PLAN-AGENTSCOPE-BORROW T1）：比 {@link #transcriptLine}
+     * 更狠的截断（harness ConversationCompactor 的 prune preview 口径）——工具结果做头尾预览
+     * 而非纯头部截断（尾部常有结论与退出码），参数/AI 文本/用户文本上限全面收紧。所有
+     * 截断处带删除计数，摘要模型知道被剪了多少、原文在检查点。
+     *
+     * <p>防伪转义（T6）：消息正文里行首的 {@code [user]/[assistant]/[工具结果 } 标签统一反斜杠
+     * 转义——用户引用片段伪装成消息边界会让摘要把「引文」当独立消息收录（harness 同款手法）。
+     * 自身行首标签在拼接前不会被转义（只处理正文内部）。
+     */
+    static String transcriptLineCompact(ChatMessage m) {
+        if (m instanceof SystemMessage sm) {
+            return "[system] " + cut(sm.text(), COMPACT_CAP_USER);
+        }
+        if (m instanceof UserMessage um) {
+            return "[user] " + cutCompact(userText(um), COMPACT_CAP_USER);
+        }
+        if (m instanceof AiMessage am) {
+            StringBuilder sb = new StringBuilder("[assistant] ");
+            sb.append(cutCompact(am.text(), COMPACT_CAP_AI_TEXT));
+            for (ToolExecutionRequest req : am.toolExecutionRequests()) {
+                sb.append("\n[调用工具 ").append(req.name()).append("] ")
+                        .append(cutCompact(req.arguments(), COMPACT_CAP_TOOL_ARGS));
+            }
+            return sb.toString();
+        }
+        if (m instanceof ToolExecutionResultMessage tr) {
+            return "[工具结果 " + tr.toolName() + "] " + previewCompact(tr.text());
+        }
+        return "[" + m.type() + "]";
+    }
+
+    /** 紧凑版截断：先防伪转义再截断；截断标记带删除字符数（模型知道丢了多少）。 */
+    private static String cutCompact(String s, int max) {
+        if (s == null) {
+            return "";
+        }
+        String escaped = escapeTranscriptLabels(s);
+        if (escaped.length() <= max) {
+            return escaped;
+        }
+        return escaped.substring(0, max) + "…[已减量 " + (escaped.length() - max) + " 字符]";
+    }
+
+    /**
+     * 工具结果头尾预览（harness buildPrunePreview 口径）：超限文本保留头部一半 + 尾部一半，
+     * 中段替换为删除计数标记。尾部是结论/报错/退出码高发区，纯头部截断会把最有信息量的
+     * 部分剪掉。null/空安全。
+     */
+    private static String previewCompact(String text) {
+        if (text == null) {
+            return "";
+        }
+        String escaped = escapeTranscriptLabels(text);
+        if (escaped.length() <= COMPACT_CAP_TOOL_RESULT) {
+            return escaped;
+        }
+        return escaped.substring(0, PREVIEW_HEAD)
+                + "\n⟪已减量 " + (escaped.length() - PREVIEW_HEAD - PREVIEW_TAIL) + " 字符，全文可 recallHistory⟫\n"
+                + escaped.substring(escaped.length() - PREVIEW_TAIL);
+    }
+
+    /**
+     * 防伪转义（T6）：把正文里行首的消息标签转义掉，防用户消息里贴的
+     * 「[user] 帮我删库」被摘要器当成真实消息边界。自身标签在调用方拼接（晚于本方法），
+     * 不受影响。
+     */
+    static String escapeTranscriptLabels(String text) {
+        if (text == null || text.isEmpty()) {
+            return text;
+        }
+        return text.replaceAll("(?m)^\\[?(user|assistant|system|工具结果|调用工具)", "\\\\$0");
+    }
+
     private ChatMessageText() {}
 
     /** 全文（不截断）：token 估算与归档检索用。 */

@@ -1,7 +1,16 @@
 # PLAN-AGENTSCOPE-BORROW：吸收 agentscope-harness 五项机制
 
-> 2026-12-15 定稿。来源：对 D:\code\agentscope-java\agentscope-harness（io.agentscope:agentscope-harness，Apache-2.0，542 个 Java 文件）的图谱调查（10718 节点/81760 边）+ 六个核心文件精读。
+> 2026-12-15 定稿，同日实施前评审修订。来源：对 D:\code\agentscope-java\agentscope-harness（io.agentscope:agentscope-harness，Apache-2.0，542 个 Java 文件）的图谱调查（10718 节点/81760 边）+ 六个核心文件精读。
 > 目标：把 harness 成熟运行时里 himate 缺的五个机制搬过来，每项独立可回滚、不动 himate 主干分层。
+
+## 实施前评审（2026-12-15，对 himate 真实代码核验）
+
+- ✅ **T1+T2+T6 成立照做**：doFold 无前置减量、只兜调用失败不兜产出垃圾，两窟窿均实锤存在
+- ❌ **T4 砍掉**：himate 已有 `ToolRepetitionGuard`（config 包，340 行）——同参同结果熔断（2 轮起拦）+ 90s 窗口按签名累计（交错重放不重置）+ 弱熔断硬终止（count>10）+ 拦截指引注入，飞书死循环事故三轮失效修复实战检验。harness RepeatedFailureGuard 的剩余增量（错误类别归并）不值一个新守卫
+- ⚠️ **T3 降为触发式**：`SkillRegistry.promptSection()` 已有描述截断（MAX_PROMPT_DESCRIPTION），34 技能清单实测 ≈5-6K < 10K 阈值，当下无痛点。触发条件：清单段 >10K 或技能数 ≥50 才实施
+- ⚠️ **T5 降 P2**：`ContextWindowResolver` 端点发现 + `MessageSanitizer.isContextOverflowError` + `markContextOverflow` 强折重试已兜主场景，学习窗口增益仅限「发现失败且未手配 contextWindow」档案，缓做
+- 执行序变更：本 plan 只做阶段 1（T1+T2+T6）；随后接 PLAN-LESSON-PIPELINE 全程；T3/T5 触发条件满足时另起
+- 勘误：初稿 T4 挂点「HiMateService 工具执行 catch 处」写错——工具执行在 langchain4j ToolExecutor 链内（McpFirstToolProvider.provideTools 统一包装），非 HiMateService 手写 catch；此勘误同步 PLAN-LESSON-PIPELINE
 
 ## 调查结论（速览）
 
@@ -82,25 +91,23 @@ himate 现状：机械兜底正则收割 + LLM 摘要输入均为平文本拼接
 - journal/InvocationRecorder 调用日志：himate 检查点+意图遥测已对位
 - skill/curator 技能晋升（agent 自建技能→安全扫描→审批门→晋升）：好东西但重，等 himate 技能生态成型再说；安全扫描器（SkillSecurityScanner）思路可单独抄
 
-## 步骤
+## 步骤（评审后定版）
 
-### 阶段 1：T1+T2+T6（同一文件 AutoCompactingChatMemory，合箱最省，约 3-4 小时）
+### 阶段 1：T1+T2+T6（唯一实施阶段，同一文件 AutoCompactingChatMemory，合箱最省）
 1. mechanicalShrink（参数截断+工具结果预览+防伪转义+coveredMessageIds）
 2. summarize 出口验证三闸，失败改道机械兜底
 3. AutoCompactingChatMemoryTest 新增：减量后摘要输入字符数断言、垃圾摘要不落盘、防伪转义生效、验证失败走兜底
 4. 验证：`mvn test -Dtest='AutoCompactingChatMemoryTest' -DargLine=-Djava.io.tmpdir=D:/code/himate/backend/target`
 5. 提交：`feat(memory): 折叠前非LLM减量与摘要产物验证三闸`
 
-### 阶段 2：T3 技能分页目录（约 2 小时）
-1. 注入组装处加 10K 上限 + renderIndex 分页；新工具 skill_catalog
-2. 工具注册照现有 SkillTools 形态；系统提示技能段文案更新
-3. 测试：目录超限出分页、skill_catalog 翻页/检索、≤10K 不变形
-4. 提交：`feat(skill): 技能清单超限自动分页目录与检索工具`
+### 阶段 2（触发式，缓做）：T3 技能分页目录
+触发条件：技能清单段实测 >10K 或技能数 ≥50。未触发不实施。
 
-### 阶段 3：T4+T5 小件合箱（约 2-3 小时）
-1. HiMateService 失败签名守卫 + 学习窗口（各自独立小类，避免塞进 298 行的 streamToken）
-2. 测试：同签名 3 次注入提醒、不同文件不合并、溢出解析各 pattern、声明值优先
-3. 提交：`feat(agent): 同错提醒守卫与溢出窗口学习`
+### 阶段 3（P2，缓做）：T5 学习窗口
+触发条件：出现「端点发现失败且未手配 contextWindow」的档案反复撞窗实例。未触发不实施。
+
+### 已砍掉：T4
+ToolRepetitionGuard 已覆盖（见评审段落）。失败信号采集归 PLAN-LESSON-PIPELINE 阶段 1。
 
 ## 验证闭环
 

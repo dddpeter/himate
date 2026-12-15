@@ -1282,12 +1282,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
             log.info("LLM 分块摘要失败，转入机械兜底: id={} error={}", memoryId, chunkFailed.getMessage());
             summary = null;
         }
-        if (summary == null || summary.isBlank()) {
-            // LLM 摘要失败 → 机械兜底（hermes 的 deterministic fallback summary 口径）：
-            // 正则收割用户诉求/动作/工具调用/文件/报错，套 FOLD_PROMPT 同款小节结构。原实现
-            // 整次作废走退避——慢网关下「超时→退避→输入更大→再超时」无限循环（2026-12-13
-            // 会话 1797077756117-3tlpwp 实证）。机械块虽粗但保证压缩落盘、水位立即回落；
-            // 全无锚点（无诉求、无动作、无工具调用）才保留原失败路径。
+        if (summary == null || summary.isBlank() || !isValidSummary(summary)) {
+            // LLM 摘要失败或产物不合格（三闸拒收：残句/复读/跑题）→ 机械兜底（hermes 的
+            // deterministic fallback summary 口径）：正则收割用户诉求/动作/工具调用/文件/报错，
+            // 套 FOLD_PROMPT 同款小节结构。原实现整次作废走退避——慢网关下
+            // 「超时→退避→输入更大→再超时」无限循环（2026-12-13 会话 1797077756117-3tlpwp
+            // 实证）。机械块虽粗但保证压缩落盘、水位立即回落；全无锚点（无诉求、无动作、
+            // 无工具调用）才保留原失败路径。
+            if (summary != null && !summary.isBlank()) {
+                log.warn("LLM 摘要未过验证三闸（残句/复读/跑题），改道机械兜底: id={} 摘要前 80 字: {}",
+                        memoryId, summary.strip().substring(0, Math.min(80, summary.strip().length())));
+            }
             summary = buildMechanicalFallbackSummary(incrementMessages, currentTask);
             if (summary == null) {
                 log.info("折叠摘要为空/失败且无机械锚点可收割，跳过本次折叠: id={}", memoryId);
@@ -1852,9 +1857,43 @@ public class AutoCompactingChatMemory implements ChatMemory {
     private static String transcript(List<ChatMessage> chunk) {
         StringBuilder sb = new StringBuilder();
         for (ChatMessage m : chunk) {
-            sb.append(ChatMessageText.transcriptLine(m)).append('\n');
+            sb.append(ChatMessageText.transcriptLineCompact(m)).append('\n');
         }
         return sb.toString();
+    }
+
+    // ==================== 摘要产物验证三闸（PLAN-AGENTSCOPE-BORROW T2） ====================
+
+    /** 摘要产物的最小可信长度：低于此值视为无信息量垃圾（截断半截/空转）。 */
+    static final int MIN_VALID_SUMMARY_CHARS = 50;
+    /** 拒答类话术特征（锚定正文开头）：正常摘要以【目标】小节起手，不会以「很抱歉/作为AI」开头。 */
+    private static final java.util.regex.Pattern GARBAGE_PREAMBLE = java.util.regex.Pattern.compile(
+            "^(很抱歉|抱歉|作为.{0,6}(AI|助手|模型)|我无法|无法访问|不能访问)");
+
+    /**
+     * 摘要产物验证三闸（harness SummaryCollection.toValidatedSummary 口径，拒收≠失败）：
+     * ①长度闸：空/低于 {@link #MIN_VALID_SUMMARY_CHARS} 字——空转或被截成残句；
+     * ②复读闸：摘要把 transcript 标签当消息边界整段复读（防伪转义失效的兜底检测）；
+     * ③跑题闸：模型没摘要反而输出拒答类话术（「很抱歉/作为 AI」）。
+     * 任一命中返回 false——调用方改道机械兜底（调用成功但产物不合格与调用失败同路处理）。
+     */
+    static boolean isValidSummary(String summary) {
+        if (summary == null) {
+            return false;
+        }
+        String s = summary.strip();
+        if (s.length() < MIN_VALID_SUMMARY_CHARS) {
+            return false;
+        }
+        // 复读闸：≥3 行以 transcript 标签开头 = 模型在搬运而非摘要（正常摘要不会按行贴标签）
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?m)^\\[(user|assistant|system|工具结果|调用工具)")
+                .matcher(s);
+        int labeled = 0;
+        while (m.find()) {
+            labeled++;
+        }
+        return labeled < 3 && !GARBAGE_PREAMBLE.matcher(s).find();
     }
 
     /**
