@@ -60,6 +60,8 @@ export default function InputArea() {
     setSessionEffort,
     sessionChatModes,
     setSessionChatMode,
+    sessionSkills,
+    setSessionSkills,
     pendingRetry,
     clearPendingRetry,
     updateMessage,
@@ -86,7 +88,12 @@ export default function InputArea() {
   const currentChatMode = sessionChatModes[sessionId] || 'craft'
 
   // ==================== 技能选择器：用户主动指定本轮使用的技能 ====================
-  const [selectedSkills, setSelectedSkills] = useState<string[]>([])
+  // 按会话存（sessionSkills[sessionId]）：InputArea 常驻不 re-key，用组件本地 state 会跨会话串
+  const selectedSkills = sessionSkills[sessionId] ?? []
+  const setSelectedSkills = (updater: string[] | ((prev: string[]) => string[])) => {
+    const prev = sessionSkills[sessionId] ?? []
+    setSessionSkills(sessionId, typeof updater === 'function' ? updater(prev) : updater)
+  }
   const [skillMenuOpen, setSkillMenuOpen] = useState(false)
   const [skillList, setSkillList] = useState<SkillItem[] | null>(null)
   const [skillQuery, setSkillQuery] = useState('')

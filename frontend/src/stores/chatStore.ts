@@ -66,6 +66,8 @@ const ACTIVE_MODELS_KEY = 'himate-active-models'
 /** 每会话选用的推理强度（sessionId → 档位；空串=模型默认） */
 const ACTIVE_EFFORTS_KEY = 'himate-active-efforts'
 const ACTIVE_CHAT_MODES_KEY = 'himate-active-chat-modes'
+/** 每会话指定的技能名（sessionId → 技能名数组；空数组=未指定） */
+const ACTIVE_SKILLS_KEY = 'himate-active-skills'
 /** streaming 标记的过期时间：标签页崩溃残留的标记最多保留 10 分钟 */
 const STREAMING_TTL_MS = 10 * 60 * 1000
 /** 压缩提示的兜底过期时间：流被掐断导致收不到 compacted/compaction_failed 时自动清除 */
@@ -293,6 +295,9 @@ interface ChatState {
   /** 会话级对话模式（ask/plan/craft；空串=craft）。仅存前端选择，服务端粘滞值随请求写回 */
   sessionChatModes: Record<string, string>
   setSessionChatMode: (sessionId: string, mode: string) => void
+  /** 各会话指定的技能名（会话隔离；切会话不串，切回来还在）。空数组=未指定 */
+  sessionSkills: Record<string, string[]>
+  setSessionSkills: (sessionId: string, names: string[]) => void
   /** 各会话最近一次上下文压缩进度（sessionId → notice），顶栏提示用 */
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
@@ -644,10 +649,11 @@ export const useChatStore = create<ChatState>((set, get) => {
    *  整库清空，纯本地存的这三张表全丢（模型选择回落默认）。三表落 app_config KV，
    *  启动时拉回并合并（服务端条目补本地缺失；本地已有条目优先——可能是更新的选择）。 */
   async function hydrateSessionPrefs() {
-    const [models, efforts, modes] = await Promise.all([
+    const [models, efforts, modes, skills] = await Promise.all([
       getConfig('sessionModels'),
       getConfig('sessionEfforts'),
       getConfig('sessionChatModes'),
+      getConfig('sessionSkills'),
     ])
     const parse = (raw: string | null): Record<string, string> | null => {
       if (!raw) return null
@@ -656,6 +662,15 @@ export const useChatStore = create<ChatState>((set, get) => {
     const rModels = parse(models)
     const rEfforts = parse(efforts)
     const rModes = parse(modes)
+    // 技能是数组值（Record<string, string[]>），解析走独立函数避免与上面 string 表混用
+    const parseSkills = (raw: string | null): Record<string, string[]> | null => {
+      if (!raw) return null
+      try {
+        const v = JSON.parse(raw) as unknown
+        return v && typeof v === 'object' ? (v as Record<string, string[]>) : null
+      } catch { return null }
+    }
+    const rSkills = parseSkills(skills)
     const merge = (local: Record<string, string>, remote: Record<string, string> | null) => {
       if (!remote) return local
       const next = { ...remote, ...local }
@@ -666,10 +681,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       sessionModels: merge(get().sessionModels, rModels),
       sessionEfforts: merge(get().sessionEfforts, rEfforts),
       sessionChatModes: merge(get().sessionChatModes, rModes),
+      sessionSkills: rSkills ? { ...rSkills, ...get().sessionSkills } : get().sessionSkills,
     })
     if (rModels) lsSet(ACTIVE_MODELS_KEY, get().sessionModels)
     if (rEfforts) lsSet(ACTIVE_EFFORTS_KEY, get().sessionEfforts)
     if (rModes) lsSet(ACTIVE_CHAT_MODES_KEY, get().sessionChatModes)
+    if (rSkills) lsSet(ACTIVE_SKILLS_KEY, get().sessionSkills)
   }
 
   return {
@@ -696,6 +713,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     sessionModels: lsGet<Record<string, string>>(ACTIVE_MODELS_KEY, {}),
     sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
     sessionChatModes: lsGet<Record<string, string>>(ACTIVE_CHAT_MODES_KEY, {}),
+    sessionSkills: lsGet<Record<string, string[]>>(ACTIVE_SKILLS_KEY, {}),
     compactions: {},
 
     loadProjects: async () => {
@@ -778,6 +796,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           void putConfig('sessionModels', JSON.stringify(s.sessionModels))
           void putConfig('sessionEfforts', JSON.stringify(s.sessionEfforts))
           void putConfig('sessionChatModes', JSON.stringify(s.sessionChatModes))
+          void putConfig('sessionSkills', JSON.stringify(s.sessionSkills))
         }, 600)
       }
     })(),
@@ -800,6 +819,15 @@ export const useChatStore = create<ChatState>((set, get) => {
       const next = { ...get().sessionChatModes, [sessionId]: mode }
       lsSet(ACTIVE_CHAT_MODES_KEY, next)
       set({ sessionChatModes: next })
+      get().pushSessionPrefs()
+    },
+
+    setSessionSkills: (sessionId, names) => {
+      const next = { ...get().sessionSkills }
+      if (names.length) next[sessionId] = names
+      else delete next[sessionId] // 空数组=未指定，删键防 map 无限增长
+      lsSet(ACTIVE_SKILLS_KEY, next)
+      set({ sessionSkills: next })
       get().pushSessionPrefs()
     },
 
@@ -1437,7 +1465,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     removeSession: (id) => {
-      const { sessions, sessionId, messagesBySession, sessionModels, sessionEfforts, sessionChatModes } = get()
+      const { sessions, sessionId, messagesBySession, sessionModels, sessionEfforts, sessionChatModes, sessionSkills } = get()
       const list = sessions.filter((s) => s.id !== id)
       lsDel(MSGS_KEY_PREFIX + id)
       const { [id]: _removed, ...restCache } = messagesBySession
@@ -1446,22 +1474,24 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { [id]: _m, ...restModels } = sessionModels
       const { [id]: _e, ...restEfforts } = sessionEfforts
       const { [id]: _cm, ...restChatModes } = sessionChatModes
+      const { [id]: _sk, ...restSkills } = sessionSkills
       lsSet(ACTIVE_MODELS_KEY, restModels)
       lsSet(ACTIVE_EFFORTS_KEY, restEfforts)
+      lsSet(ACTIVE_SKILLS_KEY, restSkills)
       if (list.length === 0) {
         // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
-        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes })
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },
