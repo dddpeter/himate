@@ -58,7 +58,8 @@ public class LlmUsageStatsStore {
     public record LlmCallRecord(String profileId, String provider, String protocol, String model,
                                 boolean thinkingEnabled, String reasoningEffort, long durationMs,
                                 Long inputTokens, Long outputTokens, Long cachedTokens,
-                                Long reasoningTokens, Long totalTokens, boolean success, String error) {
+                                Long reasoningTokens, Long totalTokens, boolean success, String error,
+                                 String sessionId, String turnId) {
     }
 
     /**
@@ -69,12 +70,14 @@ public class LlmUsageStatsStore {
             jdbc.update("""
                     INSERT INTO llm_call_stats (ts, profile_id, provider, protocol, model, thinking_enabled,
                                                 reasoning_effort, duration_ms, input_tokens, output_tokens,
-                                                cached_tokens, reasoning_tokens, total_tokens, success, error)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                                cached_tokens, reasoning_tokens, total_tokens, success, error,
+                                                session_id, turn_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     System.currentTimeMillis(), r.profileId(), r.provider(), r.protocol(), r.model(),
                     r.thinkingEnabled() ? 1 : 0, r.reasoningEffort(), Math.max(0, r.durationMs()),
                     r.inputTokens(), r.outputTokens(), r.cachedTokens(), r.reasoningTokens(),
-                    r.totalTokens(), r.success() ? 1 : 0, clamp(r.error()));
+                    r.totalTokens(), r.success() ? 1 : 0, clamp(r.error()),
+                    r.sessionId(), r.turnId());
             maybePrune("llm_call_stats");
         } catch (Exception e) {
             log.warn("LLM 用量落库失败（不影响调用）: {}", e.getMessage());
@@ -283,7 +286,7 @@ public class LlmUsageStatsStore {
             return jdbc.queryForList("""
                     SELECT ts, provider, protocol, model, thinking_enabled, reasoning_effort,
                            duration_ms, input_tokens, output_tokens, cached_tokens,
-                           reasoning_tokens, total_tokens, success, error
+                           reasoning_tokens, total_tokens, success, error, session_id, turn_id
                     FROM llm_call_stats WHERE ts >= ?
                     ORDER BY ts DESC, id DESC LIMIT ? OFFSET ?""", fromTs, limit, offset);
         } catch (Exception e) {

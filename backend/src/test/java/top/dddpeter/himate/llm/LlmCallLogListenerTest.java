@@ -27,6 +27,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** {@link LlmCallLogListener} 契约：日志失败绝不上抛（拖垮聊天链路）、attributes 缺失时静默降级。 */
@@ -208,6 +209,38 @@ class LlmCallLogListenerTest {
         assertEquals(0, row.get("success"));
         assertTrue(((String) row.get("error")).contains("上游超时"));
         assertEquals("智谱", row.get("provider"));
+    }
+
+    /** P1-6 归属链路：transformer 线程 setCurrent → onRequest 同线程读走转存 attributes → 落库行带会话/回合。 */
+    @Test
+    void 落库_归属贯穿_threadLocal塞入经attributes落库() {
+        LlmUsageStatsStore store = newStore();
+        var listener = new LlmCallLogListener("p1", "openai", "智谱", false, store);
+        ChatRequest request = request();
+        Map<Object, Object> attributes = new HashMap<>();
+        top.dddpeter.himate.llm.LlmCallLogListener.setCurrent("s-attr", "t-attr");
+        listener.onRequest(new ChatModelRequestContext(request, provider(), attributes));
+        listener.onResponse(new ChatModelResponseContext(
+                ChatResponse.builder()
+                        .aiMessage(AiMessage.from("ok"))
+                        .metadata(ChatResponseMetadata.builder().modelName("glm-5")
+                                .tokenUsage(new TokenUsage(1, 1)).build())
+                        .build(),
+                request, provider(), attributes));
+        Map<String, Object> row = singleRow(store);
+        assertEquals("s-attr", row.get("session_id"), "会话归属应落库");
+        assertEquals("t-attr", row.get("turn_id"), "回合归属应落库");
+
+        // 旁路调用（未 setCurrent / 已被读走）→ 归属 NULL，不炸
+        Map<Object, Object> attributes2 = new HashMap<>();
+        listener.onRequest(new ChatModelRequestContext(request, provider(), attributes2));
+        listener.onError(new ChatModelErrorContext(
+                new IllegalStateException("错"), request, provider(), attributes2));
+        List<Map<String, Object>> rows = store.llmCalls(0L, 10, 0);
+        assertEquals(2, rows.size(), "两行");
+        // llmCalls 按 ts DESC, id DESC——后落的失败回调行在前（索引 0），归属为 NULL 不炸
+        assertNull(rows.get(0).get("session_id"), "失败回调无会话归属");
+        assertNull(rows.get(0).get("turn_id"), "失败回调无回合归属");
     }
 
     @Test

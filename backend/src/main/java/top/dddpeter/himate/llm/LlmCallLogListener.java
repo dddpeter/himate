@@ -38,6 +38,30 @@ public class LlmCallLogListener implements ChatModelListener {
     static final Object ATTR_MESSAGE_COUNT = "himate.callLog.messageCount";
     /** 请求级推理强度（OpenAI 兼容协议从请求参数读；Anthropic 恒为 null）。 */
     static final Object ATTR_REASONING_EFFORT = "himate.callLog.reasoningEffort";
+    /** 会话归属（P1-6）：transformer 在请求构建线程上塞入，onRequest 同线程读走转存 attributes。 */
+    static final Object ATTR_SESSION_ID = "himate.callLog.sessionId";
+    /** 回合归属（P1-6，agent_turns.id；无活跃回合为 null）。 */
+    static final Object ATTR_TURN_ID = "himate.callLog.turnId";
+
+    /**
+     * 一次调用的会话/回合归属（P1-6）。调用方（AssistantRegistry 的 transformer）在
+     * 请求构建线程上 {@link #setCurrent} 塞入——transformer 与每轮请求构建同线程执行
+     * （含流式第 2+ 轮跑在 HTTP 回调线程上的场景，memoryId 是唯一可靠通道，与
+     * CURRENT_SESSION_ID 同款坑），onRequest 同线程顺序读走即清。
+     *
+     * @param sessionId 会话 id（memoryId.toString）；null 表示无归属（旁路调用）
+     * @param turnId    活跃回合 id；无活跃回合（闲聊会话）为 null
+     */
+    public record Attribution(String sessionId, String turnId) {
+    }
+
+    /** 归属传递的线程通道：请求构建线程设、onRequest 同线程读走即清（防线程池残留）。 */
+    private static final ThreadLocal<Attribution> CURRENT = new ThreadLocal<>();
+
+    /** transformer 侧入口：塞当前线程的调用归属（onRequest 消费后即清）。 */
+    public static void setCurrent(String sessionId, String turnId) {
+        CURRENT.set(new Attribution(sessionId, turnId));
+    }
 
     private final String profileId;
     private final String protocol;
@@ -64,7 +88,16 @@ public class LlmCallLogListener implements ChatModelListener {
             context.attributes().put(ATTR_START_NANOS, System.nanoTime());
             context.attributes().put(ATTR_MESSAGE_COUNT, context.chatRequest().messages().size());
             context.attributes().put(ATTR_REASONING_EFFORT, reasoningEffortOf(context));
+            // P1-6 归属捕获：transformer 在请求构建线程上塞入 ThreadLocal，本回调同线程
+            // 顺序执行读走即清（防线程池复用串会话）；attributes 贯穿整个请求生命周期。
+            Attribution attr = CURRENT.get();
+            CURRENT.remove();
+            if (attr != null) {
+                context.attributes().put(ATTR_SESSION_ID, attr.sessionId());
+                context.attributes().put(ATTR_TURN_ID, attr.turnId());
+            }
         } catch (Exception e) {
+            CURRENT.remove();
             CALL_LOG.debug("LLM 调用日志请求期记录失败（忽略）: {}", e.toString());
         }
     }
@@ -105,7 +138,9 @@ public class LlmCallLogListener implements ChatModelListener {
             }
             record(new LlmUsageStatsStore.LlmCallRecord(
                     profileId, providerName, protocol, model, thinkingOn, effort, costMs,
-                    in, out, cached, reasoning, total, true, null));
+                    in, out, cached, reasoning, total, true, null,
+                    stringAttr(context.attributes(), ATTR_SESSION_ID),
+                    stringAttr(context.attributes(), ATTR_TURN_ID)));
             CALL_LOG.info("LLM 调用: profile={} protocol={} model={} 消息={} 耗时={}ms tokens(in/out/total)={}/{}/{}",
                     profileId, protocol, model,
                     messageCount == null ? -1 : messageCount,
@@ -127,7 +162,9 @@ public class LlmCallLogListener implements ChatModelListener {
             String error = String.valueOf(context.error());
             record(new LlmUsageStatsStore.LlmCallRecord(
                     profileId, providerName, protocol, model, thinkingOn(effort), effort, costMs,
-                    null, null, null, null, null, false, error));
+                    null, null, null, null, null, false, error,
+                    stringAttr(context.attributes(), ATTR_SESSION_ID),
+                    stringAttr(context.attributes(), ATTR_TURN_ID)));
             CALL_LOG.warn("LLM 调用失败: profile={} protocol={} model={} 耗时={}ms error={}",
                     profileId, protocol, model, costMs, error);
         } catch (Exception e) {
@@ -155,6 +192,12 @@ public class LlmCallLogListener implements ChatModelListener {
             return params.reasoningEffort();
         }
         return null;
+    }
+
+    /** P1-6 归属读取：attributes 缺失（旁路调用/未接线链路/demo 模型）返回 null。 */
+    private static String stringAttr(java.util.Map<Object, Object> attributes, Object key) {
+        Object value = attributes.get(key);
+        return value instanceof String s ? s : null;
     }
 
     private static String effortOf(java.util.Map<Object, Object> attributes) {
