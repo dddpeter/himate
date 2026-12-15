@@ -19,7 +19,7 @@
 | 5 | 一次性清孤儿脚本 | G2 存量 | 小 | 中（误删需回滚） | P1 |
 | 6 | llm_call_stats 加 session_id/turn_id 列 | G4 | 中 | 低 | P1 |
 | 6 | 崩溃对账 eval 扩展 | G7 | 中 | 低 | P1 |
-| 7 | 审批持久化（durable interaction） | G5 | 大 | 中 | P2（待议） |
+| 7 | 审批持久化（durable interaction） | G5 | 大 | 中 | ~~P2（待议）~~ **已否决（2026-12-15 师兄拍板）** |
 | 8 | 提交幂等（requestId 判重） | 评审新增 | 中 | 中 | P2（待议） |
 | 9 | 事件 cursor 回放 | 事件流 | 大 | 高 | P3（待议） |
 
@@ -116,7 +116,9 @@ public void replace(String sessionId, List<TodoItem> items) {
 **验收**：测试绿；作为发版前全量的一部分
 **注意**：需要真实 LLM 调用（与 IntentEvalTest 同款约束），排期时考虑网关稳定性。
 
-## 八、P2（待议）：审批持久化（durable interaction）
+## 八、P2（已否决 2026-12-15）：审批持久化（durable interaction）
+
+> **师兄拍板：不做。** ShellConfirmService 全内存、重启 EXPIRED 是刻意取舍——单机场景等待条件恢复价值不抵改动量（前后端+安全面），以下草案仅留档。
 
 **评审判断**：agentscope 证明「审批等待条件落盘 + respond 幂等 + 应用层鉴权」可兼得安全与跨天审批。himate 的 ShellConfirmService 全内存,重启 EXPIRED 是刻意取舍——但「审批**请求**持久 + respond 幂等」不需全套 Brain-Hands,值得做。
 **改法草案**（待师兄拍板）：
