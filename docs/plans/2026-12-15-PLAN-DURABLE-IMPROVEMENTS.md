@@ -20,8 +20,8 @@
 | 6 | llm_call_stats 加 session_id/turn_id 列 | G4 | 中 | 低 | P1 |
 | 6 | 崩溃对账 eval 扩展 | G7 | 中 | 低 | P1 |
 | 7 | 审批持久化（durable interaction） | G5 | 大 | 中 | ~~P2（待议）~~ **已否决（2026-12-15 师兄拍板）** |
-| 8 | 提交幂等（requestId 判重） | 评审新增 | 中 | 中 | P2（待议） |
-| 9 | 事件 cursor 回放 | 事件流 | 大 | 高 | P3（待议） |
+| 8 | 提交幂等（requestId 判重） | 评审新增 | 中 | 中 | ~~P2（待议）~~ **暂缓（2026-12-15 师兄拍板）** |
+| 9 | 事件 cursor 回放 | 事件流 | 大 | 高 | ~~P3（待议）~~ **已否决（2026-12-15 师兄拍板）** |
 
 P0 = 正确性补强，任何口径下都是对的；P1 = 有价值、可排期；P2/P3 = 待议项，需师兄拍板后再动。
 
@@ -128,7 +128,9 @@ public void replace(String sessionId, List<TodoItem> items) {
 **不做**：不跨进程携带授权（重启后仍需人工点头）——这是与 agentscope 全套 durable interaction 的本质区别,himate 只恢复「等待条件」,不恢复「授权」。
 **改动量大，涉及前后端+安全面，单独立项**。
 
-## 九、P2（待议）：提交幂等（requestId 判重）
+## 九、P2（暂缓 2026-12-15）：提交幂等（requestId 判重）
+
+> **师兄拍板：暂缓。** 无重复提交实测案例，属风险推演；哪天观测到重复消息/重复扣费再立项，草案留档。
 
 **评审判断**:agentscope 的 requestId 幂等解决「提交成功但响应丢失」类问题。himate 前端 SSE 断线重发、插话队列 16 条上限、出箱重入等场景存在真实重复提交风险,但日常对话流「新消息即新任务」是主形态,全量引入可能过度。
 **改法草案**（待师兄拍板）：
@@ -137,7 +139,9 @@ public void replace(String sessionId, List<TodoItem> items) {
 - 不引入 requestId 冲突检测（同 ID 不同内容 = 仍接受，弱化版,避免网络重试报错激怒用户）
 **改动量中，需评估前端 useSSE 重发链路,单独立项**。
 
-## 十、P3（待议）：事件 cursor 回放
+## 十、P3（已否决 2026-12-15）：事件 cursor 回放
+
+> **师兄拍板：不做。** 单机场景 StreamHub replayBuffer + 确认卡补发 + 前端 3s 轮询已够用；飞书补投递丢附件属飞书通道独立任务，不混 durable 主题。
 
 **评审判断**：agentscope 的 cursor + snapshot + revision 是分布式事件流的正解,但 himate SSE join + 3s 轮询补投递在单机场景够用；且前端记忆里有「飞书补投递丢附件」事故根因（catchUpOne 重建 InboundMessage 附件全丢）——事件 cursor 模型下结构性不会发生,但那是飞书通道的事,与 chat 流无关。
 **不做**:chat 流的 cursor 回放——除非未来出现「多端同步观看历史流」需求,单机双窗口同看已由 StreamHub 覆盖。
