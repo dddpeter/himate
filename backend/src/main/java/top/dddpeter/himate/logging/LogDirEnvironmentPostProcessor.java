@@ -18,6 +18,13 @@ import java.nio.file.Path;
  */
 public class LogDirEnvironmentPostProcessor implements EnvironmentPostProcessor, Ordered {
 
+    /** 文件基名属性（logback-spring.xml 的 springProperty 读它；dev 形态为 himate-dev）。 */
+    public static final String FILE_BASE_PROPERTY = "himate.log.filebase";
+    /** 生产（jar 加载）的文件基名。 */
+    public static final String PROD_FILE_BASE = "himate";
+    /** dev（target/classes 加载，mvn spring-boot:run / IDE）的文件基名：与生产日志分流，避免互踩。 */
+    public static final String DEV_FILE_BASE = "himate-dev";
+
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
         String raw = environment.getProperty(LogPaths.PROPERTY);
@@ -29,6 +36,25 @@ public class LogDirEnvironmentPostProcessor implements EnvironmentPostProcessor,
         // 同时写系统属性：logback 若不走 springProperty 兜底也能取到
         System.setProperty(LogPaths.PROPERTY, value);
         environment.getSystemProperties().put(LogPaths.PROPERTY, value);
+        // 运行形态分流：dev 与生产写不同文件基名（测试类路径下同样按 dev 处理）
+        String base = isDevCodeSource() ? DEV_FILE_BASE : PROD_FILE_BASE;
+        System.setProperty(FILE_BASE_PROPERTY, base);
+        environment.getSystemProperties().put(FILE_BASE_PROPERTY, base);
+    }
+
+    /**
+     * 按本类加载来源判定运行形态：target/classes = dev，jar = 生产。
+     * 探测失败按生产处理（保守：生产文件名不变）。
+     */
+    private static boolean isDevCodeSource() {
+        try {
+            Path codeSource = Path.of(LogDirEnvironmentPostProcessor.class
+                    .getProtectionDomain().getCodeSource().getLocation().toURI());
+            return codeSource.getFileName() != null
+                    && codeSource.getFileName().toString().equals("classes");
+        } catch (Exception e) {
+            return false;
+        }
     }
 
     @Override

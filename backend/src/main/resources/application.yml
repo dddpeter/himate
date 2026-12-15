@@ -171,7 +171,9 @@ openviking:
   search-limit: ${OPENVIKING_SEARCH_LIMIT:5}
 
 # 日志
-# 输出：控制台 + himate.log（全量）+ himate-error.log（仅 ERROR），滚动见 logback-spring.xml
+# 输出：控制台 + <基名>.log（全量）+ <基名>-error.log（仅 ERROR），滚动见 logback-spring.xml
+# 基名：dev（mvn spring-boot:run / IDE，从 target/classes 加载）为 himate-dev，生产（jar）为 himate——
+# 两者同目录共存互不踩踏；由 LogDirEnvironmentPostProcessor 在日志初始化前按运行形态自动写入，无需配置
 # 目录：默认 ~/.himate/logs，可用环境变量 HIMATE_LOG_DIR 或管理界面「设置 → 运行环境」切换
 #（界面保存在 SQLite，保存后即时生效；env 一旦被界面覆盖就不再生效）
 himate:

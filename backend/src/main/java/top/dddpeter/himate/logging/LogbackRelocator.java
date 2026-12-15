@@ -61,19 +61,21 @@ public class LogbackRelocator {
         return changed > 0;
     }
 
-    /** 判断 appender 对应哪个基名：优先看名字，名字缺失/不符时回退看当前文件名。 */
+    /**
+     * 判断 appender 对应哪个基名：优先看当前文件名提取（取末段「基名.log」，保住
+     * {@code himate-dev} 等形态后缀），提取不出时按 appender 名字回退到生产基名。
+     */
     static String baseFor(RollingFileAppender<ILoggingEvent> appender) {
-        if (ERROR_FILE_BASE.equals(appender.getName())) {
-            return ERROR_FILE_BASE;
-        }
         String file = currentFile(appender);
         if (file != null) {
             String name = file.replace('\\', '/');
-            if (name.endsWith("/" + ERROR_FILE_BASE + ".log") || name.endsWith("/" + ERROR_FILE_BASE + ".log.gz")) {
-                return ERROR_FILE_BASE;
+            int slash = name.lastIndexOf('/');
+            String fileName = slash >= 0 ? name.substring(slash + 1) : name;
+            if (fileName.endsWith(".log") && fileName.length() > ".log".length()) {
+                return fileName.substring(0, fileName.length() - ".log".length());
             }
         }
-        return APP_FILE_BASE;
+        return ERROR_FILE_BASE.equals(appender.getName()) ? ERROR_FILE_BASE : APP_FILE_BASE;
     }
 
     /** 读取 appender 当前文件名：无滚动策略时 {@code getFile()} 会 NPE，故兜底返回 null。 */

@@ -145,6 +145,24 @@ class LogbackRelocatorTest {
     }
 
     @Test
+    void dev基名重定向后保真() throws Exception {
+        Path oldDir = Files.createDirectories(tempDir.resolve("old5"));
+        Path newDir = Files.createDirectories(tempDir.resolve("new5"));
+        LoggerContext ctx = newContext("dev");
+        // dev 形态：文件基名是 himate-dev（appender 名仍是 FILE——名字只兜底，不再参与基名判定）
+        addAppender(ctx, oldDir, "FILE", LogDirEnvironmentPostProcessor.DEV_FILE_BASE);
+
+        new LogbackRelocator().relocate(ctx, newDir);
+
+        RollingFileAppender<ILoggingEvent> after = appender(ctx, "FILE");
+        assertTrue(after.getFile().endsWith(LogDirEnvironmentPostProcessor.DEV_FILE_BASE + ".log"),
+                "dev 基名重定向后应保真: " + after.getFile());
+        SizeAndTimeBasedRollingPolicy<?> policy = (SizeAndTimeBasedRollingPolicy<?>) after.getRollingPolicy();
+        assertTrue(policy.getFileNamePattern().contains(LogDirEnvironmentPostProcessor.DEV_FILE_BASE),
+                "dev 滚动模板应保真: " + policy.getFileNamePattern());
+    }
+
+    @Test
     void 名字缺失时按文件名识别基名() throws Exception {
         Path oldDir = Files.createDirectories(tempDir.resolve("old4"));
         Path newDir = Files.createDirectories(tempDir.resolve("new4"));
