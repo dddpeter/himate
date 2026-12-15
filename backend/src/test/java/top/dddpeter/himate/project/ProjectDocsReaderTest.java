@@ -74,8 +74,25 @@ class ProjectDocsReaderTest {
         String longText = "长".repeat(ProjectDocsReader.MAX_FILE_CHARS + 100);
         Files.writeString(dir.resolve("README.md"), longText);
         String section = reader.sectionFor(dir);
-        assertTrue(section.contains("过长已截断"));
+        assertTrue(section.contains("中段省略"));
         assertFalse(section.contains(longText));
+    }
+
+    @Test
+    void 长文档截断保留头部与尾部指针区() {
+        // AGENTS.md 实况：约定正文在前、教训指针行追加在尾部——纯头部截断会让指针永远不可见
+        String tail = "\n- 教训: docs/lessons/2026-12-xxx.md（含踩坑与正确做法，按需读取）";
+        String raw = "A".repeat(12000 - tail.length()) + tail;
+        String clamped = ProjectDocsReader.clampForTest(raw, 8000);
+        // 头部约定正文保留（前 6000 字符原样）
+        assertEquals("A".repeat(6000), clamped.substring(0, 6000));
+        // 尾部指针行保留（教训可达性的生命线），且按整行边界对齐不腰斩
+        assertTrue(clamped.endsWith("按需读取）"),
+                "截断必须保留尾部: " + clamped.substring(clamped.length() - 80));
+        // 总长不超限（省略标记计入预算）
+        assertTrue(clamped.length() <= 8000 + 40);
+        // 短文档原样返回
+        assertEquals("短内容", ProjectDocsReader.clampForTest("短内容", 8000));
     }
 
     @Test

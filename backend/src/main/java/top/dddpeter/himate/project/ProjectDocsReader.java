@@ -140,6 +140,29 @@ public class ProjectDocsReader {
     }
 
     private static String clamp(String s, int maxChars) {
-        return s.length() <= maxChars ? s : s.substring(0, maxChars) + "\n…（过长已截断）";
+        return clampForTest(s, maxChars);
+    }
+
+    /**
+     * 截断（保头 + 保尾）：长文档前部是约定正文、尾部可能追加教训指针行（LessonAdoptService
+     * appendAgentsPointer）——纯头部截断会把指针行恰好截掉，教训注入失效。头 3/4 保约定正文、
+     * 尾 1/4 按整行边界对齐保指针区，省略标记计入预算。
+     */
+    static String clampForTest(String s, int maxChars) {
+        if (s.length() <= maxChars) {
+            return s;
+        }
+        String marker = "\n…（中段省略 " + (s.length() - maxChars) + " 字符）…\n";
+        int tailBudget = maxChars / 4;
+        // 尾部向前找整行起点，指针行不腰斩
+        int tailStart = Math.max(maxChars / 4 * 3, s.length() - tailBudget);
+        while (tailStart > 0 && s.charAt(tailStart) != '\n') {
+            tailStart--;
+        }
+        if (tailStart == 0) {
+            // 找不到行边界退回纯尾部窗口
+            tailStart = s.length() - tailBudget;
+        }
+        return s.substring(0, maxChars / 4 * 3) + marker + s.substring(tailStart);
     }
 }
