@@ -591,6 +591,17 @@ public class AgentTurnStore {
         }
     }
 
+    /** 删除会话时级联清回合（HiMateService.deleteSession 调用；会话生成中拒绝在上游已挡）。 */
+    public int deleteBySession(String sessionId) {
+        try {
+            checkId(sessionId, "非法的 sessionId");
+            return jdbc.update("DELETE FROM agent_turns WHERE session_id = ?", sessionId);
+        } catch (Exception e) {
+            log.warn("级联删除回合失败: session={} error={}", sessionId, e.getMessage());
+            return 0;
+        }
+    }
+
     private static void checkId(String id, String message) {
         if (id == null || !SessionMetaStore.SAFE_ID.matcher(id).matches()) {
             throw new IllegalArgumentException(message);

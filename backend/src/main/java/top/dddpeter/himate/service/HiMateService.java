@@ -55,6 +55,7 @@ public class HiMateService {
     private final AgentRoundTracker roundTracker;
     /** Agent 回合持久化（日志性质：落盘失败不影响对话）。 */
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
+    private final top.dddpeter.himate.db.TodoStore todoStore;
     /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
     private final StopSignalRegistry stopSignals;
     /** 在途 LLM 流取消表（真停止·物理掐断）：cancelStream 经它关流断连。 */
@@ -141,6 +142,7 @@ public class HiMateService {
                                   top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                   AgentRoundTracker roundTracker,
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
+                                  top.dddpeter.himate.db.TodoStore todoStore,
                                   StopSignalRegistry stopSignals,
                                   top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
@@ -163,6 +165,7 @@ public class HiMateService {
         this.sessionMetaStore = sessionMetaStore;
         this.roundTracker = roundTracker;
         this.turnStore = turnStore;
+        this.todoStore = todoStore;
         this.stopSignals = stopSignals;
         this.llmCancellation = llmCancellation;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
@@ -3221,6 +3224,8 @@ public class HiMateService {
         registry.clearSession(sessionId);
         sessionMessageStore.delete(sessionId);
         sessionMetaStore.deleteSession(sessionId);
+        todoStore.deleteBySession(sessionId);
+        turnStore.deleteBySession(sessionId);
         imageSticky.remove(sessionId);
         pendingImagePrompts.remove(sessionId);
         pendingMediaKinds.remove(sessionId);
