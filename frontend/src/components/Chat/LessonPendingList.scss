@@ -1,0 +1,142 @@
+/* 教训候选轻提示（PLAN-LESSON-CONFIRM-LITE）：消息流顶部、默认折叠一行、展开逐条确认。
+ * 令牌全走 src/index.scss 的 CSS 变量，不硬编码颜色。 */
+.lesson-pending {
+  margin: 8px 24px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+@media (max-width: 768px) {
+  .lesson-pending {
+    margin: 8px 10px 0;
+  }
+}
+
+.lesson-pending__header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  text-align: left;
+  width: 100%;
+}
+
+.lesson-pending__header:hover {
+  border-color: var(--color-primary);
+}
+
+.lesson-pending__dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  flex-shrink: 0;
+  animation: lesson-pending-breathe 2s ease-in-out infinite;
+}
+
+@keyframes lesson-pending-breathe {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+
+.lesson-pending__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.lesson-pending__item {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.lesson-pending__item-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  font-size: var(--chat-font-size, 13.5px);
+  color: var(--color-text-primary);
+}
+
+.lesson-pending__scope {
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.75);
+  padding: 1px 8px;
+  border-radius: 10px;
+  border: 1px solid var(--color-border);
+  color: var(--color-text-secondary);
+  flex-shrink: 0;
+}
+
+.lesson-pending__scope[data-scope='project'] {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.lesson-pending__confidence {
+  margin-left: auto;
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.75);
+  color: var(--color-text-tertiary);
+  flex-shrink: 0;
+}
+
+.lesson-pending__item-body {
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
+  color: var(--color-text-secondary);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.lesson-pending__item-outcome {
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.85);
+  color: var(--color-success, var(--color-primary));
+  word-break: break-all;
+}
+
+.lesson-pending__actions {
+  display: flex;
+  gap: 8px;
+}
+
+.lesson-pending__btn {
+  padding: 3px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--color-border);
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.85);
+  cursor: pointer;
+}
+
+.lesson-pending__btn:hover:not(:disabled) {
+  border-color: var(--color-primary);
+  color: var(--color-primary);
+}
+
+.lesson-pending__btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.lesson-pending__btn--adopt {
+  color: var(--color-primary);
+  border-color: var(--color-primary);
+}
+
+.lesson-pending__btn--rescope {
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.78);
+}

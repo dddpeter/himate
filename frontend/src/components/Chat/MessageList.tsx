@@ -5,7 +5,17 @@ import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
 import MessageItem from './MessageItem'
 import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
+import { LessonPendingList } from './LessonPendingList'
 import './MessageList.scss';
+
+/** 教训候选拉取触发器：会话进入（sessionId 变化）时拉一次历史遗留候选（无渲染输出）。 */
+function LessonCandidateLoader({ sessionId, onLoad }: { sessionId: string; onLoad: () => void }) {
+  useEffect(() => {
+    onLoad()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessionId])
+  return null
+}
 
 /** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。 */
 function DraftOwnerPicker() {
@@ -75,7 +85,7 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
 const COLLAPSE_PAGE = 20
 
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId, requestRetry, compactions, activeStreams, dismissedStreams } = useChatStore()
+  const { messages, streamingSessions, sessionId, requestRetry, compactions, activeStreams, dismissedStreams, lessonCandidates, refreshLessonCandidates, removeLessonCandidate } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
   // 压缩横幅只认「进行中/终态未过期」的通知；终态由 ChatWindow 既有定时器清理
   const compactionNotice = compactions[sessionId]
@@ -344,6 +354,13 @@ export default function MessageList() {
     <div className="message-list">
       {/* 上下文压缩进度横幅：压缩/失败/完成三态（顶栏小字看不见，消息流顶部必须可见） */}
       {bannerNotice && <CompactionBanner notice={bannerNotice} />}
+      {/* 待确认教训候选（拉取为主）：默认折叠一行轻提示，展开逐条采纳/丢弃（PLAN-LESSON-CONFIRM-LITE） */}
+      <LessonPendingList
+        candidates={lessonCandidates[sessionId] ?? []}
+        onResolved={(id) => removeLessonCandidate(sessionId, id)}
+      />
+      {/* 会话进入时拉一次（历史遗留候选）；回合结束的补拉在 useSSE done 处 */}
+      <LessonCandidateLoader onLoad={() => refreshLessonCandidates(sessionId)} sessionId={sessionId} />
       {/* 折叠提示：还有多少条更早消息未渲染（上滑到顶自动加载下一页） */}
       {hiddenCount > 0 && (
         <div className="message-list__earlier" role="status">

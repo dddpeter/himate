@@ -1,11 +1,12 @@
 import { create } from 'zustand'
-import type { ChatRequest, CompactionNotice, ConfirmRequest, Message, ToolCall, TurnSegment } from '../types'
+import type { ChatRequest, CompactionNotice, ConfirmRequest, LessonCandidate, Message, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   archiveProject as archiveProjectApi,
   createProject,
   deleteProject,
   fetchActiveStreams,
+  fetchLessonPending,
   fetchPresenceCount,
   fetchProjects,
   fetchServerSessions,
@@ -309,6 +310,12 @@ interface ChatState {
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
   setCompaction: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
+  /** 各会话待确认教训候选（sessionId → 候选列表；拉取为主，PLAN-LESSON-CONFIRM-LITE） */
+  lessonCandidates: Record<string, LessonCandidate[]>
+  /** 拉取某会话的待确认教训候选（失败静默返空）；候选处置后本地移除 */
+  refreshLessonCandidates: (sessionId: string) => void
+  /** 采纳/丢弃后本地移除一条候选（不再请求服务端） */
+  removeLessonCandidate: (sessionId: string, id: number) => void
   /** 待执行的重试：错误气泡按钮置入，InputArea（唯一 streamChat 持有方）消费后清除 */
   pendingRetry: { sessionId: string; messageId: string } | null
   requestRetry: (sessionId: string, messageId: string) => void
@@ -847,6 +854,20 @@ export const useChatStore = create<ChatState>((set, get) => {
         delete next[sessionId]
       }
       set({ compactions: next })
+    },
+
+    lessonCandidates: {},
+    refreshLessonCandidates: (sessionId) => {
+      void (async () => {
+        const items = await fetchLessonPending(sessionId)
+        // 返回空也可能是「处置完了一条不剩」：写空数组让组件消失，而非保留旧值
+        const st = useChatStore.getState()
+        set({ lessonCandidates: { ...st.lessonCandidates, [sessionId]: items } })
+      })()
+    },
+    removeLessonCandidate: (sessionId, id) => {
+      const current = get().lessonCandidates[sessionId] ?? []
+      set({ lessonCandidates: { ...get().lessonCandidates, [sessionId]: current.filter((c) => c.id !== id) } })
     },
 
     setSuggestionsForMessage: (messageId, items) => {
@@ -1525,6 +1546,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       lsDel(MSGS_KEY_PREFIX + id)
       const { [id]: _removed, ...restCache } = messagesBySession
       const { [id]: _removedNotice, ...restCompactions } = get().compactions
+      const { [id]: _removedLessons, ...restLessonCandidates } = get().lessonCandidates
       // 会话级模型/强度选择一并清掉，防 localStorage 按会话的 map 无限增长
       const { [id]: _m, ...restModels } = sessionModels
       const { [id]: _e, ...restEfforts } = sessionEfforts
@@ -1536,17 +1558,17 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (list.length === 0) {
         // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
-        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },

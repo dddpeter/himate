@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -389,6 +389,45 @@ export async function suggestPrompts(
     return Array.isArray(data?.suggestions) ? data.suggestions.filter((s) => typeof s === 'string' && s.trim()) : []
   } catch {
     return []
+  }
+}
+
+/** 本会话待确认教训候选（拉取为主；蒸馏是收尾后异步跑的，SSE 推不出去）。失败返空。 */
+export async function fetchLessonPending(sessionId: string): Promise<LessonCandidate[]> {
+  try {
+    const { data } = await http.get<{ pending?: unknown[] }>(`/sessions/${sessionId}/lessons/pending`)
+    return Array.isArray(data?.pending)
+      ? (data.pending as LessonCandidate[]).filter((c) => c && typeof c.id === 'number')
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** 采纳教训候选（scope 可覆盖蒸馏误判）。返回落盘去向说明；失败/已处置返回 null。 */
+export async function adoptLesson(
+  id: number,
+  scope?: 'project' | 'global',
+): Promise<string | null> {
+  try {
+    const { data } = await http.post<{ status: string; outcome?: string }>(
+      '/lessons/adopt',
+      scope ? { id, scope } : { id },
+      { timeout: 30_000 },
+    )
+    return data?.status === 'adopted' && typeof data.outcome === 'string' ? data.outcome : null
+  } catch {
+    return null
+  }
+}
+
+/** 丢弃教训候选（幂等）。失败返回 false。 */
+export async function discardLesson(id: number): Promise<boolean> {
+  try {
+    const { data } = await http.post<{ status: string }>('/lessons/discard', { id })
+    return data?.status === 'discarded'
+  } catch {
+    return false
   }
 }
 

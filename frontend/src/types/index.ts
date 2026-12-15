@@ -432,6 +432,23 @@ export interface MemoryFileState {
   maxBytes: number
 }
 
+/** 教训候选（蒸馏层产出，等用户确认；PLAN-LESSON-CONFIRM-LITE） */
+export interface LessonCandidate {
+  /** 数据库行号（采纳/丢弃接口的 id） */
+  id: number
+  /** 产生时间（epoch ms） */
+  ts: number
+  sessionId: string
+  /** 提案落点：project（项目 docs/lessons）/ global（MEMORY.md） */
+  scope: 'project' | 'global'
+  title: string
+  body: string
+  /** 蒸馏置信度 0-1 */
+  confidence: number
+  /** 采纳时的落盘去向说明（如「已落 …\docs\lessons\….md」） */
+  outcome?: string
+}
+
 /** 团队共享记忆命中（OpenViking 代理） */
 export interface SharedMemoryHit {
   uri: string

@@ -349,6 +349,11 @@ export function useSSE() {
           // 该会话条目（closing 标记未及刷新）；不清计数 ownerBusy 在收尾窗口内仍为真，
           // 新发送会走插话被后端拒绝成黑洞。计数制幂等，streamChat finally 重复清安全
           useChatStore.getState().setProcessing(false, sid)
+          // 教训候选补拉（PLAN-LESSON-CONFIRM-LITE）：蒸馏是收尾后异步短调用，done 时
+          // 候选多半还没落库——5s 后补拉一次（拉取为主，SSE 事件推不出去不补推）
+          setTimeout(() => {
+            useChatStore.getState().refreshLessonCandidates(sid)
+          }, 5000)
           // 插话挂起自愈（KNOWN-ISSUE-INTERJECT-TAIL-RACE 兜底）：流收尾后 5s 内既无
           // consumed（round 事件）也无 undelivered（收尾事件丢失/迟到插话被闸门拒绝后
           // 前端没走补发链路），挂起的「已插话」气泡转「未送达」并自动补发
