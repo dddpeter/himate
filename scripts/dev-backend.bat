@@ -3,6 +3,13 @@ rem 本地开发后端启动：从项目根 .env 加载环境变量（Windows �
 setlocal
 chcp 65001 >nul
 
+rem 隔离桌面壳注入的环境：HiMate 内启动本会话时，桌面壳会把 desktop.env（HIMATE_DB_PATH
+rem 等）灌进子进程，dev 后端若继承会用桌面版活库，两实例同写一库（2026-12-15 实证）。
+rem dev 一律落家库 ~/.himate/db/himate.db，显式清掉这三个继承变量。
+set HIMATE_DB_PATH=
+set HIMATE_LOGDIR=
+set HIMATE_MEMORYDIR=
+
 rem 进入项目根目录（scripts 的上一级）
 cd /d "%~dp0.."
 
