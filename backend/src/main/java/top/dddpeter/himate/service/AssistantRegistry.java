@@ -587,6 +587,15 @@ public class AssistantRegistry {
                 next = appendSystemSection(next, "【当前任务】" + taskGoal
                         + "\n（长任务或续跑时以此为纲，勿偏离；工具轮数预算有限，过半请收敛产出，阶段性成果尽早落盘）");
             }
+            // 任务清单读回（PLAN-DURABLE-IMPROVEMENTS P0-1，G1 缺口）：todo_write 落库的清单
+            // 每轮随出站请求注入 system——否则清单只活在写入当轮的上下文里，记忆压缩/窗口滚动
+            // 后模型失忆，重复建清单、漏做已列任务。空清单零注入（闲聊会话不增加噪音）。
+            if (sessionId != null) {
+                String todosSection = TodoTools.promptSection(todoTools.currentTodos(sessionId));
+                if (!todosSection.isEmpty()) {
+                    next = appendSystemSection(next, todosSection);
+                }
+            }
             // 对话模式锚点（PLAN-CAPABILITY-UPGRADES 二）：ask/plan 档每轮注入只答约束。
             // craft 无注入零噪音。模式是会话粘滞值（app_config），工具门与这里读同一来源。
             String chatMode = sessionId == null ? null : chatModeService.modeOf(sessionId);
@@ -669,6 +678,13 @@ public class AssistantRegistry {
             // 跑在 HTTP 回调线程上的场景），StopCapableHttpClient 在 execute 入口消费本标记，
             // 把在途 LLM 流登记到 memoryId 会话名下——cancelStream 才够得着它
             llmCancellation.armCurrent(memoryId);
+            // 用量归属（PLAN-DURABLE-IMPROVEMENTS P1-6）：llm_call_stats 每行记到会话/活跃
+            // 回合名下。同线程顺序执行（与上面 armCurrent 同款通道），ThreadLocal 经
+            // LlmCallLogListener.setCurrent 传入、onRequest 读走即清；无活跃回合（闲聊）
+            // turnId 记 null。memoryId（= sessionId）是回调线程上唯一可靠会话通道。
+            String sid = memoryId == null ? null : memoryId.toString();
+            var activeTurn = sid == null ? null : turnStore.findActiveBySession(sid);
+            top.dddpeter.himate.llm.LlmCallLogListener.setCurrent(sid, activeTurn == null ? null : activeTurn.id());
             return chain.apply(request, memoryId);
         };
     }

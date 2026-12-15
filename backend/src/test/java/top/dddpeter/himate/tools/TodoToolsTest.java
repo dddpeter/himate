@@ -107,4 +107,58 @@ class TodoToolsTest {
 
         assertEquals("任务清单已清空。", TodoTools.render(List.of()));
     }
+
+    @Test
+    void 注入段渲染与回执同格式空清单零注入() {
+        // P0-1：promptSection 是 AssistantRegistry 每轮注入 system 的清单段
+        String out = TodoTools.promptSection(List.of(
+                new TodoStore.TodoItem("第一步", "completed", null),
+                new TodoStore.TodoItem("第二步", "in_progress", "high")));
+        assertTrue(out.startsWith("【当前任务清单"));
+        assertTrue(out.contains("1. [completed] 第一步"));
+        assertTrue(out.contains("2. [in_progress] 第二步（优先级:high）"));
+        // 空清单返回空串——闲聊会话零噪音
+        assertEquals("", TodoTools.promptSection(List.of()));
+    }
+
+    @Test
+    void 落库清单可读回且跨会话隔离() throws Exception {
+        // P0-1 链路级：todo_write 全量替换 → currentTodos 读回（AssistantRegistry 注入的数据源）
+        var tempDir = java.nio.file.Files.createTempDirectory("todo-readback");
+        try {
+            var ds = new org.springframework.jdbc.datasource.SimpleDriverDataSource(
+                    new org.sqlite.JDBC(), "jdbc:sqlite:" + tempDir.resolve("t.db"));
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+            top.dddpeter.himate.db.DbConfig.initSchema(jdbc);
+            var store = new TodoStore(jdbc, new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+            TodoTools tools = new TodoTools(store, json);
+
+            tools.todoWrite("[{\"content\":\"任务甲\",\"status\":\"in_progress\",\"priority\":\"high\"}]", "s1");
+            tools.todoWrite("[{\"content\":\"别会话的\"}]", "s2");
+
+            List<TodoStore.TodoItem> back = tools.currentTodos("s1");
+            assertEquals(1, back.size(), "读回一条");
+            assertEquals("任务甲", back.get(0).content());
+            assertEquals("in_progress", back.get(0).status());
+            assertEquals("high", back.get(0).priority());
+            assertTrue(tools.currentTodos("s2").size() == 1
+                    && "别会话的".equals(tools.currentTodos("s2").get(0).content()), "会话隔离");
+            assertTrue(tools.currentTodos(null).isEmpty(), "null 会话安全");
+            assertTrue(TodoTools.promptSection(back).contains("[in_progress] 任务甲"), "读回数据可直接渲染注入段");
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    private static void deleteRecursively(java.nio.file.Path dir) throws Exception {
+        try (var walk = java.nio.file.Files.walk(dir)) {
+            walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                try {
+                    java.nio.file.Files.delete(p);
+                } catch (Exception ignored) {
+                    // 测试清理失败不影响结果
+                }
+            });
+        }
+    }
 }

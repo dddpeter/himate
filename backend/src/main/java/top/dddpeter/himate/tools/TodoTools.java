@@ -82,6 +82,45 @@ public class TodoTools {
         return render(items);
     }
 
+    // ==================== 读回与注入（PLAN-DURABLE-IMPROVEMENTS P0-1） ====================
+
+    /**
+     * 读回当前会话的任务清单（落库原样）。memoryId 即 sessionId；读失败（旁路容错）
+     * 返回空列表——注入链路拿到空清单零注入，闲聊会话零噪音。
+     */
+    public List<TodoStore.TodoItem> currentTodos(Object memoryId) {
+        if (memoryId == null) {
+            return List.of();
+        }
+        try {
+            return store.find(String.valueOf(memoryId));
+        } catch (Exception e) {
+            log.warn("任务清单读回失败（注入跳过）: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 注入段渲染：与 {@link #render} 工具回执同格式（模型看到同一副面孔），
+     * 空清单返回空串（调用方据此零注入）。public 供 AssistantRegistry 跨包调用。
+     */
+    public static String promptSection(List<TodoStore.TodoItem> items) {
+        if (items == null || items.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder("【当前任务清单（todo_write 落库）】共 ")
+                .append(items.size()).append(" 项，随进度用 todo_write 更新：\n");
+        for (int i = 0; i < items.size(); i++) {
+            TodoStore.TodoItem it = items.get(i);
+            sb.append(i + 1).append(". [").append(it.status()).append("] ").append(it.content());
+            if (it.priority() != null) {
+                sb.append("（优先级:").append(it.priority()).append('）');
+            }
+            sb.append('\n');
+        }
+        return sb.toString().strip();
+    }
+
     // ==================== 解析与渲染（纯函数，便于单测） ====================
 
     /**

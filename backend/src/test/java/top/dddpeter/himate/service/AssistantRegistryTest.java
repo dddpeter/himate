@@ -64,6 +64,17 @@ class AssistantRegistryTest {
                                           top.dddpeter.himate.config.McpManager mcpProvider,
                                           SkillRegistry skillRegistry,
                                           top.dddpeter.himate.db.AgentTurnStore turnStore) {
+        return newRegistry(chatModel, streamingModel, mcpProvider, skillRegistry, turnStore, null);
+    }
+
+    /** P0-1 读回注入用：可指定真实 TodoTools（其余 mock 与默认重载一致）。 */
+    @SuppressWarnings("unchecked")
+    private AssistantRegistry newRegistry(dev.langchain4j.model.chat.ChatModel chatModel,
+                                          dev.langchain4j.model.chat.StreamingChatModel streamingModel,
+                                          top.dddpeter.himate.config.McpManager mcpProvider,
+                                          SkillRegistry skillRegistry,
+                                          top.dddpeter.himate.db.AgentTurnStore turnStore,
+                                          top.dddpeter.himate.tools.TodoTools todoTools) {
         AiConfig aiConfig = mock(AiConfig.class);
         when(aiConfig.defaultProfile()).thenReturn(null);
         when(aiConfig.demoChatModel()).thenReturn(chatModel);
@@ -106,7 +117,7 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.tools.ShellTools.class),
                 mock(top.dddpeter.himate.tools.FileTools.class),
                 mock(top.dddpeter.himate.tools.DocumentTools.class),
-                mock(top.dddpeter.himate.tools.TodoTools.class),
+                todoTools != null ? todoTools : mock(top.dddpeter.himate.tools.TodoTools.class),
                 mock(top.dddpeter.himate.web.WebFetchTools.class),
                 mock(top.dddpeter.himate.tools.ImageTools.class),
                 mock(top.dddpeter.himate.coupon.CouponTools.class),
@@ -121,6 +132,72 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.chat.ChatModeService.class),
                 mock(top.dddpeter.himate.db.SessionMetaStore.class),
                 new MockEnvironment());
+    }
+
+    /**
+     * P0-1（G1 缺口）：todo_write 落库的清单随每轮出站请求注入 system——
+     * 落库后新起一轮（记忆里没有清单原文），出站请求仍带【当前任务清单】；空清单零注入。
+     */
+    @Test
+    void 落库清单随出站请求注入_空清单零注入() throws Exception {
+        java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("todo-inject");
+        try {
+            var ds = new org.springframework.jdbc.datasource.SimpleDriverDataSource(
+                    new org.sqlite.JDBC(), "jdbc:sqlite:" + tempDir.resolve("t.db"));
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+            top.dddpeter.himate.db.DbConfig.initSchema(jdbc);
+            var todoStore = new top.dddpeter.himate.db.TodoStore(
+                    jdbc, new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+            top.dddpeter.himate.tools.TodoTools todoTools =
+                    new top.dddpeter.himate.tools.TodoTools(todoStore, new com.fasterxml.jackson.databind.ObjectMapper());
+
+            // 预置清单（模拟上一轮 todo_write 落库）
+            todoStore.replace("s-todo", List.of(
+                    new top.dddpeter.himate.db.TodoStore.TodoItem("第一步", "completed", null),
+                    new top.dddpeter.himate.db.TodoStore.TodoItem("第二步", "in_progress", "high")));
+
+            top.dddpeter.himate.db.AgentTurnStore turnStore = mock(top.dddpeter.himate.db.AgentTurnStore.class);
+            Mockito.lenient().when(turnStore.activeTaskGoal(Mockito.anyString())).thenReturn(null);
+
+            List<ChatRequest> requests = new CopyOnWriteArrayList<>();
+            dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+            Mockito.when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv -> {
+                requests.add(inv.getArgument(0));
+                return ChatResponse.builder().aiMessage(AiMessage.from("ok")).build();
+            });
+
+            AssistantRegistry registry = newRegistry(chatModel,
+                    Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                    Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                    skillRegistryForTest(), turnStore, todoTools);
+
+            // 回合 1：清单非空 → system 带【当前任务清单】（memory store 是空的，注入不依赖记忆窗口）
+            registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                    .chat("继续", "s-todo");
+            assertEquals(1, requests.size());
+            String sys = requests.get(0).messages().get(0).toString();
+            assertTrue(sys.contains("【当前任务清单"), "落库清单应注入 system: " + sys);
+            assertTrue(sys.contains("[in_progress] 第二步"), "清单内容可见");
+            assertTrue(sys.contains("（优先级:high）"), "优先级可见");
+
+            // 回合 2：清空清单 → 零注入（闲聊零噪音）
+            todoStore.replace("s-todo", List.of());
+            registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                    .chat("继续", "s-todo");
+            assertEquals(2, requests.size());
+            assertFalse(requests.get(1).messages().get(0).toString().contains("【当前任务清单"),
+                    "空清单不应注入");
+        } finally {
+            try (var walk = java.nio.file.Files.walk(tempDir)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
+                    try {
+                        java.nio.file.Files.delete(p);
+                    } catch (Exception ignored) {
+                        // 测试清理失败不影响结果
+                    }
+                });
+            }
+        }
     }
 
     /** chatFamily 测试用：带基础 stub 的 SkillRegistry mock。 */
