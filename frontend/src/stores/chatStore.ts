@@ -881,10 +881,13 @@ export const useChatStore = create<ChatState>((set, get) => {
       void (async () => {
         const items = await suggestPrompts(userText, assistantText)
         if (!items.length) return
-        // 会话可能已被删除/消息被替换：只在消息仍存在时挂上
+        // 会话可能已被删除/消息被替换：只在消息仍存在时挂上。
+        // 还必须是会话尾条：请求在途时用户已发新消息 → addMessage 已把旧推荐清空，
+        // 晚到的响应若不校验尾条，会把过期推荐重新挂回旧气泡
         const st = get()
         const msgsNow = st.sessionId === sessionId ? st.messages : (st.messagesBySession[sessionId] ?? [])
-        if (!msgsNow.some((m) => m.id === assistantMessageId)) return
+        const idxNow = msgsNow.findIndex((m) => m.id === assistantMessageId)
+        if (idxNow < 0 || idxNow !== msgsNow.length - 1) return
         st.setSuggestionsForMessage(assistantMessageId, items)
       })()
     },
