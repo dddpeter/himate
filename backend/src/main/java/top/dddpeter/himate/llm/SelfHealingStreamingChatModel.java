@@ -17,6 +17,7 @@ import dev.langchain4j.model.chat.response.PartialThinkingContext;
 import dev.langchain4j.model.chat.response.PartialToolCall;
 import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
+import dev.langchain4j.model.output.FinishReason;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
@@ -147,8 +148,12 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
             if (settled.compareAndSet(false, true)) {
                 ChatResponse normalized = ToolArgumentNormalizer.normalizeResponse(response);
                 // 空响应（无正文且无工具调用）：agent 循环会把它当正常结束静默收尾，对话就此终止。
-                // 未向下游吐过任何增量时原样重试有限次（带退避）；耗尽后照常透传，维持旧行为兜底。
-                if (isEmptyResponse(normalized) && emptyRetriesLeft > 0 && !forwarded.get()) {
+                // pendingCompleteCalls 非空说明已收到完整工具调用（onCompleteToolCall 转发过），
+                // 不是空轮——不得重试，否则 clear() 会把该轮工具调用彻底丢弃（评审 #1）。
+                // CONTENT_FILTER 是确定性拦截，重试必然同样失败，白烧 token（评审 #3）。
+                if (isEmptyResponse(normalized) && pendingCompleteCalls.isEmpty()
+                        && normalized.finishReason() != FinishReason.CONTENT_FILTER
+                        && emptyRetriesLeft > 0 && !forwarded.get()) {
                     emptyRetriesLeft--;
                     int attempt = MAX_EMPTY_RETRIES - emptyRetriesLeft;
                     long backoffMs = TRANSIENT_BACKOFF_BASE_MS * attempt;
@@ -159,6 +164,12 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
                     settled.set(false); // 重试后重新进入"未决"状态
                     retryAfter(backoffMs, lastRequest);
                     return;
+                }
+                if (isEmptyResponse(normalized) && !forwarded.get()) {
+                    // 透传前的可观测性：空轮到达下游会被 agent 循环当正常结束静默收尾，
+                    // 用户看到「空白回复」毫无提示（评审 #4）。至少留一条告警日志便于回溯。
+                    log.warn("空响应透传下游（重试耗尽或被拦）: retriesLeft={} finishReason={} pendingTools={}",
+                            emptyRetriesLeft, normalized.finishReason(), pendingCompleteCalls.size());
                 }
                 if (ToolArgumentNormalizer.isTruncatedWithToolCalls(normalized)) {
                     // LENGTH 判废：缓冲的整批工具调用不转发（不执行、不产生工具事件），

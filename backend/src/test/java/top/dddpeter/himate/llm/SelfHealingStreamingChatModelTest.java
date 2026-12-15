@@ -400,6 +400,66 @@ class SelfHealingStreamingChatModelTest {
     }
 
     @Test
+    void 内容拦截导致的空响应不重试() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // CONTENT_FILTER 是确定性拦截，重试必然同样失败——直接透传，白烧 token 无意义
+        delegate.behavior = h -> h.onCompleteResponse(ChatResponse.builder()
+                .aiMessage(AiMessage.builder().text("").build())
+                .finishReason(FinishReason.CONTENT_FILTER)
+                .build());
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size(), "内容拦截不得重试");
+        assertNotNull(outer.completed);
+        assertNull(outer.error);
+    }
+
+    @Test
+    void 已缓冲工具调用的轮次不判空重试() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 收到完整工具调用但最终 aiMessage 未带 toolExecutionRequests：
+        // 不是空轮，重试会导致 pendingCompleteCalls.clear() 丢弃该轮工具调用
+        delegate.behavior = h -> {
+            h.onCompleteToolCall(new CompleteToolCall(0, ToolExecutionRequest.builder()
+                    .id("t1").name("readFile").arguments("{}").build()));
+            h.onCompleteResponse(ChatResponse.builder()
+                    .aiMessage(AiMessage.builder().text("").build()).build());
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertAll(
+                () -> assertEquals(1, delegate.requests.size(), "已缓冲工具调用的轮次不得重试"),
+                () -> assertEquals(1, outer.completedCalls.size(), "已缓冲的工具调用不得被丢弃"));
+    }
+
+    @Test
+    void 已转发思考增量后空响应不重试() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 已转发 thinking 增量：重试会让思考重复渲染，故不重试（已知限制，换取不重复渲染）
+        delegate.behavior = h -> {
+            h.onPartialThinking(new dev.langchain4j.model.chat.response.PartialThinking("想一想"));
+            h.onCompleteResponse(ChatResponse.builder()
+                    .aiMessage(AiMessage.builder().text("").build()).build());
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size(), "已转发增量后不得重试");
+        assertNotNull(outer.completed);
+    }
+
+    @Test
     void 重试前丢弃回调线程陈旧会话归属() {
         ScriptedStreamingModel delegate = new ScriptedStreamingModel();
         RecordingHandler outer = new RecordingHandler();
