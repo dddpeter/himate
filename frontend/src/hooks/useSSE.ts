@@ -106,6 +106,23 @@ export function useSSE() {
     let errored = false
     let hasMedia = false
     let hasScene = false
+    /**
+     * 断线续传自愈（网络闪断 → 断管 → 3s 自动 join 接回）：owner 端流被掐断时
+     * streamChat 的 catch 会给气泡打 error/errorCode=INTERNAL，接回后 stream 又把
+     * isStreaming 拉回 true——错误卡不解会一直挂在正在输出的气泡上（重试入口也可点）。
+     * 收到第一条真实流内容（text/thinking/tool_call）即视为「流还活着」，一次性清错。
+     */
+    let resumeErrorCleared = false
+    const clearResumeError = () => {
+      if (resumeErrorCleared || !ids.assistantId) return
+      resumeErrorCleared = true
+      const sidSource = sid === useChatStore.getState().sessionId
+        ? useChatStore.getState().messages
+        : (useChatStore.getState().messagesBySession[sid] ?? [])
+      const cur = sidSource.find((m) => m.id === ids.assistantId)
+      if (!cur?.error) return // 没有残留错误：零写入（updateMessage 会触发落盘+同步）
+      updateMessage(ids.assistantId, { error: undefined, errorCode: undefined, errorDetail: undefined }, sid)
+    }
     /** 把工具调用前累积的正文切成旁白段插进时间线（最终回答不调用，留在正文气泡）。 */
     const flushNarration = () => {
       if (!ids.assistantId) return
@@ -159,11 +176,13 @@ export function useSSE() {
       switch (event) {
         case 'text':
           if (payload.content) {
+            clearResumeError()
             raw += payload.content
             applySplit(false)
           }
           break
         case 'tool_call': {
+          clearResumeError()
           const toolId = payload.id ?? uid()
           addToolCall(ids.assistantId, {
             id: toolId,
@@ -207,6 +226,7 @@ export function useSSE() {
           // 原生思考流（推理模型 reasoning 通道）：累积后与 <think> 内联拆分并列展示；
           // 增量同步喂给时间线（思考与工具交替）
           if (payload.content) {
+            clearResumeError()
             nativeThinking += payload.content
             if (ids.assistantId) appendTimelineThinking(ids.assistantId, payload.content, sid)
             applySplit(false)
