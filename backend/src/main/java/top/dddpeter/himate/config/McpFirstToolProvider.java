@@ -59,6 +59,12 @@ public class McpFirstToolProvider implements ToolProvider {
     /** 教训观察记录器（PLAN-LESSON-PIPELINE）：可为 null（测试/观察关闭），null 时零包装。 */
     private final LessonObservationRecorder lessonRecorder;
 
+    /** schema 遥测限频：memoryId → 上次汇总时间戳（毫秒）。 */
+    private final java.util.concurrent.ConcurrentHashMap<Object, Long> lastSchemaLogAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    /** 遥测汇总行最小间隔（毫秒）。 */
+    static final long SCHEMA_LOG_INTERVAL_MS = 60_000;
+
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects) {
         this(manager, builtinToolObjects, Set.of(), null, null);
     }
@@ -129,7 +135,73 @@ public class McpFirstToolProvider implements ToolProvider {
                     .toolExecutor(wrapBuiltin(builtin))
                     .build());
         }
+        logSchemaChars(request, tools, mcpNames);
         return ToolProviderResult.builder().addAll(tools).build();
+    }
+
+    /**
+     * 工具 schema 字符量遥测（出站 prompt 瘦身的测量先行——本方法只测量不裁剪）：
+     * 单行 INFO 汇总 builtin/mcp 各来源序列化字符量与 total；每 memoryId 每 60s 最多一条，
+     * 防流式高频刷屏。统计失败静默跳过（遥测不阻断聊天）。
+     */
+    private void logSchemaChars(ToolProviderRequest request, List<AiServiceTool> tools,
+            Set<String> mcpNames) {
+        try {
+            Object memoryId = request.invocationContext() == null
+                    ? null : request.invocationContext().chatMemoryId();
+            long now = System.currentTimeMillis();
+            if (memoryId != null) {
+                Long last = lastSchemaLogAt.get(memoryId);
+                if (last != null && now - last < SCHEMA_LOG_INTERVAL_MS) {
+                    return;
+                }
+                lastSchemaLogAt.put(memoryId, now);
+                // 防无界增长：超过 512 会话清理过期项（简单截断策略，遥测无精度要求）
+                if (lastSchemaLogAt.size() > 512) {
+                    lastSchemaLogAt.entrySet().removeIf(e -> now - e.getValue() > SCHEMA_LOG_INTERVAL_MS);
+                }
+            }
+            int builtinChars = 0;
+            int mcpChars = 0;
+            java.util.List<String> mcpTop = new java.util.ArrayList<>();
+            java.util.List<String> builtinTop = new java.util.ArrayList<>();
+            for (AiServiceTool t : tools) {
+                int n = specChars(t);
+                if (mcpNames.contains(t.name())) {
+                    mcpChars += n;
+                    mcpTop.add(t.name() + ":" + n);
+                } else {
+                    builtinChars += n;
+                    builtinTop.add(t.name() + ":" + n);
+                }
+            }
+            int total = builtinChars + mcpChars;
+            log.info("toolSchemaChars: builtin={} ({}个) mcp:{} total={} builtinTop={} mcpTop={}",
+                    builtinChars, builtinTop.size(), mcpChars, total,
+                    topN(builtinTop, 5), topN(mcpTop, 5));
+        } catch (Exception e) {
+            log.debug("工具 schema 遥测失败（忽略）: {}", e.getMessage());
+        }
+    }
+
+    /** 按字符量倒序取前 N 个「工具名:字符数」项。 */
+    private static String topN(java.util.List<String> items, int n) {
+        return items.stream()
+                .sorted((a, b) -> Integer.compare(
+                        Integer.parseInt(b.substring(b.lastIndexOf(':') + 1)),
+                        Integer.parseInt(a.substring(a.lastIndexOf(':') + 1))))
+                .limit(n)
+                .toList().toString();
+    }
+
+    /** 单工具规格序列化字符量（ToolSpecificationJsonUtils.toJson；失败按 0 计）。 */
+    private int specChars(AiServiceTool tool) {
+        try {
+            return dev.langchain4j.internal.ToolSpecificationJsonUtils
+                    .toJson(tool.toolSpecification()).length();
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
     /**
