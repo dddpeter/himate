@@ -59,6 +59,8 @@ public class HiMateController {
     private final FileStorageService fileStorageService;
     /** 会话标题生成（LLM）。 */
     private final top.dddpeter.himate.service.SessionTitleService titleService;
+    /** 回合结束后的快捷提示词推荐（LLM 单次短调用）。 */
+    private final top.dddpeter.himate.service.PromptSuggestionService promptSuggestionService;
     /** 项目目录（会话归属校验）。 */
     private final top.dddpeter.himate.db.ProjectStore projectStore;
     /** Agent 回合持久化（最近中断回合查询，会话横幅用）。 */
@@ -71,6 +73,7 @@ public class HiMateController {
                                      top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore,
                                      top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                                      top.dddpeter.himate.service.SessionTitleService titleService,
+                                     top.dddpeter.himate.service.PromptSuggestionService promptSuggestionService,
                                      top.dddpeter.himate.db.ProjectStore projectStore,
                                      top.dddpeter.himate.db.AgentTurnStore agentTurnStore) {
         this.service = service;
@@ -80,6 +83,7 @@ public class HiMateController {
         this.memoryCheckpointStore = memoryCheckpointStore;
         this.sessionMetaStore = sessionMetaStore;
         this.titleService = titleService;
+        this.promptSuggestionService = promptSuggestionService;
         this.projectStore = projectStore;
         this.agentTurnStore = agentTurnStore;
     }
@@ -351,6 +355,20 @@ public class HiMateController {
     @PostMapping("/sessions/{sessionId}/title")
     public Map<String, Object> generateTitle(@PathVariable String sessionId) {
         return Map.of("title", titleService.generate(sessionId));
+    }
+
+    /**
+     * 回合结束后的「快捷提示词」推荐（LLM 单次短调用）。
+     * 入参：userText（本轮用户消息）+ assistantText（本轮助手回复）；
+     * 出参：{suggestions:[...]}，2-3 条；失败或无默认档案时返回空数组，前端静默不显示。
+     */
+    @PostMapping("/suggest-prompts")
+    public Map<String, Object> suggestPrompts(@RequestBody Map<String, Object> body) {
+        String userText = body == null || body.get("userText") == null
+                ? "" : String.valueOf(body.get("userText"));
+        String assistantText = body == null || body.get("assistantText") == null
+                ? "" : String.valueOf(body.get("assistantText"));
+        return Map.of("suggestions", promptSuggestionService.suggest(userText, assistantText));
     }
 
     /** 读取键值配置（如最近活跃会话）。 */

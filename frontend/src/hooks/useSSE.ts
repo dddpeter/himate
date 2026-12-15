@@ -318,6 +318,10 @@ export function useSSE() {
         case 'done':
           applySplit(true)
           updateMessage(ids.assistantId, { isStreaming: false }, sid)
+          // 回合结束 → 异步要「快捷提示词」推荐（失败静默；观看端不要，避免重复请求）
+          if (!watching && ids.assistantId) {
+            useChatStore.getState().requestSuggestions(sid, ids.assistantId)
+          }
           // 收尾期降级排队（2026-12-15）：done 已发出即本端回合结束，立即清本地 busy 计数
           // ——后端 detach 与登记表出表放锁之间有窗口，3s 轮询的 activeStreams 可能还带
           // 该会话条目（closing 标记未及刷新）；不清计数 ownerBusy 在收尾窗口内仍为真，

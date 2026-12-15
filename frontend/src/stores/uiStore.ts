@@ -107,9 +107,10 @@ interface UiState {
   sidebarMode: SidebarMode
   /** 切换即持久化（下次启动恢复），设置页与顶栏切换键共用 */
   setSidebarMode: (mode: SidebarMode) => void
-  /** 「从此处编辑」：待回填输入框的消息文本（nonce 保证重复点击同一文本也能再次触发） */
-  composerEdit: { text: string; nonce: number } | null
-  requestComposerEdit: (text: string) => void
+  /** 「从此处编辑」：待回填输入框的消息文本（nonce 保证重复点击同一文本也能再次触发）。
+   *  replace=true 时替换输入框现有内容（快捷提示词推荐用），否则追加（「从此处编辑」沿用旧行为） */
+  composerEdit: { text: string; nonce: number; replace?: boolean } | null
+  requestComposerEdit: (text: string, replace?: boolean) => void
   clearComposerEdit: () => void
   /** 内嵌终端面板开关（持久化；后端总闸默认关，见 TerminalSettings） */
   terminalOpen: boolean
@@ -147,7 +148,7 @@ export const useUiStore = create<UiState>((set) => ({
     set({ sidebarMode: mode })
   },
   composerEdit: null,
-  requestComposerEdit: (text) => set({ composerEdit: { text, nonce: Date.now() } }),
+  requestComposerEdit: (text, replace) => set({ composerEdit: { text, nonce: Date.now(), replace: !!replace } }),
   clearComposerEdit: () => set({ composerEdit: null }),
   terminalOpen: readTerminalOpen(),
   setTerminalOpen: (open) => {

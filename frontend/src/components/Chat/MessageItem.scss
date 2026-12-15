@@ -935,6 +935,48 @@
   white-space: nowrap;
 }
 
+/* ---- 快捷提示词推荐条（回合结束挂在气泡下方）---- */
+.message-item__suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 8px 0 0 2px;
+}
+
+.message-item__suggestion {
+  font-family: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--color-text-secondary);
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-primary) 22%, transparent);
+  border-radius: 999px;
+  padding: 4px 12px;
+  cursor: pointer;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.message-item__suggestion:hover {
+  color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 12%, transparent);
+}
+
+.message-item__suggestion-close {
+  font-family: inherit;
+  font-size: var(--text-xs);
+  color: var(--color-faint);
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+
+.message-item__suggestion-close:hover {
+  color: var(--color-text-secondary);
+}
+
 /* 附件文件行可预览变体：按钮形态，点击打开通用预览模态 */
 button.message-item__file--link {
   cursor: pointer;

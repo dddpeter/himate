@@ -229,7 +229,8 @@ export default function InputArea() {
   const composerEdit = useUiStore((s) => s.composerEdit)
   useEffect(() => {
     if (!composerEdit) return
-    setText((prev) => (prev.trim() ? `${prev}\n${composerEdit.text}` : composerEdit.text))
+    // replace 模式（快捷提示词推荐）：直接替换现有内容；否则追加（「从此处编辑」旧行为）
+    setText((prev) => (composerEdit.replace ? composerEdit.text : prev.trim() ? `${prev}\n${composerEdit.text}` : composerEdit.text))
     useUiStore.getState().clearComposerEdit()
     textareaRef.current?.focus()
   }, [composerEdit])

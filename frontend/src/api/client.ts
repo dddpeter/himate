@@ -375,6 +375,23 @@ export async function generateSessionTitle(sessionId: string): Promise<string | 
   }
 }
 
+/** 回合结束后的快捷提示词推荐（LLM 单次短调用）；失败返回空数组，前端静默不显示 */
+export async function suggestPrompts(
+  userText: string,
+  assistantText: string,
+): Promise<string[]> {
+  try {
+    const { data } = await http.post<{ suggestions?: string[] }>(
+      '/suggest-prompts',
+      { userText, assistantText },
+      { timeout: 20_000 },
+    )
+    return Array.isArray(data?.suggestions) ? data.suggestions.filter((s) => typeof s === 'string' && s.trim()) : []
+  } catch {
+    return []
+  }
+}
+
 /** 读取键值配置；失败返回 null */
 export async function getConfig(key: string): Promise<string | null> {
   try {

@@ -18,6 +18,7 @@ import {
   putSessionMeta,
   restoreProject as restoreProjectApi,
   setSessionArchived,
+  suggestPrompts,
   updateProject,
   fetchArchivedProjects,
   type ActiveStream,
@@ -298,6 +299,12 @@ interface ChatState {
   /** 各会话指定的技能名（会话隔离；切会话不串，切回来还在）。空数组=未指定 */
   sessionSkills: Record<string, string[]>
   setSessionSkills: (sessionId: string, names: string[]) => void
+  /** 回合结束后的快捷提示词推荐（messageId → 推荐词数组）；点击任一条或换回合即清除 */
+  suggestionsByMessage: Record<string, string[]>
+  setSuggestionsForMessage: (messageId: string, items: string[]) => void
+  clearSuggestionsForMessage: (messageId: string) => void
+  /** 回合结束时向服务端要推荐词（异步；失败静默不显示，不打断对话） */
+  requestSuggestions: (sessionId: string, assistantMessageId: string) => void
   /** 各会话最近一次上下文压缩进度（sessionId → notice），顶栏提示用 */
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
@@ -714,6 +721,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     sessionEfforts: lsGet<Record<string, string>>(ACTIVE_EFFORTS_KEY, {}),
     sessionChatModes: lsGet<Record<string, string>>(ACTIVE_CHAT_MODES_KEY, {}),
     sessionSkills: lsGet<Record<string, string[]>>(ACTIVE_SKILLS_KEY, {}),
+    suggestionsByMessage: {},
     compactions: {},
 
     loadProjects: async () => {
@@ -839,6 +847,44 @@ export const useChatStore = create<ChatState>((set, get) => {
         delete next[sessionId]
       }
       set({ compactions: next })
+    },
+
+    setSuggestionsForMessage: (messageId, items) => {
+      if (!items.length) return
+      set({ suggestionsByMessage: { ...get().suggestionsByMessage, [messageId]: items } })
+    },
+
+    clearSuggestionsForMessage: (messageId) => {
+      if (!get().suggestionsByMessage[messageId]) return
+      const next = { ...get().suggestionsByMessage }
+      delete next[messageId]
+      set({ suggestionsByMessage: next })
+    },
+
+    requestSuggestions: (sessionId, assistantMessageId) => {
+      const { sessionId: current, messages, messagesBySession } = get()
+      const msgs = sessionId === current ? messages : (messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const idx = msgs.findIndex((m) => m.id === assistantMessageId)
+      if (idx < 0) return
+      const assistantText = (msgs[idx].content ?? '').trim()
+      // 找上一条用户消息（本轮提问）；没有或回复为空就不必打扰模型
+      let userText = ''
+      for (let i = idx - 1; i >= 0; i--) {
+        if (msgs[i].role === 'user' && (msgs[i].content ?? '').trim()) {
+          userText = (msgs[i].content ?? '').trim()
+          break
+        }
+      }
+      if (!userText || !assistantText) return
+      void (async () => {
+        const items = await suggestPrompts(userText, assistantText)
+        if (!items.length) return
+        // 会话可能已被删除/消息被替换：只在消息仍存在时挂上
+        const stillThere = (get().messagesBySession[sessionId] ?? (get().sessionId === sessionId ? get().messages : []))
+          .some((m) => m.id === assistantMessageId)
+        if (!stillThere && get().sessionId !== sessionId) return
+        get().setSuggestionsForMessage(assistantMessageId, items)
+      })()
     },
 
     /** 待执行的重试请求（错误气泡「重试」按钮 → InputArea 消费执行，避免多处持有 SSE 连接） */

@@ -2,6 +2,7 @@ import { memo, useState } from 'react'
 import type { Message } from '../../types'
 import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
+import { useChatStore } from '../../stores/chatStore'
 import { copyText } from '../../utils/clipboard'
 import MarkdownContent, { CopyableHost } from './MarkdownContent'
 import TurnProcess from './TurnProcess'
@@ -17,6 +18,42 @@ import './MessageItem.scss';
 
 /** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
 const EMPTY_REPLY = '(回复为空)'
+
+// ==================== 快捷提示词推荐条（回合结束后挂在气泡下方） ====================
+
+/** 推荐条：点击任一条 → 填入输入框待编辑（不直接发送）；点「✕」关掉本条的推荐。 */
+function PromptSuggestions({ messageId }: { messageId: string }) {
+  const items = useChatStore((s) => s.suggestionsByMessage[messageId])
+  if (!items?.length) return null
+  const pick = (text: string) => {
+    useUiStore.getState().requestComposerEdit(text, true)
+    useChatStore.getState().clearSuggestionsForMessage(messageId)
+  }
+  return (
+    <div className="message-item__suggestions" aria-label="快捷提示词推荐">
+      {items.map((s) => (
+        <button
+          key={s}
+          type="button"
+          className="message-item__suggestion"
+          data-tip="填入输入框待编辑"
+          onClick={() => pick(s)}
+        >
+          {s}
+        </button>
+      ))}
+      <button
+        type="button"
+        className="message-item__suggestion-close"
+        aria-label="关闭推荐"
+        data-tip="不看了"
+        onClick={() => useChatStore.getState().clearSuggestionsForMessage(messageId)}
+      >
+        ✕
+      </button>
+    </div>
+  )
+}
 
 // ==================== 文档产物卡（写文档后气泡下的可点卡片） ====================
 
@@ -482,6 +519,11 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
               </div>
             )}
           </div>
+        )}
+
+        {/* 快捷提示词推荐：助理气泡封卡后（非流式、有正文）挂在气泡下方 */}
+        {!isUser && !message.isStreaming && !!message.content?.trim() && !message.error && (
+          <PromptSuggestions messageId={message.id} />
         )}
 
         {/* 错误信息（分级提示；可重试错误码且上一条为纯文本时提供重试按钮） */}
