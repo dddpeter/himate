@@ -1,6 +1,7 @@
 package top.dddpeter.himate.llm;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.data.message.AiMessage;
 import dev.langchain4j.model.ModelProvider;
 import dev.langchain4j.model.chat.Capability;
 import dev.langchain4j.model.chat.StreamingChatModel;
@@ -39,6 +40,8 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
     private static final int MAX_TRANSIENT_RETRIES = 2;
     /** 瞬态重试退避基数（毫秒），实际等待 = 基数 × 尝试序号。 */
     private static final long TRANSIENT_BACKOFF_BASE_MS = 500;
+    /** 空响应（无正文且无工具调用）最大原样重试次数：独立计数，与参数类修复/瞬态重试互不挤占。 */
+    private static final int MAX_EMPTY_RETRIES = 2;
 
     private final StreamingChatModel delegate;
     /** 可空（测试构造）：重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）。 */
@@ -67,6 +70,8 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
         private int repairsLeft = MAX_REPAIR_ATTEMPTS;
         /** 瞬态故障（超时/断连/5xx/429）原样重试次数，与参数类修复独立计数。 */
         private int transientRetriesLeft = MAX_TRANSIENT_RETRIES;
+        /** 空响应原样重试次数：独立计数，与参数类修复/瞬态重试互不挤占。 */
+        private int emptyRetriesLeft = MAX_EMPTY_RETRIES;
         private final AtomicBoolean forwarded = new AtomicBoolean(false);
         private final AtomicBoolean settled = new AtomicBoolean(false);
         /**
@@ -141,6 +146,20 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
         public void onCompleteResponse(ChatResponse response) {
             if (settled.compareAndSet(false, true)) {
                 ChatResponse normalized = ToolArgumentNormalizer.normalizeResponse(response);
+                // 空响应（无正文且无工具调用）：agent 循环会把它当正常结束静默收尾，对话就此终止。
+                // 未向下游吐过任何增量时原样重试有限次（带退避）；耗尽后照常透传，维持旧行为兜底。
+                if (isEmptyResponse(normalized) && emptyRetriesLeft > 0 && !forwarded.get()) {
+                    emptyRetriesLeft--;
+                    int attempt = MAX_EMPTY_RETRIES - emptyRetriesLeft;
+                    long backoffMs = TRANSIENT_BACKOFF_BASE_MS * attempt;
+                    log.warn("流式请求返回空响应（无正文且无工具调用），{}ms 后原样重试: 尝试 {}/{}",
+                            backoffMs, attempt, MAX_EMPTY_RETRIES);
+                    dropStaleSession();
+                    pendingCompleteCalls.clear();
+                    settled.set(false); // 重试后重新进入"未决"状态
+                    retryAfter(backoffMs, lastRequest);
+                    return;
+                }
                 if (ToolArgumentNormalizer.isTruncatedWithToolCalls(normalized)) {
                     // LENGTH 判废：缓冲的整批工具调用不转发（不执行、不产生工具事件），
                     // 响应剥离工具调用后照常到达下游（截断文本展示、记忆落库）
@@ -240,6 +259,21 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
     }
 
     // ---- 透传 ----
+
+    /**
+     * 空响应判定：AiMessage 缺失，或正文与工具调用全空。有 thinking 而无正文/工具调用时也算空——
+     * thinking 不落 Agent 记忆，模型只出思考就收口，agent 循环同样会静默终止。
+     */
+    private static boolean isEmptyResponse(ChatResponse response) {
+        if (response == null || response.aiMessage() == null) {
+            return true;
+        }
+        AiMessage msg = response.aiMessage();
+        String thinking = msg.thinking();
+        return (msg.text() == null || msg.text().isBlank())
+                && msg.toolExecutionRequests().isEmpty()
+                && (thinking == null || thinking.isBlank());
+    }
 
     @Override
     public void doChat(ChatRequest request, StreamingChatResponseHandler handler) {

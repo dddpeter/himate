@@ -308,6 +308,97 @@ class SelfHealingStreamingChatModelTest {
         assertNull(out.error);
     }
 
+    // ==================== 空响应重试（turns 静默终止修复） ====================
+
+    @Test
+    void 空响应在零产出时原样重试并成功() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 第 1 次返回空响应（无正文无工具调用），第 2 次正常返回
+        delegate.behavior = h -> {
+            if (delegate.requests.size() == 1) {
+                h.onCompleteResponse(ChatResponse.builder()
+                        .aiMessage(AiMessage.builder().text("").build()).build());
+            } else {
+                h.onPartialResponse("补上了");
+                h.onCompleteResponse(ChatResponse.builder().aiMessage(AiMessage.from("补上了")).build());
+            }
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertAll(
+                () -> assertEquals(2, delegate.requests.size(), "空响应应原样重试一次"),
+                () -> assertNull(outer.error, "重试成功后不得有错误透传"),
+                () -> assertEquals(List.of("补上了"), outer.tokens),
+                () -> assertEquals("补上了", outer.completed.aiMessage().text()));
+    }
+
+    @Test
+    void 空响应耗尽重试后透传不再死循环() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 持续返回空响应——耗尽 MAX_EMPTY_RETRIES(2) 次重试后照常透传，下游按旧行为收尾
+        delegate.behavior = h -> h.onCompleteResponse(ChatResponse.builder()
+                .aiMessage(AiMessage.builder().text("").build()).build());
+
+        model.chat(dirtyRequest(), outer);
+
+        assertAll(
+                () -> assertEquals(3, delegate.requests.size(), "1 次首发 + 2 次空响应重试 = 3 次调用"),
+                () -> assertNotNull(outer.completed, "耗尽后空响应照常透传"),
+                () -> assertTrue(outer.completed.aiMessage().text().isBlank()),
+                () -> assertNull(outer.error));
+    }
+
+    @Test
+    void 已吐增量后到达的空响应不重试() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 已向下游吐过正文再收到空响应：下游已渲染半截，重试会导致重复渲染，照常透传
+        delegate.behavior = h -> {
+            h.onPartialResponse("半截");
+            h.onCompleteResponse(ChatResponse.builder()
+                    .aiMessage(AiMessage.builder().text("").build()).build());
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size(), "已输出内容后空响应不得重试");
+        assertNotNull(outer.completed);
+        assertTrue(outer.completed.aiMessage().text().isBlank());
+    }
+
+    @Test
+    void 思考后有正文或工具调用的响应不算空() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+
+        // 响应带 thinking 无正文但带工具调用：属于有效轮次，必须照常透传不得误判重试
+        delegate.behavior = h -> {
+            h.onCompleteToolCall(new CompleteToolCall(0, ToolExecutionRequest.builder()
+                    .id("t1").name("readFile").arguments("{}").build()));
+            h.onCompleteResponse(ChatResponse.builder()
+                    .aiMessage(AiMessage.builder().text("").toolExecutionRequests(List.of(
+                            ToolExecutionRequest.builder().id("t1").name("readFile").arguments("{}").build()))
+                            .build())
+                    .build());
+        };
+
+        model.chat(dirtyRequest(), outer);
+
+        assertAll(
+                () -> assertEquals(1, delegate.requests.size(), "工具调用轮次不得重试"),
+                () -> assertEquals(1, outer.completedCalls.size()));
+    }
+
     @Test
     void 重试前丢弃回调线程陈旧会话归属() {
         ScriptedStreamingModel delegate = new ScriptedStreamingModel();
