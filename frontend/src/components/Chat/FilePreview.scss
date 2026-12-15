@@ -165,10 +165,11 @@
   overflow: auto;
 }
 
-/* markdown：复用消息气泡排版（.message-text 样式随主题），加内边距 */
+/* markdown：复用消息气泡排版（.message-text 样式随主题），加内边距；行距略放大 */
 .file-preview__md {
   padding: 18px 22px;
   max-width: 860px;
+  line-height: 1.75;
 }
 
 /* svg：居中展示，亮底看图（svg 自带配色），可切源码 */
@@ -216,7 +217,7 @@
   padding: 10px 14px;
   font-family: var(--font-mono);
   font-size: 13px;
-  line-height: 1.55;
+  line-height: 1.7;
   color: var(--color-text);
   background: transparent;
   tab-size: 4;
