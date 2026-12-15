@@ -4,6 +4,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -28,24 +30,29 @@ public class TodoStore {
     public record TodoItem(String content, String status, String priority) {}
 
     private final JdbcTemplate jdbc;
+    private final TransactionTemplate tx;
 
-    public TodoStore(JdbcTemplate appJdbcTemplate) {
+    public TodoStore(JdbcTemplate appJdbcTemplate,
+                     PlatformTransactionManager txManager) {
         this.jdbc = appJdbcTemplate;
+        this.tx = new TransactionTemplate(txManager);
     }
 
-    /** 全量替换某会话的清单：先清后插，seq 重排 1..n。items 为空即清空该会话清单。 */
+    /** 全量替换某会话的清单：单事务内先清后插，seq 重排 1..n；中途死掉不落半截清单。items 为空即清空。 */
     public void replace(String sessionId, List<TodoItem> items) {
         long now = System.currentTimeMillis();
-        jdbc.update("DELETE FROM todos WHERE session_id = ?", sessionId);
-        // 逐条插入而非 batchUpdate：Spring 6.2 起 ParameterizedPreparedStatementSetter 去掉了
-        // 索引参数，seq 重排需要下标；本地 SQLite 单连接、条数≤上限 100，循环开销可忽略
-        for (int i = 0; i < items.size(); i++) {
-            TodoItem it = items.get(i);
-            jdbc.update(
-                    "INSERT INTO todos(session_id, seq, content, status, priority, updated_at)"
-                            + " VALUES (?,?,?,?,?,?)",
-                    sessionId, i + 1, it.content(), it.status(), it.priority(), now);
-        }
+        tx.executeWithoutResult(status -> {
+            jdbc.update("DELETE FROM todos WHERE session_id = ?", sessionId);
+            // 逐条插入而非 batchUpdate：Spring 6.2 起 ParameterizedPreparedStatementSetter 去掉了
+            // 索引参数，seq 重排需要下标；本地 SQLite 单连接、条数≤上限 100，循环开销可忽略
+            for (int i = 0; i < items.size(); i++) {
+                TodoItem it = items.get(i);
+                jdbc.update(
+                        "INSERT INTO todos(session_id, seq, content, status, priority, updated_at)"
+                                + " VALUES (?,?,?,?,?,?)",
+                        sessionId, i + 1, it.content(), it.status(), it.priority(), now);
+            }
+        });
     }
 
     /** 按展示顺序读取某会话的清单；无清单返回空列表。 */
@@ -60,5 +67,10 @@ public class TodoStore {
                     r.get("priority") == null ? null : String.valueOf(r.get("priority"))));
         }
         return items;
+    }
+
+    /** 删除会话时级联清清单（HiMateService.deleteSession 调用）。 */
+    public int deleteBySession(String sessionId) {
+        return jdbc.update("DELETE FROM todos WHERE session_id = ?", sessionId);
     }
 }

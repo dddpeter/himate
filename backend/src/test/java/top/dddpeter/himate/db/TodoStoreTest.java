@@ -3,6 +3,7 @@ package top.dddpeter.himate.db;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DataSourceTransactionManager;
 import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 
 import java.nio.file.Path;
@@ -25,7 +26,7 @@ class TodoStoreTest {
                 "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath());
         var jdbc = new JdbcTemplate(ds);
         DbConfig.initSchema(jdbc);
-        return new TodoStore(jdbc);
+        return new TodoStore(jdbc, new DataSourceTransactionManager(ds));
     }
 
     @Test
@@ -69,5 +70,37 @@ class TodoStoreTest {
         assertEquals(1, items.size());
         assertEquals("持久化任务", items.get(0).content());
         assertEquals("medium", items.get(0).priority());
+    }
+
+    @Test
+    void 级联删除只清目标会话() {
+        TodoStore store = newStore();
+        store.replace("s1", List.of(
+                new TodoStore.TodoItem("甲", "pending", null),
+                new TodoStore.TodoItem("乙", "in_progress", "high")));
+        store.replace("s2", List.of(new TodoStore.TodoItem("别会话的", "pending", null)));
+
+        int removed = store.deleteBySession("s1");
+        assertEquals(2, removed, "删掉 s1 的两条");
+        assertTrue(store.find("s1").isEmpty());
+        assertEquals(1, store.find("s2").size(), "s2 不受影响");
+        assertEquals(0, store.deleteBySession("不存在的会话"), "再删返回 0");
+    }
+
+    @Test
+    void 替换中途失败回滚不落半截清单() {
+        TodoStore store = newStore();
+        store.replace("s1", List.of(new TodoStore.TodoItem("旧任务", "pending", null)));
+
+        // 第二条 content 为 null 触发 NOT NULL 约束失败——事务应整体回滚，旧清单原样保留
+        List<TodoStore.TodoItem> poison = List.of(
+                new TodoStore.TodoItem("新任务甲", "pending", null),
+                new TodoStore.TodoItem(null, "pending", null));
+        org.junit.jupiter.api.Assertions.assertThrows(Exception.class,
+                () -> store.replace("s1", poison));
+
+        List<TodoStore.TodoItem> items = store.find("s1");
+        assertEquals(1, items.size(), "回滚后不留半截清单");
+        assertEquals("旧任务", items.get(0).content(), "旧清单原样保留");
     }
 }
