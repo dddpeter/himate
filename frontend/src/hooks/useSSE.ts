@@ -318,8 +318,10 @@ export function useSSE() {
         case 'done':
           applySplit(true)
           updateMessage(ids.assistantId, { isStreaming: false }, sid)
-          // 回合结束 → 异步要「快捷提示词」推荐（失败静默；观看端不要，避免重复请求）
-          if (!watching && ids.assistantId) {
+          // 回合结束 → 异步要「快捷提示词」推荐（失败静默；观看端不要，避免重复请求）。
+          // isAborted 排除：用户叫停与 done 有竞态窗（停止信号已置位而 done 先到），
+          // 此时该回合实为 stopped，不该再花一次 LLM 调用、也不该冒推荐条
+          if (!watching && ids.assistantId && !(isAborted?.() ?? false)) {
             useChatStore.getState().requestSuggestions(sid, ids.assistantId)
           }
           // 收尾期降级排队（2026-12-15）：done 已发出即本端回合结束，立即清本地 busy 计数

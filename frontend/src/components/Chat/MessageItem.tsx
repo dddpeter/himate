@@ -521,8 +521,9 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           </div>
         )}
 
-        {/* 快捷提示词推荐：助理气泡封卡后（非流式、有正文）挂在气泡下方 */}
-        {!isUser && !message.isStreaming && !!message.content?.trim() && !message.error && (
+        {/* 快捷提示词推荐：助理气泡封卡后（非流式、有正文、正常收尾）挂在气泡下方。
+            stopped 排除：用户叫停的残回合不该被追问（且 done/abort 竞态窗里推荐请求也可能已发出） */}
+        {!isUser && !message.isStreaming && !!message.content?.trim() && !message.error && !message.stopped && (
           <PromptSuggestions messageId={message.id} />
         )}
 
