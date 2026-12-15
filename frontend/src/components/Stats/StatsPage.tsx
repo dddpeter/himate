@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
 import dayjs from 'dayjs'
 import {
   fetchStatsDashboard,
@@ -129,6 +137,59 @@ function shortModel(model: string | null): string {
   return model && model.trim() ? model : '(未知)'
 }
 
+// ==================== 图表 hover 浮层（自定义、跟随指针） ====================
+
+type ChartTipState = { x: number; y: number; content: ReactNode } | null
+
+/**
+ * 图表悬浮浮层状态：替代 SVG 原生 <title>（约 1s 延迟、样式不可控），
+ * 指针在图表上移动即实时跟随显示关键数值。
+ */
+function useChartTip(): {
+  tip: ChartTipState
+  show: (e: { clientX: number; clientY: number }, content: ReactNode) => void
+  hide: () => void
+} {
+  const [tip, setTip] = useState<ChartTipState>(null)
+  const show = useCallback((e: { clientX: number; clientY: number }, content: ReactNode) => {
+    setTip({ x: e.clientX, y: e.clientY, content })
+  }, [])
+  const hide = useCallback(() => setTip(null), [])
+  return { tip, show, hide }
+}
+
+/** 浮层本体：position: fixed 跟随指针；贴右缘翻到左侧，贴顶缘翻到下方。 */
+function ChartTip({ tip }: { tip: ChartTipState }) {
+  if (!tip) return null
+  const flipX = tip.x > window.innerWidth - 230
+  const flipY = tip.y < 90
+  const style: CSSProperties = {
+    left: flipX ? tip.x - 14 : tip.x + 14,
+    top: flipY ? tip.y + 18 : tip.y - 10,
+    transform: flipX
+      ? (flipY ? 'translate(-100%, 0)' : 'translate(-100%, -100%)')
+      : (flipY ? 'none' : 'translate(0, -100%)'),
+  }
+  return (
+    <div className="stats-chart-tip" role="tooltip" style={style}>
+      {tip.content}
+    </div>
+  )
+}
+
+/** 浮层内的一行「标签 — 数值」。 */
+function TipRow({ label, value, color }: { label: string; value: string; color?: string }) {
+  return (
+    <div className="stats-chart-tip__row">
+      <span className="stats-chart-tip__label">
+        {color && <span className="stats-legend__swatch" style={{ background: color }} />}
+        {label}
+      </span>
+      <span className="stats-chart-tip__value">{value}</span>
+    </div>
+  )
+}
+
 // ==================== token 天趋势（SVG 迷你柱 × 2，独立量程） ====================
 
 /**
@@ -144,6 +205,9 @@ function MiniTrendChart({ days, kind, granularity }: {
   granularity: 'day' | 'hour'
 }) {
   const areaRef = useRef<HTMLDivElement>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const { tip, show, hide } = useChartTip()
   const [width, setWidth] = useState(320)
   // 高度跟随卡片实际可用空间：同行卡片等高后图表填满剩余高度（2026-12-11 反馈）
   const [svgH, setSvgH] = useState(170)
@@ -205,16 +269,17 @@ function MiniTrendChart({ days, kind, granularity }: {
     const hCached = ((kind === 'in' ? cached : 0) / max) * innerH
     const mainColor = kind === 'in' ? C_IN : STACK_COLORS[i % STACK_COLORS.length]
     const total = input + out
-    const timeLabel = granularity === 'hour' ? `${d.day}:00` : d.day
     const slotText = labelOn(i) ? slotLabel(d.day, granularity) : ''
+    const active = hoverIdx === i
     return (
       <g key={`${granularity}-${d.day}`}>
-        <title>{`${timeLabel}\n输入 ${fmtInt(input)}（含缓存命中 ${fmtInt(cached)}）\n输出 ${fmtInt(out)}\n调用 ${d.calls} 次`}</title>
         {hMain - hCached > 0 && (
-          <rect x={x} y={padT + innerH - hMain} width={barW} height={hMain - hCached} fill={mainColor} rx={1.5} />
+          <rect x={x} y={padT + innerH - hMain} width={barW} height={hMain - hCached}
+            fill={mainColor} rx={1.5} opacity={hoverIdx == null || active ? 1 : 0.55} />
         )}
         {hCached > 0 && (
-          <rect x={x} y={padT + innerH - hCached} width={barW} height={hCached} fill={C_CACHED} rx={1.5} />
+          <rect x={x} y={padT + innerH - hCached} width={barW} height={hCached}
+            fill={C_CACHED} rx={1.5} opacity={hoverIdx == null || active ? 1 : 0.55} />
         )}
         {total === 0 && (
           <rect x={x} y={padT + innerH - 2} width={barW} height={2} fill="var(--color-border)" rx={1} />
@@ -228,15 +293,48 @@ function MiniTrendChart({ days, kind, granularity }: {
     )
   })
 
+  // 指针按 x 命中槽位（不是柱子本身）：空格槽也能悬浮看「当天 0」；
+  // 命中态铺一条竖向色带，避免 2px 细柱必须精确压中才出提示。
+  const onMove = (e: MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return
+    const sx = ((e.clientX - rect.left) / rect.width) * width
+    const i = Math.floor((sx - padL) / slot)
+    if (i < 0 || i >= days.length) { setHoverIdx(null); hide(); return }
+    setHoverIdx(i)
+    const d = days[i]
+    const input = Number(d.in_tokens) || 0
+    const cached = Math.min(Number(d.cached_tokens) || 0, input)
+    const out = Number(d.out_tokens) || 0
+    const timeLabel = granularity === 'hour' ? `${d.day}:00` : dayjs(d.day).format('YYYY-MM-DD')
+    show(e, (
+      <>
+        <div className="stats-chart-tip__title">{timeLabel}</div>
+        <TipRow label="输入" value={fmtInt(input)} color={C_IN} />
+        <TipRow label="其中缓存命中" value={fmtInt(cached)} color={C_CACHED} />
+        <TipRow label="输出" value={fmtInt(out)} color={C_OUT} />
+        <TipRow label="调用" value={`${fmtInt(d.calls)} 次`} />
+      </>
+    ))
+  }
+
+  const onLeave = () => { setHoverIdx(null); hide() }
+
   return (
     <div className="stats-trend-wrap">
       <div className="stats-trend-area" ref={areaRef}>
-        <svg className="stats-trend__svg" width={width} height={height}
-          role="img" aria-label={kind === 'in' ? '每日输入 token 柱状图' : '每日输出 token 柱状图'}>
+        <svg ref={svgRef} className="stats-trend__svg" width={width} height={height}
+          role="img" aria-label={kind === 'in' ? '每日输入 token 柱状图' : '每日输出 token 柱状图'}
+          onMouseMove={onMove} onMouseLeave={onLeave}>
           {gridLines}
+          {hoverIdx != null && (
+            <rect className="stats-trend__hover" x={padL + hoverIdx * slot} y={padT}
+              width={slot} height={innerH} fill="var(--color-primary)" opacity={0.08} pointerEvents="none" />
+          )}
           {bars}
         </svg>
       </div>
+      <ChartTip tip={tip} />
     </div>
   )
 }
@@ -249,6 +347,9 @@ function MiniTrendChart({ days, kind, granularity }: {
  */
 function ToolTrendChart({ days, granularity }: { days: StatsToolDayRow[]; granularity: 'day' | 'hour' }) {
   const areaRef = useRef<HTMLDivElement>(null)
+  const svgRef = useRef<SVGSVGElement>(null)
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null)
+  const { tip, show, hide } = useChartTip()
   const [width, setWidth] = useState(400)
   // 同上：高度跟随卡片实际可用空间（与同排右侧表格卡片等高）
   const [svgH, setSvgH] = useState(190)
@@ -303,11 +404,11 @@ function ToolTrendChart({ days, granularity }: { days: StatsToolDayRow[]; granul
       : i === 0 || i === days.length - 1 || (days.length > 14 && i % Math.ceil(days.length / 10) === 0))
       ? slotLabel(d.day, granularity)
       : ''
+    const dim = hoverIdx == null || hoverIdx === i
     return (
       <g key={`${granularity}-${d.day}`}>
-        <title>{`${granularity === 'hour' ? `${d.day}:00` : d.day}\n调用 ${d.calls} 次${fails > 0 ? `（失败 ${fails}）` : ''}`}</title>
-        {hCalls - hFails > 0 && <rect x={x} y={yCalls} width={barW} height={hCalls - hFails} fill={C_OUT} rx={1.5} />}
-        {hFails > 0 && <rect x={x} y={padT + innerH - hFails} width={barW} height={hFails} fill="var(--color-error)" rx={1.5} />}
+        {hCalls - hFails > 0 && <rect x={x} y={yCalls} width={barW} height={hCalls - hFails} fill={C_OUT} rx={1.5} opacity={dim ? 1 : 0.55} />}
+        {hFails > 0 && <rect x={x} y={padT + innerH - hFails} width={barW} height={hFails} fill="var(--color-error)" rx={1.5} opacity={dim ? 1 : 0.55} />}
         {calls === 0 && (
           <rect x={x} y={padT + innerH - 2} width={barW} height={2} fill="var(--color-border)" rx={1} />
         )}
@@ -320,14 +421,44 @@ function ToolTrendChart({ days, granularity }: { days: StatsToolDayRow[]; granul
     )
   })
 
+  // 同 token 图：按 x 命中槽位悬浮（空格槽也可看 0），命中态铺竖色带
+  const onMove = (e: MouseEvent<SVGSVGElement>) => {
+    const rect = svgRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return
+    const sx = ((e.clientX - rect.left) / rect.width) * width
+    const i = Math.floor((sx - padL) / slot)
+    if (i < 0 || i >= days.length) { setHoverIdx(null); hide(); return }
+    setHoverIdx(i)
+    const d = days[i]
+    const calls = Number(d.calls) || 0
+    const fails = Math.min(Number(d.fails) || 0, calls)
+    const timeLabel = granularity === 'hour' ? `${d.day}:00` : dayjs(d.day).format('YYYY-MM-DD')
+    show(e, (
+      <>
+        <div className="stats-chart-tip__title">{timeLabel}</div>
+        <TipRow label="调用" value={`${fmtInt(calls)} 次`} color={C_OUT} />
+        <TipRow label="失败" value={fails > 0 ? `${fmtInt(fails)} 次` : '0'} color="var(--color-error)" />
+        <TipRow label="成功率" value={fmtPct(calls - fails, calls)} />
+      </>
+    ))
+  }
+
+  const onLeave = () => { setHoverIdx(null); hide() }
+
   return (
     <div className="stats-trend-wrap">
       <div className="stats-trend-area" ref={areaRef}>
-        <svg className="stats-trend__svg" width={width} height={height} role="img" aria-label="每日工具调用堆叠柱状图">
+        <svg ref={svgRef} className="stats-trend__svg" width={width} height={height} role="img" aria-label="每日工具调用堆叠柱状图"
+          onMouseMove={onMove} onMouseLeave={onLeave}>
           {gridLines}
+          {hoverIdx != null && (
+            <rect className="stats-trend__hover" x={padL + hoverIdx * slot} y={padT}
+              width={slot} height={innerH} fill="var(--color-primary)" opacity={0.08} pointerEvents="none" />
+          )}
           {bars}
         </svg>
       </div>
+      <ChartTip tip={tip} />
       <div className="stats-legend">
         <span><span className="stats-legend__swatch" style={{ background: C_OUT }} />成功</span>
         <span><span className="stats-legend__swatch" style={{ background: 'var(--color-error)' }} />失败</span>
@@ -343,8 +474,12 @@ function BarRanking({ rows }: { rows: StatsModelRow[] }) {
   return (
     <div className="stats-bars">
       {rows.map((r) => (
-        <div key={`${r.model}-${r.provider}`} className="stats-bar-row">
-          <span className="stats-bar-row__name" title={r.provider ? `${shortModel(r.model)}（${r.provider}）` : shortModel(r.model)}>
+        <div
+          key={`${r.model}-${r.provider}`}
+          className="stats-bar-row"
+          data-tip={`${shortModel(r.model)}${r.provider ? `（${r.provider}）` : ''}\n调用 ${fmtInt(r.calls)} 次${Number(r.fails) > 0 ? `（失败 ${r.fails}）` : ''}\n输入 ${fmtInt(r.in_tokens)} · 输出 ${fmtInt(r.out_tokens)}${Number(r.cached_tokens) > 0 ? ` · 缓存 ${fmtInt(r.cached_tokens)}` : ''}\n平均耗时 ${fmtMs(r.avg_ms)}`}
+        >
+          <span className="stats-bar-row__name">
             {shortModel(r.model)}
           </span>
           <span className="stats-bar-row__meta">
@@ -384,7 +519,7 @@ function ProviderSplit({ rows }: { rows: StatsProviderRow[] }) {
           <div
             key={r.provider}
             className="stats-stack__seg"
-            title={`${r.provider}：${r.calls} 次（${fmtPct(r.calls, totalCalls)}）`}
+            data-tip={`${r.provider || '(未归属)'}：${r.calls} 次（${fmtPct(r.calls, totalCalls)}）\n输入 ${fmtInt(r.in_tokens)} · 输出 ${fmtInt(r.out_tokens)}${Number(r.cached_tokens) > 0 ? ` · 缓存 ${fmtInt(r.cached_tokens)}` : ''}`}
             style={{ width: `${Math.max(1, ((Number(r.calls) || 0) / totalCalls) * 100)}%`, background: STACK_COLORS[i % STACK_COLORS.length] }}
           />
         ))}
@@ -420,7 +555,7 @@ function ServerSplit({ rows }: { rows: StatsServerRow[] }) {
           <div
             key={r.server}
             className="stats-stack__seg"
-            title={`${r.server}：${r.calls} 次（${fmtPct(r.calls, totalCalls)}）`}
+            data-tip={`${r.server}：${r.calls} 次（${fmtPct(r.calls, totalCalls)}）\n平均 ${fmtMs(r.avg_ms)}${Number(r.fails) > 0 ? ` · 失败 ${r.fails}` : ''}`}
             style={{ width: `${Math.max(1, ((Number(r.calls) || 0) / totalCalls) * 100)}%`, background: STACK_COLORS[i % STACK_COLORS.length] }}
           />
         ))}
@@ -453,7 +588,16 @@ function EffortSplit({ rows, llmCalls }: { rows: StatsEffortRow[]; llmCalls: num
   return (
     <div>
       <div className="stats-effort-gauge">
-        <div style={{ width: `${(on / total) * 100}%`, background: C_OUT }} />
+        <div
+          className="stats-effort-gauge__seg"
+          data-tip={`思考开启 ${on} 次（${fmtPct(on, total)}）`}
+          style={{ width: `${(on / total) * 100}%`, background: C_OUT }}
+        />
+        <div
+          className="stats-effort-gauge__seg"
+          data-tip={`思考关闭 ${off} 次（${fmtPct(off, total)}）`}
+          style={{ width: `${(off / total) * 100}%`, background: 'var(--color-surface-2)' }}
+        />
       </div>
       <div className="stats-legend">
         <span><span className="stats-legend__swatch" style={{ background: C_OUT }} />思考开启 {fmtPct(on, total)}</span>
