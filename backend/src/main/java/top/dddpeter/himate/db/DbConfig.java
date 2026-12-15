@@ -297,6 +297,23 @@ public class DbConfig {
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_tool_stats_ts ON tool_call_stats(ts)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_tool_stats_name ON tool_call_stats(tool_name)");
+        // 教训观察（PLAN-LESSON-PIPELINE 阶段 1）：零 LLM 捕获工具报错/用户纠正/测试红信号，
+        // 30 天清理，蒸馏阶段按 session 消费。配对语义在原错误行上打 resolved 标志（不补 RESOLVED 行）。
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS observations (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts          INTEGER NOT NULL,           -- 捕获时刻 epoch ms
+                    session_id  TEXT,
+                    turn_id     TEXT,                       -- 阶段 1 暂 NULL（装饰链只见 sessionId；阶段 2 蒸馏从 agent_turns 关联）
+                    kind        TEXT NOT NULL,              -- TOOL_ERROR / USER_CORRECTION / TEST_SIGNAL
+                    tool_name   TEXT,                       -- 工具相关观察填工具名；USER_CORRECTION 为 NULL
+                    signature   TEXT,                       -- 工具名+归一参数（RESOLVED 配对键）
+                    payload_json TEXT NOT NULL,             -- 上下文 JSON（错误类别/摘要/关键参数）
+                    resolved    INTEGER NOT NULL DEFAULT 0, -- 1=同签名后续成功（错误→修复对，蒸馏原材料）
+                    pair_ts     INTEGER                     -- 配对时刻（resolved=1 时有值）
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_ts ON observations(ts)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id, ts)");
         // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS llm_providers (

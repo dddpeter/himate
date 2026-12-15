@@ -130,6 +130,8 @@ public class HiMateService {
     private final top.dddpeter.himate.cron.CronManager cronManager;
     /** 本地命令/文件写入确认登记处：断线重连补发确认卡的数据源。 */
     private final top.dddpeter.himate.tools.ShellConfirmService confirmService;
+    /** 教训观察记录器（PLAN-LESSON-PIPELINE 阶段 1）：入口用户纠正钩子。 */
+    private final top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder;
 
     public HiMateService(AssistantRegistry registry,
                                   top.dddpeter.himate.config.ModelFactory modelFactory,
@@ -149,11 +151,13 @@ public class HiMateService {
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
                                   top.dddpeter.himate.cron.CronManager cronManager,
                                   top.dddpeter.himate.tools.ShellConfirmService confirmService,
+                                  top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder,
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
         this.cronManager = cronManager;
         this.confirmService = confirmService;
+        this.lessonRecorder = lessonRecorder;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -424,6 +428,11 @@ public class HiMateService {
         registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
         registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
         applyChatMode(request, sessionId);
+        // 教训观察（PLAN-LESSON-PIPELINE 阶段 1）：入口用户纠正启发（零 LLM 只记不判，误报交确认卡过滤）
+        if (lessonRecorder != null) {
+            lessonRecorder.maybeRecordUserCorrection(sessionId, request.getMessage(),
+                    request.getClientUserMessageId(), request.getClientAssistantId());
+        }
         // 停止探针：同步链路同样可能卡在记忆压缩（add 内联执行），叫停时压缩要让路
         registry.setStopCheck(sessionId, () -> stopSignals.isStopped(sessionId));
         try {
@@ -1222,6 +1231,12 @@ public class HiMateService {
         var forcedSkills = sanitizeSkills(request.getSkills());
         registry.bindForcedSkills(sessionId, forcedSkills);
         applyChatMode(request, sessionId);
+        // 教训观察（PLAN-LESSON-PIPELINE 阶段 1）：入口用户纠正启发（零 LLM 只记不判；
+        // chatStreamObserved 委托本方法，渠道消息钩子随此覆盖）
+        if (lessonRecorder != null) {
+            lessonRecorder.maybeRecordUserCorrection(sessionId, request.getMessage(),
+                    request.getClientUserMessageId(), request.getClientAssistantId());
+        }
         try {
             // 用户指定技能先推 skill 事件（发起端气泡渲染技能卡；观看端经用户消息的 skills 字段同步）
             if (!forcedSkills.isEmpty()) {

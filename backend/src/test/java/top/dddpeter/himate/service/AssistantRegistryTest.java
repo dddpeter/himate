@@ -110,6 +110,7 @@ class AssistantRegistryTest {
                 aiConfig, profileCatalog,
                 mcpProvider,
                 null,
+                null,
                 searchProvider, memoryProvider,
                 userMemoryStore, mock(top.dddpeter.himate.memory.UserMemoryTools.class),
                 projectDocs,

@@ -199,6 +199,7 @@ class DurableReconcileEvalTest {
                 aiConfig, profileCatalog,
                 mock(top.dddpeter.himate.config.McpManager.class),
                 null,
+                null,
                 searchProvider, memoryProvider,
                 userMemoryStore, mock(top.dddpeter.himate.memory.UserMemoryTools.class),
                 projectDocs,

@@ -39,6 +39,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.chat.ChatModeService.class),
                 Mockito.mock(top.dddpeter.himate.cron.CronManager.class),
                 Mockito.mock(top.dddpeter.himate.tools.ShellConfirmService.class),
+                null,
                 new MockEnvironment());
     }
 
@@ -49,6 +50,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.config.AiConfig.class),
                 Mockito.mock(ModelProfileCatalog.class),
                 Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                null,
                 null,
                 Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
                 Mockito.mock(org.springframework.beans.factory.ObjectProvider.class),
