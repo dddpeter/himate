@@ -67,4 +67,46 @@ class AgentTurnReconcilerTest {
         assertTrue(ctx.store().latestInterrupted("s-stale", 60_000L).isPresent(),
                 "构造时刻之前创建的行应被对账（旧 30s 口径漏掉的快速重启场景）");
     }
+
+    @Test
+    void 遗留AWAITING_APPROVAL回合对账后审批置EXPIRED() {
+        Ctx ctx = newCtx();
+        // 挂起等审批的回合崩在中途：回合中断 + PENDING 审批失效，一起收口
+        String awaiting = ctx.store().startTurn("s-await", "等审批的任务");
+        ctx.store().appendApproval(awaiting, "c1", "shell", "危险命令");
+        ctx.store().markAwaitingApproval(awaiting);
+        ctx.jdbc().update("UPDATE agent_turns SET updated_at = ? WHERE session_id = 's-await'",
+                System.currentTimeMillis() - 3600_000L);
+
+        new AgentTurnReconciler(ctx.store()).reconcileOnStartup();
+
+        var turn = ctx.store().latestInterrupted("s-await", 24 * 3600_000L);
+        assertTrue(turn.isPresent(), "AWAITING_APPROVAL 遗留回合被标 INTERRUPTED");
+        assertEquals(1, turn.get().approvals().size(), "审批记录仍在");
+        assertEquals(AgentTurnStore.APPROVAL_EXPIRED, turn.get().approvals().get(0).state(),
+                "PENDING 审批随回合一并失效");
+    }
+
+    @Test
+    void 终态回合不受对账波及() {
+        Ctx ctx = newCtx();
+        String done = ctx.store().startTurn("s-done", "已完成");
+        ctx.store().finishTurn(done, AgentTurnStore.COMPLETED, null);
+        String failed = ctx.store().startTurn("s-fail", "已失败");
+        ctx.store().finishTurn(failed, AgentTurnStore.FAILED, "超时");
+        ctx.jdbc().update("UPDATE agent_turns SET updated_at = ?",
+                System.currentTimeMillis() - 3600_000L);
+
+        new AgentTurnReconciler(ctx.store()).reconcileOnStartup();
+
+        // 终态保持原样（interruptAllActive 只圈 RUNNING/AWAITING_APPROVAL），INTERRUPTED 计数为 0
+        Integer interrupted = ctx.jdbc().queryForObject(
+                "SELECT COUNT(*) FROM agent_turns WHERE status = 'INTERRUPTED'", Integer.class);
+        assertEquals(0, interrupted, "终态回合不被对账改写");
+        String doneStatus = ctx.jdbc().queryForObject(
+                "SELECT status FROM agent_turns WHERE id = ?", String.class, done);
+        assertEquals(AgentTurnStore.COMPLETED, doneStatus, "COMPLETED 保持原样");
+        assertTrue(ctx.store().findResumable("s-fail", failed, 60_000L).isEmpty(),
+                "FAILED 回合不可续跑（对账未把它复活）");
+    }
 }
