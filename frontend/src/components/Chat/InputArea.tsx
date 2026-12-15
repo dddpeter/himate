@@ -584,6 +584,25 @@ export default function InputArea() {
     }
   }
 
+  /** 粘贴文件的文件名兜底：截图来源常是空 name 或 "image.png" 之外的 Unicode 名，
+   *  后端 /upload 对空文件名直接 400「文件名为空」。按 MIME 补名，否则原样返回。 */
+  const normalizePastedFile = (f: File): File => {
+    if (f.name && f.name.trim()) return f
+    const ext = f.type === 'image/jpeg' ? 'jpg'
+      : f.type === 'image/webp' ? 'webp'
+      : f.type === 'image/gif' ? 'gif'
+      : f.type === 'image/png' ? 'png'
+      : 'png'
+    const stamped = `pasted-image-${Date.now()}.${ext}`
+    try {
+      return new File([f], stamped, { type: f.type || 'image/png' })
+    } catch {
+      // 极老环境构造 File 失败：退化为直接改 name（大多数 WebView 可写，失败也不抛）
+      try { (f as File & { name: string }).name = stamped } catch { /* 不改名不致命 */ }
+      return f
+    }
+  }
+
   const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files ?? [])
     if (!files.length) return
@@ -593,9 +612,28 @@ export default function InputArea() {
     if (fileRef.current) fileRef.current.value = ''
   }
 
-  /** 粘贴入口：clipboardData 带文件（截图/复制的文件）→ 上传为附件；纯文本不拦截走默认行为 */
+  /** 粘贴入口：clipboardData 带文件（截图/复制的文件）→ 上传为附件；纯文本不拦截走默认行为。
+   *  files 与 items 两个来源都读并去重：截图工具常只填 items（kind:'file'），部分 WebView
+   *  下 files 为空数组——单读 files 会「Ctrl+V 没反应」。 */
   const handlePaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = Array.from(e.clipboardData.files ?? [])
+    const cd = e.clipboardData
+    const fromFiles = Array.from(cd?.files ?? [])
+    const fromItems: File[] = []
+    for (const it of Array.from(cd?.items ?? [])) {
+      if (it.kind === 'file') {
+        const f = it.getAsFile()
+        if (f) fromItems.push(f)
+      }
+    }
+    // 去重：同一剪贴板条目在 files 与 items 都会出现（name|size|type 三元组相同即同一份）
+    const seen = new Set<string>()
+    const files: File[] = []
+    for (const f of [...fromItems, ...fromFiles]) {
+      const key = `${f.name}|${f.size}|${f.type}`
+      if (seen.has(key)) continue
+      seen.add(key)
+      files.push(normalizePastedFile(f))
+    }
     if (!files.length) return
     e.preventDefault()
     for (const f of files) {
