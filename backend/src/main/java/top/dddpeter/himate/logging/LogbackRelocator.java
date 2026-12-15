@@ -71,8 +71,11 @@ public class LogbackRelocator {
             String name = file.replace('\\', '/');
             int slash = name.lastIndexOf('/');
             String fileName = slash >= 0 ? name.substring(slash + 1) : name;
-            if (fileName.endsWith(".log") && fileName.length() > ".log".length()) {
-                return fileName.substring(0, fileName.length() - ".log".length());
+            // 剥壳顺序先 .log.gz 后 .log：滚动边界的归档名是「基名.日期.i.log.gz」
+            for (String ext : new String[]{".log.gz", ".log"}) {
+                if (fileName.endsWith(ext) && fileName.length() > ext.length()) {
+                    return fileName.substring(0, fileName.length() - ext.length());
+                }
             }
         }
         return ERROR_FILE_BASE.equals(appender.getName()) ? ERROR_FILE_BASE : APP_FILE_BASE;
