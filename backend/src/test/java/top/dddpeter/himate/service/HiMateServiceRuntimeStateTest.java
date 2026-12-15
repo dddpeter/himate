@@ -40,6 +40,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.cron.CronManager.class),
                 Mockito.mock(top.dddpeter.himate.tools.ShellConfirmService.class),
                 null,
+                null,
                 new MockEnvironment());
     }
 

@@ -314,6 +314,14 @@ public class DbConfig {
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_ts ON observations(ts)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id, ts)");
+        // 教训候选（PLAN-LESSON-PIPELINE 阶段 2）：收尾蒸馏产出 0-3 条候选等用户确认（阶段 3 确认卡）
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS lessons_pending (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, session_id TEXT NOT NULL,
+                    turn_id TEXT, scope TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+                    confidence REAL, source_json TEXT, status TEXT NOT NULL DEFAULT 'PENDING'
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_lessons_pending_session ON lessons_pending(session_id, status)");
         // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS llm_providers (

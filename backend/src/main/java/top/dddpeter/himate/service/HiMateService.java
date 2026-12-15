@@ -132,6 +132,15 @@ public class HiMateService {
     private final top.dddpeter.himate.tools.ShellConfirmService confirmService;
     /** 教训观察记录器（PLAN-LESSON-PIPELINE 阶段 1）：入口用户纠正钩子。 */
     private final top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder;
+    /** 教训蒸馏服务（PLAN-LESSON-PIPELINE 阶段 2）：会话收尾 COMPLETED 异步触发。 */
+    private final LessonDistillService lessonDistill;
+    /** 蒸馏执行器：异步触发不阻塞解锁，单守护线程（蒸馏失败静默，主对话零感知）。 */
+    private final java.util.concurrent.ExecutorService lessonDistillExecutor =
+            Executors.newSingleThreadExecutor(r -> {
+                Thread t = new Thread(r, "lesson-distill");
+                t.setDaemon(true);
+                return t;
+            });
 
     public HiMateService(AssistantRegistry registry,
                                   top.dddpeter.himate.config.ModelFactory modelFactory,
@@ -152,12 +161,14 @@ public class HiMateService {
                                   top.dddpeter.himate.cron.CronManager cronManager,
                                   top.dddpeter.himate.tools.ShellConfirmService confirmService,
                                   top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder,
+                                  LessonDistillService lessonDistill,
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
         this.cronManager = cronManager;
         this.confirmService = confirmService;
         this.lessonRecorder = lessonRecorder;
+        this.lessonDistill = lessonDistill;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -2096,6 +2107,9 @@ public class HiMateService {
                     // 回合收尾兜底：onError 已先写 FAILED 时被单向终态保护拦下（幂等空转）
                     if (turnId != null) {
                         turnStore.finishTurn(turnId, status, error);
+                    }
+                    if (lessonDistill != null && top.dddpeter.himate.db.AgentTurnStore.COMPLETED.equals(status)) {
+                        lessonDistillExecutor.execute(() -> lessonDistill.distillFor(sessionId, turnId));
                     }
                 });
         final Runnable self = () -> {
