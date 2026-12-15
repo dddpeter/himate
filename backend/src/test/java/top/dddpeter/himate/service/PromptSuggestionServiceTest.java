@@ -59,4 +59,12 @@ class PromptSuggestionServiceTest {
         assertFalse(out.contains(""), "不得产出空条目");
         assertEquals(List.of("有内容"), out);
     }
+
+    @Test
+    void parseKeepsContentStartingWithDigits() {
+        // 数字开头的推荐词不得被编号剥离规则吃掉首字符（"3 个方案对比" → "个方案对比"）
+        String raw = "3 个方案对比\n2026年趋势怎么看\n2) 帮我改一下";
+        List<String> out = PromptSuggestionService.parse(raw);
+        assertEquals(List.of("3 个方案对比", "2026年趋势怎么看", "帮我改一下"), out);
+    }
 }

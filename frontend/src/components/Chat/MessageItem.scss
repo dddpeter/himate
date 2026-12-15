@@ -936,12 +936,14 @@
 }
 
 /* ---- 快捷提示词推荐条（回合结束挂在气泡下方）---- */
+/* 上间距 26px：让位给 .message-bubble__actions（absolute top:100% + margin-top:3px + 高 22px = 25px），
+   否则悬停时「复制全文 / 从此处编辑」动作条会压在推荐词上，视觉遮挡、点击也可能被吃 */
 .message-item__suggestions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 8px 0 0 2px;
+  margin: 26px 0 0 2px;
 }
 
 .message-item__suggestion {

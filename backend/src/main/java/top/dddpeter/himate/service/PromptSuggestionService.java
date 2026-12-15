@@ -54,7 +54,10 @@ public class PromptSuggestionService {
             return List.of();
         }
         try {
-            String out = modelFactory.chatModelOf(profile).chat(prompt(userText, assistantText));
+            // 推荐词是 20 字短句，不需要思考链：显式关掉 reasoning（同意图分类器做法），
+            // 否则每回合多烧一轮 reasoning tokens + 数秒延迟。OpenAI 兼容协议生效，
+            // Anthropic 分支忽略该参数（无副作用）。
+            String out = modelFactory.chatModelOf(profile, "none").chat(prompt(userText, assistantText));
             return parse(out);
         } catch (Exception e) {
             String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
@@ -107,7 +110,11 @@ public class PromptSuggestionService {
             return "";
         }
         String s = line.trim();
-        s = s.replaceAll("^[\\-*•·\\d]+[.)、:]?\\s*", "");
+        // 项目符号前缀（可重复，覆盖 "---" 这类分隔线）
+        s = s.replaceAll("^[\\-*•·]+\\s*", "");
+        // 数字编号前缀：数字后必须带分隔符才剥——原「\\d+ + 可选分隔符」会把
+        // "3 个方案对比" 削成 "个方案对比"、"2026年趋势" 削成 "年趋势"（吃内容）
+        s = s.replaceAll("^\\d+[.)、:]\\s*", "");
         s = s.replaceAll("^[\"'“”‘’《》\\[(（]+", "").replaceAll("[\"'“”‘’》\\])）。！？!?.]+$", "");
         s = s.trim();
         return s.length() > MAX_ITEM_CHARS ? s.substring(0, MAX_ITEM_CHARS) : s;

@@ -851,7 +851,9 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     setSuggestionsForMessage: (messageId, items) => {
       if (!items.length) return
-      set({ suggestionsByMessage: { ...get().suggestionsByMessage, [messageId]: items } })
+      // 整体替换而非合并：推荐是「接下来该说什么」，只保留最新回合那一组，
+      // 旧回合气泡下的推荐条随之消失（否则历史气泡会一直挂着过期推荐）
+      set({ suggestionsByMessage: { [messageId]: items } })
     },
 
     clearSuggestionsForMessage: (messageId) => {
@@ -880,10 +882,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         const items = await suggestPrompts(userText, assistantText)
         if (!items.length) return
         // 会话可能已被删除/消息被替换：只在消息仍存在时挂上
-        const stillThere = (get().messagesBySession[sessionId] ?? (get().sessionId === sessionId ? get().messages : []))
-          .some((m) => m.id === assistantMessageId)
-        if (!stillThere && get().sessionId !== sessionId) return
-        get().setSuggestionsForMessage(assistantMessageId, items)
+        const st = get()
+        const msgsNow = st.sessionId === sessionId ? st.messages : (st.messagesBySession[sessionId] ?? [])
+        if (!msgsNow.some((m) => m.id === assistantMessageId)) return
+        st.setSuggestionsForMessage(assistantMessageId, items)
       })()
     },
 
@@ -1221,6 +1223,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         queued: msg.queued,
       }
       const sid = targetSessionId ?? get().sessionId
+      // 用户发了新消息 → 上一轮的推荐词已过期，立刻撤掉（不等下个回合结束才换）
+      if (msg.role === 'user' && Object.keys(get().suggestionsByMessage).length) {
+        set({ suggestionsByMessage: {} })
+      }
       if (sid === get().sessionId) {
         // 幂等守卫：同 id 已存在则不重复插入。观看端 join 重放/多窗口合并复用发起端消息 id
         // （「停止后重试」等活跃流场景高发），本地已有该气泡时再 append 会造成 React key
