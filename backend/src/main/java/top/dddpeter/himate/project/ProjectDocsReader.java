@@ -53,6 +53,14 @@ public class ProjectDocsReader {
     static final int MAX_SECTION_CHARS = 20000;
     /** 超过此体积的文件直接跳过（先看 size 再读，避免把巨型文件读进内存再截断）。 */
     static final long MAX_FILE_BYTES = 2 * 1024 * 1024;
+    /** 教训注入条数（按文件名倒序取最近 N 条——文件名含日期前缀）。 */
+    static final int MAX_LESSONS = 5;
+    /** 单条教训注入字符上限。 */
+    static final int MAX_LESSON_CHARS = 1500;
+    /** 教训段落整体字符上限。 */
+    static final int MAX_LESSONS_CHARS = 8000;
+    /** 已采纳教训目录（相对项目主目录，LessonAdoptService 写入侧）。 */
+    private static final Path LESSONS_DIR = Path.of("docs/lessons");
 
     private final ProjectStore projects;
 
@@ -85,6 +93,7 @@ public class ProjectDocsReader {
         if (dir == null || !Files.isDirectory(dir)) {
             return "";
         }
+        String lessons = lessonsSection(dir);
         List<String> blocks = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int budget = MAX_SECTION_CHARS;
@@ -105,12 +114,66 @@ public class ProjectDocsReader {
             }
             blocks.add("--- " + rel + " ---\n" + content);
         }
-        if (blocks.isEmpty()) {
+        if (lessons.isEmpty() && blocks.isEmpty()) {
             return "";
         }
-        return "【项目上下文】\n以下是自动读取自项目主目录「" + dir + "」的项目说明文档"
-                + "（README 与主流 AI 编码工具的约定文件），其中的项目约定与说明应当遵循：\n\n"
-                + String.join("\n\n", blocks);
+        var sb = new StringBuilder();
+        if (!lessons.isEmpty()) {
+            sb.append(lessons).append("\n\n");
+        }
+        if (!blocks.isEmpty()) {
+            sb.append("【项目上下文】\n以下是自动读取自项目主目录「").append(dir).append("」的项目说明文档")
+                    .append("（README 与主流 AI 编码工具的约定文件），其中的项目约定与说明应当遵循：\n\n")
+                    .append(String.join("\n\n", blocks));
+        }
+        return sb.toString().stripTrailing();
+    }
+
+    /**
+     * 已采纳教训段落（PLAN-LESSON-PIPELINE 阶段 4 注入复用）：读 {dir}/docs/lessons/*.md，
+     * 文件名倒序取最近 {@value #MAX_LESSONS} 条（文件名含日期前缀），单条截
+     * {@value #MAX_LESSON_CHARS}、段落整体限 {@value #MAX_LESSONS_CHARS}。
+     * 目录不存在/无文件/单条读取失败一律降级——失败条目跳过，不影响其余教训。
+     */
+    private String lessonsSection(Path dir) {
+        Path lessonsDir = dir.resolve(LESSONS_DIR);
+        if (!Files.isDirectory(lessonsDir)) {
+            return "";
+        }
+        List<Path> files;
+        try (var stream = Files.list(lessonsDir)) {
+            files = stream.filter(p -> p.getFileName().toString().endsWith(".md"))
+                    .sorted((a, b) -> b.getFileName().toString()
+                            .compareTo(a.getFileName().toString()))
+                    .limit(MAX_LESSONS)
+                    .toList();
+        } catch (IOException e) {
+            log.debug("教训目录读取失败，跳过注入: {} error={}", lessonsDir, e.getMessage());
+            return "";
+        }
+        List<String> items = new ArrayList<>();
+        int budget = MAX_LESSONS_CHARS;
+        for (Path p : files) {
+            if (budget <= 0) {
+                break;
+            }
+            String raw = readRaw(p);
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            String content = clampForTest(raw, MAX_LESSON_CHARS);
+            if (content.length() > budget) {
+                content = content.substring(0, budget) + "\n…（教训段超限截断）";
+                budget = 0;
+            } else {
+                budget -= content.length();
+            }
+            items.add("- " + p.getFileName().toString() + "：\n" + content);
+        }
+        if (items.isEmpty()) {
+            return "";
+        }
+        return "## 已确认教训（近 5 条，遵守避免重蹈）\n" + String.join("\n\n", items);
     }
 
     /** 读单个候选文件；不存在/空文件/超大/非法 UTF-8/读取失败一律返回 null（跳过）。 */

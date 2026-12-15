@@ -136,6 +136,27 @@ class ProjectDocsReaderTest {
         assertEquals("", reader.sectionFor((String) null));
     }
 
+    @Test
+    void 教训段落注入最近五条且空文件跳过() throws Exception {
+        Files.createDirectories(dir.resolve("docs/lessons"));
+        Files.writeString(dir.resolve("docs/lessons/2026-12-a.md"), "教训A正文");
+        Files.writeString(dir.resolve("docs/lessons/2026-12-b.md"), "教训B正文");
+        Files.writeString(dir.resolve("docs/lessons/2026-12-c.md"), "");  // 空文件跳过
+        String section = reader.sectionFor(dir);
+        // 教训段在最前、带确切段落头
+        assertTrue(section.startsWith("## 已确认教训（近 5 条，遵守避免重蹈）"),
+                "教训段应在最前: " + section.substring(0, Math.min(120, section.length())));
+        assertTrue(section.contains("教训A正文"));
+        assertTrue(section.contains("教训B正文"));
+        // 无 AGENTS.md 时其后不出现空的项目约定段
+        assertFalse(section.contains("【项目上下文】"));
+    }
+
+    @Test
+    void 无教训目录不产生空段() {
+        assertEquals("", reader.sectionFor(dir));
+    }
+
     private static int count(String s, String needle) {
         int n = 0;
         int idx = 0;
