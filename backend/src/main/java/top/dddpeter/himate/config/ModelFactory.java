@@ -39,16 +39,17 @@ import java.util.Map;
  *
  * <p>输出上限（maxTokens）四条协议链路都必须有值（pi 同款结构保护）：复读/退化生成烧到上限
  * 即停，最坏损失一次 maxTokens，不再无界——2026-12-12 事故：openai 分支漏传，弱模型复读烧
- * 5.7 万字符才被强停。openai/hqai 缺省 8192（思考模型的 reasoning tokens 计入 max_tokens，
- * 4096 易截断推理），档案显式配置优先。
+ * 5.7 万字符才被强停。openai/hqai 缺省 32768（思考模型的 reasoning tokens 计入 max_tokens，
+ * 8192 会被思考吃光致正文零输出），档案显式配置优先。
  */
 @Slf4j
 @Component
 public class ModelFactory {
 
     private static final int ANTHROPIC_DEFAULT_MAX_TOKENS = 4096;
-    /** OpenAI 兼容协议输出上限缺省值：思考模型 reasoning 计入 max_tokens，8192 比 4096 更稳。 */
-    private static final int OPENAI_DEFAULT_MAX_TOKENS = 8192;
+    /** OpenAI 兼容协议输出上限缺省值：思考模型 reasoning 计入 max_tokens，8192 会被思考吃光
+     *  （2026-12-15 实测 7 次 output==reasoning 打满、正文零输出 → 用户看到空回复），放宽到 32768。 */
+    private static final int OPENAI_DEFAULT_MAX_TOKENS = 32768;
     private static final Duration DEFAULT_TIMEOUT = Duration.ofSeconds(120);
     private static final Duration TEST_TIMEOUT = Duration.ofSeconds(15);
 
@@ -280,7 +281,7 @@ public class ModelFactory {
         return p.getProtocol() == null ? "" : p.getProtocol().toLowerCase();
     }
 
-    /** OpenAI 兼容协议输出上限：档案显式配置优先，缺省 8192——复读烧满即停，损失有界（pi 同款结构保护）。 */
+    /** OpenAI 兼容协议输出上限：档案显式配置优先，缺省 32768——复读烧满即停，损失有界（pi 同款结构保护）。 */
     private static int openAiMaxTokens(ModelProfile p) {
         return p.getMaxTokens() != null ? p.getMaxTokens() : OPENAI_DEFAULT_MAX_TOKENS;
     }

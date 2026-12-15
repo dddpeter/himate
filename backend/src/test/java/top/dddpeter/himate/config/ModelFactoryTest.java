@@ -19,7 +19,7 @@ import static org.mockito.Mockito.when;
  * ModelFactory 校验、流式能力判定与输出上限单测（模型实例构建不联网，可直构断言）。
  *
  * <p>输出上限（maxTokens）是结构保护：openai/hqai 分支历史漏传导致弱模型复读烧 5.7 万字符
- * 才被强停（2026-12-12），修复后缺省 8192、档案显式配置优先——复读烧满即停，损失有界。
+ * 才被强停（2026-12-12），修复后缺省 32768、档案显式配置优先——复读烧满即停，损失有界。
  */
 class ModelFactoryTest {
 
@@ -118,8 +118,8 @@ class ModelFactoryTest {
     @Test
     void openaiChatModelCarriesDefaultMaxTokens() throws Exception {
         ModelFactory factory = newFactory();
-        assertEquals(8192, maxTokensOf(factory.chatModelOf(profile("openai", "sk", "m"))),
-                "档案未配置时缺省 8192，复读烧满即停");
+        assertEquals(32768, maxTokensOf(factory.chatModelOf(profile("openai", "sk", "m"))),
+                "档案未配置时缺省 32768，复读烧满即停");
     }
 
     @Test
@@ -133,16 +133,16 @@ class ModelFactoryTest {
     @Test
     void openaiStreamingModelCarriesDefaultMaxTokens() throws Exception {
         ModelFactory factory = newFactory();
-        assertEquals(8192, maxTokensOf(factory.streamingChatModelOf(profile("openai", "sk", "m"))),
+        assertEquals(32768, maxTokensOf(factory.streamingChatModelOf(profile("openai", "sk", "m"))),
                 "流式分支同样必须携带输出上限");
     }
 
     @Test
     void hqaiModelsCarryDefaultMaxTokens() throws Exception {
         ModelFactory factory = newFactory();
-        assertEquals(8192, maxTokensOf(factory.chatModelOf(profile("hqai", null, null))),
+        assertEquals(32768, maxTokensOf(factory.chatModelOf(profile("hqai", null, null))),
                 "HQAI 同步分支同口径");
-        assertEquals(8192, maxTokensOf(factory.streamingChatModelOf(profile("hqai", null, null))),
+        assertEquals(32768, maxTokensOf(factory.streamingChatModelOf(profile("hqai", null, null))),
                 "HQAI 流式分支同口径");
     }
 
