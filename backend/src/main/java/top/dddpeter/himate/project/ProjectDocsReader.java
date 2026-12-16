@@ -4,6 +4,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.db.ProjectStore;
+import top.dddpeter.himate.memory.ProjectMemoryStore;
 
 import java.io.IOException;
 import java.nio.charset.MalformedInputException;
@@ -59,6 +60,10 @@ public class ProjectDocsReader {
     static final int MAX_LESSON_CHARS = 1500;
     /** 教训段落整体字符上限。 */
     static final int MAX_LESSONS_CHARS = 8000;
+    /** 项目记忆注入预算（字符）：多文件聚合，克制防挤占候选文档。 */
+    static final int MAX_PROJECT_MEMORY_CHARS = 16000;
+    /** 项目记忆最多注入的文件数（文件名升序取前 N，其余提示走 recallProjectMemory）。 */
+    static final int MAX_PROJECT_MEMORY_FILES = 6;
     /** 已采纳教训目录（相对项目主目录，LessonAdoptService 写入侧）。 */
     private static final Path LESSONS_DIR = Path.of("docs/lessons");
 
@@ -94,6 +99,7 @@ public class ProjectDocsReader {
             return "";
         }
         String lessons = lessonsSection(dir);
+        String projectMemory = projectMemorySection(dir);
         List<String> blocks = new ArrayList<>();
         Set<String> seen = new HashSet<>();
         int budget = MAX_SECTION_CHARS;
@@ -114,12 +120,15 @@ public class ProjectDocsReader {
             }
             blocks.add("--- " + rel + " ---\n" + content);
         }
-        if (lessons.isEmpty() && blocks.isEmpty()) {
+        if (lessons.isEmpty() && projectMemory.isEmpty() && blocks.isEmpty()) {
             return "";
         }
         var sb = new StringBuilder();
         if (!lessons.isEmpty()) {
             sb.append(lessons).append("\n\n");
+        }
+        if (!projectMemory.isEmpty()) {
+            sb.append(projectMemory).append("\n\n");
         }
         if (!blocks.isEmpty()) {
             sb.append("【项目上下文】\n以下是自动读取自项目主目录「").append(dir).append("」的项目说明文档")
@@ -127,6 +136,53 @@ public class ProjectDocsReader {
                     .append(String.join("\n\n", blocks));
         }
         return sb.toString().stripTrailing();
+    }
+
+    /**
+     * 项目记忆段落：聚合读 {dir}/.agents/*.md（UserMemoryTools 项目会话写入侧落点为 MEMORY.md，
+     * 其余 .md 为团队手动主题拆分文件，如 DECISIONS.md / ENV.md）。每次请求实时读取
+     * （会话中途写入下一轮即生效），最多 {@value #MAX_PROJECT_MEMORY_FILES} 个文件、
+     * 段落整体截 {@value #MAX_PROJECT_MEMORY_CHARS}。无可用文件/全部为空返回空串零注入。
+     */
+    private String projectMemorySection(Path dir) {
+        var memories = new ProjectMemoryStore(dir).readAll();
+        if (memories.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        int used = 0;
+        int included = 0;
+        for (var entry : memories.entrySet()) {
+            if (included >= MAX_PROJECT_MEMORY_FILES) {
+                sb.append("…（还有 %d 个记忆文件未注入，可用 recallProjectMemory 查看）\n"
+                        .formatted(memories.size() - included));
+                break;
+            }
+            String content = entry.getValue();
+            String block = "--- " + entry.getKey() + " ---\n" + content;
+            if (used + block.length() > MAX_PROJECT_MEMORY_CHARS && included > 0) {
+                // 预算用尽：本轮截断当前文件已写入的部分，尾部统一标注
+                sb.append(block, 0, Math.max(0, MAX_PROJECT_MEMORY_CHARS - used));
+                sb.append("\n…（项目记忆总长超预算，已截断）\n");
+                used = MAX_PROJECT_MEMORY_CHARS;
+                included++;
+                break;
+            }
+            sb.append(block);
+            used += block.length();
+            included++;
+        }
+        if (sb.isEmpty()) {
+            return "";
+        }
+        String header = """
+                【项目记忆】
+                以下是本项目持续累积的记忆（.agents/*.md，项目团队共享、随 git 管理），回答时主动运用；\
+                修正或补充项目事实时调用 saveMemory（会自动写入项目记忆）；其他 .md 为团队手动维护的\
+                主题记忆（如 DECISIONS.md、ENV.md），同样随注入生效。注意与【用户记忆】区分：\
+                项目记忆只存本项目相关事实，个人偏好请走用户记忆。
+                """;
+        return header + sb;
     }
 
     /**

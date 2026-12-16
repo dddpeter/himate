@@ -59,6 +59,42 @@ class ProjectDocsReaderTest {
         assertTrue(section.contains("Copilot 规则"));
     }
 
+    // ==================== 项目记忆段（.agents/*.md 多文件聚合） ====================
+
+    @Test
+    void injectsProjectMemoryAggregatedAcrossFiles() throws Exception {
+        Files.createDirectories(dir.resolve(".agents"));
+        Files.writeString(dir.resolve(".agents/MEMORY.md"), "- 默认记忆条目");
+        Files.writeString(dir.resolve(".agents/DECISIONS.md"), "- 用 JDK 21 编译");
+        Files.writeString(dir.resolve(".agents/README.md"), "目录说明不是记忆");
+        String section = reader.sectionFor(dir);
+        assertTrue(section.contains("【项目记忆】"));
+        assertTrue(section.contains("- 默认记忆条目"));
+        assertTrue(section.contains("- 用 JDK 21 编译"));
+        assertFalse(section.contains("目录说明不是记忆"), "README.md 排除在聚合之外");
+        // 文件名升序：DECISIONS.md 在 MEMORY.md 之前
+        assertTrue(section.indexOf("DECISIONS.md") < section.indexOf("MEMORY.md"));
+    }
+
+    @Test
+    void capsProjectMemoryAtSixFilesWithRecallHint() throws Exception {
+        Files.createDirectories(dir.resolve(".agents"));
+        for (int i = 1; i <= 7; i++) {
+            Files.writeString(dir.resolve(".agents/T%02d.md".formatted(i)), "- 条目 " + i);
+        }
+        String section = reader.sectionFor(dir);
+        assertTrue(section.contains("T01.md"));
+        assertTrue(section.contains("T06.md"));
+        assertFalse(section.contains("- 条目 7"), "第 7 个文件不注入正文");
+        assertTrue(section.contains("还有 1 个记忆文件未注入"));
+        assertTrue(section.contains("recallProjectMemory"));
+    }
+
+    @Test
+    void noProjectMemoryWithoutAgentsDir() {
+        assertFalse(reader.sectionFor(dir).contains("【项目记忆】"));
+    }
+
     @Test
     void dedupesIdenticalContent() throws Exception {
         // 软链/复制场景：CLAUDE.md 内容与 AGENTS.md 相同时只注入一次
