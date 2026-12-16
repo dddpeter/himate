@@ -635,10 +635,37 @@ export default function InputArea() {
       seen.add(key)
       files.push(normalizePastedFile(f))
     }
-    if (!files.length) return
+    if (!files.length) {
+      // DOM paste 事件没带出文件（老 WebKitGTK 引擎限制，见 pasteImageViaAsyncClipboard 注释）：
+      // 降级走 Async Clipboard API 读剪贴板；剪贴板只有文本时该函数静默返回，不影响默认文本粘贴
+      void pasteImageViaAsyncClipboard()
+      return
+    }
     e.preventDefault()
     for (const f of files) {
       void uploadOne(f)
+    }
+  }
+
+  /** 粘贴降级通道：DOM paste 事件无图片（老 WebKitGTK 引擎限制）时，直接读系统剪贴板。
+   *  拿到 image/* blob 转 File 走既有上传；无权限/无图/引擎不支持一律静默放弃，
+   *  纯文本粘贴不受影响（本函数只在 paste 事件未产出文件时被调用）。 */
+  const pasteImageViaAsyncClipboard = async (): Promise<void> => {
+    try {
+      if (!navigator.clipboard?.read) return
+      const items = await navigator.clipboard.read()
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'))
+        if (!imgType) continue
+        const blob = await item.getType(imgType)
+        const ext = imgType === 'image/jpeg' ? 'jpg' : imgType.split('/')[1] || 'png'
+        const stamped = `pasted-image-${Date.now()}.${ext}`
+        const file = new File([blob], stamped, { type: imgType })
+        await uploadOne(file)
+        return
+      }
+    } catch {
+      // NotAllowedError（无权限）/ NotFoundError（剪贴板无图）/ 引擎不支持：静默
     }
   }
 
