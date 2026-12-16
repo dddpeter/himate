@@ -393,6 +393,8 @@ export interface SsePayload {
   searchUsed?: number
   searchMax?: number
   fetchUsed?: number
+  /** todo 事件：任务清单全量快照（PLAN-TODO-VISUALIZATION，整体替换不合并） */
+  items?: TodoItem[]
   fetchMax?: number
   /** progress 事件：工具轮数预算进度（-1 = 不生效） */
   roundsUsed?: number
@@ -454,6 +456,13 @@ export interface SharedMemoryHit {
   uri: string
   score: number
   abstract: string
+}
+
+/** 会话任务清单条目（PLAN-TODO-VISUALIZATION：todo_write 全量快照，priority 可缺省） */
+export interface TodoItem {
+  content: string
+  status: 'pending' | 'in_progress' | 'completed'
+  priority?: 'high' | 'medium' | 'low'
 }
 
 /** 共享记忆检索响应（enabled=false 或服务不可用时 memories 为空） */

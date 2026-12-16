@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
 import { cancelSessionStream, getClientId } from '../api/client'
 import { splitThink } from '../utils/splitThink'
-import type { ChatRequest, Message, SsePayload } from '../types'
+import type { ChatRequest, Message, SsePayload, TodoItem } from '../types'
 
 /** 从 /files/xxx.ext 提取文件名（供 PPT 卡片展示与下载名）。 */
 function extractFileName(url: string): string | undefined {
@@ -318,6 +318,13 @@ export function useSSE() {
           }
           break
         }
+        case 'todo':
+          // 任务清单全量快照（PLAN-TODO-VISUALIZATION）：todo_write 后整体覆盖渲染，
+          // 空数组也写（面板归零消失）；不做增量 diff，与服务端全量替换语义对齐
+          if (Array.isArray(payload.items)) {
+            useChatStore.getState().setTodos(sid, payload.items as TodoItem[])
+          }
+          break
         case 'usage': {
           const usagePatch: Partial<Message> = { usage: {
             model: payload.model ?? 'default',

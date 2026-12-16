@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ChatRequest, CompactionNotice, ConfirmRequest, LessonCandidate, Message, ToolCall, TurnSegment } from '../types'
+import type { ChatRequest, CompactionNotice, ConfirmRequest, LessonCandidate, Message, TodoItem, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   archiveProject as archiveProjectApi,
@@ -11,6 +11,7 @@ import {
   fetchProjects,
   fetchServerSessions,
   fetchSessionMessages,
+  fetchSessionTodos,
   generateSessionTitle,
   getConfig,
   pushSessionMessages,
@@ -320,6 +321,10 @@ interface ChatState {
   refreshLessonCandidates: (sessionId: string) => void
   /** 采纳/丢弃后本地移除一条候选（不再请求服务端） */
   removeLessonCandidate: (sessionId: string, id: number) => void
+  /** 各会话任务清单（PLAN-TODO-VISUALIZATION：SSE todo 事件全量覆盖 + GET 读回恢复） */
+  todosBySession: Record<string, TodoItem[]>
+  /** 写入某会话任务清单（全量替换语义，空数组也写） */
+  setTodos: (sessionId: string, items: TodoItem[]) => void
   /** 待执行的重试：错误气泡按钮置入，InputArea（唯一 streamChat 持有方）消费后清除 */
   pendingRetry: { sessionId: string; messageId: string } | null
   requestRetry: (sessionId: string, messageId: string) => void
@@ -608,7 +613,16 @@ export const useChatStore = create<ChatState>((set, get) => {
       }, HYDRATE_RETRY_BASE_MS * (attempt + 1))
     }
   }
+  /** 任务清单拉取入 store（PLAN-TODO-VISUALIZATION）：服务端为事实源；切走即丢弃迟到结果，失败静默。 */
+  function fetchTodosInto(sessionId: string) {
+    void (async () => {
+      const todos = await fetchSessionTodos(sessionId)
+      if (get().sessionId !== sessionId) return
+      get().setTodos(sessionId, todos)
+    })()
+  }
   void hydrateFromServer(init.activeId)
+  fetchTodosInto(init.activeId)
 
   /**
    * 服务端历史会话合并（SQLite）：union by id 取较新版本，按更新时间倒序；
@@ -874,6 +888,12 @@ export const useChatStore = create<ChatState>((set, get) => {
     removeLessonCandidate: (sessionId, id) => {
       const current = get().lessonCandidates[sessionId] ?? []
       set({ lessonCandidates: { ...get().lessonCandidates, [sessionId]: current.filter((c) => c.id !== id) } })
+    },
+
+    todosBySession: {},
+    setTodos: (sessionId, items) => {
+      // 全量替换语义（todo_write 同构）：空数组也写——让面板归零消失，而非保留旧值
+      set({ todosBySession: { ...get().todosBySession, [sessionId]: items } })
     },
 
     setSuggestionsForMessage: (messageId, items) => {
@@ -1546,6 +1566,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       lsSet(SESSIONS_KEY, { list, activeId: id })
       // 跨浏览器历史同步：合并服务端副本
       void hydrateFromServer(id)
+      // 任务清单恢复（PLAN-TODO-VISUALIZATION）：服务端为事实源，失败静默（面板保持隐藏）
+      fetchTodosInto(id)
       // 旧会话进入时若标题仍是自动兜底，顺带尝试 LLM 升级
       get().upgradeSessionTitle(id)
       void putConfig('activeSessionId', id)
@@ -1558,6 +1580,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { [id]: _removed, ...restCache } = messagesBySession
       const { [id]: _removedNotice, ...restCompactions } = get().compactions
       const { [id]: _removedLessons, ...restLessonCandidates } = get().lessonCandidates
+      const { [id]: _removedTodos, ...restTodos } = get().todosBySession
       // 会话级模型/强度选择一并清掉，防 localStorage 按会话的 map 无限增长
       const { [id]: _m, ...restModels } = sessionModels
       const { [id]: _e, ...restEfforts } = sessionEfforts
@@ -1569,17 +1592,18 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (list.length === 0) {
         // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
-        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
+        fetchTodosInto(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },

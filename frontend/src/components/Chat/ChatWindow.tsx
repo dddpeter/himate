@@ -7,6 +7,7 @@ import MessageList from './MessageList'
 import InputArea from './InputArea'
 import ConfirmPanel from './ConfirmPanel'
 import PlanExecPanel from './PlanExecPanel'
+import TodoPanel from './TodoPanel'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 import { compactionScopeText } from '../../utils/compaction'
@@ -415,6 +416,9 @@ export default function ChatWindow() {
 
                 {/* plan 执行确认卡（PLAN-MODE-EXEC）：plan 回合结束询问是否按计划执行 */}
                 <PlanExecPanel />
+
+                {/* 任务清单面板（PLAN-TODO-VISUALIZATION）：todo_write 全量快照，零清单零渲染 */}
+                <TodoPanel />
 
                 {/* 输入区(含快捷工具栏) */}
                 <InputArea />
