@@ -837,9 +837,13 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     })
   }
 
-  // 会话按项目分组（已归档的不进常规分区）；项目内保持 updatedAt 倒序（sessions 本身已排序，过滤保序）
-  const visibleSessions = sessions.filter((s) => !s.archived)
-  const archivedSessions = sessions.filter((s) => s.archived)
+  // 会话按项目分组（已归档的不进常规分区）；各区一律按 updatedAt 倒序展示。
+  // 不能依赖 sessions 自身有序：store 里 touchSession / switchSession / renameSession 只 bump
+  // updatedAt 不重排数组，syncServerSessions 排序也只覆盖它那一条写入路径。
+  const byUpdatedDesc = (a: SessionMeta, b: SessionMeta) => b.updatedAt - a.updatedAt
+  const sortedSessions = [...sessions].sort(byUpdatedDesc)
+  const visibleSessions = sortedSessions.filter((s) => !s.archived)
+  const archivedSessions = sortedSessions.filter((s) => s.archived)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []
   for (const s of visibleSessions) {
