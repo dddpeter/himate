@@ -67,6 +67,33 @@ public class ShellTools {
     private volatile String cachedShellConfig;
     private volatile ShellLocator.ResolvedShell cachedShell;
 
+    /**
+     * 后台命令作业表（M3-2-B）：jobId → 作业状态。
+     * 长命令（npm build / docker pull / uv 下载等，实测单次 30-120s）同步阻塞会让整个回合停摆，
+     * 后台化后模型可先做别的事再回来取结果。上限 {@link #MAX_BACKGROUND_JOBS} 条，
+     * 超出时淘汰最老的已完成作业（运行中的不淘汰）。
+     */
+    private final java.util.concurrent.ConcurrentHashMap<String, BackgroundJob> backgroundJobs =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final int MAX_BACKGROUND_JOBS = 32;
+
+    /** 后台作业状态：进程句柄 + 完成后的结果文本（null 表示仍在跑）。 */
+    private static final class BackgroundJob {
+        final String jobId;
+        final String command;
+        final long startedAt;
+        final Process process;
+        volatile String result;
+        volatile boolean finished;
+
+        BackgroundJob(String jobId, String command, long startedAt, Process process) {
+            this.jobId = jobId;
+            this.command = command;
+            this.startedAt = startedAt;
+            this.process = process;
+        }
+    }
+
     public ShellTools(ShellProperties properties,
                       ShellGuard guard,
                       ShellConfirmService confirmService,
@@ -228,6 +255,149 @@ public class ShellTools {
     /** 两参重载（非工具面）：不指定工作目录与会话（用全局默认目录）。 */
     public String executeCommand(String command, Integer timeoutSeconds) {
         return executeCommand(command, timeoutSeconds, null, null, null);
+    }
+
+    // ==================== 后台命令（M3-2-B） ====================
+
+    @Tool("在后台启动一条 shell 命令并立即返回 jobId，不阻塞当前回合。"
+            + "适合耗时长的命令（前端全量 build、docker pull、包下载、远端升级等，单次 30-120 秒）；"
+            + "启动后用 checkJob(jobId) 取结果。"
+            + "短命令（<10 秒）直接用 executeCommand 即可，不要用本工具。"
+            + "安全门与 executeCommand 完全一致（总闸/模式/黑名单/工作目录校验）。")
+    public String executeCommandBackground(@P("要执行的完整 shell 命令") String command,
+                                           @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
+                                           @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
+                                           @P(value = "输出解码编码，可省略：auto（默认）、UTF-8、GBK 等 charset 名",
+                                                   required = false) String charsetName,
+                                           @ToolMemoryId Object memoryId) {
+        StopCheck.throwIfStopped(memoryId);
+        if (!settings.enabled()) {
+            history.append(command, settings.mode(), -1, 0, false, "能力未开启（后台）");
+            return "本地命令能力未开启（可在 设置 → 本地工具 打开开关）。";
+        }
+        String sessionId = memoryId == null ? null : memoryId.toString();
+        String modeDenial = chatModeDenial(sessionId, command);
+        if (modeDenial != null) {
+            return modeDenial;
+        }
+        String mode = settings.mode();
+        if ("off".equals(mode)) {
+            history.append(command, mode, -1, 0, false, "总闸关闭（后台）");
+            return "本地命令当前为关闭状态（设置 → 本地工具 可切换为「自动」）。";
+        }
+        Path workDir;
+        try {
+            workDir = settings.resolveCwd(cwd, sessionId);
+        } catch (IllegalArgumentException e) {
+            history.append(command, mode, -1, 0, false, "目录校验失败（后台）：" + e.getMessage());
+            return e.getMessage();
+        }
+        // 危险命令不走后台：确认链路是同步的（推卡→等人回执），后台化会让确认卡与执行脱节。
+        // 直接拒绝并引导用 executeCommand（同步路径有完整确认流程）。
+        ShellGuard.Verdict verdict = guard.check(command);
+        if (!verdict.allowed()) {
+            history.append(command, mode, -1, 0, false, "后台执行拒绝危险命令：" + verdict.reason());
+            return "危险命令不支持后台执行（命中：" + verdict.reason()
+                    + "）。请改用 executeCommand 走人工确认流程。";
+        }
+        try {
+            ShellLocator.ResolvedShell shell = resolvedShellCached();
+            ProcessBuilder pb = new ProcessBuilder(shell.argv(command))
+                    .directory(workDir.toFile());
+            pb.environment().clear();
+            pb.environment().putAll(subprocessEnv.forShell(settings.projectEnvOf(sessionId)));
+            Process process = pb.start();
+            process.getOutputStream().close();
+
+            String jobId = "job-" + Long.toHexString(System.nanoTime());
+            BackgroundJob job = new BackgroundJob(jobId, command, System.currentTimeMillis(), process);
+            evictOldJobsIfNeeded();
+            backgroundJobs.put(jobId, job);
+
+            int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
+                    timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
+            int cap = properties.getMaxOutputBytes();
+            // 后台线程等进程结束并落结果（不阻塞调用方）
+            CompletableFuture.runAsync(() -> {
+                try {
+                    boolean finished = waitForStoppable(process, limit, sessionId);
+                    if (!finished) {
+                        killTree(process);
+                        process.waitFor(2, TimeUnit.SECONDS);
+                    }
+                    Capped out = awaitCapped(CompletableFuture.supplyAsync(
+                            () -> readCapped(process.getInputStream(), cap)));
+                    Capped err = awaitCapped(CompletableFuture.supplyAsync(
+                            () -> readCapped(process.getErrorStream(), cap)));
+                    Charset explicitCharset = resolveCharset(charsetName);
+                    Charset usedCharset = explicitCharset != null
+                            ? explicitCharset : detectCharset(out.bytes());
+                    String outText = new String(out.bytes(), usedCharset);
+                    String errText = new String(err.bytes(), usedCharset);
+                    long duration = System.currentTimeMillis() - job.startedAt;
+                    String summary = finished
+                            ? "exit=" + process.exitValue() + " duration=" + duration + "ms"
+                            : "超时（>" + limit + "s）已强杀";
+                    history.append(command, mode, finished ? process.exitValue() : -1, duration,
+                            out.truncated || err.truncated, summary + " | " + outText);
+                    StringBuilder sb = new StringBuilder();
+                    sb.append(finished ? "exitCode: " + process.exitValue()
+                            : "执行超时（>" + limit + "s）已被强制终止");
+                    sb.append("\ndurationMs: ").append(duration);
+                    sb.append("\nshell: ").append(shell.display());
+                    sb.append("\ncwd: ").append(workDir);
+                    sb.append("\n--- stdout ---\n").append(outText.isBlank() ? "(空)" : outText);
+                    sb.append("\n--- stderr ---\n").append(errText.isBlank() ? "(空)" : errText);
+                    job.result = sb.toString();
+                } catch (Exception e) {
+                    String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+                    job.result = "后台命令执行失败：" + msg;
+                } finally {
+                    job.finished = true;
+                }
+            });
+            return "已后台启动，jobId=" + jobId + "\n命令：" + command
+                    + "\n用 checkJob(jobId) 取结果（未完成会返回「仍在运行」）。";
+        } catch (Exception e) {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            log.warn("后台命令启动失败: command={} error={}", command, msg);
+            history.append(command, mode, -1, 0, false, "后台启动失败：" + msg);
+            return "后台启动失败：" + msg;
+        }
+    }
+
+    @Tool("查询后台命令（executeCommandBackground 启动）的结果。"
+            + "已完成返回 exitCode/stdout/stderr；仍在运行返回「仍在运行」及已等待时长。"
+            + "不要用 sleep 轮询——直接调用本工具即可，未完成时过一会儿再查。")
+    public String checkJob(@P("executeCommandBackground 返回的 jobId") String jobId,
+                           @ToolMemoryId Object memoryId) {
+        StopCheck.throwIfStopped(memoryId);
+        if (jobId == null || jobId.isBlank()) {
+            return "jobId 不能为空。";
+        }
+        BackgroundJob job = backgroundJobs.get(jobId.trim());
+        if (job == null) {
+            return "找不到 jobId=" + jobId + "（可能已被淘汰或从未创建）。"
+                    + "后台作业最多保留 " + MAX_BACKGROUND_JOBS + " 条。";
+        }
+        if (!job.finished) {
+            long waited = (System.currentTimeMillis() - job.startedAt) / 1000;
+            return "仍在运行（已等待 " + waited + " 秒）：" + job.command
+                    + "\n稍后再调 checkJob 取结果；不要用 sleep 轮询。";
+        }
+        return job.result == null ? "（无结果）" : job.result;
+    }
+
+    /** 作业表超限时淘汰最老的已完成作业（运行中的不淘汰）。 */
+    private void evictOldJobsIfNeeded() {
+        if (backgroundJobs.size() < MAX_BACKGROUND_JOBS) {
+            return;
+        }
+        backgroundJobs.entrySet().stream()
+                .filter(e -> e.getValue().finished)
+                .sorted(java.util.Comparator.comparingLong(e -> e.getValue().startedAt))
+                .findFirst()
+                .ifPresent(e -> backgroundJobs.remove(e.getKey()));
     }
 
     private String run(String command, Integer timeoutSeconds, String mode, Path workDir,

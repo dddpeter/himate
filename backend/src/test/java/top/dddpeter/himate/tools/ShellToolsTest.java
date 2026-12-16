@@ -454,4 +454,69 @@ class ShellToolsTest {
         assertFalse(items.isEmpty());
         assertTrue(String.valueOf(items.get(0).get("summary")).contains("拦截"));
     }
+
+    // ==================== 后台命令（M3-2-B） ====================
+
+    @Test
+    void 后台命令立即返回jobId且结果可查() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellTools t = tools(p);
+        String started = t.executeCommandBackground(echoCmd("bg-hello"), 5, null, null, null);
+        assertTrue(started.contains("jobId="), "应立即返回 jobId：" + started);
+        String jobId = started.substring(started.indexOf("jobId=") + 6).split("\\s")[0];
+
+        // 轮询等待完成（后台线程异步落结果）
+        String result = "";
+        for (int i = 0; i < 100; i++) {
+            result = t.checkJob(jobId, null);
+            if (!result.contains("仍在运行")) {
+                break;
+            }
+            Thread.sleep(100);
+        }
+        assertTrue(result.contains("exitCode: 0"), "应返回 exitCode 0：" + result);
+        assertTrue(result.contains("bg-hello"), "应含 stdout 内容：" + result);
+    }
+
+    @Test
+    void 后台命令未完成时返回仍在运行() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellTools t = tools(p);
+        // 用 sleep 保证查询时仍在跑（Windows 无 sleep 命令，跳过）
+        if (isWindows()) {
+            return;
+        }
+        String started = t.executeCommandBackground("sleep 3", 5, null, null, null);
+        String jobId = started.substring(started.indexOf("jobId=") + 6).split("\\s")[0];
+        String result = t.checkJob(jobId, null);
+        assertTrue(result.contains("仍在运行"), "未完成应返回仍在运行：" + result);
+    }
+
+    @Test
+    void 后台命令拒绝危险命令并引导同步路径() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellTools t = tools(p);
+        String result = t.executeCommandBackground("mkfs.ext4 /dev/sda", 1, null, null, null);
+        assertTrue(result.contains("不支持后台执行"), "危险命令应被拒：" + result);
+        assertTrue(result.contains("executeCommand"), "应引导同步路径：" + result);
+    }
+
+    @Test
+    void 后台命令受总闸与模式门约束() throws Exception {
+        ShellProperties off = props(false, "auto");
+        String denied = tools(off).executeCommandBackground(echoCmd("x"), 3, null, null, null);
+        assertTrue(denied.contains("未开启"), "总闸关闭应拒绝：" + denied);
+
+        ShellProperties modeOff = props(true, "off");
+        String modeDenied = tools(modeOff).executeCommandBackground(echoCmd("x"), 3, null, null, null);
+        assertTrue(modeDenied.contains("关闭状态"), "模式 off 应拒绝：" + modeDenied);
+    }
+
+    @Test
+    void 未知jobId返回明确提示() throws Exception {
+        ShellProperties p = props(true, "auto");
+        ShellTools t = tools(p);
+        String result = t.checkJob("job-does-not-exist", null);
+        assertTrue(result.contains("找不到"), "未知 jobId 应明确提示：" + result);
+    }
 }
