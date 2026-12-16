@@ -573,6 +573,8 @@ const RECENT_VISIBLE = 5
 const olderKeyOf = (groupId: string) => `older:${groupId}`
 /** 「更早会话」展开态的 app_config 持久化键（存 JSON 数组：各分组的 older:* 键） */
 const OLDER_EXPANDED_KEY = 'sidebar.olderExpanded'
+/** 服务端 app_config 持久化键：项目/分区折叠态（olderExpanded 同款通道，真源在服务端） */
+const COLLAPSE_SERVER_KEY = 'sidebar.collapsedProjects'
 function readCollapsedProjects(): Set<string> {
   try {
     const raw = localStorage.getItem(PROJECT_COLLAPSE_KEY)
@@ -612,6 +614,24 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const [compactBusyId, setCompactBusyId] = useState<string | null>(null)
   const [compactHint, setCompactHint] = useState<{ id: string; text: string; ok: boolean } | null>(null)
   const [collapsedProjects, setCollapsedProjects] = useState<Set<string>>(readCollapsedProjects)
+  /** 服务端水合前用户已手动切换过 → 服务端旧值（读请求发出时刻之前的快照）不得覆盖本地 */
+  const collapseDirtyRef = useRef(false)
+  // 服务端水合：项目/分区折叠态以 app_config 为持久真源（localStorage 随桌面壳端口漂移
+  // 换 origin 整库清空，18089/18090/33933 三库并存实证）；localStorage 仅为首帧缓存
+  useEffect(() => {
+    let mounted = true
+    void (async () => {
+      const raw = await getConfig(COLLAPSE_SERVER_KEY)
+      if (!mounted || collapseDirtyRef.current || !raw) return
+      try {
+        const keys = JSON.parse(raw) as unknown
+        if (Array.isArray(keys)) {
+          setCollapsedProjects(new Set(keys.filter((k): k is string => typeof k === 'string')))
+        }
+      } catch { /* 服务端脏数据保持本地缓存值 */ }
+    })()
+    return () => { mounted = false }
+  }, [])
   /** 更早会话展开态（持久化）：展开/收起刷新后保持一致；获取不到持久化值时默认收起 */
   const [autoExpandedOlder, setAutoExpandedOlder] = useState<Set<string>>(() => new Set())
   /** 挂载期读回完成前，persist effect 不写回，避免把后端旧值清空 */
@@ -850,6 +870,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const handleArchiveProject = archiveProject
 
   const toggleProjectCollapse = (id: string) => {
+    collapseDirtyRef.current = true
     setCollapsedProjects((prev) => {
       const next = new Set(prev)
       if (next.has(id)) {
@@ -857,7 +878,9 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       } else {
         next.add(id)
       }
+      // localStorage 首帧缓存 + 服务端真源双写（失败静默）
       try { localStorage.setItem(PROJECT_COLLAPSE_KEY, JSON.stringify([...next])) } catch { /* ignore */ }
+      void putConfig(COLLAPSE_SERVER_KEY, JSON.stringify([...next]))
       return next
     })
   }
