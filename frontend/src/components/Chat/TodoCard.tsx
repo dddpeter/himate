@@ -80,11 +80,16 @@ export default function TodoCard() {
     .reduce((max, t) => Math.max(max, now - (t.startedAt as number)), 0) ?? 0
   const batchNo = history.length + 1
 
-  const toggleBatch = (batchId: string) => {
+  // 展开键：遗留批（batch_id NULL，后端合批后 batchId=null、closedAt=0）没有 batchId，
+  // 须回退到 closedAt；否则点击处理里 batchId && … 短路，这一批永远点不开。
+  const batchKey = (b: { batchId: string | null; closedAt?: number | null }) =>
+    b.batchId ?? `legacy-${b.closedAt ?? 0}`
+
+  const toggleBatch = (key: string) => {
     setOpenBatches((prev) => {
       const next = new Set(prev)
-      if (next.has(batchId)) next.delete(batchId)
-      else next.add(batchId)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
       return next
     })
   }
@@ -130,14 +135,15 @@ export default function TodoCard() {
         <div className="todo-card__history">
           {history.map((b, idx) => {
             const bNo = history.length - idx
-            const open = openBatches.has(b.batchId ?? String(b.closedAt))
+            const key = batchKey(b)
+            const open = openBatches.has(key)
             const bDone = b.items.filter((t) => t.status === 'completed').length
             return (
-              <div key={b.batchId ?? b.closedAt} className="todo-card__closed-batch">
+              <div key={key} className="todo-card__closed-batch">
                 <button
                   type="button"
                   className="todo-card__closed-head"
-                  onClick={() => b.batchId && toggleBatch(b.batchId)}
+                  onClick={() => toggleBatch(key)}
                   aria-expanded={open}
                 >
                   <span>{`第 ${bNo} 批`}</span>
