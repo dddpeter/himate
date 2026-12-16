@@ -959,6 +959,7 @@ export default function InputArea() {
               aria-label="推理强度"
             >
               <option value="">默认强度</option>
+              <option value="none">关闭思考</option>
               <option value="low">低</option>
               <option value="medium">中</option>
               <option value="high">高</option>
