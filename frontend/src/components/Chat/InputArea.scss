@@ -310,11 +310,52 @@
   animation: breathe 1.4s ease-in-out infinite;
 }
 
+/* 停止态动态双态：中央方块 = 点击停止，外圈旋转圆环 = 正在运行（loading 语义） */
 .input-area__stop-square {
+  position: relative;
   width: 10px;
   height: 10px;
   background: #fff;
   border-radius: 2px;
+}
+
+.input-area__stop-square::after {
+  content: '';
+  position: absolute;
+  /* 圆环直径 24px（方块 10px + 四周各 7px），比按钮 36px 留出余量不显笨重 */
+  inset: -7px;
+  border-radius: 50%;
+  /* loading 圆环：彗星式 conic 渐变 + 遮罩掏空中间
+     内孔 9px → 环宽 3px；亮头集中 25°、尾部渐隐，旋转方向一眼可辨 */
+  background: conic-gradient(
+    from 0deg,
+    #fff 0deg 25deg,
+    rgb(255 255 255 / 70%) 80deg,
+    rgb(255 255 255 / 40%) 200deg,
+    rgb(255 255 255 / 25%) 330deg,
+    #fff 360deg
+  );
+  -webkit-mask: radial-gradient(circle, transparent 0 9px, #000 9.5px);
+  mask: radial-gradient(circle, transparent 0 9px, #000 9.5px);
+  animation: stop-ring-spin 0.75s linear infinite;
+}
+
+@keyframes stop-ring-spin {
+  0% {
+    transform: rotate(0deg) scale(1);
+  }
+  50% {
+    transform: rotate(180deg) scale(1.06);
+  }
+  100% {
+    transform: rotate(360deg) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .input-area__stop-square::after {
+    animation: none;
+  }
 }
 
 /* 加载旋转 */
