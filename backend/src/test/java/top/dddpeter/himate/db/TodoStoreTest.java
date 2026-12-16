@@ -43,21 +43,24 @@ class TodoStoreTest {
         assertEquals("high", items.get(0).priority());
         assertNull(items.get(1).priority());
 
-        // 全量替换为 1 条：seq 重排 1..n，旧条目不留残骸
+        // 全量替换不含旧未完成任务 → 旧批封批保留（PLAN-TASK-RAIL），新清单 1 条
         store.replace("s1", List.of(new TodoStore.TodoItem("只剩一条", "pending", null)));
-        items = store.find("s1");
-        assertEquals(1, items.size());
-        assertEquals("只剩一条", items.get(0).content());
+        List<TodoStore.TodoBatch> batches = store.findBatches("s1");
+        assertEquals(2, batches.size());
+        assertEquals(1, batches.get(0).items().size());
+        assertEquals("只剩一条", batches.get(0).items().get(0).content());
+        assertEquals(3, batches.get(1).items().size(), "旧批封批保留");
     }
 
     @Test
-    void 空清单清空且会话隔离() {
+    void 空清单封批保留历史且会话隔离() {
         TodoStore store = newStore();
         store.replace("s1", List.of(new TodoStore.TodoItem("甲", "pending", null)));
         store.replace("s2", List.of(new TodoStore.TodoItem("乙", "pending", null)));
+        // PLAN-TASK-RAIL：空清单=封批归档（历史随批保留），不再物理清空
         store.replace("s1", List.of());
 
-        assertTrue(store.find("s1").isEmpty(), "空数组清空 s1");
+        assertEquals(1, store.find("s1").size(), "空数组封批，历史保留");
         assertEquals(1, store.find("s2").size(), "s2 不受影响");
         assertTrue(store.find("未写过的会话").isEmpty());
     }

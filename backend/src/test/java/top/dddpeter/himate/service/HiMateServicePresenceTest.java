@@ -31,6 +31,7 @@ class HiMateServicePresenceTest {
                 new AgentRoundTracker(),
                 Mockito.mock(top.dddpeter.himate.db.AgentTurnStore.class),
                 Mockito.mock(top.dddpeter.himate.db.TodoStore.class),
+                Mockito.mock(top.dddpeter.himate.tools.TodoTools.class),
                 new StopSignalRegistry(),
                 new top.dddpeter.himate.llm.LlmStreamCancellation(),
                 new top.dddpeter.himate.config.AgentTuningSettings(

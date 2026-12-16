@@ -1,0 +1,161 @@
+import { useEffect, useState } from 'react'
+import { useChatStore } from '../../stores/chatStore'
+import type { TodoItem } from '../../types'
+import './TodoCard.scss'
+
+/** 时长格式化：s → `Xs`，分 → `Xm Ys`，时 → `Xh Ym`（PLAN-TASK-RAIL §3.4）。 */
+const fmtDur = (ms: number): string => {
+  const s = Math.max(0, Math.floor(ms / 1000))
+  if (s < 60) return `${s}s`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m}m ${s % 60}s`
+  return `${Math.floor(m / 60)}h ${m % 60}m`
+}
+
+const nowMs = () => Date.now()
+
+/** 单条任务行（PLAN-TASK-RAIL §4.3：三态 + 时间；key 用稳定 id 防 React 复用错节点）。 */
+function TodoRow({ item, now }: { item: TodoItem; now: number }) {
+  const isLegacy = !item.id
+  let time: string | null = null
+  if (!isLegacy) {
+    if (item.status === 'in_progress') {
+      time = item.startedAt ? `已进行 ${fmtDur(now - item.startedAt)}` : '—'
+    } else if (item.status === 'completed') {
+      time = item.startedAt && item.endedAt ? fmtDur(item.endedAt - item.startedAt) : '—'
+    }
+  }
+  const removed = item.removedAt != null
+  return (
+    <li
+      className={`todo-card__item todo-card__item--${removed ? 'removed' : item.status}`}
+    >
+      <span className="todo-card__state" aria-hidden>
+        {removed ? '×' : item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'}
+      </span>
+      <span className="todo-card__content" title={item.content}>{item.content}</span>
+      {item.priority && item.priority !== 'medium' && !removed && (
+        <span className={`todo-card__prio todo-card__prio--${item.priority}`}>
+          {item.priority === 'high' ? '高' : '低'}
+        </span>
+      )}
+      {removed && <span className="todo-card__removed-tag">已移除</span>}
+      {time && <span className="todo-card__time">{time}</span>}
+    </li>
+  )
+}
+
+/**
+ * 任务卡（PLAN-TASK-RAIL §4.2/§4.5）：TaskRail 的第一个入驻卡。
+ *
+ * <p>上区当前批（closedAt=null，三态 + in_progress 实时计时），下区已封批历史
+ * （默认折叠、按 closedAt 倒序，行内只读含「已移除」标记）。
+ * 零清单零渲染由 TaskRail 把关；卡内头部可收缩成紧凑条。
+ */
+export default function TodoCard() {
+  const sessionId = useChatStore((s) => s.sessionId)
+  const batches = useChatStore((s) => s.todosBySession[sessionId]) ?? []
+  const [collapsed, setCollapsed] = useState(false)
+  const [openBatches, setOpenBatches] = useState<Set<string>>(new Set())
+  const [, setTick] = useState(0)
+
+  const current = batches.find((b) => b.closedAt == null)
+  const history = batches.filter((b) => b.closedAt != null)
+  const hasActive = current?.items.some((t) => t.status === 'in_progress' && t.startedAt) ?? false
+
+  // in_progress 实时计时：本地每秒跳动（以 SSE 到达时刻为基准，plan §3.4）
+  useEffect(() => {
+    if (!hasActive) return
+    const t = setInterval(() => setTick((x) => x + 1), 1000)
+    return () => clearInterval(t)
+  }, [hasActive])
+
+  if (batches.length === 0) return null
+
+  const now = nowMs()
+  const done = current ? current.items.filter((t) => t.status === 'completed').length : 0
+  const total = current?.items.length ?? 0
+  const activeElapsed = current?.items
+    .filter((t) => t.status === 'in_progress' && t.startedAt)
+    .reduce((max, t) => Math.max(max, now - (t.startedAt as number)), 0) ?? 0
+  const batchNo = history.length + 1
+
+  const toggleBatch = (batchId: string) => {
+    setOpenBatches((prev) => {
+      const next = new Set(prev)
+      if (next.has(batchId)) next.delete(batchId)
+      else next.add(batchId)
+      return next
+    })
+  }
+
+  return (
+    <section className={`todo-card${collapsed ? ' todo-card--collapsed' : ''}`} aria-label="任务清单">
+      <button
+        type="button"
+        className="todo-card__head"
+        onClick={() => setCollapsed((v) => !v)}
+        aria-expanded={!collapsed}
+      >
+        <span className="todo-card__head-icon" aria-hidden>✓</span>
+        <span className="todo-card__head-title">任务清单</span>
+        {!collapsed && total > 0 && (
+          <span className="todo-card__head-count">{done}/{total}</span>
+        )}
+        <span className="todo-card__head-chevron" aria-hidden>{collapsed ? '▸' : '▾'}</span>
+      </button>
+
+      {!collapsed && current && (
+        <div className="todo-card__current">
+          <div className="todo-card__batch-meta">
+            <span>{`第 ${batchNo} 批`}</span>
+            <span>·</span>
+            <span>{total > 0 && done === total ? `已完成 ${done}/${total}` : `${done}/${total}`}</span>
+            {activeElapsed > 0 && (
+              <>
+                <span>·</span>
+                <span>已进行 {fmtDur(activeElapsed)}</span>
+              </>
+            )}
+          </div>
+          <ul className="todo-card__list">
+            {current.items.map((t, i) => (
+              <TodoRow key={t.id ?? `idx-${i}-${t.content.slice(0, 24)}`} item={t} now={now} />
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {!collapsed && history.length > 0 && (
+        <div className="todo-card__history">
+          {history.map((b, idx) => {
+            const bNo = history.length - idx
+            const open = openBatches.has(b.batchId ?? String(b.closedAt))
+            const bDone = b.items.filter((t) => t.status === 'completed').length
+            return (
+              <div key={b.batchId ?? b.closedAt} className="todo-card__closed-batch">
+                <button
+                  type="button"
+                  className="todo-card__closed-head"
+                  onClick={() => b.batchId && toggleBatch(b.batchId)}
+                  aria-expanded={open}
+                >
+                  <span>{`第 ${bNo} 批`}</span>
+                  <span className="todo-card__closed-summary">{bDone}/{b.items.length}</span>
+                  <span className="todo-card__closed-chev" aria-hidden>{open ? '▾' : '▸'}</span>
+                </button>
+                {open && (
+                  <ul className="todo-card__list todo-card__list--closed">
+                    {b.items.map((t, i) => (
+                      <TodoRow key={t.id ?? `idx-${i}-${t.content.slice(0, 24)}`} item={t} now={now} />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
+    </section>
+  )
+}

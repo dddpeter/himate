@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoItem } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -413,13 +413,13 @@ export async function fetchLessonPending(sessionId: string): Promise<LessonCandi
   }
 }
 
-/** 会话任务清单读回（PLAN-TODO-VISUALIZATION：刷新/换浏览器恢复，服务端为事实源）。失败返空。 */
-export async function fetchSessionTodos(sessionId: string): Promise<TodoItem[]> {
+/** 会话任务清单批次读回（PLAN-TASK-RAIL：刷新/换浏览器恢复，服务端为事实源）。失败返空。 */
+export async function fetchSessionTodos(sessionId: string): Promise<TodoBatch[]> {
   try {
-    const { data } = await http.get<{ items?: unknown[] }>(`/sessions/${sessionId}/todos`)
-    if (!Array.isArray(data?.items)) return []
-    return (data.items as TodoItem[]).filter(
-      (t): t is TodoItem => !!t && typeof t.content === 'string' && typeof t.status === 'string'
+    const { data } = await http.get<{ batches?: unknown[] }>(`/sessions/${sessionId}/todos`)
+    if (!Array.isArray(data?.batches)) return []
+    return (data.batches as TodoBatch[]).filter(
+      (b): b is TodoBatch => !!b && Array.isArray(b.items)
     )
   } catch {
     return []

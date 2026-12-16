@@ -151,17 +151,8 @@ public class DbConfig {
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_memory_checkpoints_session"
                 + " ON memory_checkpoints(session_id, seq)");
         // 会话任务清单（todo_write，吸收自 agentscope-java builtin/TodoTools 的全量替换语义）：
-        // 每会话一份有序清单，seq 为 1..n 展示顺序，全量替换时重排；priority 可空
-        jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS todos (
-                    session_id TEXT NOT NULL,
-                    seq        INTEGER NOT NULL,                -- 会话内顺序 1..n
-                    content    TEXT NOT NULL,
-                    status     TEXT NOT NULL DEFAULT 'pending', -- pending / in_progress / completed
-                    priority   TEXT,                            -- high / medium / low（可空）
-                    updated_at INTEGER NOT NULL DEFAULT 0,
-                    PRIMARY KEY (session_id, seq)
-                )""");
+        // PLAN-TASK-RAIL：批次化——同一会话多批清单共存，旧批封批只读；seq 会话内全局递增
+        initTodosTable(jdbc);
         // Agent 回合持久化：一次流式回复的生命周期（含未完成工具调用与审批记录，JSON 列）。
         // 日志性质——写失败不影响对话；status 见 AgentTurnStore 常量（RUNNING/AWAITING_APPROVAL/COMPLETED/FAILED/INTERRUPTED）
         jdbc.execute("""
@@ -486,5 +477,35 @@ public class DbConfig {
 
     private static String text(com.fasterxml.jackson.databind.JsonNode node, String field) {
         return node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    /** todos 表建段（PLAN-TASK-RAIL 批次化）：五列时间/批次字段 + 旧库幂等迁移 + 批次查询索引。 */
+    private static void initTodosTable(JdbcTemplate jdbc) {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS todos (
+                    session_id TEXT NOT NULL,
+                    seq        INTEGER NOT NULL,                -- 会话内顺序（全局递增，不再批内 1..n）
+                    content    TEXT NOT NULL,
+                    status     TEXT NOT NULL DEFAULT 'pending', -- pending / in_progress / completed
+                    priority   TEXT,                            -- high / medium / low（可空）
+                    batch_id   TEXT,                            -- 批次号（UUID，NULL=旧批化迁移前数据）
+                    id         TEXT,                            -- 稳定任务 id（UUID）
+                    started_at INTEGER,                         -- 首次 in_progress 时刻
+                    ended_at   INTEGER,                         -- 首次 completed 时刻
+                    removed_at INTEGER,                         -- 未完成即被新清单剔除的标记
+                    closed_at  INTEGER,                         -- 批次封闭时刻（冗余存行上）
+                    updated_at INTEGER NOT NULL DEFAULT 0,
+                    PRIMARY KEY (session_id, seq)
+                )""");
+        // 旧库补列幂等迁移
+        addColumnIfMissing(jdbc, "ALTER TABLE todos ADD COLUMN batch_id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE todos ADD COLUMN id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE todos ADD COLUMN started_at INTEGER");
+        addColumnIfMissing(jdbc, "ALTER TABLE todos ADD COLUMN ended_at INTEGER");
+        addColumnIfMissing(jdbc, "ALTER TABLE todos ADD COLUMN removed_at INTEGER");
+        addColumnIfMissing(jdbc, "ALTER TABLE todos ADD COLUMN closed_at INTEGER");
+        // 批次查询索引：GET /todos 按 (session_id, closed_at, seq) 分组排序
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_todos_batch"
+                + " ON todos(session_id, closed_at, seq)");
     }
 }

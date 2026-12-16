@@ -592,11 +592,12 @@ public class AssistantRegistry {
                 next = appendSystemSection(next, "【当前任务】" + taskGoal
                         + "\n（长任务或续跑时以此为纲，勿偏离；工具轮数预算有限，过半请收敛产出，阶段性成果尽早落盘）");
             }
-            // 任务清单读回（PLAN-DURABLE-IMPROVEMENTS P0-1，G1 缺口）：todo_write 落库的清单
-            // 每轮随出站请求注入 system——否则清单只活在写入当轮的上下文里，记忆压缩/窗口滚动
-            // 后模型失忆，重复建清单、漏做已列任务。空清单零注入（闲聊会话不增加噪音）。
+            // 任务清单读回（PLAN-DURABLE-IMPROVEMENTS P0-1，G1 缺口；PLAN-TASK-RAIL 改批次）：
+            // todo_write 落库的当前批清单每轮随出站请求注入 system——否则清单只活在写入当轮的
+            // 上下文里，记忆压缩/窗口滚动后模型失忆，重复建清单、漏做已列任务。空清单零注入
+            // （闲聊会话不增加噪音）；封批历史不注入（旧批只读，模型不操作历史）。
             if (sessionId != null) {
-                String todosSection = TodoTools.promptSection(todoTools.currentTodos(sessionId));
+                String todosSection = TodoTools.promptSection(todoTools.currentBatchItems(sessionId));
                 if (!todosSection.isEmpty()) {
                     next = appendSystemSection(next, todosSection);
                 }

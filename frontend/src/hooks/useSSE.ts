@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
 import { cancelSessionStream, getClientId } from '../api/client'
 import { splitThink } from '../utils/splitThink'
-import type { ChatRequest, Message, SsePayload, TodoItem } from '../types'
+import type { ChatRequest, Message, SsePayload, TodoBatch } from '../types'
 
 /** 从 /files/xxx.ext 提取文件名（供 PPT 卡片展示与下载名）。 */
 function extractFileName(url: string): string | undefined {
@@ -31,6 +31,9 @@ function clearStaleCompacting(sessionId: string) {
  * 按 SSE 协议逐行解析 {@code event:}/{@code data:}，按事件类型更新 store。
  */
 export function useSSE() {
+  // store 动作引用稳定（zustand create 后不变），走 getState() 直取而非 useChatStore()——
+  // 全量订阅会把「messages 逐 token 变化」经本 hook 的返回值变化连累宿主组件
+  // （InputArea/ChatWindow）跟着重渲染，而动作引用对流式数据毫无兴趣（rerender-defer-reads）
   const {
     addMessage,
     updateMessage,
@@ -46,7 +49,7 @@ export function useSSE() {
     addSessionConfirm,
     dropMessage,
     consumeInterjection,
-  } = useChatStore()
+  } = useChatStore.getState()
 
   // 每会话独立的 AbortController（切走会话不影响后台流，可按会话取消）
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
@@ -319,10 +322,10 @@ export function useSSE() {
           break
         }
         case 'todo':
-          // 任务清单全量快照（PLAN-TODO-VISUALIZATION）：todo_write 后整体覆盖渲染，
-          // 空数组也写（面板归零消失）；不做增量 diff，与服务端全量替换语义对齐
-          if (Array.isArray(payload.items)) {
-            useChatStore.getState().setTodos(sid, payload.items as TodoItem[])
+          // 任务清单批次快照（PLAN-TASK-RAIL）：todo_write 后整体覆盖渲染，
+          // 空批次数组也写（轨道归零消失）；不做增量 diff，与服务端全量替换语义对齐
+          if (Array.isArray(payload.batches)) {
+            useChatStore.getState().setTodos(sid, payload.batches as TodoBatch[])
           }
           break
         case 'usage': {

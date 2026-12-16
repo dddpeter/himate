@@ -46,7 +46,7 @@ public class TodoTools {
     }
 
     @Tool("创建并维护当前会话的结构化任务清单。每次调用传入【完整的】更新后列表——本工具全量替换、"
-            + "不做合并；不再需要的任务直接从列表里省略即可删除。\n"
+            + "不做合并；不再需要的任务直接从列表里省略即可删除（未完成的会被标记为已移除，随批归档）。\n"
             + "## 何时使用\n"
             + "- 任务有 3 个以上不同步骤，需要规划和进度跟踪\n"
             + "- 用户一次给出多个任务（编号或并列），或要求列任务清单\n"
@@ -58,11 +58,14 @@ public class TodoTools {
             + "- 实时更新状态，不要攒到最后批量补\n"
             + "- 只有实际完成（包括验证）才标 completed，绝不凭意图标记\n"
             + "- 被阻塞或部分完成时保持 in_progress，并补一条描述阻塞点的跟进任务\n"
-            + "- 内容要具体可执行，大任务拆成小步骤")
+            + "- 内容要具体可执行，大任务拆成小步骤\n"
+            + "- 更新清单时原样回传每项的 id 字段，保持任务连续性；新任务不带 id")
     public String todoWrite(
             @P(value = "完整的任务清单 JSON 数组字符串。每项含 content（必填，≤1000字）、"
                     + "status（pending/in_progress/completed，缺省 pending）、"
-                    + "priority（high/medium/low，可省略）。传 [] 表示清空清单。",
+                    + "priority（high/medium/low，可省略）、"
+                    + "id（可选：更新既有任务时原样回传，保持任务身份与计时连续；新任务不传）。"
+                    + "传 [] 表示清空当前批清单。",
                 name = "todos", required = true) String todosJson,
             @ToolMemoryId Object memoryId) {
         StopCheck.throwIfStopped(memoryId);
@@ -85,8 +88,36 @@ public class TodoTools {
     // ==================== 读回与注入（PLAN-DURABLE-IMPROVEMENTS P0-1） ====================
 
     /**
-     * 读回当前会话的任务清单（落库原样）。memoryId 即 sessionId；读失败（旁路容错）
-     * 返回空列表——注入链路拿到空清单零注入，闲聊会话零噪音。
+     * 读回当前会话的任务清单批次（PLAN-TASK-RAIL：当前批在前、已封批倒序）。memoryId 即
+     * sessionId；读失败（旁路容错）返回空列表——注入与事件链路拿到空列表零注入零噪音。
+     */
+    public List<TodoStore.TodoBatch> currentBatches(Object memoryId) {
+        if (memoryId == null) {
+            return List.of();
+        }
+        try {
+            return store.findBatches(String.valueOf(memoryId));
+        } catch (Exception e) {
+            log.warn("任务清单批次读回失败（注入跳过）: {}", e.getMessage());
+            return List.of();
+        }
+    }
+
+    /**
+     * 读回当前批（未封批）清单条目（promptSection 注入口径）：只注入当前批，
+     * 封批历史与遗留数据不进 prompt。无当前批返回空列表。
+     */
+    public List<TodoStore.TodoItem> currentBatchItems(Object memoryId) {
+        for (TodoStore.TodoBatch b : currentBatches(memoryId)) {
+            if (b.closedAt() == null) {
+                return b.items();
+            }
+        }
+        return List.of();
+    }
+
+    /**
+     * 读回当前会话的任务清单（落库原样，含已封批——历史兼容用途）。memoryId 即 sessionId。
      */
     public List<TodoStore.TodoItem> currentTodos(Object memoryId) {
         if (memoryId == null) {
@@ -103,6 +134,7 @@ public class TodoTools {
     /**
      * 注入段渲染：与 {@link #render} 工具回执同格式（模型看到同一副面孔），
      * 空清单返回空串（调用方据此零注入）。public 供 AssistantRegistry 跨包调用。
+     * PLAN-TASK-RAIL：带 id 注入——模型更新清单时原样回传 id 保持任务连续性。
      */
     public static String promptSection(List<TodoStore.TodoItem> items) {
         if (items == null || items.isEmpty()) {
@@ -115,6 +147,9 @@ public class TodoTools {
             sb.append(i + 1).append(". [").append(it.status()).append("] ").append(it.content());
             if (it.priority() != null) {
                 sb.append("（优先级:").append(it.priority()).append('）');
+            }
+            if (it.id() != null) {
+                sb.append("（id:").append(it.id()).append('）');
             }
             sb.append('\n');
         }
@@ -186,7 +221,14 @@ public class TodoTools {
             } else {
                 priority = null;
             }
-            items.add(new TodoStore.TodoItem(content, status, priority));
+            // PLAN-TASK-RAIL：可选 id（更新既有任务时模型回传；非 UUID/超长也接受——
+            // 继承判定按字符串精确匹配，宽容不炸）
+            String id = str(row.get("id"));
+            if (id != null && id.isBlank()) {
+                id = null;
+            }
+            items.add(new TodoStore.TodoItem(content, status, priority,
+                    id, null, null, null, null, null));
         }
         if (inProgress > 1) {
             throw new IllegalArgumentException(
@@ -195,7 +237,7 @@ public class TodoTools {
         return items;
     }
 
-    /** 渲染写入回执：确认 + 完整清单，让模型能核对写入结果。 */
+    /** 渲染写入回执：确认 + 完整清单（带 id，模型可据此在后续更新中回传）。 */
     static String render(List<TodoStore.TodoItem> items) {
         if (items.isEmpty()) {
             return "任务清单已清空。";
@@ -207,6 +249,9 @@ public class TodoTools {
             sb.append(i + 1).append(". [").append(it.status()).append("] ").append(it.content());
             if (it.priority() != null) {
                 sb.append("（优先级:").append(it.priority()).append('）');
+            }
+            if (it.id() != null) {
+                sb.append("（id:").append(it.id()).append('）');
             }
             sb.append('\n');
         }

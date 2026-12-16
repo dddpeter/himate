@@ -203,6 +203,8 @@
   flex: 1;
   min-width: 0;
   min-height: 0;
+  /* TaskRail（PLAN-TASK-RAIL）右侧浮动层的定位锚 */
+  position: relative;
 }
 
 /* 原本直接躺在 chat-main 下的 chat-body：改为吃 chat-flow 的剩余高度 */

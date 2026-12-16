@@ -393,8 +393,8 @@ export interface SsePayload {
   searchUsed?: number
   searchMax?: number
   fetchUsed?: number
-  /** todo 事件：任务清单全量快照（PLAN-TODO-VISUALIZATION，整体替换不合并） */
-  items?: TodoItem[]
+  /** todo 事件：任务清单批次快照（PLAN-TASK-RAIL，整体替换不合并） */
+  batches?: TodoBatch[]
   fetchMax?: number
   /** progress 事件：工具轮数预算进度（-1 = 不生效） */
   roundsUsed?: number
@@ -458,11 +458,27 @@ export interface SharedMemoryHit {
   abstract: string
 }
 
-/** 会话任务清单条目（PLAN-TODO-VISUALIZATION：todo_write 全量快照，priority 可缺省） */
+/** 会话任务清单条目（PLAN-TASK-RAIL：批次结构，id/时间戳随行） */
 export interface TodoItem {
+  /** 稳定 id（跨次 todo_write 继承身份与计时；legacy 无 id） */
+  id?: string
   content: string
   status: 'pending' | 'in_progress' | 'completed'
   priority?: 'high' | 'medium' | 'low'
+  /** 进入 in_progress 的 epoch ms（实时计时起点） */
+  startedAt?: number
+  /** 完成 epoch ms */
+  endedAt?: number
+  /** 被新清单剔除且批已封批 → 只读冻结显示「已移除」 */
+  removedAt?: number
+}
+
+/** 任务清单批次（PLAN-TASK-RAIL：当前批在前 closedAt=null，已封批按 closedAt 倒序） */
+export interface TodoBatch {
+  batchId: string | null
+  /** 封批时间 epoch ms；null = 当前活动批 */
+  closedAt?: number | null
+  items: TodoItem[]
 }
 
 /** 共享记忆检索响应（enabled=false 或服务不可用时 memories 为空） */

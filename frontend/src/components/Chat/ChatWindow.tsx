@@ -1,4 +1,5 @@
 import { useEffect, useState, type CSSProperties } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import { getClientId } from '../../api/client'
 import { fontFamilyStack, useUiStore } from '../../stores/uiStore'
@@ -7,7 +8,7 @@ import MessageList from './MessageList'
 import InputArea from './InputArea'
 import ConfirmPanel from './ConfirmPanel'
 import PlanExecPanel from './PlanExecPanel'
-import TodoPanel from './TodoPanel'
+import TaskRail from './TaskRail'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 import { compactionScopeText } from '../../utils/compaction'
@@ -30,7 +31,20 @@ import './ChatWindow.scss';
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
 export default function ChatWindow() {
-  const { isProcessing, busySessions, streamingSessions, activeStreams, dismissedStreams, sessionId, refreshActiveStreams, presenceCounts, refreshPresence, compactions } = useChatStore()
+  // 逐字段 selector（rerender-derived-state）：全量订阅会让 messages 的每帧 token delta
+  // 重渲染整个布局树（Sidebar + 主区 + 路由页面）。字段各自订阅，只在真正用到的字段变化时重渲染。
+  // 动作类（refreshActiveStreams/refreshPresence）引用稳定，合并一条 shallow 订阅。
+  const isProcessing = useChatStore((s) => s.isProcessing)
+  const busySessions = useChatStore((s) => s.busySessions)
+  const streamingSessions = useChatStore((s) => s.streamingSessions)
+  const activeStreams = useChatStore((s) => s.activeStreams)
+  const dismissedStreams = useChatStore((s) => s.dismissedStreams)
+  const sessionId = useChatStore((s) => s.sessionId)
+  const presenceCounts = useChatStore((s) => s.presenceCounts)
+  const compactions = useChatStore((s) => s.compactions)
+  const { refreshActiveStreams, refreshPresence } = useChatStore(
+    useShallow((s) => ({ refreshActiveStreams: s.refreshActiveStreams, refreshPresence: s.refreshPresence })),
+  )
   const { streamChat } = useSSE()
   // 登录通过后才挂载：补拉服务端历史会话（store 创建于登录页时首拉没有 token，401 空列表）
   useEffect(() => {
@@ -417,8 +431,8 @@ export default function ChatWindow() {
                 {/* plan 执行确认卡（PLAN-MODE-EXEC）：plan 回合结束询问是否按计划执行 */}
                 <PlanExecPanel />
 
-                {/* 任务清单面板（PLAN-TODO-VISUALIZATION）：todo_write 全量快照，零清单零渲染 */}
-                <TodoPanel />
+                {/* 任务轨道（PLAN-TASK-RAIL）：右侧浮动层，todo_write 批次清单可视化，零任务零渲染 */}
+                <TaskRail />
 
                 {/* 输入区(含快捷工具栏) */}
                 <InputArea />

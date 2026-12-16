@@ -69,8 +69,6 @@ public class HiMateController {
     private final top.dddpeter.himate.db.LessonPendingStore lessonPendingStore;
     /** 教训候选采纳落盘（PLAN-LESSON-CONFIRM-LITE）。 */
     private final top.dddpeter.himate.service.LessonAdoptService lessonAdoptService;
-    /** 任务清单读回（PLAN-TODO-VISUALIZATION：刷新/换浏览器恢复，服务端为事实源）。 */
-    private final top.dddpeter.himate.db.TodoStore todoStore;
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
@@ -83,8 +81,7 @@ public class HiMateController {
                                      top.dddpeter.himate.db.ProjectStore projectStore,
                                      top.dddpeter.himate.db.AgentTurnStore agentTurnStore,
                                      top.dddpeter.himate.db.LessonPendingStore lessonPendingStore,
-                                     top.dddpeter.himate.service.LessonAdoptService lessonAdoptService,
-                                     top.dddpeter.himate.db.TodoStore todoStore) {
+                                     top.dddpeter.himate.service.LessonAdoptService lessonAdoptService) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
@@ -97,7 +94,6 @@ public class HiMateController {
         this.agentTurnStore = agentTurnStore;
         this.lessonPendingStore = lessonPendingStore;
         this.lessonAdoptService = lessonAdoptService;
-        this.todoStore = todoStore;
     }
 
     /** 健康检查。 */
@@ -281,10 +277,13 @@ public class HiMateController {
         return Map.of("messages", sessionMessageStore.load(sessionId));
     }
 
-    /** 会话任务清单（todo_write 落库，按 seq 展示序；无清单返回空数组不 404，前端据此归零）。 */
+    /**
+     * 会话任务清单批次（PLAN-TASK-RAIL：todo_write 落库，当前批在前、已封批倒序；
+     * 无清单返回空数组不 404，前端据此归零）。与 SSE todo 事件载荷同源（service.todoBatchesOf）。
+     */
     @GetMapping("/sessions/{sessionId}/todos")
     public Map<String, Object> getSessionTodos(@PathVariable String sessionId) {
-        return Map.of("items", todoStore.find(sessionId));
+        return Map.of("batches", service.todoBatchesOf(sessionId));
     }
 
     /** 全量保存会话消息的服务端副本（前端防抖推送，幂等覆盖）。 */

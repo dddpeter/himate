@@ -1679,29 +1679,50 @@ public class HiMateService {
     }
 
     /**
-     * todo_write 后读回会话清单并发 todo 事件（PLAN-TODO-VISUALIZATION）。
+     * todo_write 后读回会话清单并发 todo 事件（PLAN-TASK-RAIL 批次结构）。
      * 走 {@code sendProcess}（快照键固定 "todo" 覆盖式，观看端 join 重放只带最新一条，
-     * 与 round/progress 同构）；读库/发送失败旁路容错（currentTodos 已容错返回空列表）。
+     * 与 round/progress 同构）；读库/发送失败旁路容错（currentBatches 已容错返回空列表）。
      */
     private void emitTodoEvent(StreamHub hub, String sessionId) {
         try {
-            hub.sendProcess("todo", SseEvent.todo(todoItemsOf(sessionId)));
+            hub.sendProcess("todo", SseEvent.todo(todoBatchesOf(sessionId)));
         } catch (Exception ignored) {}
     }
 
     /**
-     * 会话任务清单 → todo 事件/读回接口载荷（PLAN-TODO-VISUALIZATION）。
-     * 经 {@code TodoTools.currentTodos}（内部容错：读库失败返回空列表）转 {@code [{content,status,priority?}]}。
+     * 会话任务清单 → todo 事件/读回接口载荷（PLAN-TASK-RAIL 批次结构；Controller 读回接口与 SSE 共用）。
+     * 经 {@code TodoTools.currentBatches}（内部容错：读库失败返回空列表）转
+     * {@code [{batchId,closedAt?,items:[{id,content,status,priority?,startedAt?,endedAt?,removedAt?}]}]}。
      */
-    private List<Map<String, Object>> todoItemsOf(String sessionId) {
+    public List<Map<String, Object>> todoBatchesOf(String sessionId) {
         List<Map<String, Object>> out = new ArrayList<>();
-        for (top.dddpeter.himate.db.TodoStore.TodoItem it : todoTools.currentTodos(sessionId)) {
+        for (top.dddpeter.himate.db.TodoStore.TodoBatch batch : todoTools.currentBatches(sessionId)) {
             Map<String, Object> row = new java.util.LinkedHashMap<>();
-            row.put("content", it.content());
-            row.put("status", it.status());
-            if (it.priority() != null) {
-                row.put("priority", it.priority());
+            row.put("batchId", batch.batchId());
+            if (batch.closedAt() != null) {
+                row.put("closedAt", batch.closedAt());
             }
+            List<Map<String, Object>> items = new ArrayList<>();
+            for (top.dddpeter.himate.db.TodoStore.TodoItem it : batch.items()) {
+                Map<String, Object> item = new java.util.LinkedHashMap<>();
+                item.put("id", it.id());
+                item.put("content", it.content());
+                item.put("status", it.status());
+                if (it.priority() != null) {
+                    item.put("priority", it.priority());
+                }
+                if (it.startedAt() != null) {
+                    item.put("startedAt", it.startedAt());
+                }
+                if (it.endedAt() != null) {
+                    item.put("endedAt", it.endedAt());
+                }
+                if (it.removedAt() != null) {
+                    item.put("removedAt", it.removedAt());
+                }
+                items.add(item);
+            }
+            row.put("items", items);
             out.add(row);
         }
         return out;
@@ -2272,7 +2293,8 @@ public class HiMateService {
                     // 任务清单透出（PLAN-TODO-VISUALIZATION）：todo_write 落库成功后读回
                     // 全量清单发 todo 事件；传 [] 清空时也发——前端整体归零。
                     // 校验失败时清单未变且工具已提前返回错误，走不到这里
-                    if ("todo_write".equals(req.name())) {
+                    // 实际注册名是方法名 todoWrite（LangChain4j 用 Java 方法名；todo_write 是文档口径，运行时从未出现）
+                    if ("todoWrite".equals(req.name()) || "todo_write".equals(req.name())) {
                         emitTodoEvent(hub, sessionId);
                     }
                     // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，

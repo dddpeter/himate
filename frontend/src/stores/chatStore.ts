@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ChatRequest, CompactionNotice, ConfirmRequest, LessonCandidate, Message, TodoItem, ToolCall, TurnSegment } from '../types'
+import type { ChatRequest, CompactionNotice, ConfirmRequest, LessonCandidate, Message, TodoBatch, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   archiveProject as archiveProjectApi,
@@ -324,10 +324,10 @@ interface ChatState {
   refreshLessonCandidates: (sessionId: string) => void
   /** 采纳/丢弃后本地移除一条候选（不再请求服务端） */
   removeLessonCandidate: (sessionId: string, id: number) => void
-  /** 各会话任务清单（PLAN-TODO-VISUALIZATION：SSE todo 事件全量覆盖 + GET 读回恢复） */
-  todosBySession: Record<string, TodoItem[]>
-  /** 写入某会话任务清单（全量替换语义，空数组也写） */
-  setTodos: (sessionId: string, items: TodoItem[]) => void
+  /** 各会话任务清单（PLAN-TASK-RAIL：SSE todo 事件批次全量覆盖 + GET 读回恢复） */
+  todosBySession: Record<string, TodoBatch[]>
+  /** 写入某会话任务清单（全量替换语义，空批次数组也写） */
+  setTodos: (sessionId: string, batches: TodoBatch[]) => void
   /** 待执行的重试：错误气泡按钮置入，InputArea（唯一 streamChat 持有方）消费后清除 */
   pendingRetry: { sessionId: string; messageId: string } | null
   requestRetry: (sessionId: string, messageId: string) => void
@@ -897,9 +897,9 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     todosBySession: {},
-    setTodos: (sessionId, items) => {
-      // 全量替换语义（todo_write 同构）：空数组也写——让面板归零消失，而非保留旧值
-      set({ todosBySession: { ...get().todosBySession, [sessionId]: items } })
+    setTodos: (sessionId, batches) => {
+      // 全量替换语义（todo_write 同构）：空批次数组也写——让轨道归零消失，而非保留旧值
+      set({ todosBySession: { ...get().todosBySession, [sessionId]: batches } })
     },
 
     setSuggestionsForMessage: (messageId, items) => {
