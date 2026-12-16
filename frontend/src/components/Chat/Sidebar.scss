@@ -837,12 +837,15 @@
   width: 13px;
   height: 13px;
 }
-/* 三种分区色（跟随主题）：项目=主题主色，未分组=辅助青色，已归档=灰 */
+/* 分区色（跟随主题）：项目=主题主色，未分组=辅助青色，置顶=琥珀，已归档=灰 */
 .sidebar__section-icon--project {
   color: var(--color-primary);
 }
 .sidebar__section-icon--ungrouped {
   color: var(--color-cyan);
+}
+.sidebar__section-icon--pinned {
+  color: var(--color-warning);
 }
 .sidebar__section-icon--archived {
   color: var(--color-faint);

@@ -176,6 +176,37 @@ class SessionMetaStoreTest {
     }
 
     @Test
+    void 置顶开关与归档联动() throws Exception {
+        SessionMetaStore store = newMetaStore();
+        store.upsertSession("p1", "置顶会话", 1, 2);
+        store.upsertSession("p2", "另一会话", 1, 3);
+
+        assertTrue(store.setPinned("p1", true));
+        assertEquals(1, ((Number) store.listSessions().stream()
+                .filter(r -> "p1".equals(r.get("id"))).findFirst().orElseThrow().get("pinned")).intValue());
+        assertEquals(0, ((Number) store.listSessions().stream()
+                .filter(r -> "p2".equals(r.get("id"))).findFirst().orElseThrow().get("pinned")).intValue());
+
+        // 取消置顶
+        assertTrue(store.setPinned("p1", false));
+        assertEquals(0, ((Number) store.listSessions().stream()
+                .filter(r -> "p1".equals(r.get("id"))).findFirst().orElseThrow().get("pinned")).intValue());
+
+        // 归档清掉置顶标志：置顶区只收未归档会话，不出现「已归档又置顶」
+        store.setPinned("p1", true);
+        store.setArchived("p1", true);
+        assertEquals(0, ((Number) store.listSessions().stream()
+                .filter(r -> "p1".equals(r.get("id"))).findFirst().orElseThrow().get("pinned")).intValue());
+
+        // 已归档会话不可置顶（置顶无效，返回 false）
+        assertFalse(store.setPinned("p1", true));
+        // 不存在的会话同样返回 false
+        assertFalse(store.setPinned("nope", true));
+        // 取消置顶对不存在的会话也返回 false
+        assertFalse(store.setPinned("nope", false));
+    }
+
+    @Test
     void 非法sessionId拒绝() throws Exception {
         var store = newMessageStore();
         assertThrows(IllegalArgumentException.class, () -> store.save("../evil", List.of()));

@@ -71,7 +71,8 @@ public class DbConfig {
                     created_at   INTEGER NOT NULL DEFAULT 0,
                     updated_at   INTEGER NOT NULL DEFAULT 0,
                     title_source TEXT NOT NULL DEFAULT 'auto',  -- auto=兜底/首条摘要 / semantic=LLM 语义标题 / user=用户重命名
-                    archived     INTEGER NOT NULL DEFAULT 0     -- 1=已归档（隐藏不删，可恢复）
+                    archived     INTEGER NOT NULL DEFAULT 0,    -- 1=已归档（隐藏不删，可恢复）
+                    pinned       INTEGER NOT NULL DEFAULT 0     -- 1=已置顶（侧栏置顶分区，仅未归档会话可置顶）
                 )""");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS projects (
@@ -234,6 +235,8 @@ public class DbConfig {
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_sessions_project ON sessions(project_id)");
         // 旧库补列：会话归档标志（1=已归档，列表隐藏可恢复；「删除」语义全面改为「归档」）
         addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
+        // 旧库补列：会话置顶标志（1=置顶，侧栏置顶分区展示；仅未归档会话可置顶，归档即清）
+        addColumnIfMissing(jdbc, "ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0");
         // 旧库补列：项目归档标志（1=已归档；「删除项目」语义改为「归档」，可恢复）
         addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
         // 旧库补列：项目多目录（JSON 数组；旧 dir 列保留为主目录兼容读）

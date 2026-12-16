@@ -212,6 +212,19 @@ public class HiMateController {
     }
 
     /**
+     * 置顶/取消置顶会话（侧栏置顶分区）。仅未归档会话可置顶——已归档会话置顶不生效，
+     * 归档动作本身也会清掉置顶标志（见 SessionMetaStore.setArchived）。
+     */
+    @PutMapping("/sessions/{sessionId}/pinned")
+    public Map<String, String> setSessionPinned(@PathVariable String sessionId,
+                                                 @RequestBody Map<String, Object> body) {
+        boolean pinned = Boolean.TRUE.equals(body.get("pinned"))
+                || "true".equals(String.valueOf(body.get("pinned")));
+        sessionMetaStore.setPinned(sessionId, pinned);
+        return Map.of("status", "ok");
+    }
+
+    /**
      * 当前正在流式输出的会话列表（跨浏览器"聊天中"动效与自动接入）。
      * includeStopped=true 时用户已叫停的余热流也列出（带 stopped 标记）——前端
      * 「停止后发消息」的排队重发轮询用；展示/自动接入一律默认不含。

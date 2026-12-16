@@ -87,6 +87,13 @@ export async function setSessionArchived(sessionId: string, archived: boolean): 
   } catch { /* ignore */ }
 }
 
+/** 置顶/取消置顶会话（侧栏置顶分区）；失败静默 */
+export async function setSessionPinned(sessionId: string, pinned: boolean): Promise<void> {
+  try {
+    await http.put(`/sessions/${sessionId}/pinned`, { pinned })
+  } catch { /* ignore */ }
+}
+
 /** 手动触发会话记忆压缩（绕过自动阈值/冷却；会话生成中服务端拒绝，返回 ok=false + 原因） */
 export async function compactSession(
   sessionId: string,
@@ -231,6 +238,8 @@ export interface SessionMetaDto {
   project_id?: string | null
   /** 归档标志（1/true = 已归档）；SQLite 返回 0/1 */
   archived?: boolean | number
+  /** 置顶标志（1/true = 已置顶）；SQLite 返回 0/1 */
+  pinned?: boolean | number
 }
 
 /** 服务端历史会话列表（SQLite）；失败返回空 */

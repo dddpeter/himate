@@ -234,6 +234,12 @@ const Icon = {
       <polyline points="9 18 15 12 9 6" transform="rotate(-90 12 12)" />
     </svg>
   ),
+  /** 置顶（lucide pin）：菜单项与置顶分区头共用（14px，与 Archive/Restore 同规格） */
+  Pin: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 17v5" /><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z" />
+    </svg>
+  ),
 }
 
 export interface QuickAction {
@@ -552,6 +558,8 @@ const RailSessionRow = memo(function RailSessionRow({
 
 /** 未分组分区在折叠集合中的哨兵 id：与项目共用同一套持久化与折叠交互 */
 const UNGROUPED_ID = '__ungrouped__'
+/** 置顶分区在折叠集合中的哨兵 id（同上） */
+const PINNED_ID = '__pinned__'
 /** 已归档分区在折叠集合中的哨兵 id（同上） */
 const ARCHIVED_ID = '__archived__'
 /** 已归档项目分组在折叠集合中的哨兵 id（同上） */
@@ -578,7 +586,7 @@ function readCollapsedProjects(): Set<string> {
 export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const {
     newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams, dismissedStreams,
-    projects, loadProjects, archiveProject, archivedProjects, restoreProject, assignSession, draft, renameSession,
+    projects, loadProjects, archiveProject, archivedProjects, restoreProject, assignSession, draft, renameSession, togglePinned,
   } = useChatStore()
   const [online, setOnline] = useState<boolean | null>(null)
   /** 后端应用版本（侧边栏底部展示 + 关于弹窗入口）；取不到时不显示假版本 */
@@ -844,9 +852,12 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const sortedSessions = [...sessions].sort(byUpdatedDesc)
   const visibleSessions = sortedSessions.filter((s) => !s.archived)
   const archivedSessions = sortedSessions.filter((s) => s.archived)
+  /** 置顶分区：只在置顶区出现一次（从原分组移出），排序仍按 updatedAt 倒序 */
+  const pinnedSessions = visibleSessions.filter((s) => s.pinned)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []
   for (const s of visibleSessions) {
+    if (s.pinned) continue
     if (s.projectId && projects.some((p) => p.id === s.projectId)) {
       const list = byProject.get(s.projectId!) ?? []
       list.push(s)
@@ -862,10 +873,14 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const collapseKey = [...collapsedProjects].sort().join(',')
   // 自动展开同样改变 DOM 行集合（older 区行从隐藏变可见），计入代数让 SessionIndicator 重定位
   const autoKey = [...autoExpandedOlder].sort().join(',')
+  // 置顶集合变化同样改变行集合与行归属（成员拼串：仅用条数会在两条互换时碰撞）
+  const pinnedKey = pinnedSessions.map((s) => s.id).join(',')
   const sidebarContentVersion = sessions.length + projects.length + archivedSessions.length + collapseKey.length
     + (collapseKey ? collapseKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7) : 0)
     + autoKey.length
     + (autoKey ? autoKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 11) : 0)
+    + pinnedKey.length
+    + (pinnedKey ? pinnedKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 13) : 0)
     + search.length
 
   /** 「更早会话」区是否处于收起视图：展开态落盘（app_config：sidebar.olderExpanded），
@@ -924,6 +939,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   }
 
   const ungroupedCollapsed = collapsedProjects.has(UNGROUPED_ID)
+  const pinnedCollapsed = collapsedProjects.has(PINNED_ID)
   const archivedCollapsed = collapsedProjects.has(ARCHIVED_ID)
   const archivedProjectsCollapsed = collapsedProjects.has(ARCHIVED_PROJECTS_ID)
 
@@ -1049,6 +1065,13 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         onClick={() => { handleActionsClose(); handleRenameStart(session.id, session.title) }}>
         <Icon.Pencil /><span>重命名</span>
       </button>
+      {/* 置顶开关：菜单项文案随当前状态切换（置顶 / 取消置顶）；已归档会话不提供该入口 */}
+      {!session.archived && (
+        <button type="button" role="menuitem" className="sidebar__move-item"
+          onClick={() => { togglePinned(session.id); handleActionsClose() }}>
+          <Icon.Pin /><span>{session.pinned ? '取消置顶' : '置顶'}</span>
+        </button>
+      )}
       {projects.length > 0 && (
         <button type="button" role="menuitem" className="sidebar__move-item"
           onClick={() => {
@@ -1218,6 +1241,30 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               </button>
             )}
           </div>
+
+          {/* 置顶分区（搜索态不参与：平铺结果里置顶会话自然在列）——全量渲染不做
+              「最近 N 条 + 更早会话」切分：置顶本身就是要常驻可见 */}
+          {!searchActive && pinnedSessions.length > 0 && (
+            <div className="sidebar__pinned">
+              <button
+                type="button"
+                className="sidebar__section-bar"
+                data-tip={pinnedCollapsed ? '展开' : '折叠'}
+                aria-expanded={!pinnedCollapsed}
+                onClick={() => toggleProjectCollapse(PINNED_ID)}
+              >
+                <span className="sidebar__nav-title">
+                  <span className="sidebar__section-icon sidebar__section-icon--pinned" aria-hidden="true"><Icon.Pin /></span>
+                  置顶
+                  <span className="sidebar__section-count">{pinnedSessions.length}</span>
+                </span>
+                <span className={`sidebar__project-chevron ${pinnedCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                  <Icon.Chevron />
+                </span>
+              </button>
+              {!pinnedCollapsed && pinnedSessions.map(renderSession)}
+            </div>
+          )}
 
           {/* 项目区常驻：保证零项目时也有创建入口；有项目时带「全部展开/折叠」一键操作 */}
           <div className="sidebar__project-bar">

@@ -20,6 +20,7 @@ import {
   putSessionMeta,
   restoreProject as restoreProjectApi,
   setSessionArchived,
+  setSessionPinned,
   suggestPrompts,
   updateProject,
   fetchArchivedProjects,
@@ -104,6 +105,8 @@ export interface SessionMeta {
   projectId?: string | null
   /** 已归档（原「删除」语义：隐藏不删，可恢复）；缺省 = 未归档 */
   archived?: boolean
+  /** 已置顶（侧栏置顶分区，仅未归档会话可置顶）；缺省 = 未置顶 */
+  pinned?: boolean
 }
 
 /** 标题来源优先级（合并服务端会话时用）：user > semantic > auto */
@@ -380,6 +383,8 @@ interface ChatState {
   archiveSession: (id: string) => void
   /** 恢复已归档会话（回到原归属分区） */
   restoreSession: (id: string) => void
+  /** 置顶/取消置顶（开关式：按当前 pinned 取反）；已归档会话不可置顶 */
+  togglePinned: (id: string) => void
   clearMessages: () => void
 }
 
@@ -657,10 +662,11 @@ export const useChatStore = create<ChatState>((set, get) => {
             // 项目归属跟随服务端（移动会话在任一窗口发生都同步）
             projectId: r.project_id ?? null,
             archived: !!r.archived,
+            pinned: !!r.pinned,
           })
-        } else if (!!local.archived !== !!r.archived) {
-          // 归档标志不走标题升级通道：任一窗口归档/恢复都即时同步（不改排序与标题）
-          byId.set(r.id, { ...local, archived: !!r.archived })
+        } else if (!!local.archived !== !!r.archived || !!local.pinned !== !!r.pinned) {
+          // 归档/置顶标志不走标题升级通道：任一窗口改动都即时同步（不改排序与标题）
+          byId.set(r.id, { ...local, archived: !!r.archived, pinned: !!r.pinned })
         }
       }
       merged = [...byId.values()].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -1613,7 +1619,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       const { sessions, sessionId, busySessions, streamingSessions, activeStreams } = get()
       // 服务端仍在跑的流（跨窗口语义）：归档会让观看窗口与回合落盘失配
       if (busySessions[id] || streamingSessions[id] || activeStreams.some((a) => a.sessionId === id)) return
-      const list = sessions.map((s) => (s.id === id ? { ...s, archived: true } : s))
+      // 归档同时取消置顶：置顶区只收未归档会话（服务端 setArchived 同样清 pinned）
+      const list = sessions.map((s) => (s.id === id ? { ...s, archived: true, pinned: false } : s))
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       void setSessionArchived(id, true)
@@ -1637,6 +1644,18 @@ export const useChatStore = create<ChatState>((set, get) => {
       set({ sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       void setSessionArchived(id, false)
+    },
+
+    /** 置顶/取消置顶（开关式）：按当前 pinned 取反；已归档会话不参与置顶（直接忽略） */
+    togglePinned: (id) => {
+      const { sessions, sessionId } = get()
+      const target = sessions.find((s) => s.id === id)
+      if (!target || target.archived) return
+      const pinned = !target.pinned
+      const list = sessions.map((s) => (s.id === id ? { ...s, pinned } : s))
+      set({ sessions: list })
+      lsSet(SESSIONS_KEY, { list, activeId: sessionId })
+      void setSessionPinned(id, pinned)
     },
 
     clearMessages: () => {
