@@ -56,6 +56,8 @@ public class HiMateService {
     /** Agent 回合持久化（日志性质：落盘失败不影响对话）。 */
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
     private final top.dddpeter.himate.db.TodoStore todoStore;
+    /** 任务清单工具（todo_write）：onToolExecuted 检测到该工具成功落库后读回清单发 todo 事件。 */
+    private final top.dddpeter.himate.tools.TodoTools todoTools;
     /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
     private final StopSignalRegistry stopSignals;
     /** 在途 LLM 流取消表（真停止·物理掐断）：cancelStream 经它关流断连。 */
@@ -154,6 +156,7 @@ public class HiMateService {
                                   AgentRoundTracker roundTracker,
                                   top.dddpeter.himate.db.AgentTurnStore turnStore,
                                   top.dddpeter.himate.db.TodoStore todoStore,
+                                  top.dddpeter.himate.tools.TodoTools todoTools,
                                   StopSignalRegistry stopSignals,
                                   top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
@@ -181,6 +184,7 @@ public class HiMateService {
         this.roundTracker = roundTracker;
         this.turnStore = turnStore;
         this.todoStore = todoStore;
+        this.todoTools = todoTools;
         this.stopSignals = stopSignals;
         this.llmCancellation = llmCancellation;
         this.researchMaxSearches = env.getProperty("agent.research.max-searches", Integer.class, 8);
@@ -1658,6 +1662,51 @@ public class HiMateService {
         hub.send(SseEvent.scene(scene.getString("type"), scene.get("data")));
     }
 
+    /**
+     * 工具执行后广播预算进度事件（含轮数预算）：从 onToolExecuted 回调抽出（方法长度红线）。
+     * 任一预算生效才发（全 -1 时跳过，与原逻辑一致）。
+     */
+    private void emitToolProgress(StreamHub hub, String sessionId, String family) {
+        int[] progress = registry.progressSnapshot(sessionId);
+        int roundsUsed = roundTracker.current(sessionId);
+        int roundsMax = tuningSettings.roundTripsFor(family);
+        if (progress[0] >= 0 || progress[2] >= 0 || roundsMax > 0) {
+            try {
+                hub.sendProcess("progress", SseEvent.progress(progress[0], progress[1],
+                        progress[2], progress[3], roundsUsed, roundsMax));
+            } catch (Exception ignored) {}
+        }
+    }
+
+    /**
+     * todo_write 后读回会话清单并发 todo 事件（PLAN-TODO-VISUALIZATION）。
+     * 走 {@code sendProcess}（快照键固定 "todo" 覆盖式，观看端 join 重放只带最新一条，
+     * 与 round/progress 同构）；读库/发送失败旁路容错（currentTodos 已容错返回空列表）。
+     */
+    private void emitTodoEvent(StreamHub hub, String sessionId) {
+        try {
+            hub.sendProcess("todo", SseEvent.todo(todoItemsOf(sessionId)));
+        } catch (Exception ignored) {}
+    }
+
+    /**
+     * 会话任务清单 → todo 事件/读回接口载荷（PLAN-TODO-VISUALIZATION）。
+     * 经 {@code TodoTools.currentTodos}（内部容错：读库失败返回空列表）转 {@code [{content,status,priority?}]}。
+     */
+    private List<Map<String, Object>> todoItemsOf(String sessionId) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        for (top.dddpeter.himate.db.TodoStore.TodoItem it : todoTools.currentTodos(sessionId)) {
+            Map<String, Object> row = new java.util.LinkedHashMap<>();
+            row.put("content", it.content());
+            row.put("status", it.status());
+            if (it.priority() != null) {
+                row.put("priority", it.priority());
+            }
+            out.add(row);
+        }
+        return out;
+    }
+
     /** 请求附件 → 观看端附件清单（name/path/kind）：kind 与前端 files 渲染口径一致（image/doc）。
      *  无附件/无有效路径返回空列表；name 缺省回退 path（2026-12-12 观看端附件同步）。 */
     private static List<Map<String, String>> userFilesOf(ChatRequest request) {
@@ -2216,17 +2265,15 @@ public class HiMateService {
                         hub.sendProcess(id, SseEvent.toolResult(id, req.name(), result, durationMs));
                     } catch (Exception ignored) {}
                     notifyObserver(sessionId, o -> o.onToolResult(id, req.name(), result, durationMs));
-                    int[] progress = registry.progressSnapshot(sessionId);
-                    int roundsUsed = roundTracker.current(sessionId);
-                    int roundsMax = tuningSettings.roundTripsFor(family);
-                    if (progress[0] >= 0 || progress[2] >= 0 || roundsMax > 0) {
-                        try {
-                            hub.sendProcess("progress", SseEvent.progress(progress[0], progress[1],
-                                    progress[2], progress[3], roundsUsed, roundsMax));
-                        } catch (Exception ignored) {}
-                    }
+                    emitToolProgress(hub, sessionId, family);
                     if (turnId != null) {
                         turnStore.removePendingTool(turnId, req.name());
+                    }
+                    // 任务清单透出（PLAN-TODO-VISUALIZATION）：todo_write 落库成功后读回
+                    // 全量清单发 todo 事件；传 [] 清空时也发——前端整体归零。
+                    // 校验失败时清单未变且工具已提前返回错误，走不到这里
+                    if ("todo_write".equals(req.name())) {
+                        emitTodoEvent(hub, sessionId);
                     }
                     // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，
                     // 与工具名解耦；经 hub 广播，观看窗口同步渲染卡片）

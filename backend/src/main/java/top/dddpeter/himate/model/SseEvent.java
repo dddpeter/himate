@@ -40,6 +40,8 @@ import java.util.Map;
  *   <li>{@code confirm_required} — 危险操作待确认 {@code {confirmId,description,kind}}，
  *       见 {@link #confirmRequired}</li>
  *   <li>{@code interjection_undelivered} — 插话未送达 {@code {texts:[...]}}，见 {@link #interjectionUndelivered}</li>
+ *   <li>{@code todo}       — 会话任务清单全量快照 {@code {items:[{content,status,priority?}]}}
+ *       （todo_write 落库成功后推送，全量替换语义，见 {@link #todo}）</li>
  * </ul>
  */
 public final class SseEvent {
@@ -243,5 +245,15 @@ public final class SseEvent {
                 "confirmId", confirmId == null ? "" : confirmId,
                 "description", description == null ? "" : description,
                 "kind", kind == null ? "shell" : kind));
+    }
+
+    /**
+     * 任务清单事件（{@code todo}）：todo_write 落库成功后的全量快照
+     * {@code {items:[{content,status,priority?}]}}。全量替换语义（无增量），前端整体
+     * 覆盖渲染；走 StreamHub.sendProcess 时快照键固定为 "todo"（覆盖式，观看端重放
+     * 只带最新一条，与 round/progress 同构）。
+     */
+    public static SseEmitter.SseEventBuilder todo(List<Map<String, Object>> items) {
+        return of("todo", Map.of("items", items == null ? List.of() : items));
     }
 }
