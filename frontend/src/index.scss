@@ -3,6 +3,61 @@
  * :root = 暗色·克莱因蓝（默认），data-theme 覆盖其余九套；
  * 单列时间线布局保持，OKLCH 色彩体系
  * ============================================================ */
+
+/* ---- 内嵌字体：IBM Plex Sans（可变字体 wght 100-700，一份文件覆盖全部字重）----
+ * 只内嵌 latin / latin-ext 两个子集（合计 77KB），CJK 不内嵌：
+ * 中文字体动辄 5-15MB，嵌进 Tauri 二进制会明显拖慢打包与安装；
+ * 且聊天内容是任意中文，缺字回退系统字体会造成中英混排粗细不齐。
+ * unicode-range 把 CJK 字符挡在 IBM Plex Sans 之外 → 自动穿透到 --font 里的
+ * 系统中文字体栈（PingFang / 微软雅黑 / Noto），零字节且观感原生。
+ * 许可：SIL OFL 1.1（见 assets/fonts/IBMPlexSans-OFL.txt）。 */
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url('./assets/fonts/IBMPlexSans-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'IBM Plex Sans';
+  font-style: normal;
+  font-weight: 100 700;
+  font-display: swap;
+  src: url('./assets/fonts/IBMPlexSans-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
+/* ---- 内嵌字体：JetBrains Mono（可变字体 wght 100-800）----
+ * 代码块/内嵌终端/统计数字的等宽场景；原 mono 栈里 JetBrains Mono 排首位
+ * 但机器上基本未装（实际回退 Consolas），内嵌后该设置项才真实兑现。
+ * CJK 等宽字符由 unicode-range 挡出，穿透系统栈。合计 56KB。
+ * 许可：SIL OFL 1.1（见 assets/fonts/JetBrainsMono-OFL.txt）。 */
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('./assets/fonts/JetBrainsMono-latin.woff2') format('woff2');
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA,
+    U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193,
+    U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  font-style: normal;
+  font-weight: 100 800;
+  font-display: swap;
+  src: url('./assets/fonts/JetBrainsMono-latin-ext.woff2') format('woff2');
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF,
+    U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020,
+    U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
+}
+
 :root {
   color-scheme: dark;
 
@@ -96,9 +151,11 @@
   --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.55);
 
   /* ---- 字体 ---- */
-  --font: -apple-system, BlinkMacSystemFont, 'Segoe UI',
+  /* IBM Plex Sans 优先（仅覆盖拉丁/数字/标点，CJK 由 unicode-range 挡在外面
+   * 自动穿透到后面的系统中文字体栈）；系统栈保留为 CJK 与符号兜底。 */
+  --font: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI',
     'PingFang SC', 'Hiragino Sans GB', 'Noto Sans SC', 'Microsoft YaHei', sans-serif;
-  --font-mono: ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
+  --font-mono: 'JetBrains Mono', ui-monospace, 'Cascadia Code', 'SF Mono', Consolas, 'Liberation Mono', monospace;
   /* ---- 字号阶梯（评审 2026-12-08 收敛：全站 4 档，正文/标签不得小于 --text-xs） ----
    * 历史上有 14 个字号（10~22px），小字号 215 处；收敛映射：
    * 10/10.5/11/11.5/12/12.5→xs，13/13.5→sm，14→base，15/16→lg。

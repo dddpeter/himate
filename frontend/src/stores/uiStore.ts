@@ -78,9 +78,10 @@ export type FontFamilyChoice = '' | 'sans' | 'serif' | 'mono'
 
 export const FONT_FAMILY_OPTIONS: Array<{ value: FontFamilyChoice; label: string; stack: string }> = [
   { value: '', label: '默认', stack: '' },
-  { value: 'sans', label: '无衬线', stack: "'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" },
+  // 无衬线档：内嵌 IBM Plex Sans 优先（拉丁/数字/标点），CJK 落系统中文字体栈
+  { value: 'sans', label: '无衬线', stack: "'IBM Plex Sans', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif" },
   { value: 'serif', label: '衬线', stack: "Georgia, 'Times New Roman', 'Noto Serif CJK SC', serif" },
-  { value: 'mono', label: '等宽', stack: "ui-monospace, 'JetBrains Mono', Consolas, monospace" },
+  { value: 'mono', label: '等宽', stack: "'JetBrains Mono', ui-monospace, Consolas, monospace" },
 ]
 
 const UI_FONT_FAMILY_KEY = 'himate.ui.font-family'
