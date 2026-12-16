@@ -6,6 +6,7 @@ import Sidebar from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
 import ConfirmPanel from './ConfirmPanel'
+import PlanExecPanel from './PlanExecPanel'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 import { compactionScopeText } from '../../utils/compaction'
@@ -411,6 +412,9 @@ export default function ChatWindow() {
                 {/* 确认浮卡：常驻输入框正上方（滚动流里会被滚走看不见，2026-12-09 重设计；
                     多确认项时上方胶囊行切换，对标 coworker ask-user） */}
                 <ConfirmPanel />
+
+                {/* plan 执行确认卡（PLAN-MODE-EXEC）：plan 回合结束询问是否按计划执行 */}
+                <PlanExecPanel />
 
                 {/* 输入区(含快捷工具栏) */}
                 <InputArea />

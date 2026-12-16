@@ -340,7 +340,7 @@ export default function InputArea() {
     textareaRef.current?.focus()
   }
 
-  const send = async (override?: string, opts?: { autoResumeSegment?: number; resumeTurnId?: string }) => {
+  const send = async (override?: string, opts?: { autoResumeSegment?: number; resumeTurnId?: string; chatModeOverride?: string }) => {
     const message = (override ?? text).trim()
     if (!message && !attachments.length) return
 
@@ -436,7 +436,9 @@ export default function InputArea() {
       resumeTurnId: opts?.resumeTurnId,
       // craft 必须显式发送：后端会话粘滞值可能残留 plan/ask（上一轮收紧），craft 不带
       // 则 applyChatMode 空转、粘滞永不清除，工具门继续拦（模式切换失效 bug）
-      chatMode: currentChatMode,
+      // chatModeOverride：plan-exec 自动执行链路用——切模式 store 写入与闭包重建存在时序窗，
+      // 闭包里的 currentChatMode 仍可能是 'plan'，显式传 'craft' 才能真正解锁工具门
+      chatMode: opts?.chatModeOverride ?? currentChatMode,
     })
   }
 
@@ -502,15 +504,26 @@ export default function InputArea() {
         }
       })()
     }
+    const planExecHandler = (e: Event) => {
+      // plan 执行卡「执行计划」（PLAN-MODE-EXEC）：模式已由 PlanExecPanel 先写 store（本地选择
+      // + putConfig 粘滞写回），这里直接发起执行。显式 chatModeOverride='craft' 绕过闭包时序窗
+      // （闭包里 currentChatMode 可能仍是 'plan'，见 send 内注释）；sessionId 读 store 最新值，
+      // 本注册块依赖为空数组、闭包变量停在首渲染，不可直接比 sessionId。
+      const sid = (e as CustomEvent<{ sessionId: string }>).detail.sessionId
+      if (sid !== useChatStore.getState().sessionId || currentBusyRef.current) return
+      void sendRef.current('请按照上一份计划开始执行（已切换到自由执行模式）。', { chatModeOverride: 'craft' })
+    }
     window.addEventListener('quick-send', handler)
     window.addEventListener('auto-resume', autoResumeHandler)
     window.addEventListener('resume-turn', resumeTurnHandler)
     window.addEventListener('interjection-undelivered', undeliveredHandler)
+    window.addEventListener('plan-exec', planExecHandler)
     return () => {
       window.removeEventListener('quick-send', handler)
       window.removeEventListener('auto-resume', autoResumeHandler)
       window.removeEventListener('resume-turn', resumeTurnHandler)
       window.removeEventListener('interjection-undelivered', undeliveredHandler)
+      window.removeEventListener('plan-exec', planExecHandler)
     }
   }, [])
 

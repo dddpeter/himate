@@ -258,6 +258,10 @@ interface ChatState {
   autoResumeCounts: Record<string, number>
   /** 每会话最近一次插话的 (messageId, round)，round 事件到达后消费标记 */
   lastInterjection: Record<string, { messageId: string; round: number }>
+  /** plan 执行卡「稍后」忽略记录（sessionId → 已忽略的助手消息 id）：换回合自动失效（内存态） */
+  planDismissed: Record<string, string>
+  /** 忽略当前 plan 执行确认卡（PlanExecPanel「稍后」按钮） */
+  dismissPlan: (sessionId: string, messageId: string) => void
   /** 记录「用户已叫停该会话」（停止按钮路径调用）；顺手清理超过一天的旧记录 */
   dismissStream: (sessionId: string) => void
   /** 自动续跑计数（PLAN-LONG-TASK）：BUDGET_EXHAUSTED 时 +1，达上限停止；手动发送重置 */
@@ -713,6 +717,8 @@ export const useChatStore = create<ChatState>((set, get) => {
     sessionConfirms: {},
     busySessions: {},
     isProcessing: false,
+    /** plan 执行卡「稍后」忽略记录（sessionId → 消息 id），内存态 */
+    planDismissed: {},
     streamingSessions: streamingInit,
     activeStreams: [],
     presenceCounts: {},
@@ -1105,6 +1111,11 @@ export const useChatStore = create<ChatState>((set, get) => {
       next[sessionId] = now
       lsSet(DISMISSED_KEY, next)
       set({ dismissedStreams: next })
+    },
+
+    dismissPlan: (sessionId, messageId) => {
+      if (!sessionId || !messageId) return
+      set({ planDismissed: { ...get().planDismissed, [sessionId]: messageId } })
     },
 
     bumpAutoResume: (sessionId) => {
