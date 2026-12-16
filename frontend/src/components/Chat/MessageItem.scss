@@ -11,6 +11,12 @@
   padding: 5px 0 11px;
   max-width: 100%;
   animation: msg-in 0.18s ease-out;
+  /* 长列表渲染跳过（rendering-content-visibility）：视口外的历史消息跳过 layout/paint，
+     千条会话首屏渲染 10× 级提速。contain-intrinsic-size 给滚动条一个估算高度
+     （≈一屏消息均高），滚近时浏览器自动展开真实布局；锚点定位/查找走
+     SessionIndicator 的 offsetTop 与 scrollToLatestTurn 的 querySelector 不受影响 */
+  content-visibility: auto;
+  contain-intrinsic-size: auto 120px;
 }
 
 @media (max-width: 768px) {

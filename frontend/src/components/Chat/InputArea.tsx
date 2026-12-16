@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, visibleActiveStreams, uid } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { useSSE } from '../../hooks/useSSE'
@@ -47,27 +48,31 @@ export default function InputArea() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  const {
-    isProcessing,
-    addMessage,
-    sessionId,
-    touchSession,
-    activeStreams,
-    dismissedStreams,
-    busySessions,
-    sessionModels,
-    sessionEfforts,
-    setSessionEffort,
-    sessionChatModes,
-    setSessionChatMode,
-    sessionSkills,
-    setSessionSkills,
-    pendingRetry,
-    clearPendingRetry,
-    updateMessage,
-    messages,
-    sessionConfirms,
-  } = useChatStore()
+  // 逐字段 selector（rerender-derived-state）：InputArea 原全量订阅 useChatStore()，
+  // 流式期间 messages 每帧 delta 都会重渲染整个输入区（含 ModelPicker/技能抽屉树）。
+  // actions（引用稳定）shallow 合并一条；data 字段各自订阅。
+  const isProcessing = useChatStore((s) => s.isProcessing)
+  const sessionId = useChatStore((s) => s.sessionId)
+  const activeStreams = useChatStore((s) => s.activeStreams)
+  const dismissedStreams = useChatStore((s) => s.dismissedStreams)
+  const busySessions = useChatStore((s) => s.busySessions)
+  const sessionModels = useChatStore((s) => s.sessionModels)
+  const sessionEfforts = useChatStore((s) => s.sessionEfforts)
+  const sessionChatModes = useChatStore((s) => s.sessionChatModes)
+  const sessionSkills = useChatStore((s) => s.sessionSkills)
+  const pendingRetry = useChatStore((s) => s.pendingRetry)
+  const sessionConfirms = useChatStore((s) => s.sessionConfirms)
+  // 用户消息子集（补全池消费）：useShallow 逐元素比较，assistant 气泡逐 token delta 只换
+  // 数组引用、元素不变 → 不重渲染；用户消息增删/更新才触发（rerender-derived-state）
+  const userMessages = useChatStore(useShallow((s) => s.messages.filter((m) => m.role === 'user')))
+  const { addMessage, touchSession, clearPendingRetry, updateMessage, setSessionSkills, setSessionEffort, setSessionChatMode } = useChatStore(
+    useShallow((s) => ({
+      addMessage: s.addMessage, touchSession: s.touchSession,
+      clearPendingRetry: s.clearPendingRetry, updateMessage: s.updateMessage,
+      setSessionSkills: s.setSessionSkills, setSessionEffort: s.setSessionEffort,
+      setSessionChatMode: s.setSessionChatMode,
+    })),
+  )
   const { streamChat, watchSession, abort } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
@@ -142,17 +147,21 @@ export default function InputArea() {
     if (!pendingRetry || pendingRetry.sessionId !== sessionId) return
     const { messageId } = pendingRetry
     clearPendingRetry()
-    const idx = messages.findIndex((m) => m.id === messageId)
+    // 全量消息快照走 getState()（rerender-defer-reads）：只在重试信号触发时读一次，
+    // 不订阅——流式期间每帧 messages 变化不该让本 effect 重跑。从错误气泡往前回溯
+    // 紧邻的纯文本用户消息
+    const all = useChatStore.getState().messages
+    const idx = all.findIndex((m) => m.id === messageId)
     let userText: string | undefined
     let userSkills: string[] | undefined
     let userId: string | undefined
     for (let i = idx - 1; idx >= 0 && i >= 0; i--) {
-      if (messages[i].role === 'user') {
-        userText = messages[i].content?.trim() || undefined
+      if (all[i].role === 'user') {
+        userText = all[i].content?.trim() || undefined
         // 原消息指定的技能随重试保留（悄悄丢掉技能卡等于改写了用户意图）
-        const skillsArr = messages[i].skills
+        const skillsArr = all[i].skills
         userSkills = skillsArr?.length ? [...skillsArr] : undefined
-        userId = messages[i].id
+        userId = all[i].id
         break
       }
     }
@@ -172,7 +181,7 @@ export default function InputArea() {
       // 则 applyChatMode 空转、粘滞永不清除，工具门继续拦（模式切换失效 bug）
       chatMode: currentChatMode,
     })
-  }, [pendingRetry, sessionId, messages, clearPendingRetry, updateMessage, streamChat, currentModelId, currentEffort, currentChatMode])
+  }, [pendingRetry, sessionId, clearPendingRetry, updateMessage, streamChat, currentModelId, currentEffort, currentChatMode])
 
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
   // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）。
@@ -303,12 +312,12 @@ export default function InputArea() {
 
   // 补全池：本会话历史用户消息（越新越靠前）→ 快捷动作 → 提示词模板
   const suggestPool = useMemo(() => {
-    const history = messages
-      .filter((m) => m.role === 'user' && m.content?.trim())
+    const history = userMessages
+      .filter((m) => m.content?.trim())
       .map((m) => m.content as string)
       .reverse()
     return [...history, ...QUICK_ACTIONS.map((a) => a.prompt), ...templates.map((t) => t.prompt)]
-  }, [messages, templates])
+  }, [userMessages, templates])
 
   useEffect(() => {
     dismissedRef.current = false

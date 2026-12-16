@@ -95,5 +95,7 @@ export function initGlobalTooltip(): void {
   document.addEventListener('mouseout', onOut, true)
   document.addEventListener('focusin', onFocusIn, true)
   document.addEventListener('focusout', hide, true)
-  window.addEventListener('scroll', hide, true)
+  // passive（client-passive-event-listeners）：hide 不调 preventDefault，
+  // capture 阶段每帧 scroll 事件不该阻塞浏览器滚动合成
+  window.addEventListener('scroll', hide, { capture: true, passive: true })
 }

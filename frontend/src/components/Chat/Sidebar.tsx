@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
@@ -584,10 +585,25 @@ function readCollapsedProjects(): Set<string> {
 
 /** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 场景中心 + 底部；rail 态收成 64px icon 栏。 */
 export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
-  const {
-    newSession, switchSession, archiveSession, restoreSession, sessionId, sessions, busySessions, streamingSessions, activeStreams, dismissedStreams,
-    projects, loadProjects, archiveProject, archivedProjects, restoreProject, assignSession, draft, renameSession, togglePinned,
-  } = useChatStore()
+  // 逐字段 selector（rerender-derived-state）：messages 逐 token 变化不该重渲染侧栏——
+  // 这里每次重渲染都要 O(n) 分组排序，流式期间纯白跑。动作引用稳定，shallow 合并一条。
+  const sessionId = useChatStore((s) => s.sessionId)
+  const sessions = useChatStore((s) => s.sessions)
+  const busySessions = useChatStore((s) => s.busySessions)
+  const streamingSessions = useChatStore((s) => s.streamingSessions)
+  const activeStreams = useChatStore((s) => s.activeStreams)
+  const dismissedStreams = useChatStore((s) => s.dismissedStreams)
+  const projects = useChatStore((s) => s.projects)
+  const archivedProjects = useChatStore((s) => s.archivedProjects)
+  const draft = useChatStore((s) => s.draft)
+  const { newSession, switchSession, archiveSession, restoreSession, loadProjects, archiveProject, restoreProject, assignSession, renameSession, togglePinned } = useChatStore(
+    useShallow((s) => ({
+      newSession: s.newSession, switchSession: s.switchSession, archiveSession: s.archiveSession,
+      restoreSession: s.restoreSession, loadProjects: s.loadProjects, archiveProject: s.archiveProject,
+      restoreProject: s.restoreProject, assignSession: s.assignSession, renameSession: s.renameSession,
+      togglePinned: s.togglePinned,
+    })),
+  )
   const [online, setOnline] = useState<boolean | null>(null)
   /** 后端应用版本（侧边栏底部展示 + 关于弹窗入口）；取不到时不显示假版本 */
   const [appVersion, setAppVersion] = useState<string | null>(null)
@@ -647,7 +663,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       setActionsMenu(null)
       setMoveMenu(null)
     }
-    window.addEventListener('scroll', onScroll, true)
+    // passive（client-passive-event-listeners）：handler 只关菜单不 preventDefault
+    window.addEventListener('scroll', onScroll, { capture: true, passive: true })
     return () => window.removeEventListener('scroll', onScroll, true)
   }, [actionsMenu, moveMenu])
   /** 行内重命名中的会话：id + 当前输入值（Enter/失焦提交，Esc 取消） */
@@ -850,8 +867,10 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   // updatedAt 不重排数组，syncServerSessions 排序也只覆盖它那一条写入路径。
   const byUpdatedDesc = (a: SessionMeta, b: SessionMeta) => b.updatedAt - a.updatedAt
   const sortedSessions = [...sessions].sort(byUpdatedDesc)
-  const visibleSessions = sortedSessions.filter((s) => !s.archived)
-  const archivedSessions = sortedSessions.filter((s) => s.archived)
+  // 单遍分桶（js-combine-iterations）：归档/置顶/未归档一次循环分流，不反复 filter 全表
+  const visibleSessions: SessionMeta[] = []
+  const archivedSessions: SessionMeta[] = []
+  for (const s of sortedSessions) (s.archived ? archivedSessions : visibleSessions).push(s)
   /** 置顶分区：只在置顶区出现一次（从原分组移出），排序仍按 updatedAt 倒序 */
   const pinnedSessions = visibleSessions.filter((s) => s.pinned)
   const byProject = new Map<string, SessionMeta[]>()

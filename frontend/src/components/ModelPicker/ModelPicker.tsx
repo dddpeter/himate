@@ -16,7 +16,10 @@ const PROTOCOL_LABEL: Record<string, string> = {
  *  挂载与每次展开时重新拉取档案（设置抽屉改动后回到输入框即最新）。
  */
 export default function ModelPicker() {
-  const { sessionId, sessionModels, setSessionModel } = useChatStore()
+  // 逐字段 selector（rerender-derived-state）：流式 token delta 不该重渲染模型选择器
+  const sessionId = useChatStore((s) => s.sessionId)
+  const sessionModels = useChatStore((s) => s.sessionModels)
+  const setSessionModel = useChatStore((s) => s.setSessionModel)
   const [open, setOpen] = useState(false)
   const [profiles, setProfiles] = useState<ModelProfileView[]>([])
   const [defaultId, setDefaultId] = useState('')
