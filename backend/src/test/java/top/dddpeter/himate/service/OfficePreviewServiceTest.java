@@ -173,7 +173,7 @@ class OfficePreviewServiceTest {
     @Test
     void cacheEvictsOldestBeyondCapacity() {
         OfficePreviewService.CachedBody body =
-                new OfficePreviewService.CachedBody("doc", null, "{}", "application/json");
+                new OfficePreviewService.CachedBody("doc", null, "{}", "application/json", null);
         service.cachePut("k1", body);
         service.cachePut("k2", body);
         service.cachePut("k3", body);

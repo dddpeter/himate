@@ -143,12 +143,12 @@ public class FilePreviewController {
             String key = OfficePreviewService.cacheKey(file, "xlsx", from);
             OfficePreviewService.CachedBody hit = officePreview.cached(key);
             if (hit != null) {
-                return okResponse(MediaType.APPLICATION_JSON, "xlsx", null, hit.json(), filename, null);
+                return okResponse(MediaType.APPLICATION_JSON, "xlsx", null, hit.json(), filename, null, null);
             }
             String json = officePreview.extractExcel(file, from);
             officePreview.cachePut(key, new OfficePreviewService.CachedBody(
-                    "xlsx", null, json, "application/json"));
-            return okResponse(MediaType.APPLICATION_JSON, "xlsx", null, json, filename, null);
+                    "xlsx", null, json, "application/json", null));
+            return okResponse(MediaType.APPLICATION_JSON, "xlsx", null, json, filename, null, null);
         }
         if (kind.equals("pdf")) {
             byte[] bytes;
@@ -160,7 +160,7 @@ public class FilePreviewController {
             if (bytes.length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
                 return jsonError(HttpStatus.BAD_REQUEST, "文件损坏或不是有效的 pdf 文件");
             }
-            return okResponse(MediaType.APPLICATION_PDF, "pdf", bytes, null, filename, null);
+            return okResponse(MediaType.APPLICATION_PDF, "pdf", bytes, null, filename, null, null);
         }
         // ppt/doc 双路：soffice 优先（单次 10–60s，LRU 缓存是重复预览的刚需）
         String key = OfficePreviewService.cacheKey(file, "office");
@@ -168,30 +168,38 @@ public class FilePreviewController {
         if (hit != null) {
             MediaType cachedType = hit.contentType().contains("pdf")
                     ? MediaType.APPLICATION_PDF : MediaType.APPLICATION_JSON;
-            return okResponse(cachedType, hit.type(), hit.bytes(), hit.json(), filename, null);
+            return okResponse(cachedType, hit.type(), hit.bytes(), hit.json(), filename, null, hit.fallback());
         }
         if (officePreview.detectSoffice() != null) {
             try {
                 byte[] pdf = officePreview.convertToPdf(file, ext);
                 officePreview.cachePut(key, new OfficePreviewService.CachedBody(
-                        "pdf", pdf, null, "application/pdf"));
+                        "pdf", pdf, null, "application/pdf", null));
                 return okResponse(MediaType.APPLICATION_PDF, "pdf", pdf, null, filename,
-                        "soffice");
+                        "soffice", null);
             } catch (IllegalStateException e) {
                 log.info("soffice 转换失败，降级结构化预览: {} ({})", filename, e.getMessage());
+                // 转换失败与未装 LibreOffice 是两种降级原因，前端提示条文案要分开
+                String json = kind.equals("ppt")
+                        ? officePreview.extractSlides(file)
+                        : officePreview.extractDocStyled(file);
+                officePreview.cachePut(key, new OfficePreviewService.CachedBody(
+                        kind, null, json, "application/json", "convert-failed"));
+                return okResponse(MediaType.APPLICATION_JSON, kind, null, json, filename, null, "convert-failed");
             }
         }
         String json = kind.equals("ppt")
                 ? officePreview.extractSlides(file)
                 : officePreview.extractDocStyled(file);
         officePreview.cachePut(key, new OfficePreviewService.CachedBody(
-                kind, null, json, "application/json"));
-        return okResponse(MediaType.APPLICATION_JSON, kind, null, json, filename, null);
+                kind, null, json, "application/json", "no-libreoffice"));
+        return okResponse(MediaType.APPLICATION_JSON, kind, null, json, filename, null, "no-libreoffice");
     }
 
-    /** 统一响应构造：X-File-Kind + X-File-Name + no-store + inline（via 非空时加 X-Preview-Via）。 */
+    /** 统一响应构造：X-File-Kind + X-File-Name + no-store + inline（via 非空时加 X-Preview-Via）。
+     *  fallback 非空时加 X-Preview-Fallback：ppt/doc 走结构化降级路线的原因（前端提示条用）。 */
     private static ResponseEntity<byte[]> okResponse(MediaType contentType, String kind,
-            byte[] bytes, String json, String filename, String via) {
+            byte[] bytes, String json, String filename, String via, String fallback) {
         byte[] body = bytes != null ? bytes : json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
         String encodedName = java.net.URLEncoder.encode(filename, java.nio.charset.StandardCharsets.UTF_8)
                 .replace("+", "%20");
@@ -202,6 +210,9 @@ public class FilePreviewController {
                 .header(HttpHeaders.CACHE_CONTROL, "no-store");
         if (via != null && !via.isEmpty()) {
             resp.header("X-Preview-Via", via);
+        }
+        if (fallback != null && !fallback.isEmpty()) {
+            resp.header("X-Preview-Fallback", fallback);
         }
         return resp.contentType(contentType).body(body);
     }

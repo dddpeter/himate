@@ -9,6 +9,16 @@
   min-height: 0;
   height: 100%;
 
+  &__fallback {
+    padding: 6px 12px;
+    font-size: 12px;
+    text-align: center;
+    color: #9a6700;
+    background: color-mix(in srgb, #f0c36c 22%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, #f0c36c 45%, transparent);
+    flex-shrink: 0;
+  }
+
   &__nav {
     display: flex;
     align-items: center;

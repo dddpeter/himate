@@ -574,8 +574,9 @@ public class OfficePreviewService {
     // LRU 缓存：键 path+mtime+size，容量 3 条 / 总 100MB（DESIGN §2）
     // ------------------------------------------------------------------
 
-    /** 缓存负载：kind + 字节或 JSON 文本（xlsx 窗口续取键再加 from 维度） */
-    public record CachedBody(String type, byte[] bytes, String json, String contentType) {
+    /** 缓存负载：kind + 字节或 JSON 文本（xlsx 窗口续取键再加 from 维度）。
+     *  fallback：ppt/doc 走结构化降级路线的原因（no-libreoffice / convert-failed），null 表示非降级。 */
+    public record CachedBody(String type, byte[] bytes, String json, String contentType, String fallback) {
     }
 
     private static final int CACHE_MAX_ENTRIES = 3;

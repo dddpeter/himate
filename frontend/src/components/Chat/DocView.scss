@@ -9,6 +9,18 @@
   padding: 16px;
   box-sizing: border-box;
 
+  &__fallback {
+    max-width: 720px;
+    margin: 0 auto 12px;
+    padding: 6px 12px;
+    font-size: 12px;
+    text-align: center;
+    color: #9a6700;
+    background: color-mix(in srgb, #f0c36c 22%, transparent);
+    border: 1px solid color-mix(in srgb, #f0c36c 45%, transparent);
+    border-radius: 4px;
+  }
+
   &__page {
     max-width: 720px;
     margin: 0 auto;

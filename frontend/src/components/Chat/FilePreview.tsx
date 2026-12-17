@@ -66,6 +66,8 @@ export interface PreviewFetch {
   /** 图片/binary 的本地对象 URL（图片展示与下载复用；卸载时释放） */
   objectUrl?: string
   error?: string
+  /** ppt/doc 走结构化降级路线的原因（X-Preview-Fallback 头），undefined 表示非降级 */
+  fallbackReason?: string
 }
 
 /** html 预览沙箱：刻意无 allow-same-origin → opaque origin，读不到 cookie/JWT/DOM/storage */
@@ -106,6 +108,7 @@ export async function fetchPreview(path: string, filename: string, from = 0): Pr
     return { kind: 'binary', path, filename, error: detail }
   }
   const kindHeader = res.headers.get('X-File-Kind') ?? 'binary'
+  const fallbackHeader = res.headers.get('X-Preview-Fallback') ?? undefined
   // 服务端文本截断标（后端只读头部 1MB），前端 1MB 兜底切片逻辑保留
   const serverTruncated = res.headers.get('X-File-Truncated') === 'true'
   const kind: Kind = ([
@@ -117,7 +120,7 @@ export async function fetchPreview(path: string, filename: string, from = 0): Pr
   if (kind === 'docx' || kind === 'image' || kind === 'binary' || kind === 'pdf') {
     // pdf：字节直接喂 pdf.js；docx/image/binary：本地对象 URL
     const blob = await res.blob()
-    return { kind, path, filename, objectUrl: URL.createObjectURL(blob) }
+    return { kind, path, filename, objectUrl: URL.createObjectURL(blob), fallbackReason: fallbackHeader }
   }
   const body = await res.text()
   if (kind === 'directory') {
@@ -133,7 +136,7 @@ export async function fetchPreview(path: string, filename: string, from = 0): Pr
     return { kind, path, filename, entries, truncated }
   }
   const truncated = serverTruncated || body.length > TEXT_DISPLAY_LIMIT
-  return { kind, path, filename, text: truncated ? body.slice(0, TEXT_DISPLAY_LIMIT) : body, truncated }
+  return { kind, path, filename, text: truncated ? body.slice(0, TEXT_DISPLAY_LIMIT) : body, truncated, fallbackReason: fallbackHeader }
 }
 
 /** 源码高亮的跳过阈值：react-syntax-highlighter 全量 AST 同步解析，64KB 以上明显卡顿——

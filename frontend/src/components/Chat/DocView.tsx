@@ -30,6 +30,7 @@ interface DocDoc {
 export function DocView({ path, filename }: { path: string; filename: string }) {
   const [doc, setDoc] = useState<DocDoc | null>(null)
   const [error, setError] = useState('')
+  const [fallbackReason, setFallbackReason] = useState<string | undefined>(undefined)
 
   useEffect(() => {
     let cancelled = false
@@ -39,6 +40,7 @@ export function DocView({ path, filename }: { path: string; filename: string }) 
       .then((d) => {
         if (cancelled) return
         const j = JSON.parse(d.text ?? '{}') as DocDoc
+        setFallbackReason(d.fallbackReason)
         if (!Array.isArray(j.paragraphs)) {
           setError('Word 文档数据异常，可下载后本地打开')
           return
@@ -64,6 +66,12 @@ export function DocView({ path, filename }: { path: string; filename: string }) 
 
   return (
     <div className="doc-view">
+      {fallbackReason === 'no-libreoffice' && (
+        <div className="doc-view__fallback">未检测到 LibreOffice，当前为降级预览，下载查看完整版式</div>
+      )}
+      {fallbackReason === 'convert-failed' && (
+        <div className="doc-view__fallback">LibreOffice 转换失败，当前为降级预览，下载查看完整版式</div>
+      )}
       <div className="doc-view__page">
         {doc.paragraphs.map((p, i) => (
           <p
