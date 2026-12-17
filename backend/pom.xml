@@ -158,6 +158,12 @@
             <artifactId>poi-ooxml</artifactId>
             <version>5.3.0</version>
         </dependency>
+        <!-- 预览降级路线：HWPF(.doc) / HSLF(.ppt) 在 scratchpad -->
+        <dependency>
+            <groupId>org.apache.poi</groupId>
+            <artifactId>poi-scratchpad</artifactId>
+            <version>5.3.0</version>
+        </dependency>
 
         <!-- Utilities -->
         <dependency>

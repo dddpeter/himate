@@ -11,6 +11,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.dddpeter.himate.service.OfficePreviewService;
 import top.dddpeter.himate.tools.FileStorageService;
 import top.dddpeter.himate.tools.FileTools;
 
@@ -49,14 +50,18 @@ public class FilePreviewController {
 
     private final FileTools fileTools;
     private final FileStorageService fileStorage;
+    private final OfficePreviewService officePreview;
 
-    public FilePreviewController(FileTools fileTools, FileStorageService fileStorage) {
+    public FilePreviewController(FileTools fileTools, FileStorageService fileStorage,
+            OfficePreviewService officePreview) {
         this.fileTools = fileTools;
         this.fileStorage = fileStorage;
+        this.officePreview = officePreview;
     }
 
     @GetMapping("/preview")
-    public ResponseEntity<byte[]> preview(@RequestParam("path") String path) {
+    public ResponseEntity<byte[]> preview(@RequestParam("path") String path,
+            @RequestParam(value = "from", required = false) Integer from) {
         Path file;
         try {
             file = fileTools.resolveForPreview(absoluteOf(path));
@@ -83,6 +88,10 @@ public class FilePreviewController {
         }
         String filename = file.getFileName() == null ? "file" : file.getFileName().toString();
         String kind = kindOf(filename);
+        // Office 预览路径：xlsx 结构化 / ppt、doc 双路（soffice→PDF 或结构化降级）
+        if (isOfficePreviewKind(kind)) {
+            return officePreview(file, filename, kind, from == null ? 0 : from);
+        }
         boolean truncatedText = false;
         byte[] body;
         try {
@@ -107,6 +116,94 @@ public class FilePreviewController {
             resp.header("X-File-Truncated", "true");
         }
         return resp.contentType(contentTypeOf(filename)).body(body);
+    }
+
+    // ------------------------------------------------------------------
+    // Office 预览路径（xlsx/ppt/doc/pdf，DESIGN §3）
+    // ------------------------------------------------------------------
+
+    /** 走 OfficePreviewService 的 kind（其余走上方原始字节直出） */
+    private static boolean isOfficePreviewKind(String kind) {
+        return kind.equals("xlsx") || kind.equals("ppt") || kind.equals("doc") || kind.equals("pdf");
+    }
+
+    /**
+     * Office 预览编排：xlsx→结构化 JSON；pdf→原始字节直出（%PDF 魔数校验）；
+     * ppt/doc→soffice 优先转 PDF（成功回 kind=pdf + X-Preview-Via 头），失败或未装降级结构化 JSON。
+     * 全部 no-store；魔数预检挡伪装文件。OfficePreviewService 人话异常→400 JSON。
+     */
+    private ResponseEntity<byte[]> officePreview(Path file, String filename, String kind, int from) {
+        String ext = extOf(filename);
+        try {
+            officePreview.verifyOfficeMagic(file, ext);
+        } catch (IllegalStateException e) {
+            return jsonError(HttpStatus.BAD_REQUEST, e.getMessage());
+        }
+        if (kind.equals("xlsx")) {
+            String key = OfficePreviewService.cacheKey(file, "xlsx", from);
+            OfficePreviewService.CachedBody hit = officePreview.cached(key);
+            if (hit != null) {
+                return okResponse(MediaType.APPLICATION_JSON, "xlsx", null, hit.json(), filename, null);
+            }
+            String json = officePreview.extractExcel(file, from);
+            officePreview.cachePut(key, new OfficePreviewService.CachedBody(
+                    "xlsx", null, json, "application/json"));
+            return okResponse(MediaType.APPLICATION_JSON, "xlsx", null, json, filename, null);
+        }
+        if (kind.equals("pdf")) {
+            byte[] bytes;
+            try {
+                bytes = Files.readAllBytes(file);
+            } catch (IOException e) {
+                return jsonError(HttpStatus.INTERNAL_SERVER_ERROR, "读取文件失败：" + e.getMessage());
+            }
+            if (bytes.length < 5 || bytes[0] != '%' || bytes[1] != 'P' || bytes[2] != 'D' || bytes[3] != 'F') {
+                return jsonError(HttpStatus.BAD_REQUEST, "文件损坏或不是有效的 pdf 文件");
+            }
+            return okResponse(MediaType.APPLICATION_PDF, "pdf", bytes, null, filename, null);
+        }
+        // ppt/doc 双路：soffice 优先（单次 10–60s，LRU 缓存是重复预览的刚需）
+        String key = OfficePreviewService.cacheKey(file, "office");
+        OfficePreviewService.CachedBody hit = officePreview.cached(key);
+        if (hit != null) {
+            MediaType cachedType = hit.contentType().contains("pdf")
+                    ? MediaType.APPLICATION_PDF : MediaType.APPLICATION_JSON;
+            return okResponse(cachedType, hit.type(), hit.bytes(), hit.json(), filename, null);
+        }
+        if (officePreview.detectSoffice() != null) {
+            try {
+                byte[] pdf = officePreview.convertToPdf(file, ext);
+                officePreview.cachePut(key, new OfficePreviewService.CachedBody(
+                        "pdf", pdf, null, "application/pdf"));
+                return okResponse(MediaType.APPLICATION_PDF, "pdf", pdf, null, filename,
+                        "soffice");
+            } catch (IllegalStateException e) {
+                log.info("soffice 转换失败，降级结构化预览: {} ({})", filename, e.getMessage());
+            }
+        }
+        String json = kind.equals("ppt")
+                ? officePreview.extractSlides(file)
+                : officePreview.extractDocStyled(file);
+        officePreview.cachePut(key, new OfficePreviewService.CachedBody(
+                kind, null, json, "application/json"));
+        return okResponse(MediaType.APPLICATION_JSON, kind, null, json, filename, null);
+    }
+
+    /** 统一响应构造：X-File-Kind + X-File-Name + no-store + inline（via 非空时加 X-Preview-Via）。 */
+    private static ResponseEntity<byte[]> okResponse(MediaType contentType, String kind,
+            byte[] bytes, String json, String filename, String via) {
+        byte[] body = bytes != null ? bytes : json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        String encodedName = java.net.URLEncoder.encode(filename, java.nio.charset.StandardCharsets.UTF_8)
+                .replace("+", "%20");
+        ResponseEntity.BodyBuilder resp = ResponseEntity.ok()
+                .header("X-File-Kind", kind)
+                .header("X-File-Name", encodedName)
+                .header(HttpHeaders.CONTENT_DISPOSITION, "inline")
+                .header(HttpHeaders.CACHE_CONTROL, "no-store");
+        if (via != null && !via.isEmpty()) {
+            resp.header("X-Preview-Via", via);
+        }
+        return resp.contentType(contentType).body(body);
     }
 
     /**
@@ -266,6 +363,10 @@ public class FilePreviewController {
             case "svg" -> "svg";
             case "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico" -> "image";
             case "docx" -> "docx";
+            case "pdf" -> "pdf";
+            case "xlsx", "xls" -> "xlsx";
+            case "ppt", "pptx" -> "ppt";
+            case "doc" -> "doc";
             // txt/log/json/yaml/代码等一律 text：前端代码高亮展示
             case "txt", "log", "json", "xml", "yml", "yaml", "csv", "ini", "conf",
                  "java", "kt", "ts", "tsx", "js", "jsx", "py", "go", "rs", "c", "h", "cpp",
