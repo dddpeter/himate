@@ -779,6 +779,12 @@
   border: 1px solid rgba(224, 138, 30, 0.35);
   color: #a8641a;
 }
+.message-item__skill-tag-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: inherit;
+}
 /* ---- 轮次徽章数值变化：淡入上滑（key 置换触发）---- */
 .message-rounds__value {
   animation: rounds-roll 0.28s ease;
@@ -962,7 +968,7 @@
 }
 
 /* ---- 快捷提示词推荐条（回合结束挂在气泡下方）---- */
-/* 紧跟气泡（10px，不再预留整条动作区高度）：动作条悬停时叠在该行右端，
+/* 紧跟气泡（2px，不再预留整条动作区高度）：动作条悬停时叠在该行右端，
    推荐词靠左对齐、动作按钮靠右，常规情况互不遮挡；pointer-events 已收到按钮本身，
    隐形容器不拦截推荐词命中。右端恰好有推荐词时按钮浮于其上，属可接受的悬停态覆盖 */
 .message-item__suggestions {
@@ -970,7 +976,7 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 10px 0 0 2px;
+  margin: 2px 0 0 2px;
 }
 
 .message-item__suggestion {

@@ -63,6 +63,13 @@
   color: var(--color-text-secondary);
 }
 
+.compaction-banner__icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: #3fb950;
+}
+
 /* 右下浮标组（sticky 兜底父容器滚动不裁剪——尾子节点 sticky 吸在滚动视口下缘内侧）：
    back-turn 回到最新进度 / back-bottom 回到底部，DOM 顺序上前者在前，bottom 错开堆叠 */
 .message-list__back-bottom,

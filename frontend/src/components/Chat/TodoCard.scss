@@ -88,6 +88,8 @@
 }
 
 .todo-card__head-icon {
+  display: inline-flex;
+  align-items: center;
   font-size: var(--rail-text-xs);
   color: var(--color-primary);
   flex-shrink: 0;
@@ -110,6 +112,8 @@
 }
 
 .todo-card__head-chevron {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
   font-size: var(--rail-text-xs);
   color: var(--color-faint);
@@ -158,6 +162,8 @@
 
 /* 行尾折叠箭头：与 head 的箭头区分——它只收当前批 */
 .todo-card__batch-chev {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
   margin-left: var(--space-1);
   font-size: var(--rail-text-xs);
@@ -247,11 +253,22 @@
 }
 
 .todo-card__state {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   width: 1em;
   font-size: 0.9em;
   line-height: 1.6;
   text-align: center;
+}
+
+/* 历史批展开箭头：SVG 图标容器，防基线漂移 */
+.todo-card__closed-chev {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  line-height: 1;
 }
 
 /* 条目正文：只显示一行，超出用省略号截断（title 属性带全文 hover 提示）。

@@ -19,6 +19,7 @@ import {
   type StoragePathInfo,
 } from '../../api/client'
 import type { AgentTuningDto, AutoStartStatus, NetworkStatus, PathEntry, RuntimeInfo } from '../../types'
+import { Icon } from '../Chat/Sidebar'
 
 const DEP_LABELS: Record<string, string> = {
   llm: '模型接入',
@@ -214,8 +215,8 @@ function DependencyHealthCard() {
         }
         return (
           <div key={key} className="settings-runtime__line">
-            <span style={{ color: c.status === 'UP' ? 'var(--ok, #22a06b)' : c.status === 'DOWN' ? '#d64545' : 'inherit' }}>
-              {c.status === 'UP' ? '●' : c.status === 'DOWN' ? '▲' : '○'}
+            <span style={{ display: 'inline-flex', alignItems: 'center', color: c.status === 'UP' ? 'var(--ok, #22a06b)' : c.status === 'DOWN' ? '#d64545' : 'inherit' }}>
+              {c.status === 'UP' ? <Icon.CircleFilled /> : c.status === 'DOWN' ? <Icon.AlertTriangle /> : <Icon.Circle />}
             </span>{' '}
             <strong>{DEP_LABELS[key] ?? key}</strong>：{c.detail}
             {c.hint && (

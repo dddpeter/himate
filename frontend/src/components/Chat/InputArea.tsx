@@ -723,7 +723,7 @@ export default function InputArea() {
       {uploadError && (
         <div className="input-area__upload-error" role="alert">
           <span>{uploadError}</span>
-          <button type="button" onClick={() => setUploadError(null)} aria-label="关闭提示">✕</button>
+          <button type="button" onClick={() => setUploadError(null)} aria-label="关闭提示"><Icon.X /></button>
         </div>
       )}
       {attachments.length > 0 && (
@@ -733,7 +733,7 @@ export default function InputArea() {
               {a.type === 'image' && <img src={`/files/${a.path}`} alt="" className="input-area__attachment-thumb" />}
               {a.type !== 'image' && <Icon.Doc />}
               <span className="input-area__attachment-name">{a.name}</span>
-              <button type="button" onClick={() => removeAttachment(idx)} aria-label={`移除附件 ${a.name}`}>✕</button>
+              <button type="button" onClick={() => removeAttachment(idx)} aria-label={`移除附件 ${a.name}`}><Icon.X /></button>
             </span>
           ))}
         </div>
@@ -742,10 +742,12 @@ export default function InputArea() {
       {selectedSkills.length > 0 && (
         <div className="input-area__skills" aria-label="本轮指定技能">
           {selectedSkills.map((s) => (
-            <span key={s} className="input-area__skill-chip" data-tip="本轮强制加载该技能，点击 ✕ 移除">
-              <span className="input-area__skill-chip-icon" aria-hidden>⚡</span>
+            <span key={s} className="input-area__skill-chip" data-tip="本轮强制加载该技能，点右侧按钮移除">
+              <span className="input-area__skill-chip-icon" aria-hidden>
+                <Icon.Zap />
+              </span>
               <span className="input-area__skill-chip-name">{s}</span>
-              <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}>✕</button>
+              <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}><Icon.X /></button>
             </span>
           ))}
         </div>
@@ -875,7 +877,7 @@ export default function InputArea() {
                   <aside className="tpl-drawer input-area__skill-drawer" role="dialog" aria-modal="true" aria-label="指定技能">
                     <div className="tpl-drawer__head">
                       <span className="tpl-drawer__title">指定技能</span>
-                      <button type="button" className="tpl-dialog__close" onClick={() => setSkillMenuOpen(false)} aria-label="关闭">✕</button>
+                      <button type="button" className="tpl-dialog__close" onClick={() => setSkillMenuOpen(false)} aria-label="关闭"><Icon.X /></button>
                     </div>
                     <p className="tpl-drawer__hint">勾选后本轮强制加载该技能全文（SKILL.md），不依赖模型自主判断</p>
                     {skillList != null && enabledSkills.length > 0 && (
@@ -890,7 +892,7 @@ export default function InputArea() {
                           autoFocus
                         />
                         {skillQuery && (
-                          <button type="button" className="input-area__skill-search-clear" onClick={() => setSkillQuery('')} aria-label="清空搜索">✕</button>
+                          <button type="button" className="input-area__skill-search-clear" onClick={() => setSkillQuery('')} aria-label="清空搜索"><Icon.X /></button>
                         )}
                       </div>
                     )}
@@ -914,7 +916,7 @@ export default function InputArea() {
                             onClick={() => toggleSkill(s.name)}
                             title={s.description}
                           >
-                            <span className="input-area__skill-check" aria-hidden>{on ? '✓' : ''}</span>
+                            <span className="input-area__skill-check" aria-hidden>{on ? <Icon.Check /> : ''}</span>
                             <span className="input-area__skill-name">{s.name}</span>
                             {s.description && <span className="input-area__skill-desc">{s.description}</span>}
                           </button>

@@ -292,7 +292,7 @@ const Icon = {
       <circle cx="12" cy="12" r="10" /><path d="m9 12 2 2 4-4" />
     </svg>
   ),
-  /** 进行中（自绘 half-circle）：圆环右半填充，对应 ◐ 语义 */
+  /** 进行中（自绘 half-circle）：圆环右半填充 */
   HalfCircle: () => (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
@@ -302,6 +302,12 @@ const Icon = {
   Circle: () => (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="9" />
+    </svg>
+  ),
+  /** 状态点（实心圆）：健康/在线指示 */
+  CircleFilled: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="6" fill="currentColor" stroke="none" />
     </svg>
   ),
   /** 停靠切换（自绘 dock）：左半实右半空的双栏矩形 */
