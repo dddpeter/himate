@@ -206,9 +206,24 @@
   padding: 0;
 }
 
-/* 文本/代码 */
+/* 文本/代码：正文基准字号下调一档（--text-xs），跟随「设置→界面字号」缩放。
+   用局部变量限定作用域，不影响 markdown/svg/html 的「源码」切换视图。 */
 .file-preview__text {
   min-height: 100%;
+  --preview-code-font-size: var(--text-xs);
+  --preview-code-bg: var(--color-codeblock-bg);
+  --preview-lineno-font-size: calc(var(--ui-font-size, 12px) * 11 / 12);
+  --preview-lineno-color: color-mix(in srgb, var(--color-primary) 70%, transparent);
+}
+
+/* 行号：比正文再小一档、主题主色（压 70% 免抢眼），行号槽带主题底衬。
+   行号 span 的内联样式只有 display/minWidth/paddingRight/textAlign/userSelect，
+   不含字号与颜色，故这里用类直接接管（无需 lineNumberStyle prop）。
+   不加 margin：底衬要连成一条竖槽，加了间隙就碎成一节节色块。 */
+.file-preview__text .react-syntax-highlighter-line-number {
+  font-size: var(--preview-lineno-font-size);
+  color: var(--preview-lineno-color);
+  background: var(--color-primary-light);
 }
 
 /* 大文本降级视图（>64KB 跳过语法高亮）：等宽纯文本，配色随主题文本 token */
@@ -216,10 +231,10 @@
   margin: 0;
   padding: 10px 14px;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: var(--preview-code-font-size, 13px);
   line-height: 1.7;
   color: var(--color-text);
-  background: transparent;
+  background: var(--preview-code-bg, transparent);
   tab-size: 4;
 }
 

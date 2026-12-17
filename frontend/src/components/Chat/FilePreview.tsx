@@ -6,6 +6,7 @@ import { useThemeStore, resolveTheme } from '../../stores/themeStore'
 import { openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
 import { sanitizeSvg } from '../../utils/svgSanitize'
+import { Icon } from './Sidebar'
 import './FilePreview.scss';
 
 /**
@@ -141,9 +142,9 @@ function CodeSource({ code, ext, wrap }: { code: string; ext: string; wrap: bool
         margin: 0,
         minHeight: '100%',
         borderRadius: 0,
-        fontSize: '13px',
+        fontSize: 'var(--preview-code-font-size, 13px)',
         lineHeight: 1.7,
-        background: 'transparent',
+        background: 'var(--preview-code-bg, transparent)',
         border: 'none',
       }}
       codeTagProps={{ style: { textShadow: 'none' } }}
@@ -219,7 +220,7 @@ function DirectoryListing({ data }: { data: PreviewFetch }) {
           data-tip={e.kind === 'directory' ? '打开目录' : '点击预览'}
           onClick={() => openFilePreview(join(e.name), e.name)}
         >
-          <span className="file-preview__dir-icon" aria-hidden="true">{e.kind === 'directory' ? '📁' : '📄'}</span>
+          <span className="file-preview__dir-icon" aria-hidden="true">{e.kind === 'directory' ? <Icon.Folder /> : <Icon.FileText />}</span>
           <span className="file-preview__dir-name">{e.name}</span>
           <span className="file-preview__dir-size">{e.kind === 'file' && typeof e.size === 'number' ? humanSize(e.size) : ''}</span>
         </button>
