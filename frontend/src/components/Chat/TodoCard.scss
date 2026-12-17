@@ -117,7 +117,9 @@
 }
 
 /* 批次概要行：第 N 批 · done/total · 已进行 Xm（辅助档，弱于条目）。
-   可点击——只收当前批 items，范围比 head 的整卡收起更小 */
+   可点击——只收当前批 items，范围比 head 的整卡收起更小。
+   窄卡（rail <900px 收 200px）下整行不折行：文字溢出省略，
+   进度条与箭头恒占位不收缩——折行会把卡撑高一截 */
 .todo-card__batch-meta {
   display: flex;
   align-items: center;
@@ -128,12 +130,21 @@
   font-size: var(--rail-text-xs);
   color: var(--color-faint);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  min-width: 0;
+  overflow: hidden;
   background: transparent;
   border: 0;
   border-radius: var(--radius-sm);
   text-align: left;
   cursor: pointer;
   transition: background-color 120ms ease-out;
+}
+
+/* 窄卡下文字片段各自收缩省略（进度条/箭头已 flex:none 恒占位） */
+.todo-card__batch-meta > span:not(.todo-card__progress):not(.todo-card__batch-chev) {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .todo-card__batch-meta:hover {
