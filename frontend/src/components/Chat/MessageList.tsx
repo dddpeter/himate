@@ -101,6 +101,11 @@ export default function MessageList() {
    *  再有滚动事件去挂静置恢复——这就是「没动滚轮却不再自动跟底」的根源。
    *  跳底后 100ms 内的 scroll 事件一律忽略（handleScroll 顶部短路）。 */
   const lastJumpAtRef = useRef(0)
+  /** 最近一次跳底的落点：跳底触发的 scroll 事件派发可能迟于 100ms 静默窗口（真机实测
+   *  迟到 115ms），若派发前真实高度已替换估算高度，处理器会按「距底>64」误判用户离底
+   *  → stick 翻 false → 结算循环提前终止、无人补跳，页面停在中途。落点没漂移（|Δ|<4px）
+   *  的事件视为程序滚动残余，不翻 stick；真实用户滚动落点必然漂移，不受影响 */
+  const lastJumpScrollRef = useRef(0)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
   const [showBackToBottom, setShowBackToBottom] = useState(false)
   /** 已展开的较早消息条数（渐进加载）：非活动会话默认只渲染最近 COLLAPSE_PAGE 条，
@@ -178,6 +183,7 @@ export default function MessageList() {
     if (el) {
       lastJumpAtRef.current = Date.now()
       el.scrollTop = el.scrollHeight
+      lastJumpScrollRef.current = el.scrollTop
     }
   }
 
@@ -192,21 +198,24 @@ export default function MessageList() {
     })
   }
 
-  /** 跳底结算循环：每帧复核距底，仍 >2px 且用户未上滑就补跳。上限 20 帧
-   *  （估算高度在视口推进中陆续替换，通常 3-5 帧收敛；20 帧兜底防极端长会话）。
-   *  用户上滑（stick=false）立即终止——不给「往上翻历史」的用户硬拽。
-   *  帧间静默跳底不写 lastJumpAtRef 以外的状态，与 lastJumpAtRef 100ms 静默窗口
-   *  配合，补跳触发的 scroll 事件不会把 stick 误判成 false。 */
+  /** 跳底结算循环：固定跑满 20 帧、帧内复核距底，>2px 且用户未上滑就补跳。
+   *  不能 dist=0 就提前收工——layout effect 跑在浏览器布局前，首几帧量到的是
+   *  content-visibility 估算高度（实测：空态锚点修复后首跳落在 sh=652 的估算窗口，
+   *  首帧绘制后真实高度替换成 7455，此时循环已退出、无人补跳，页面停在中途）。
+   *  用户上滑（stick=false）立即终止——不给「往上翻历史」的用户硬拽。 */
   const settleToBottom = () => {
-    if (settleRafRef.current !== undefined) return
+    // 可重启：冷会话切换时消息异步到达，空态期启动的循环可能已把 20 帧耗在空列表上，
+    // 消息挂载后必须重开满帧窗口（重开代价是 cancel 一次 rAF，收益是覆盖估算→真实高度全程）
+    if (settleRafRef.current !== undefined) window.cancelAnimationFrame(settleRafRef.current)
+    settleRafRef.current = undefined
     let frames = 0
     const step = () => {
       settleRafRef.current = undefined
       frames++
       const el = bottomRef.current?.parentElement?.parentElement
       const dist = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0
-      if (frames <= 20 && stickToBottom.current && dist > 2) {
-        jumpToBottom()
+      if (dist > 2 && stickToBottom.current) jumpToBottom()
+      if (frames < 20 && stickToBottom.current) {
         settleRafRef.current = window.requestAnimationFrame(step)
       }
     }
@@ -253,10 +262,13 @@ export default function MessageList() {
     // 又增高 >64px，会按新 scrollHeight 误判「用户离底」把 stick 打成 false——跟随停摆
     // 且用户没滚动就再无滚动事件，静置恢复也无从挂起（见 lastJumpAtRef 注释）
     if (Date.now() - lastJumpAtRef.current < 100) return
-    // 滚动容器是 .chat-body（.message-list 的父元素，overflow-y:auto 在它身上）；
-    // bottomRef 的父元素是 .message-list 自身——它不滚动，读它的 scrollTop 恒为 0/不触发
+    // 跳底落点漂移判别（限跳底后 1.5s 内）：事件落点与跳底落点一致（|Δ|<4px）说明没有
+    // 人真滚——高度替换把距底量推大造成的「假离底」，不翻 stick（否则结算循环被误终止、
+    // 页面停在中途）。1.5s 后守卫失效，用户滚回同落点等正常事件不受影响
     const el = bottomRef.current?.parentElement?.parentElement
     if (!el) return
+    if (Date.now() - lastJumpAtRef.current < 1500
+      && Math.abs(el.scrollTop - lastJumpScrollRef.current) < 4) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     // 回到底部附近 → 恢复跟随；离底超阈值 → 暂停（含程序滚动后用户的后续上滑）
     stickToBottom.current = distance <= 64
@@ -342,15 +354,26 @@ export default function MessageList() {
   }
 
   useEffect(() => {
-    const countChanged = messages.length !== lastCount.current
+    const prevCount = lastCount.current
+    const countChanged = messages.length !== prevCount
     lastCount.current = messages.length
     // 新消息/流式更新都跳底（scheduleJump 合帧：一帧多次变更只做一次 scrollTop 写，
     // 高频 delta 下逐条「读高度+写位置」强制 reflow 会拖慢渲染）——content 长度只是
     // 高度的近似，工具轨迹、usage 徽章、代码块闭合重排、图片加载都会在 content 不变时
     // 增高，漏滚就停在半路。
     // 用户已上滑（stickToBottom=false）时不强拽：思考过程想看多久看多久。
+    // 冷会话首达（0→N）：进会话 effect 已在空态消费过，这里的单次 scheduleJump 会落在
+    // content-visibility 估算高度上（空态锚点修复前整段跳底直接空转），真实高度替换后
+    // 无人补跳、页面停在中途——走完整 settleToBottom 重开结算窗口
     if ((countChanged || currentStreaming) && stickToBottom.current) {
-      scheduleJump()
+      // 冷会话首达（prevCount=0→N）：进会话 effect 已在空态消费过，单次 scheduleJump
+      // 会落在 content-visibility 估算高度上，真实高度替换后无人补跳、页面停在中途——
+      // 走完整 settleToBottom 重开结算窗口
+      if (countChanged && prevCount === 0 && messages.length > 0) {
+        settleToBottom()
+      } else {
+        scheduleJump()
+      }
     } else if (currentStreaming && !stickToBottom.current) {
       // 流式中已离底但无滚动事件（程序滚动误判等路径）：兜底挂静置定时器，保证 5s
       // 后仍能自愈回底。不先 clear——静置定时器要能在 delta 连发之间存活
@@ -371,8 +394,13 @@ export default function MessageList() {
   }, [expandedCount])
 
   if (messages.length === 0) {
+    // 空态也挂 bottomRef 锚点：冷会话切换瞬间 messages 尚未到达，若这里 early return
+    // 不带 ref，下方进会话 layout effect 里 bottomRef 解析出 null，jumpToBottom 空转；
+    // 等消息挂载时 effect 已消费过 deps 不再重跑——页面停在新会话顶部（真机实证）。
+    // 锚点常驻后首跳在空列表落地，消息挂载后的 scrollHeight 暴涨由 settleToBottom 逐帧补跳
     return (
       <div className="message-list message-list--empty">
+        <div ref={bottomRef} />
         <div className="empty-hint">
           <div className="empty-hint__logo"><Icon.Logo /></div>
           <h2>你好，我是 HiMate</h2>
