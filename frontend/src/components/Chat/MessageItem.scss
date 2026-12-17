@@ -211,7 +211,9 @@
 }
 
 /* ---- 气泡动作条：复制 / 从此处编辑，悬停气泡所在消息行才浮现；
-      置于气泡外部右下角（锚在气泡下沿），不遮内容 ---- */
+      置于气泡外部右下角（锚在气泡下沿），不遮内容。
+      容器 pointer-events:none + 按钮 auto：隐藏态（opacity:0）的透明容器不拦截
+      下方推荐词/下一消息的点击，只有按钮本体可点 ---- */
 .message-bubble__actions {
   position: absolute;
   top: 100%;
@@ -219,15 +221,22 @@
   margin-top: 3px;
   display: flex;
   gap: 2px;
+  pointer-events: none;
   opacity: 0;
   transition: opacity 0.15s ease;
 }
 /* 悬停整条消息（含气泡下方动作区自身）保持可见 */
 .message-item:hover .message-bubble__actions,
 .message-bubble__actions:hover { opacity: 1; }
+/* 按钮本体恢复命中 */
+.message-bubble__action { pointer-events: auto; }
 /* 悬停的消息整行抬到后续消息之上：动作条不再被下一条 meta 行（头像+名称）遮住。
-   仅悬停态抬升（移开即恢复），不设固定基值，避免与 ConfirmPanel/TaskRail 等浮层抢层级 */
-.message-item:hover { z-index: 2; }
+   仅悬停态抬升（移开即恢复），不设固定基值，避免与 ConfirmPanel/TaskRail 等浮层抢层级。
+   同时解除 content-visibility：其隐含 paint containment 会把溢出到消息行盒外的动作条
+   裁掉（headless 实测 z-index 抬到 999 也点不到，margin/padding 留空隙同样无效，
+   解除 containment 立即可见可点）；能 hover 到的消息必然在视口内、早已渲染，
+   contain-intrinsic-size:auto 记忆了真实高度，切换无布局跳动 */
+.message-item:hover { z-index: 2; content-visibility: visible; }
 /* 用户气泡的动作条跟随三角对位色（区别于 assistant 气泡的 H+240° 色） */
 .message-item--user .message-bubble__action {
   color: var(--color-triad-a);
@@ -953,14 +962,15 @@
 }
 
 /* ---- 快捷提示词推荐条（回合结束挂在气泡下方）---- */
-/* 上间距 26px：让位给 .message-bubble__actions（absolute top:100% + margin-top:3px + 高 22px = 25px），
-   否则悬停时「复制全文 / 从此处编辑」动作条会压在推荐词上，视觉遮挡、点击也可能被吃 */
+/* 紧跟气泡（10px，不再预留整条动作区高度）：动作条悬停时叠在该行右端，
+   推荐词靠左对齐、动作按钮靠右，常规情况互不遮挡；pointer-events 已收到按钮本身，
+   隐形容器不拦截推荐词命中。右端恰好有推荐词时按钮浮于其上，属可接受的悬停态覆盖 */
 .message-item__suggestions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  margin: 26px 0 0 2px;
+  margin: 10px 0 0 2px;
 }
 
 .message-item__suggestion {
