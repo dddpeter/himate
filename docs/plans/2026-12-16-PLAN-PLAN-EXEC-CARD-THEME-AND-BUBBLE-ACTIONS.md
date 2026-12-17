@@ -1,6 +1,6 @@
 # plan 执行确认卡主题化 + 气泡动作条遮挡修复
 
-> 状态：待执行 · 日期：2026-12-16 · 作者：HiMate 会话
+> 状态：已执行（v2 修订）· 日期：2026-12-16 · 作者：HiMate 会话
 > 关联：`frontend/src/components/Chat/PlanExecPanel.tsx`、`frontend/src/components/Chat/PlanExecPanel.scss`、`frontend/src/components/Chat/MessageItem.scss`、`frontend/src/components/Chat/MessageList.scss`
 
 ---
@@ -211,3 +211,43 @@ plan 模式回合结束（最后一条助手消息含「计划结束」标记）
 - 实心主色按钮在个别主题下前景/背景对比可能不足 → 已备退路（改用 `--color-text`），目视阶段发现即调。
 - `z-index: 2` 抬升会让悬停消息的 meta 文字压在下条气泡之上——这是 hover 态瞬时行为且气泡本身不透明，可接受；若实测碍眼，改用「仅抬升动作条所在容器」而非整行抬升。
 - 改动只在样式层，无逻辑风险；未跑后端测试（本次不涉及后端）。
+
+---
+
+## 9. v2 修订（2026-12-16 实机反馈后推翻 v1 执行卡方案）
+
+用户实机看过后判定 v1「不太行」，要求参考 ConfirmPanel（coworker ask-user 同款确认浮卡）的设计语言。复核 `ConfirmPanel.tsx/.scss` 后确认 v1 是自创语言（轻染底 + 左竖条 + 实心按钮），与 askuser 家族不搭，v2 推翻重做执行卡：
+
+| 元素 | v1（已废弃） | v2（对齐 askuser） |
+|---|---|---|
+| 卡片 | 主色 7% 轻染底 + 3px 左竖条 + `--shadow` | 回纯 `--color-surface` 卡 + 35% 主色混边框 + 原阴影——与 `__card` 完全同构，仅语义色 warning→primary |
+| 徽章 | 裸 emoji `📋` 装 22px 圆角 chip | 「SVG 盾形勾图标 + 计划已就绪」软主色 pill（镜像 `__badge`：`--color-primary-light` 底 + 40% 主色边 + 600 字重），emoji 跨平台字形不稳 |
+| 标题 | 独立「计划已就绪」span | 删除，文字并入徽章（`__kind` 对位为 `__mode` muted 纯文本） |
+| mode 标签 | surface-2 pill | 回 `--color-muted` 纯文本（对齐 `__kind`） |
+| 执行按钮 | 实心 `--color-primary` + `--color-bg` 前景 | 软主色系（镜像 `__btn--allow`：soft 底 + 40% 主色边 + 主色文字，hover 22% 提浓）——确认浮卡家族不用实心，靠色彩区分权重 |
+
+「气泡动作条遮挡修复」一节（§4）未受影响，v1 落地的 `position: relative` + hover `z-index: 2` + 动作图标实底 chip 保持不变。
+
+v2 验证：`tsc -b --noEmit` + `npm run build`（31.30s）均通过；PlanExecPanel.tsx/.scss 逐行回读无残留。
+
+---
+
+## 10. 全量统一（2026-12-16 第三轮：确认面板家族对齐 coworker ask-user-surface）
+
+用户要求把**所有确认面板**（askuser 多问题确认、计划执行、中断继续）统一成 `/works/workspace/coworker/hqins-coworker-pc` 的 ask-user 设计。通读参照物 `chat-ui/ask-user-surface.tsx`（414 行）提炼核心语言，逐面板落改：
+
+**参照物设计语言（ask-user-surface.tsx）**：白底大圆角卡（24px）+ 16px 大标题 + 卡头右侧翻页导航（‹ 1/N › chevron 钮 + X 关闭/跳过钮）+ 选项整行 hover 列表 + 底部 footer 分列（左 muted 提示/跳过 pill，右品牌色主推进钮）+ 多问题逐题作答。
+
+**HiMate 家族落改**（语义色随面板性质：warning=确认 / primary=推进）：
+
+| 面板 | 改动 |
+|---|---|
+| ConfirmPanel（askuser 确认） | 多确认项由顶部胶囊 tabs 改 **‹ 1/N › chevron 翻页导航 + X（拒绝当前，险色 hover）**；三个按钮保留软色系；footer 分列（超时提示左 muted / 拒绝·允许·本轮全部放行右）；按钮改 pill 圆角 |
+| PlanExecPanel（计划执行） | actions 改 **footer 分列**：「稍后」左位 muted pill（对位 coworker「跳过」）、「执行计划」右位软主色 pill |
+| InterruptedTurnBanner（中断继续） | 横幅整卡化：surface 卡 + warning 混边框 + 「SVG 感叹盾徽章 + 回合被中断」warning pill + footer 分列（「重新发送」ghost / 「从断点继续」软主色）+ X 移卡头导航位（SVG） |
+
+**令牌**：新增 `--radius-xl: 16px`（本站尺度上限档；参照物 24px 在 HiMate 的 12px 基准字号下过鼓，故卡面维持 `--radius-lg`，pill 按钮统一 `--radius-full`）。
+
+**范围裁决**：LessonPendingList（教训候选）为消息流顶部默认折叠的非阻断轻提示，不属于确认面板家族，本次不动。TodoCard.scss/TodoCard.tsx、MessageList.tsx、chatStore.ts 的改动属并行会话，未纳入本轮。
+
+**验证**：`tsc -b --noEmit` + `npm run build`（21.15s）均通过；全部改动文件逐行回读无残留（writeFile 落盘后曾发现 2 处草稿残渣——`align-items: icon;` 与反引号残渣——已当场修复，再次印证「write 后必回读」纪律）。
