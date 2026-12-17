@@ -1,0 +1,60 @@
+/**
+ * PDF 渲染器样式：页面居中、页间留白、文本层透明可选复制。
+ * 令牌引用全局主题（file-preview__loading/empty 由 FilePreview.scss 提供）。
+ */
+
+.pdf-view {
+  /** 容器可滚动，页面自身固定宽高 */
+  overflow: auto;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  box-sizing: border-box;
+  min-height: 0;
+  width: 100%;
+
+  &__page {
+    position: relative;
+    box-shadow: var(--shadow-card, 0 1px 4px rgba(0, 0, 0, 0.12));
+    background: #fff;
+    border-radius: 2px;
+  }
+
+  &__canvas {
+    display: block;
+    position: absolute;
+    inset: 0;
+    border-radius: 2px;
+  }
+
+  &__text-layer {
+    position: absolute;
+    inset: 0;
+    /** 文字不干扰查看，只影响选择复制；透明背景 + 默认色透明 */
+    color: transparent;
+    -webkit-text-fill-color: transparent;
+    line-height: 1;
+    font-size: 0;
+    /** 文字层允许选中复制，光标可见提示可选 */
+    cursor: text;
+
+    /* 文本层子元素由 pdf.js 注入，继承容器样式 */
+    span {
+      color: inherit;
+      -webkit-text-fill-color: inherit;
+    }
+  }
+
+  /* 选中时显色，保证复制能力可被用户感知 */
+  &__text-layer ::selection {
+    background: var(--preview-select-color, rgba(88, 140, 255, 0.3));
+  }
+
+  &__hint {
+    opacity: 0.65;
+    font-size: 12px;
+    margin-top: 4px;
+  }
+}

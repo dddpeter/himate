@@ -18,11 +18,13 @@
     "github-markdown-css": "^5.9.0",
     "mermaid": "^12.4.1",
     "normalize.css": "^8.0.1",
+    "pdfjs-dist": "^4.10.38",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-markdown": "^10.1.0",
     "react-syntax-highlighter": "^16.1.1",
     "remark-gfm": "^4.0.1",
+    "vite-plugin-static-copy": "^3.0.1",
     "zustand": "^5.0.2"
   },
   "devDependencies": {

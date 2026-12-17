@@ -1,0 +1,85 @@
+/**
+ * PPT 渲染器样式：幻灯片页框 + 文本框坐标布局。
+ * 文本框按 POI 锚点百分比定位，字号由 JS 按页高折算，颜色/粗体内联。
+ */
+
+.ppt-view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  height: 100%;
+
+  &__nav {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    flex-shrink: 0;
+  }
+
+  &__navbtn {
+    padding: 3px 12px;
+    border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary, #333);
+    cursor: pointer;
+    font-size: 12px;
+
+    &:hover:not(:disabled) {
+      background: var(--hover-bg, rgba(128, 128, 128, 0.12));
+    }
+
+    &:disabled {
+      opacity: 0.4;
+      cursor: default;
+    }
+  }
+
+  &__counter {
+    font-size: 12px;
+    color: var(--text-secondary, #888);
+    font-variant-numeric: tabular-nums;
+    min-width: 60px;
+    text-align: center;
+  }
+
+  &__stage {
+    flex: 1;
+    min-height: 0;
+    margin: 16px auto;
+    background: #fff;
+    box-shadow: var(--shadow-card, 0 1px 4px rgba(0, 0, 0, 0.12));
+    border-radius: 2px;
+    position: relative;
+    /** 保持宽高比的同时限制最大尺寸，宽页不撑爆 dock */
+    max-width: 100%;
+    max-height: 100%;
+  }
+
+  &__shape {
+    position: absolute;
+    /** 长文本按形状折行，保留 POI 坐标但允许内容溢出后折行 */
+    overflow: hidden;
+    white-space: pre-wrap;
+    word-break: break-word;
+    line-height: 1.2;
+  }
+
+  &__run {
+    display: inline;
+  }
+
+  &__run--bold {
+    font-weight: 700;
+  }
+
+  &__truncated {
+    padding: 6px 12px;
+    font-size: 12px;
+    color: var(--text-secondary, #888);
+    text-align: center;
+  }
+}

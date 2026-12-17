@@ -7,10 +7,15 @@ import { openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import MarkdownContent from './MarkdownContent'
 import { sanitizeSvg } from '../../utils/svgSanitize'
 import { Icon } from './Sidebar'
-import './FilePreview.scss';
+import { PdfView } from './PdfView'
+import { XlsxView } from './XlsxView'
+import { PptView } from './PptView'
+import { DocView } from './DocView'
+import './FilePreview.scss'
 
 /**
- * 文件预览共享渲染件：md / html / svg / docx / 文本·代码 / 图片 / 二进制下载卡。
+ * 文件预览共享渲染件：md / html / svg / docx / pdf / xlsx / ppt / doc / 文本·代码 /
+ * 图片 / 二进制下载卡。
  * 原居中模态已退役，现在由 FileDock（聊天右侧 dock 面板）挂这些渲染件。
  *
  * <p>内容来自后端预览端点（原始字节 + X-File-Kind 分类头，路径白名单与读类文件工具
@@ -24,7 +29,22 @@ import './FilePreview.scss';
 /** 1MB 文本展示上限：超出截断（语法高亮大文件会卡） */
 export const TEXT_DISPLAY_LIMIT = 1024 * 1024
 
-export type Kind = 'markdown' | 'html' | 'svg' | 'image' | 'docx' | 'text' | 'binary' | 'directory'
+export type Kind =
+  | 'markdown'
+  | 'html'
+  | 'svg'
+  | 'image'
+  | 'docx'
+  | 'pdf'
+  | 'xlsx'
+  | 'ppt'
+  | 'doc'
+  | 'text'
+  | 'binary'
+  | 'directory'
+
+/** Excel 行窗口大小（与后端 EXCEL_ROWS_PER_WINDOW 对齐，翻页步进用） */
+export const EXCEL_ROW_WINDOW = 2000
 
 /** 目录清单条目（后端单层列举，目录在前文件在后） */
 export interface DirEntry {
@@ -68,9 +88,9 @@ function isolateHtmlPreview(content: string): string {
   return '<!DOCTYPE html><html><head>' + guard + '</head><body>' + content + '</body></html>'
 }
 
-export async function fetchPreview(path: string, filename: string): Promise<PreviewFetch> {
+export async function fetchPreview(path: string, filename: string, from = 0): Promise<PreviewFetch> {
   const token = localStorage.getItem('himate.auth.token')
-  const res = await fetch(`/api/v1/himate/files/preview?path=${encodeURIComponent(path)}`, {
+  const res = await fetch(`/api/v1/himate/files/preview?path=${encodeURIComponent(path)}&from=${from}`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
   })
   if (res.status === 401) {
@@ -88,12 +108,14 @@ export async function fetchPreview(path: string, filename: string): Promise<Prev
   const kindHeader = res.headers.get('X-File-Kind') ?? 'binary'
   // 服务端文本截断标（后端只读头部 1MB），前端 1MB 兜底切片逻辑保留
   const serverTruncated = res.headers.get('X-File-Truncated') === 'true'
-  const kind: Kind = (['markdown', 'html', 'svg', 'image', 'docx', 'text', 'binary', 'directory'] as const).includes(
-    kindHeader as Kind,
-  )
+  const kind: Kind = ([
+    'markdown', 'html', 'svg', 'image', 'docx', 'pdf', 'xlsx', 'ppt', 'doc',
+    'text', 'binary', 'directory',
+  ] as const).includes(kindHeader as Kind)
     ? (kindHeader as Kind)
     : 'binary'
-  if (kind === 'docx' || kind === 'image' || kind === 'binary') {
+  if (kind === 'docx' || kind === 'image' || kind === 'binary' || kind === 'pdf') {
+    // pdf：字节直接喂 pdf.js；docx/image/binary：本地对象 URL
     const blob = await res.blob()
     return { kind, path, filename, objectUrl: URL.createObjectURL(blob) }
   }
@@ -327,6 +349,18 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
       break
     case 'docx':
       body = <DocxView url={downloadUrl} />
+      break
+    case 'pdf':
+      body = <PdfView url={downloadUrl} />
+      break
+    case 'xlsx':
+      body = <XlsxView path={data.path ?? ''} filename={data.filename} />
+      break
+    case 'ppt':
+      body = <PptView path={data.path ?? ''} filename={data.filename} />
+      break
+    case 'doc':
+      body = <DocView path={data.path ?? ''} filename={data.filename} />
       break
     case 'directory':
       body = <DirectoryListing data={data} />
