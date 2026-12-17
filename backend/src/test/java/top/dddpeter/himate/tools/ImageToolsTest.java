@@ -46,6 +46,42 @@ class ImageToolsTest {
     }
 
     @Test
+    void 白名单目录内的图片放行() throws Exception {
+        Path allowedDir = Files.createTempDirectory("allowed-dir");
+        Path img = allowedDir.resolve("shot.png");
+        Files.write(img, new byte[1024]);
+        ImageTools tools = new ImageTools(root, settingsWith(allowedDir));
+        String out = tools.loadImage(img.toString());
+        assertTrue(out.contains("存在"), out);
+        assertTrue(out.contains("视觉直注"), out);
+    }
+
+    @Test
+    void 白名单外的根外路径拒绝() throws Exception {
+        Path outsideDir = Files.createTempDirectory("outside-plain");
+        Path img = outsideDir.resolve("shot.png");
+        Files.write(img, new byte[1024]);
+        Path unrelated = Files.createTempDirectory("unrelated");
+        ImageTools tools = new ImageTools(root, settingsWith(unrelated));
+        assertTrue(tools.loadImage(img.toString()).contains("路径非法"));
+    }
+
+    /** 真实 ShellSettings 桩（显式 setDirs，避免依赖 yml 默认目录）。 */
+    private ShellSettings settingsWith(Path... dirs) {
+        ShellProperties props = new ShellProperties();
+        props.setAllowed(true);
+        ShellSettings settings = new ShellSettings(
+                org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                org.mockito.Mockito.mock(top.dddpeter.himate.db.ProjectStore.class),
+                props,
+                new StoragePathService(
+                        org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                        root.toString()));
+        settings.setDirs(java.util.Arrays.stream(dirs).map(Path::toString).toList());
+        return settings;
+    }
+
+    @Test
     void 不存在的文件如实告知() {
         String out = newTools().loadImage(root.resolve("nope.jpg").toString());
         assertTrue(out.contains("不存在"), out);

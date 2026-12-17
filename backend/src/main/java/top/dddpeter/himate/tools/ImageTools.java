@@ -26,7 +26,8 @@ import java.nio.file.Path;
  * 存在性校验 + 诚实告知模型「该图片无法在当前链路查看」，引导用户切换档案。
  * 文本短、零计价风险。
  *
- * <p>路径安全：只允许读取存储根目录内的文件（防路径穿越）。
+ * <p>路径安全：存储根内放行（上传产物）；根外绝对路径按 {@link ShellSettings}
+ * 允许目录白名单校验（与 readFile/parseDocument 同一套口径），白名单外拒绝。
  */
 @Component
 public class ImageTools {
@@ -36,14 +37,22 @@ public class ImageTools {
     /** 路径安全校验用的存储根目录（注入时用 FileStorageService.getRootPath）。 */
     private final Path storageRoot;
 
+    /** 允许目录白名单（与 readFile/parseDocument 同口径的根外路径判定）。 */
+    private final ShellSettings shellSettings;
+
     @Autowired
-    public ImageTools(FileStorageService storageService) {
-        this(Path.of(storageService.getRootPath()).toAbsolutePath().normalize());
+    public ImageTools(FileStorageService storageService, ShellSettings shellSettings) {
+        this(Path.of(storageService.getRootPath()).toAbsolutePath().normalize(), shellSettings);
     }
 
-    /** 测试用：直接指定存储根。 */
+    /** 测试用：直接指定存储根（白名单外路径一律拒绝）。 */
     ImageTools(Path storageRoot) {
+        this(storageRoot, null);
+    }
+
+    ImageTools(Path storageRoot, ShellSettings shellSettings) {
         this.storageRoot = storageRoot;
+        this.shellSettings = shellSettings;
     }
 
     @Tool("查询本地图片是否存在。注意：本工具无法返回图片内容——工具结果仅支持纯文本，"
@@ -56,9 +65,9 @@ public class ImageTools {
         }
         try {
             Path path = Path.of(imagePath).toAbsolutePath().normalize();
-            if (!path.startsWith(storageRoot)) {
-                log.warn("loadImage 路径越界: {} 不在存储根 {} 内", path, storageRoot);
-                return "loadImage: 路径非法（不在允许的存储目录内）";
+            if (!isAllowed(path)) {
+                log.warn("loadImage 路径越界: {} 不在存储根 {} 内，也不在允许目录白名单内", path, storageRoot);
+                return "loadImage: 路径非法（不在存储根或允许目录内）";
             }
             if (!Files.exists(path)) {
                 return "loadImage: 文件不存在：" + path;
@@ -72,5 +81,26 @@ public class ImageTools {
             log.warn("loadImage 探测失败: {} - {}", imagePath, e.getMessage());
             return "loadImage: 文件状态探测失败 - " + e.getMessage();
         }
+    }
+
+    /**
+     * 路径判定：存储根内放行；根外按真实路径（符号链接落地）走允许目录白名单。
+     * 白名单解析器不可用（测试桩为 null）时只认存储根——与旧行为一致。
+     */
+    private boolean isAllowed(Path path) {
+        if (path.startsWith(storageRoot)) {
+            return true;
+        }
+        if (shellSettings == null) {
+            return false;
+        }
+        Path real;
+        try {
+            real = path.toRealPath();
+        } catch (IOException e) {
+            // 悬空链接等无法落地：视为不可访问（存在性交给 exists 检查前拒绝）
+            return false;
+        }
+        return shellSettings.isAllowed(real);
     }
 }
