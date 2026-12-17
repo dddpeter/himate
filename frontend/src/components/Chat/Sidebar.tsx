@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
+import { sortSessionsByRecency } from '../../utils/sessionOrder'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.scss';
@@ -885,16 +886,17 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     })
   }
 
-  // 会话按项目分组（已归档的不进常规分区）；各区一律按 updatedAt 倒序展示。
+  // 会话按项目分组（已归档的不进常规分区）；各区一律按 updatedAt 倒序展示，
+  // 但正在运行的会话恒排分区最前（点开别的会话会 bump updatedAt 上浮，
+  // 上浮不得越过正在跑的那条，否则跑完还得翻回去找）。
   // 不能依赖 sessions 自身有序：store 里 touchSession / switchSession / renameSession 只 bump
   // updatedAt 不重排数组，syncServerSessions 排序也只覆盖它那一条写入路径。
-  const byUpdatedDesc = (a: SessionMeta, b: SessionMeta) => b.updatedAt - a.updatedAt
-  const sortedSessions = [...sessions].sort(byUpdatedDesc)
+  const sortedSessions = sortSessionsByRecency(sessions, liveSessionIds)
   // 单遍分桶（js-combine-iterations）：归档/置顶/未归档一次循环分流，不反复 filter 全表
   const visibleSessions: SessionMeta[] = []
   const archivedSessions: SessionMeta[] = []
   for (const s of sortedSessions) (s.archived ? archivedSessions : visibleSessions).push(s)
-  /** 置顶分区：只在置顶区出现一次（从原分组移出），排序仍按 updatedAt 倒序 */
+  /** 置顶分区：只在置顶区出现一次（从原分组移出），顺序同源（running 优先 + updatedAt 倒序） */
   const pinnedSessions = visibleSessions.filter((s) => s.pinned)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []
@@ -917,12 +919,17 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const autoKey = [...autoExpandedOlder].sort().join(',')
   // 置顶集合变化同样改变行集合与行归属（成员拼串：仅用条数会在两条互换时碰撞）
   const pinnedKey = pinnedSessions.map((s) => s.id).join(',')
+  // 排序结果变化同样改变行顺序（点开会话上浮、running 会话被顶到分区首位）：
+  // 行数与折叠态都没变，但行顺序变了 → 指示器必须重新定位，否则浮块停在旧行上
+  const orderKey = sortedSessions.map((s) => s.id).join(',')
   const sidebarContentVersion = sessions.length + projects.length + archivedSessions.length + collapseKey.length
     + (collapseKey ? collapseKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7) : 0)
     + autoKey.length
     + (autoKey ? autoKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 11) : 0)
     + pinnedKey.length
     + (pinnedKey ? pinnedKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 13) : 0)
+    + orderKey.length
+    + (orderKey ? orderKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 17) : 0)
     + search.length
 
   /** 「更早会话」区是否处于收起视图：展开态落盘（app_config：sidebar.olderExpanded），
