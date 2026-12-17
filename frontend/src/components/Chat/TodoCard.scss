@@ -2,26 +2,43 @@
    todo-card，新增批次两区（当前批/封批历史）与时间列；令牌化零硬编码，
    呼吸动画尊重 prefers-reduced-motion（沿用原口径）。
 
-   字号口径（2026-12-16 用户反馈「字体太大了」）：任务轨是 260px 窄浮层里的次级信息，
+   字号口径（2026-12-16 用户反馈「字体太大了」）：任务轨是窄浮层里的次级信息，
    不应与全站正文（--text-xs = 12px）同档——原先标题/批次/条目/徽标全是同一档，
    9 条清单叠成文字墙。故在 .task-rail 上开局部三档阶梯（与 Sidebar 局部阶梯同思路：
-   均基于 --ui-font-size 随「设置→界面字号」等比缩放），标题 < 条目 < 辅助。 */
+   均基于 --ui-font-size 随「设置→界面字号」等比缩放），标题 < 条目 < 辅助。
+   二次收敛（2026-12-16 用户反馈「todo item 字体可以小一些」）：整体再降一档，
+   标题 11 / 条目 10 / 辅助 9（基准 --ui-font-size = 12px）。
+
+   宽度口径（2026-12-16 用户反馈「展开宽一些、收起更窄」）：卡片宽度不再是固定
+   260px，而是「展开态宽、收起态窄」两档。rail 保持展开档宽度，卡片自身按
+   --collapsed 状态切换宽度并靠 rail 的 align-items:flex-end 右对齐，收起时
+   只占右上角一小条，不再留大块空白。 */
 
 .task-rail {
-  /* 局部字号阶梯：基准 12px 时 标题 11.5 / 条目 11 / 辅助 10 */
-  --rail-text-title: calc(var(--ui-font-size, 12px) * 11.5 / 12);
-  --rail-text-base: calc(var(--ui-font-size, 12px) * 11 / 12);
-  --rail-text-xs: calc(var(--ui-font-size, 12px) * 10 / 12);
+  /* 局部字号阶梯：基准 12px 时 标题 11 / 条目 10 / 辅助 9 */
+  --rail-text-title: calc(var(--ui-font-size, 12px) * 11 / 12);
+  --rail-text-base: calc(var(--ui-font-size, 12px) * 10 / 12);
+  --rail-text-xs: calc(var(--ui-font-size, 12px) * 9 / 12);
+  /* 卡片宽度两档：展开可读更多行，收起只占右上角一小条
+     （2026-12-16 用户反馈「展开可以更宽」：320 → 400px） */
+  --task-rail-w: 400px;
+  --task-rail-w-collapsed: 132px;
 
   position: absolute;
   right: var(--space-3);
   top: var(--space-3);
-  width: var(--task-rail-w, 260px);
+  width: var(--task-rail-w);
+  max-width: calc(100% - var(--space-6));
   max-height: calc(100% - var(--space-6));
   display: flex;
   flex-direction: column;
+  align-items: flex-end;
   gap: var(--space-2);
-  z-index: 30;
+  /* 任务轨是聊天区内的浮层：压在消息之上、但低于顶栏（30）。
+     顶栏（.chat-header）自成 stacking context，主题/模型下拉面板是它的子元素，
+     z-index 只在 header 子树内比较——所以要抬的是「header vs rail」这一对根层关系，
+     header 30 > rail 25 时弹出的下拉面板整体盖住右侧胶囊，不再被胶囊遮住。 */
+  z-index: 25;
   pointer-events: none; /* 空隙处不拦截消息区交互，卡本体单独恢复 */
 }
 
@@ -32,11 +49,23 @@
 .todo-card {
   border: 1px solid var(--color-border);
   border-radius: var(--radius-lg);
-  background: color-mix(in srgb, var(--color-surface) 92%, transparent);
-  backdrop-filter: blur(6px);
+  /* 底色改实色 surface：原先 92% 半透明 + blur，卡面与主窗口底色只差 0.05 亮度，
+     底下消息文字透上来把卡片搅浑，胶囊直接融进窗口（用户反馈）。
+     实色 + 投影 = 与主题菜单/模型下拉、输入框卡片同一套浮层配方，跨 10 套主题自动适配。 */
+  background: var(--color-surface);
+  box-shadow: var(--shadow-md);
   overflow: hidden;
   display: flex;
   flex-direction: column;
+  /* 宽度跟随机位状态：展开占满 rail 宽，收起收成窄条（rail 用 align-items:flex-end 右对齐） */
+  width: 100%;
+  max-width: 100%;
+  transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.todo-card--collapsed {
+  width: var(--task-rail-w-collapsed);
+  max-width: 100%;
 }
 
 /* 卡片头：标题一档、计数一档，图标收小让位给标题 */
@@ -128,15 +157,14 @@
   text-align: center;
 }
 
-/* 条目正文：超长截断两行（title 属性带全文 hover 提示），避免一行刷六行把卡撑爆 */
+/* 条目正文：只显示一行，超出用省略号截断（title 属性带全文 hover 提示）。
+   2026-12-16 用户反馈「标题只显示一行、hover 看完整」——原先截断两行，长任务标题
+   仍会把卡片撑成多行，9 条清单排成文字墙。 */
 .todo-card__content {
   min-width: 0;
-  overflow-wrap: anywhere;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 
 /* 时间列：已进行 Xm Ys / 静态时长 / —（辅助档，表格数字对齐） */
@@ -194,21 +222,28 @@
 
 .todo-card__removed-tag {
   flex-shrink: 0;
+  align-self: flex-start;
   font-size: var(--rail-text-xs);
   color: var(--color-faint);
   padding: 0 var(--space-1);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-full);
   background: var(--color-surface-2);
-  line-height: 1.6;
+  line-height: 1.5;
 }
 
-/* 优先级徽标：轻底色标签（描边版在 9 条清单里排成一列红框，太吵） */
+/* 优先级 tag（2026-12-16 用户反馈「优先级显示改成 tag、字体比 todo item 小」）：
+   胶囊形独立标签，字号走辅助档（--rail-text-xs，基准 9px）比条目正文（--rail-text-base，10px）
+   小一档；置于正文之前并留右间距，不贴着文字像后缀。描边版在 9 条清单里排成一列红框，
+   太吵，仍用轻底色。 */
 .todo-card__prio {
   flex-shrink: 0;
+  align-self: flex-start;
+  margin-right: var(--space-1);
   font-size: var(--rail-text-xs);
+  font-weight: 500;
+  line-height: 1.5;
   padding: 0 var(--space-1);
-  border-radius: var(--radius-sm);
-  line-height: 1.6;
+  border-radius: var(--radius-full);
 }
 
 .todo-card__prio--high {
@@ -267,9 +302,13 @@
 /* 窄屏（<900px）：rail 收成右上角小胶囊宽度（plan §4.1） */
 @media (max-width: 899px) {
   .task-rail {
-    width: 150px;
+    width: 200px;
     right: var(--space-2);
     top: var(--space-2);
+  }
+
+  .todo-card--collapsed {
+    width: 108px;
   }
 }
 
@@ -277,6 +316,7 @@
   .todo-card__item--in_progress .todo-card__state {
     animation: none;
   }
+  .todo-card,
   .todo-card__head,
   .todo-card__closed-head {
     transition: none;

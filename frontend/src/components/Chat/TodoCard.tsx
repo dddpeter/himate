@@ -33,12 +33,12 @@ function TodoRow({ item, now }: { item: TodoItem; now: number }) {
       <span className="todo-card__state" aria-hidden>
         {removed ? '×' : item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'}
       </span>
-      <span className="todo-card__content" title={item.content}>{item.content}</span>
       {item.priority && item.priority !== 'medium' && !removed && (
         <span className={`todo-card__prio todo-card__prio--${item.priority}`}>
           {item.priority === 'high' ? '高' : '低'}
         </span>
       )}
+      <span className="todo-card__content" title={item.content}>{item.content}</span>
       {removed && <span className="todo-card__removed-tag">已移除</span>}
       {time && <span className="todo-card__time">{time}</span>}
     </li>
