@@ -14,8 +14,11 @@ const fmtDur = (ms: number): string => {
 
 const nowMs = () => Date.now()
 
-/** 单条任务行（PLAN-TASK-RAIL §4.3：三态 + 时间；key 用稳定 id 防 React 复用错节点）。 */
+/** 单条任务行（PLAN-TASK-RAIL §4.3：三态 + 时间；key 用稳定 id 防 React 复用错节点）。
+ *  行体用原生 button 承载交互：点击展开被省略号截断的全文（键盘 Enter/Space 与
+ *  :focus-visible 免费获得），aria-expanded 对读屏声明展开态。 */
 function TodoRow({ item, now }: { item: TodoItem; now: number }) {
+  const [expanded, setExpanded] = useState(false)
   const isLegacy = !item.id
   let time: string | null = null
   if (!isLegacy) {
@@ -26,21 +29,28 @@ function TodoRow({ item, now }: { item: TodoItem; now: number }) {
     }
   }
   const removed = item.removedAt != null
+  const state = removed ? 'removed' : item.status
   return (
-    <li
-      className={`todo-card__item todo-card__item--${removed ? 'removed' : item.status}`}
-    >
-      <span className="todo-card__state" aria-hidden>
-        {removed ? '×' : item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'}
-      </span>
-      {item.priority && item.priority !== 'medium' && !removed && (
-        <span className={`todo-card__prio todo-card__prio--${item.priority}`}>
-          {item.priority === 'high' ? '高' : '低'}
+    <li className="todo-card__item-wrap">
+      <button
+        type="button"
+        className={`todo-card__item todo-card__item--${state}${expanded ? ' todo-card__item--expanded' : ''}`}
+        onClick={() => setExpanded((v) => !v)}
+        aria-expanded={expanded}
+        title={item.content}
+      >
+        <span className="todo-card__state" aria-hidden>
+          {removed ? '×' : item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'}
         </span>
-      )}
-      <span className="todo-card__content" title={item.content}>{item.content}</span>
-      {removed && <span className="todo-card__removed-tag">已移除</span>}
-      {time && <span className="todo-card__time">{time}</span>}
+        {item.priority && !removed && (
+          <span className={`todo-card__prio todo-card__prio--${item.priority}`}>
+            {item.priority === 'high' ? '高' : item.priority === 'medium' ? '中' : '低'}
+          </span>
+        )}
+        <span className="todo-card__content">{item.content}</span>
+        {removed && <span className="todo-card__removed-tag">已移除</span>}
+        {time && <span className="todo-card__time">{time}</span>}
+      </button>
     </li>
   )
 }
@@ -55,7 +65,10 @@ function TodoRow({ item, now }: { item: TodoItem; now: number }) {
 export default function TodoCard() {
   const sessionId = useChatStore((s) => s.sessionId)
   const batches = useChatStore((s) => s.todosBySession[sessionId]) ?? []
-  const [collapsed, setCollapsed] = useState(false)
+  /** head 点击收起整卡（窄条态）；batch-meta 点击只收当前批 items——范围更小 */
+  const [cardCollapsed, setCardCollapsed] = useState(false)
+  /** head 点击只收当前批 items：批次概要与进度条保留，历史批各有独立开关 */
+  const [itemsCollapsed, setItemsCollapsed] = useState(false)
   const [openBatches, setOpenBatches] = useState<Set<string>>(new Set())
   const [, setTick] = useState(0)
 
@@ -95,24 +108,29 @@ export default function TodoCard() {
   }
 
   return (
-    <section className={`todo-card${collapsed ? ' todo-card--collapsed' : ''}`} aria-label="任务清单">
+    <section className={`todo-card${cardCollapsed ? ' todo-card--collapsed' : ''}`} aria-label="任务清单">
       <button
         type="button"
         className="todo-card__head"
-        onClick={() => setCollapsed((v) => !v)}
-        aria-expanded={!collapsed}
+        onClick={() => setCardCollapsed((v) => !v)}
+        aria-expanded={!cardCollapsed}
       >
         <span className="todo-card__head-icon" aria-hidden>✓</span>
         <span className="todo-card__head-title">任务清单</span>
-        {!collapsed && total > 0 && (
+        {!cardCollapsed && total > 0 && (
           <span className="todo-card__head-count">{done}/{total}</span>
         )}
-        <span className="todo-card__head-chevron" aria-hidden>{collapsed ? '▸' : '▾'}</span>
+        <span className="todo-card__head-chevron" aria-hidden>{cardCollapsed ? '▸' : '▾'}</span>
       </button>
 
-      {!collapsed && current && (
+      {!cardCollapsed && current && (
         <div className="todo-card__current">
-          <div className="todo-card__batch-meta">
+          <button
+            type="button"
+            className="todo-card__batch-meta"
+            onClick={() => setItemsCollapsed((v) => !v)}
+            aria-expanded={!itemsCollapsed}
+          >
             <span>{`第 ${batchNo} 批`}</span>
             <span>·</span>
             <span>{total > 0 && done === total ? `已完成 ${done}/${total}` : `${done}/${total}`}</span>
@@ -122,16 +140,28 @@ export default function TodoCard() {
                 <span>已进行 {fmtDur(activeElapsed)}</span>
               </>
             )}
-          </div>
-          <ul className="todo-card__list">
-            {current.items.map((t, i) => (
-              <TodoRow key={t.id ?? `idx-${i}-${t.content.slice(0, 24)}`} item={t} now={now} />
-            ))}
-          </ul>
+            {/* 行尾进度条：完成度一眼可读，纯装饰（右侧文字已传达计数） */}
+            {total > 0 && (
+              <span
+                className={`todo-card__progress${done === total ? ' todo-card__progress--done' : ''}`}
+                aria-hidden="true"
+              >
+                <span className="todo-card__progress-fill" style={{ width: `${(done / total) * 100}%` }} />
+              </span>
+            )}
+            <span className="todo-card__batch-chev" aria-hidden>{itemsCollapsed ? '▸' : '▾'}</span>
+          </button>
+          {current.items.length > 0 && !itemsCollapsed && (
+            <ul className="todo-card__list">
+              {current.items.map((t, i) => (
+                <TodoRow key={t.id ?? `idx-${i}-${t.content.slice(0, 24)}`} item={t} now={now} />
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
-      {!collapsed && history.length > 0 && (
+      {!cardCollapsed && history.length > 0 && (
         <div className="todo-card__history">
           {history.map((b, idx) => {
             const bNo = history.length - idx

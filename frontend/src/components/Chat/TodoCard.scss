@@ -9,10 +9,10 @@
    二次收敛（2026-12-16 用户反馈「todo item 字体可以小一些」）：整体再降一档，
    标题 11 / 条目 10 / 辅助 9（基准 --ui-font-size = 12px）。
 
-   宽度口径（2026-12-16 用户反馈「展开宽一些、收起更窄」）：卡片宽度不再是固定
-   260px，而是「展开态宽、收起态窄」两档。rail 保持展开档宽度，卡片自身按
-   --collapsed 状态切换宽度并靠 rail 的 align-items:flex-end 右对齐，收起时
-   只占右上角一小条，不再留大块空白。 */
+   宽度口径（2026-12-16 用户反馈「展开宽一些、收起更窄」）：卡片宽度两档。
+   两级折叠语义独立：head 点击收起整卡（窄条态，只剩标题）；
+   batch-meta 点击只收当前批 items（范围更小，概要行与进度条保留）；
+   历史批各有独立展开开关。 */
 
 .task-rail {
   /* 局部字号阶梯：基准 12px 时 标题 11 / 条目 10 / 辅助 9 */
@@ -116,37 +116,123 @@
   line-height: 1;
 }
 
-/* 批次概要行：第 N 批 · done/total · 已进行 Xm（辅助档，弱于条目） */
+/* 批次概要行：第 N 批 · done/total · 已进行 Xm（辅助档，弱于条目）。
+   可点击——只收当前批 items，范围比 head 的整卡收起更小 */
 .todo-card__batch-meta {
   display: flex;
   align-items: center;
   gap: var(--space-1);
-  padding: 0 var(--space-2) var(--space-1);
+  width: 100%;
+  padding: var(--space-1) var(--space-2);
+  margin: 0 0 var(--space-1);
   font-size: var(--rail-text-xs);
   color: var(--color-faint);
   font-variant-numeric: tabular-nums;
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.todo-card__batch-meta:hover {
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+
+.todo-card__batch-meta:focus-visible {
+  outline: 1.5px solid var(--color-primary);
+  outline-offset: -1px;
+}
+
+/* 行尾折叠箭头：与 head 的箭头区分——它只收当前批 */
+.todo-card__batch-chev {
+  flex-shrink: 0;
+  margin-left: var(--space-1);
+  font-size: var(--rail-text-xs);
+  color: var(--color-faint);
+  line-height: 1;
+}
+
+/* 行尾进度条：短圆角轨道 + 主色填充，margin-left:auto 顶到行尾；
+   全部完成转 success 绿——一眼区分「进行中」与「已收工」 */
+.todo-card__progress {
+  display: inline-block;
+  width: 56px;
+  height: 3px;
+  margin-left: auto;
+  flex: none;
+  border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--color-primary) 18%, transparent);
+  overflow: hidden;
+}
+
+.todo-card__progress-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-full);
+  background: var(--color-primary);
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.todo-card__progress--done .todo-card__progress-fill {
+  background: var(--color-success);
 }
 
 .todo-card__list {
   list-style: none;
   margin: 0;
-  padding: var(--space-1) var(--space-2);
+  padding: 2px var(--space-1);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
 }
 
 .todo-card__current .todo-card__list {
   border-top: 1px solid var(--color-border);
   padding-top: var(--space-1);
+  /* 长清单内部滚动：当前批超出 40vh 出细滚动条，不再把卡片顶满整屏 */
+  max-height: 40vh;
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 
+/* 行体 = 原生 button：自带 hover/cursor/focus，指针与点击语义配对（点击展开全文）。
+   内边距撑出纵向节奏（行高 ~15px → ~25px），是「挤」的主修法；圆角配合 hover 底色。 */
 .todo-card__item {
   display: flex;
   align-items: flex-start;
   gap: var(--space-1);
+  width: 100%;
+  padding: 5px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
   font-size: var(--rail-text-base);
-  line-height: 1.45;
+  line-height: 1.5;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 120ms ease-out;
+}
+
+.todo-card__item:hover {
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
+}
+
+.todo-card__item:focus-visible {
+  outline: 1.5px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+/* 展开态：解除单行截断，完整呈现全文 */
+.todo-card__item--expanded .todo-card__content {
+  white-space: normal;
+}
+
+/* in_progress：左侧主色条 + 呼吸点 + 半粗，扫一眼定位「正在跑哪条」 */
+.todo-card__item--in_progress {
+  box-shadow: inset 2px 0 0 var(--color-primary);
 }
 
 .todo-card__state {
@@ -251,6 +337,12 @@
   background: var(--color-error-soft);
 }
 
+/* medium：橙黄档——比 high（红）降一级、比 low（灰）醒目；warning 令牌十套主题齐备 */
+.todo-card__prio--medium {
+  color: var(--color-warning);
+  background: var(--color-warning-soft);
+}
+
 .todo-card__prio--low {
   color: var(--color-faint);
   background: var(--color-surface-2);
@@ -318,7 +410,10 @@
   }
   .todo-card,
   .todo-card__head,
-  .todo-card__closed-head {
+  .todo-card__closed-head,
+  .todo-card__item,
+  .todo-card__batch-meta,
+  .todo-card__progress-fill {
     transition: none;
   }
 }
