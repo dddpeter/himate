@@ -13,10 +13,10 @@ import java.util.List;
 /**
  * 回合结束后的「快捷提示词」推荐（LLM 单次短调用）。
  *
- * <p>设计要求（用户 2026-12-15 定）：推荐要么与本轮高度相关（顺势延伸的下一步），
- * 要么彻底转向另一件事——不要中间态。每条 ≤20 中文字。
- * 任何失败（默认档案缺失、调用异常、输出不可解析）一律返回空列表，前端静默不显示，
- * 绝不影响主对话。
+ * <p>设计要求（用户 2026-12-15 定，2026-12-17 更新）：推荐要么与本轮高度相关（顺势延伸的下一步），
+ * 要么彻底转向另一件事；每条必须带本轮的具体对象，禁止放哪都通的模板话；
+ * 条数 5、上下文截断收紧以压延迟。任何失败（默认档案缺失、调用异常、输出不可解析）
+ * 一律返回空列表，前端静默不显示，绝不影响主对话。
  */
 @Service
 public class PromptSuggestionService {
@@ -24,10 +24,10 @@ public class PromptSuggestionService {
     private static final Logger log = LoggerFactory.getLogger(PromptSuggestionService.class);
     /** 送进提示词的用户消息钳制长度。 */
     private static final int PROMPT_USER_CHARS = 800;
-    /** 送进提示词的助手回复钳制长度。 */
-    private static final int PROMPT_ASSISTANT_CHARS = 1500;
+    /** 送进提示词的助手回复钳制长度（推荐只看要点，尾部截断不影响质量，换速度）。 */
+    private static final int PROMPT_ASSISTANT_CHARS = 1000;
     /** 最多返回条数。 */
-    static final int MAX_SUGGESTIONS = 3;
+    static final int MAX_SUGGESTIONS = 5;
     /** 每条推荐的最大字数（清洗后钳制）。 */
     static final int MAX_ITEM_CHARS = 20;
 
@@ -72,10 +72,14 @@ public class PromptSuggestionService {
                 + MAX_SUGGESTIONS
                 + " 条用户接下来可能想说的话（快捷提示词）。\n"
                 + "两类都要有：\n"
-                + "1) 延伸本轮：顺着这个话题的自然下一步（要示例、问细节、扩范围、改方案等）；\n"
-                + "2) 彻底转向：与本轮无关的另一件事（只给 1 条，须是用户可能关心的其他事项）。\n"
-                + "硬约束：每条不超过 " + MAX_ITEM_CHARS + " 个中文字；每行一条，直接输出内容本身；\n"
-                + "不要编号、不要引号、不要解释、不要复述原文；不要给「你能做什么」这类元问题。\n\n"
+                + "1) 延伸本轮：顺着这个话题的自然下一步（要示例、问细节、扩范围、改方案等），给 4 条；\n"
+                + "2) 彻底转向：与本轮无关的另一件事，给 1 条。\n"
+                + "硬约束：\n"
+                + "- 每条不超过 " + MAX_ITEM_CHARS + " 个中文字；每行一条，直接输出内容本身；\n"
+                + "- 每条必须带上本轮的具体对象（如「给个超时的排查命令」而非「给个排查命令」），\n"
+                + "  禁止「展开讲讲」「详细说说」「还有吗」这类放哪都通用的空话；\n"
+                + "- 句式多样化，别 5 条一个模子；不要编号、不要引号、不要解释、不要复述原文；\n"
+                + "- 不要给「你能做什么」这类元问题。\n\n"
                 + "用户：" + clip(userText, PROMPT_USER_CHARS) + "\n"
                 + "助手：" + clip(assistantText, PROMPT_ASSISTANT_CHARS);
     }

@@ -25,10 +25,13 @@ class PromptSuggestionServiceTest {
     }
 
     @Test
-    void parseStripsNumberingQuotesAndKeepsThree() {
-        String raw = "1. 展开讲讲超时原因\n2) 给个排查命令\n- 换个话题聊聊部署\n4. 第四条应被截掉";
+    void parseStripsNumberingQuotesAndCapsAtFive() {
+        String raw = "1. 展开讲讲超时原因\n2) 给个排查命令\n- 换个话题聊聊部署\n4. 第四条保留\n5. 第五条保留\n6. 第六条应被截掉";
         List<String> out = PromptSuggestionService.parse(raw);
-        assertEquals(List.of("展开讲讲超时原因", "给个排查命令", "换个话题聊聊部署"), out);
+        assertEquals(
+                List.of("展开讲讲超时原因", "给个排查命令", "换个话题聊聊部署", "第四条保留", "第五条保留"),
+                out,
+                "第 6 条须被截掉，最多保留 5 条");
     }
 
     @Test

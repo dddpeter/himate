@@ -438,7 +438,7 @@ public class HiMateController {
     /**
      * 回合结束后的「快捷提示词」推荐（LLM 单次短调用）。
      * 入参：userText（本轮用户消息）+ assistantText（本轮助手回复）；
-     * 出参：{suggestions:[...]}，2-3 条；失败或无默认档案时返回空数组，前端静默不显示。
+     * 出参：{suggestions:[...]}，最多 5 条；失败或无默认档案时返回空数组，前端静默不显示。
      */
     @PostMapping("/suggest-prompts")
     public Map<String, Object> suggestPrompts(@RequestBody Map<String, Object> body) {
