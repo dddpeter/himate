@@ -225,6 +225,9 @@ function loadMessages(sessionId: string): Message[] {
 interface ChatState {
   messages: Message[]
   sessionId: string
+  /** 会话进入计数器：切换会话 +1，同会话重复点击也 +1——MessageList 靠它对「重新点击
+   *  进入当前会话」无条件跳底（sessionId 不变时切会话 effect 不触发）。内存态 */
+  sessionEnterTick: number
   sessions: SessionMeta[]
   /** 草稿会话：点过「新会话」但还没发出首条消息——不进 sessions 列表、不落服务端，首条消息发出时才转正（惰性创建） */
   draft: SessionMeta | null
@@ -730,6 +733,8 @@ export const useChatStore = create<ChatState>((set, get) => {
   return {
     messages: loadMessages(init.activeId),
     sessionId: init.activeId,
+    /** 内存态计数器：初始 0，只在用户动作（switchSession）时递增 */
+    sessionEnterTick: 0,
     sessions: init.list,
     draft: init.draft,
     messagesBySession: {},
@@ -1559,7 +1564,13 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     switchSession: (id) => {
-      if (id === get().sessionId) return
+      if (id === get().sessionId) {
+        // 同会话重复点击（侧栏再点当前会话）也算「进入会话」：bump 计数器让 MessageList
+        // 无条件跳底。sessionId 不变时切会话跳底 effect 不触发，这正是「重新点击进入
+        // 会话没有滚到底部」的根源；跨视图回来的跳底靠 MessageList remount 自愈，不受影响。
+        set({ sessionEnterTick: get().sessionEnterTick + 1 })
+        return
+      }
       const { sessionId, messages, sessions, messagesBySession, draft } = get()
       // 离开未发送的草稿 = 丢弃它（无内容可缓存）；真实会话先存入缓存表再装载目标会话
       const leavingDraft = draft?.id === sessionId

@@ -73,7 +73,7 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
 }
 
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
- *  进入会话（切 sessionId）无条件瞬时跳到底部——不依赖「消息数变化」顺带触发（两个
+ *  进入会话（切 sessionId 或同会话重复点击）无条件瞬时跳到底部——不依赖「消息数变化」顺带触发（两个
  *  会话条数相同时不会触发，从会话列表进来就停在顶部）；回合开始（本会话由非活跃→
  *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
  *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
@@ -85,7 +85,7 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
 const COLLAPSE_PAGE = 20
 
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId, requestRetry, compactions, activeStreams, dismissedStreams, lessonCandidates, refreshLessonCandidates, removeLessonCandidate } = useChatStore()
+  const { messages, streamingSessions, sessionId, sessionEnterTick, requestRetry, compactions, activeStreams, dismissedStreams, lessonCandidates, refreshLessonCandidates, removeLessonCandidate } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
   // 压缩横幅只认「进行中/终态未过期」的通知；终态由 ChatWindow 既有定时器清理
   const compactionNotice = compactions[sessionId]
@@ -195,8 +195,13 @@ export default function MessageList() {
    *  activeStreams 可能先于本窗口的 streamingSessions 翻真，只看后者会展开不跳。 */
   const prevActiveRef = useRef(activeNow)
   const enteredSessionRef = useRef<string | null>(null)
+  /** 同会话重复点击的进入信号：比对 tick 变化而非 `> 0`——后者在首次 bump 后恒真，
+   *  effect 因 activeNow 变化重跑时（如流结束 true→false）会误判「进入会话」跳底 */
+  const prevEnterTickRef = useRef(sessionEnterTick)
   useLayoutEffect(() => {
-    const sessionChanged = enteredSessionRef.current !== sessionId
+    const tickBumped = sessionEnterTick !== prevEnterTickRef.current
+    prevEnterTickRef.current = sessionEnterTick
+    const sessionChanged = enteredSessionRef.current !== sessionId || tickBumped
     enteredSessionRef.current = sessionId
     const roundStarted = activeNow && !prevActiveRef.current
     prevActiveRef.current = activeNow
@@ -207,7 +212,7 @@ export default function MessageList() {
     jumpToBottom()
     // messages.length 不入 deps：跳底读的是本次提交的 DOM，消息数变化由下方跟随 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionId, activeNow])
+  }, [sessionId, activeNow, sessionEnterTick])
 
   /** 滚动监听（最新版持有于 handleScrollRef，供原生监听调用）：判定用户是否离底
    *  （程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底）；
