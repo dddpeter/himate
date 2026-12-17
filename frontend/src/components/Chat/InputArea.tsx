@@ -62,6 +62,10 @@ export default function InputArea() {
   const sessionSkills = useChatStore((s) => s.sessionSkills)
   const pendingRetry = useChatStore((s) => s.pendingRetry)
   const sessionConfirms = useChatStore((s) => s.sessionConfirms)
+  // 当前会话归属项目（草稿态读 draft、真实会话读 sessions 元数据；与 Sidebar 同款口径）
+  const draft = useChatStore((s) => s.draft)
+  const sessions = useChatStore((s) => s.sessions)
+  const projects = useChatStore((s) => s.projects)
   // 用户消息子集（补全池消费）：useShallow 逐元素比较，assistant 气泡逐 token delta 只换
   // 数组引用、元素不变 → 不重渲染；用户消息增删/更新才触发（rerender-derived-state）
   const userMessages = useChatStore(useShallow((s) => s.messages.filter((m) => m.role === 'user')))
@@ -960,6 +964,30 @@ export default function InputArea() {
           </div>
 
           <div className="input-area__toolbar-right">
+            {/* 当前项目指示：带图标显示归属项目名或「无项目」，颜色区分、随主题令牌 */}
+            {(() => {
+              const projectId = draft?.id === sessionId ? draft?.projectId ?? null
+                : sessions.find((s) => s.id === sessionId)?.projectId ?? null
+              const projectName = projectId ? projects.find((p) => p.id === projectId)?.name : null
+              if (projectName) {
+                return (
+                  <span className="input-area__project input-area__project--active" data-tip={`项目：${projectName}`}>
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M6 14l1.5-3.6A2 2 0 0 1 9.3 9h5.4a2 2 0 0 1 1.8 1.4L18 14" /><path d="M3 14h18l-1.6 5.2A2 2 0 0 1 17.5 20.5h-11A2 2 0 0 1 4.6 19.2L3 14z" /><path d="M3 14V6a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v6" />
+                    </svg>
+                    <span className="input-area__project-name">{projectName}</span>
+                  </span>
+                )
+              }
+              return (
+                <span className="input-area__project" data-tip="未归属任何项目">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                    <path d="M22 6h-7l-2 2H8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2z" /><line x1="3" y1="3" x2="21" y2="21" />
+                  </svg>
+                  无项目
+                </span>
+              )
+            })()}
             {/* 上下文占用环（原顶栏迁来）：悬停显示 token 明细 */}
             <ContextRing />
             {/* 会话级对话模式（ask/plan/craft）：craft 不上送（后端粘滞值回落），其余显式写回粘滞 */}

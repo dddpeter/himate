@@ -508,6 +508,34 @@
   height: 13px;
 }
 
+/* 当前项目指示（工具栏最前、上下文环之前）：字号随工具栏基准（inherit），
+   有项目用主色、无项目用弱化灰，均走主题令牌；图标随文字 currentColor */
+.input-area__project {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: inherit;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  color: var(--color-faint);
+  cursor: default;
+}
+
+.input-area__project--active {
+  color: var(--color-warning);
+}
+
+.input-area__project-name {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.input-area__project svg {
+  flex-shrink: 0;
+}
+
 .input-area__toolbar .ctx-ring {
   gap: 3px;
   font-size: inherit;
