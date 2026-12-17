@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { fetchRuntimeInfo } from '../../api/client'
 import type { RuntimeInfo } from '../../types'
+import { Icon } from './Sidebar'
 import './AboutDialog.scss';
 
 interface Props {
@@ -64,7 +65,7 @@ export default function AboutDialog({ open, onClose }: Props) {
       <div className="about-dialog" role="dialog" aria-modal="true" aria-label="关于 HiMate">
         <div className="about-dialog__head">
           <span className="about-dialog__title">关于 {app?.name ?? 'HiMate'}</span>
-          <button type="button" className="about-dialog__close" onClick={onClose} aria-label="关闭">✕</button>
+          <button type="button" className="about-dialog__close" onClick={onClose} aria-label="关闭"><Icon.X /></button>
         </div>
 
         <div className="about-dialog__hero">

@@ -2,6 +2,7 @@ import { memo, useEffect, useRef, useState } from 'react'
 import { usePreviewStore } from '../../stores/previewStore'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchPreview, PreviewBody } from './FilePreview'
+import { Icon } from './Sidebar'
 import type { PreviewFetch } from './FilePreview'
 import './FileDock.scss';
 
@@ -97,7 +98,7 @@ function DockChrome() {
                 closeTab(t.id)
               }}
             >
-              ✕
+              <Icon.X />
             </button>
           </div>
         ))}
@@ -109,10 +110,10 @@ function DockChrome() {
           data-tip={dockMode === 'right' ? '切到底部（横向面板）' : '切到右侧'}
           onClick={() => setDockMode(dockMode === 'right' ? 'bottom' : 'right')}
         >
-          {dockMode === 'right' ? '⬓' : '⊞'}
+          {dockMode === 'right' ? <Icon.DockPanel /> : <Icon.GridSquare />}
         </button>
         <button type="button" className="file-dock__icon-btn" data-tip="收起面板（文件页保留）" aria-label="收起面板" onClick={closeDock}>
-          ✕
+          <Icon.X />
         </button>
       </div>
     </div>

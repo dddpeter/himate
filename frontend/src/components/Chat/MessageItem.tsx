@@ -21,7 +21,7 @@ const EMPTY_REPLY = '(回复为空)'
 
 // ==================== 快捷提示词推荐条（回合结束后挂在气泡下方） ====================
 
-/** 推荐条：点击任一条 → 填入输入框待编辑（不直接发送）；点「✕」关掉本条的推荐。 */
+/** 推荐条：点击任一条 → 填入输入框待编辑（不直接发送）；点右侧按钮关掉本条的推荐。 */
 function PromptSuggestions({ messageId }: { messageId: string }) {
   const items = useChatStore((s) => s.suggestionsByMessage[messageId])
   if (!items?.length) return null
@@ -49,7 +49,7 @@ function PromptSuggestions({ messageId }: { messageId: string }) {
         data-tip="不看了"
         onClick={() => useChatStore.getState().clearSuggestionsForMessage(messageId)}
       >
-        ✕
+        <Icon.X />
       </button>
     </div>
   )
@@ -249,7 +249,7 @@ function ErrorBlock({
   const retryable = !!code && RETRYABLE_CODES.has(code) && !!onRetry
   return (
     <div className={`message-item__error message-item__error--${code?.toLowerCase() ?? 'internal'}`}>
-      <div className="message-item__error-title">⚠ {message}</div>
+      <div className="message-item__error-title"><Icon.AlertTriangle /> {message}</div>
       <div className="message-item__error-hint">
         {hint}
         {retryable && (
@@ -436,7 +436,7 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
           <div className="message-item__skills" aria-label="指定技能">
             {message.skills.map((s) => (
               <span key={s} className="message-item__skill-tag" data-tip="本轮指定技能，已强制注入">
-                <span aria-hidden>⚡</span> {s}
+                <span className="message-item__skill-tag-icon" aria-hidden><Icon.Zap /></span> {s}
               </span>
             ))}
           </div>

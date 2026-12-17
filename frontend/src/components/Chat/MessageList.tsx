@@ -58,14 +58,14 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
   if (notice.type === 'compaction_failed') {
     return (
       <div className="compaction-banner compaction-banner--failed" data-tip="摘要模型调用失败；完整对话已保留，后端会自动退避重试">
-        ⚠ 上下文压缩失败——不影响对话继续，稍后自动重试
+        <Icon.AlertTriangle /> 上下文压缩失败——不影响对话继续，稍后自动重试
       </div>
     )
   }
   if (notice.type === 'compacted') {
     return (
       <div className="compaction-banner compaction-banner--done" data-tip="较早对话已浓缩为摘要，原文归档为检查点，可用回查功能检索">
-        ✅ 上下文已压缩（{scope ? `${scope}：` : ''}{fmtTokensShort(notice.estTokens)} → {fmtTokensShort(notice.estTokensAfter)} tokens，原文归档为检查点 #{notice.checkpointSeq ?? '?'})
+        <span className="compaction-banner__icon" aria-hidden><Icon.CheckCircle /></span> 上下文已压缩（{scope ? `${scope}：` : ''}{fmtTokensShort(notice.estTokens)} → {fmtTokensShort(notice.estTokensAfter)} tokens，原文归档为检查点 #{notice.checkpointSeq ?? '?'})
       </div>
     )
   }

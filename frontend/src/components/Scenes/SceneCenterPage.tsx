@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { SceneBadge } from '../../scenes/registry'
 import { DEFAULT_CATEGORY, SCENES } from '../../scenes/registry'
+import { Icon } from '../Chat/Sidebar'
 import '../../scenes/scenes.scss';
 
 /**
@@ -155,7 +156,7 @@ export default function SceneCenterPage({
                 </span>
               </div>
               <button type="button" className="scene-modal__close" onClick={() => setActiveId(null)} aria-label="关闭">
-                ✕
+                <Icon.X />
               </button>
             </header>
             <div className="scene-modal__body">

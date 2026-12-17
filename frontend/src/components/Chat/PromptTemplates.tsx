@@ -1,12 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { PromptTemplate } from '../../templates/builtinTemplates'
-import {
-  usePromptTemplateStore,
-  useOverriddenIds,
-  useTemplates,
-  randomTemplateId,
-} from '../../stores/promptTemplateStore'
+import { randomTemplateId, useOverriddenIds, usePromptTemplateStore, useTemplates } from '../../stores/promptTemplateStore'
+import { Icon } from './Sidebar'
+import { TemplateIcon } from '../../templates/templateIcons'
 import './PromptTemplates.scss';
 
 /** 把模板内容填入输入框（复用 InputArea 的 quick-prompt 事件通道，场景中心同款）。 */
@@ -32,7 +29,7 @@ function TemplateCard({ tpl, compact }: { tpl: PromptTemplate; compact?: boolean
         data-tip={tpl.title}
       >
         <span className="tpl-card__head">
-          <span className="tpl-card__icon" aria-hidden>{tpl.icon}</span>
+          <span className="tpl-card__icon" aria-hidden><TemplateIcon icon={tpl.icon} /></span>
           <span className="tpl-card__title">{tpl.title}</span>
         </span>
         {!compact && tpl.desc && <span className="tpl-card__desc">{tpl.desc}</span>}
@@ -137,7 +134,7 @@ function TemplatePickerDialog() {
       <aside className="tpl-drawer" role="dialog" aria-modal="true" aria-label="提示词模板">
         <div className="tpl-drawer__head">
           <span className="tpl-drawer__title">提示词模板</span>
-          <button type="button" className="tpl-dialog__close" onClick={closePicker} aria-label="关闭">✕</button>
+          <button type="button" className="tpl-dialog__close" onClick={closePicker} aria-label="关闭"><Icon.X /></button>
         </div>
         <p className="tpl-drawer__hint">点击卡片直接填入输入框，悬停可编辑 · 也能新增自己的模板</p>
         {loadError && <p className="tpl-error tpl-drawer__error">{loadError}</p>}
@@ -196,9 +193,8 @@ function TemplateEditDialog() {
 
   const onSave = async () => {
     const entry: PromptTemplate = {
-      ...draft,
       id: draft.id || randomTemplateId(),
-      icon: draft.icon.trim() || '📌',
+      icon: draft.icon.trim() || 'pin',
       title: draft.title.trim(),
       desc: draft.desc.trim(),
       prompt: draft.prompt.trim(),
@@ -238,7 +234,7 @@ function TemplateEditDialog() {
       <div className="tpl-dialog" role="dialog" aria-modal="true" aria-label={isNew ? '新建提示词模板' : '编辑提示词模板'}>
         <div className="tpl-dialog__head">
           <span className="tpl-dialog__title">{isNew ? '新建提示词模板' : '编辑提示词模板'}</span>
-          <button type="button" className="tpl-dialog__close" onClick={closeEdit} aria-label="关闭">✕</button>
+          <button type="button" className="tpl-dialog__close" onClick={closeEdit} aria-label="关闭"><Icon.X /></button>
         </div>
         <div className="tpl-form">
           <div className="tpl-form__row">

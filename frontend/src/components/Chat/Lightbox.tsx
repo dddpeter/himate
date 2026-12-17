@@ -1,5 +1,6 @@
 import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
+import { Icon } from './Sidebar'
 import './Lightbox.scss';
 
 /** 全屏灯箱预览：点遮罩 / ESC / 关闭按钮收起。 */
@@ -25,7 +26,7 @@ export default function Lightbox({ src, alt, onClose }: { src: string; alt?: str
       onClick={onClose}
     >
       <button type="button" className="lightbox__close" aria-label="关闭预览" onClick={onClose}>
-        ✕
+        <Icon.X />
       </button>
       <img
         className="lightbox__img"

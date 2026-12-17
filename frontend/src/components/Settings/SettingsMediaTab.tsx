@@ -9,6 +9,7 @@ import {
   testMediaProvider,
   putMediaSettings,
 } from '../../api/client'
+import { Icon } from '../Chat/Sidebar'
 import type { MediaProviderDto, MediaProvidersResponse, MediaSettingsDto, MediaProviderTestResult } from '../../types'
 
 /** 编辑抽屉状态：null = 关闭；空 id = 新建 */
@@ -344,9 +345,15 @@ export default function SettingsMediaTab() {
             </div>
             {tr && (
               <p className={`settings-media__test ${tr.success ? 'settings-media__test--ok' : 'settings-media__test--fail'}`}>
-                {tr.success
-                  ? `✓ 测试通过 · ${tr.durationMs}ms`
-                  : `✗ ${tr.error || '测试失败'} · ${tr.durationMs}ms`}
+                {tr.success ? (
+                  <>
+                    <Icon.Check /> 测试通过 · {tr.durationMs}ms
+                  </>
+                ) : (
+                  <>
+                    <Icon.AlertTriangle /> {tr.error || '测试失败'} · {tr.durationMs}ms
+                  </>
+                )}
               </p>
             )}
             {confirmDelete === p.id && (
@@ -362,13 +369,13 @@ export default function SettingsMediaTab() {
         )
       })}
 
-      {/* 编辑抽屉：遮罩点击不关闭（防误触丢表单），只走 ✕ / 取消 */}
+      {/* 编辑抽屉：遮罩点击不关闭（防误触丢表单），只走关闭按钮 / 取消 */}
       {edit && (
         <div className="settings-media__edit-backdrop">
           <div className="settings-media__edit" role="dialog" aria-label="编辑媒体实例">
             <header className="settings-media__edit-head">
               <h3>{edit.isNew ? '新增媒体实例' : `编辑实例：${edit.id}`}</h3>
-              <button type="button" className="settings-media__edit-close" onClick={() => setEdit(null)} aria-label="关闭">✕</button>
+              <button type="button" className="settings-media__edit-close" onClick={() => setEdit(null)} aria-label="关闭"><Icon.X /></button>
             </header>
             <label className="settings-media__field">
               <span>实例 ID{edit.isNew ? '' : '（不可改）'}</span>

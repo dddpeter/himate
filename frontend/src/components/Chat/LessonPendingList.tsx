@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { LessonCandidate } from '../../types'
 import { adoptLesson, discardLesson } from '../../api/client'
+import { Icon } from './Sidebar'
 import './LessonPendingList.scss'
 
 /**
@@ -77,7 +78,7 @@ export function LessonPendingList({ candidates, onResolved }: {
               <div className="lesson-pending__item-body">{c.body}</div>
               {outcomes[c.id] ? (
                 <div className="lesson-pending__item-outcome" data-tip="采纳已写盘的位置">
-                  ✅ {outcomes[c.id]}
+                  <Icon.CheckCircle /> {outcomes[c.id]}
                 </div>
               ) : (
                 <div className="lesson-pending__actions">

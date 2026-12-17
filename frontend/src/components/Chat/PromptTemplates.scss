@@ -105,9 +105,12 @@
 }
 
 .tpl-card__icon {
+  display: inline-flex;
+  align-items: center;
   flex-shrink: 0;
   font-size: var(--text-lg);
   line-height: 1;
+  color: var(--color-text-secondary);
 }
 
 .tpl-card__title {

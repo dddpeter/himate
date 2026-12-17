@@ -4,6 +4,7 @@ import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
 import BarsSpinner from './BarsSpinner'
+import { Icon } from './Sidebar'
 import './TurnProcess.scss';
 
 /**
@@ -268,7 +269,7 @@ const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegm
         </span>
         <span className="turn-process__row-label">{live ? '思考中…' : '已思考'}</span>
         {!open && text && <span className="turn-process__row-preview">{text.length} 字</span>}
-        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`}>▾</span>
+        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`} aria-hidden><Icon.ChevronDown /></span>
       </button>
       {open && (
         <pre className="turn-process__thinking">
@@ -333,9 +334,13 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
             {tc.confirm && !tc.confirm.settled ? '等待确认' : '执行中'}
           </span>
         )}
-        {failed && <span className="turn-process__row-status turn-process__row-status--error">⚠ 执行失败</span>}
+        {failed && (
+          <span className="turn-process__row-status turn-process__row-status--error">
+            <Icon.AlertTriangle /> 执行失败
+          </span>
+        )}
         {!running && !failed && duration && <span className="turn-process__row-duration">{duration}</span>}
-        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`}>▾</span>
+        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`} aria-hidden><Icon.ChevronDown /></span>
       </button>
 
       {open && (
@@ -380,7 +385,7 @@ const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
 function SkillRow({ seg }: { seg: TurnSegment }) {
   return (
     <div className="turn-process__row turn-process__row--skill">
-      <span className="turn-process__row-icon" aria-hidden>⚡</span>
+      <span className="turn-process__row-icon" aria-hidden><Icon.Zap /></span>
       <span className="turn-process__row-label">
         已加载技能：<span className="turn-process__skill-name">{seg.name}</span>
       </span>

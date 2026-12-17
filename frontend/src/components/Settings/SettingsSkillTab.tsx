@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fetchSkills, installSkill, rescanSkills, setDefaultSkills, setSkillEnabled } from '../../api/client'
+import { Icon } from '../Chat/Sidebar'
 import type { SkillItem } from '../../types'
 
 /**
@@ -165,7 +166,7 @@ export default function SettingsSkillTab() {
                 disabled={busy !== null}
                 onClick={() => void toggleDefault(name)}
               >
-                {name} ✕
+                {name} <Icon.X />
               </button>
             ))}
           </div>
@@ -189,7 +190,7 @@ export default function SettingsSkillTab() {
                 disabled={busy !== null}
                 onClick={() => void toggleDefault(s.name)}
               >
-                <span className="settings-skill-card__name">{on && '✓ '}{s.name}</span>
+                <span className="settings-skill-card__name">{on && <><Icon.Check /> </>}{s.name}</span>
                 {s.description && (
                   <span className="settings-skill-card__desc">{s.description}</span>
                 )}

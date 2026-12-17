@@ -12,6 +12,7 @@ import SettingsInterfaceTab from './SettingsInterfaceTab'
 import SettingsRuntimeTab from './SettingsRuntimeTab'
 import './Settings.scss';
 import './SettingsDrawer.scss';
+import { Icon } from '../Chat/Sidebar';
 
 const TABS = [
   { key: 'interface', label: '界面' },
@@ -39,7 +40,7 @@ export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
       <aside className="settings-drawer" role="dialog" aria-label="设置">
         <header className="settings-drawer__header">
           <h2>设置</h2>
-          <button type="button" className="settings-drawer__close" onClick={onClose} aria-label="关闭设置">✕</button>
+          <button type="button" className="settings-drawer__close" onClick={onClose} aria-label="关闭设置"><Icon.X /></button>
         </header>
         <nav className="settings-tabs">
           {TABS.map((t) => (

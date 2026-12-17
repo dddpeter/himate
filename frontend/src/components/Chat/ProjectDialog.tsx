@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { ProjectDto } from '../../api/client'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
+import { Icon } from './Sidebar'
 import './ProjectDialog.scss';
 
 interface Props {
@@ -108,7 +109,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
       <div className="project-dialog" role="dialog" aria-modal="true" aria-label={project ? '编辑项目' : '新建项目'}>
         <div className="project-dialog__head">
           <span className="project-dialog__title">{project ? '编辑项目' : '新建项目'}</span>
-          <button type="button" className="project-dialog__close" onClick={onClose} aria-label="关闭">✕</button>
+          <button type="button" className="project-dialog__close" onClick={onClose} aria-label="关闭"><Icon.X /></button>
         </div>
 
         <label className="project-dialog__field">
@@ -133,7 +134,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
                 className="project-dialog__dir-del"
                 onClick={() => setDirs(dirs.filter((d) => d !== dir))}
                 aria-label={`移除 ${dir}`}
-              >✕</button>
+              ><Icon.X /></button>
             </div>
           ))}
           <div className="project-dialog__dir-add">
@@ -168,7 +169,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
         </div>
 
         <button type="button" className="project-dialog__advanced-toggle" onClick={() => setAdvanced((v) => !v)}>
-          {advanced ? '▾' : '▸'} 环境变量覆盖（高级）
+          {advanced ? <Icon.ChevronDown /> : <Icon.ChevronRight />} 环境变量覆盖（高级）
         </button>
         {advanced && (
           <div className="project-dialog__env">
@@ -191,7 +192,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
                   className="project-dialog__env-del"
                   onClick={() => setEnvRows(envRows.filter((_, j) => j !== i))}
                   aria-label="删除变量"
-                >✕</button>
+                ><Icon.X /></button>
               </div>
             ))}
             <button

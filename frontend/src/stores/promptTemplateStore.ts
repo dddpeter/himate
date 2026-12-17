@@ -117,7 +117,7 @@ export const usePromptTemplateStore = create<PromptTemplateState>((set, get) => 
 
   openPicker: () => set({ pickerOpen: true }),
   closePicker: () => set({ pickerOpen: false }),
-  openEdit: (tpl) => set({ editing: tpl ?? { id: '', icon: '📌', title: '', desc: '', prompt: '' } }),
+  openEdit: (tpl) => set({ editing: tpl ?? { id: '', icon: 'pin', title: '', desc: '', prompt: '' } }),
   closeEdit: () => set({ editing: null, saveError: null }),
 }))
 

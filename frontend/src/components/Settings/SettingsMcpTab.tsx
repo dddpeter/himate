@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { deleteMcpServer, fetchMcp, fetchMcpServerRaw, importMcpServers, reloadMcp, setMcpEnabled } from '../../api/client'
 import type { McpImportEntry, McpImportResult, McpOverview, McpServer } from '../../types'
+import { Icon } from '../Chat/Sidebar'
 
 type Target = 'user' | 'project'
 type FormKind = 'remote' | 'stdio'
@@ -685,7 +686,7 @@ export default function SettingsMcpTab() {
                 }}
               >
                 <div className="settings-skill__head">
-                  <span className={`settings-mcp__chevron ${isExpanded ? 'settings-mcp__chevron--open' : ''}`}>▸</span>
+                  <span className={`settings-mcp__chevron ${isExpanded ? 'settings-mcp__chevron--open' : ''}`} aria-hidden><Icon.ChevronRight /></span>
                   <span className="settings-skill__name">{s.name}</span>
                   <span className="settings-skill__source">{kindLabel(s)}</span>
                   <span

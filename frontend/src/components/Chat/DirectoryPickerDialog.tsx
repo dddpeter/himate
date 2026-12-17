@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { fsBrowseDirs, type FsDirEntry } from '../../api/client'
+import { Icon } from './Sidebar'
 import './DirectoryPickerDialog.scss';
 
 interface Props {
@@ -68,7 +69,7 @@ export default function DirectoryPickerDialog({ open, onPick, onClose }: Props) 
       <div className="dir-picker" role="dialog" aria-modal="true" aria-label="选择目录">
         <div className="dir-picker__head">
           <span className="dir-picker__title">选择目录</span>
-          <button type="button" className="dir-picker__close" onClick={onClose} aria-label="关闭">✕</button>
+          <button type="button" className="dir-picker__close" onClick={onClose} aria-label="关闭"><Icon.X /></button>
         </div>
 
         <div className="dir-picker__path" data-tip={currentPath || '文件系统根'}>

@@ -6,6 +6,7 @@ import {
 } from '../../api/client'
 import type { FeishuChannelStatus } from '../../api/client'
 import feishuLogo from '../../assets/feishu-logo.png'
+import { Icon } from '../Chat/Sidebar'
 
 /**
  * 渠道 Tab（PLAN-CHANNEL-GATEWAY P1）：飞书通道开关、凭证、入站白名单、绑定列表。
@@ -151,7 +152,7 @@ export default function SettingsChannelTab() {
           }}
         >
           <span className="settings-skill__head">
-            <span className={`settings-mcp__chevron ${expanded ? 'settings-mcp__chevron--open' : ''}`}>▸</span>
+            <span className={`settings-mcp__chevron ${expanded ? 'settings-mcp__chevron--open' : ''}`} aria-hidden><Icon.ChevronRight /></span>
             <img src={feishuLogo} alt="" className="settings-channel__logo" />
             <span className="settings-memory__title">飞书通道</span>
           </span>

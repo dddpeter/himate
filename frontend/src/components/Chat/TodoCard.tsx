@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
 import type { TodoItem } from '../../types'
+import { Icon } from './Sidebar'
 import './TodoCard.scss'
 
 /** 时长格式化：s → `Xs`，分 → `Xm Ys`，时 → `Xh Ym`（PLAN-TASK-RAIL §3.4）。 */
@@ -40,7 +41,7 @@ function TodoRow({ item, now }: { item: TodoItem; now: number }) {
         title={item.content}
       >
         <span className="todo-card__state" aria-hidden>
-          {removed ? '×' : item.status === 'completed' ? '✓' : item.status === 'in_progress' ? '◐' : '○'}
+          {removed ? <Icon.X /> : item.status === 'completed' ? <Icon.Check /> : item.status === 'in_progress' ? <Icon.HalfCircle /> : <Icon.Circle />}
         </span>
         {item.priority && !removed && (
           <span className={`todo-card__prio todo-card__prio--${item.priority}`}>
@@ -115,12 +116,12 @@ export default function TodoCard() {
         onClick={() => setCardCollapsed((v) => !v)}
         aria-expanded={!cardCollapsed}
       >
-        <span className="todo-card__head-icon" aria-hidden>✓</span>
+        <span className="todo-card__head-icon" aria-hidden><Icon.Check /></span>
         <span className="todo-card__head-title">任务清单</span>
         {!cardCollapsed && total > 0 && (
           <span className="todo-card__head-count">{done}/{total}</span>
         )}
-        <span className="todo-card__head-chevron" aria-hidden>{cardCollapsed ? '▸' : '▾'}</span>
+        <span className="todo-card__head-chevron" aria-hidden>{cardCollapsed ? <Icon.ChevronRight /> : <Icon.ChevronDown />}</span>
       </button>
 
       {!cardCollapsed && current && (
@@ -149,7 +150,7 @@ export default function TodoCard() {
                 <span className="todo-card__progress-fill" style={{ width: `${(done / total) * 100}%` }} />
               </span>
             )}
-            <span className="todo-card__batch-chev" aria-hidden>{itemsCollapsed ? '▸' : '▾'}</span>
+            <span className="todo-card__batch-chev" aria-hidden>{itemsCollapsed ? <Icon.ChevronRight /> : <Icon.ChevronDown />}</span>
           </button>
           {current.items.length > 0 && !itemsCollapsed && (
             <ul className="todo-card__list">
@@ -178,7 +179,7 @@ export default function TodoCard() {
                 >
                   <span>{`第 ${bNo} 批`}</span>
                   <span className="todo-card__closed-summary">{bDone}/{b.items.length}</span>
-                  <span className="todo-card__closed-chev" aria-hidden>{open ? '▾' : '▸'}</span>
+                  <span className="todo-card__closed-chev" aria-hidden>{open ? <Icon.ChevronDown /> : <Icon.ChevronRight />}</span>
                 </button>
                 {open && (
                   <ul className="todo-card__list todo-card__list--closed">
