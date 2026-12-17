@@ -196,10 +196,17 @@
 }
 
 /* docx：docx-preview 渲染容器，纸感亮底 */
+.file-preview__docx-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  width: 100%;
+}
 .file-preview__docx {
   min-height: 100%;
   padding: 16px;
   background: var(--color-codeblock-bg);
+  flex: 1;
 }
 .file-preview__docx .docx-wrapper {
   background: transparent;

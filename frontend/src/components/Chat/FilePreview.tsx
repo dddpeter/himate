@@ -203,9 +203,15 @@ function DocxView({ url }: { url: string }) {
       cancelled = true
     }
   }, [url])
-  if (state === 'loading') return <div className="file-preview__loading">渲染中…</div>
-  if (state === 'error') return <div className="file-preview__empty">Word 渲染失败，可下载后本地打开。</div>
-  return <div ref={ref} className="file-preview__docx" />
+  // 分层修复（同 PdfView）：容器常驻挂载——若 loading 态条件返回，ref 永不挂载，
+  // 渲染循环 await 后 ref.current 为 null 静默退出，状态永久死锁在「渲染中…」
+  return (
+    <div className="file-preview__docx-shell">
+      {state === 'loading' && <div className="file-preview__loading">渲染中…</div>}
+      {state === 'error' && <div className="file-preview__empty">Word 渲染失败，可下载后本地打开。</div>}
+      <div ref={ref} className="file-preview__docx" />
+    </div>
+  )
 }
 
 /** 字节大小人话化（目录清单的文件列） */
