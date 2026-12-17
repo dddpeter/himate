@@ -142,6 +142,7 @@
   --radius-sm: 6px;
   --radius: 10px;
   --radius-lg: 14px;
+  --radius-xl: 16px;
   --radius-full: 999px;
 
   /* ---- 阴影（暗色深影）---- */
@@ -149,6 +150,8 @@
   --shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
   --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.55);
+  /* 浮卡阴影：亮色主题覆写为 0.05（暗底重影在亮底是脏边） */
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
 
   /* ---- 字体 ---- */
   /* IBM Plex Sans 优先（仅覆盖拉丁/数字/标点，CJK 由 unicode-range 挡在外面
@@ -353,6 +356,7 @@
   --color-scrollbar: rgba(40, 110, 80, 0.22);
   --color-scrollbar-hover: rgba(40, 110, 80, 0.38);
   --shadow-scrim: rgba(15, 23, 42, 0.4);
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
@@ -422,6 +426,7 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
   --color-triad-a: oklch(0.55 0.14 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙（亮底压深档） */
   --color-triad-b: oklch(0.55 0.14 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿（亮底压深档） */
 --color-complement: oklch(0.55 0.14 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（亮底压深档） */
@@ -488,6 +493,7 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
   --color-triad-a: oklch(0.6 0.14 165);          /* 主题橙 45° + 120° ≈ 165° 青绿（亮底压深档） */
   --color-triad-b: oklch(0.6 0.14 285);          /* 主题橙 45° + 240° ≈ 285° 紫（亮底压深档） */
 --color-complement: oklch(0.6 0.14 225);       /* 主题橙 45° + 180° ≈ 225° 青蓝（亮底压深档） */
@@ -682,6 +688,7 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
   --color-triad-a: oklch(0.55 0.13 115);         /* 主题粉 355° + 120° ≈ 115° 绿（亮底压深档） */
   --color-triad-b: oklch(0.55 0.13 235);         /* 主题粉 355° + 240° ≈ 235° 蓝（亮底压深档） */
 --color-complement: oklch(0.55 0.13 175);      /* 主题粉 355° + 180° ≈ 175° 青绿（亮底压深档） */
@@ -748,6 +755,7 @@
 
   --bg-aurora: none; /* 平面化：纯平色底，光斑/网格退役 */
 
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
   --color-triad-a: oklch(0.5 0.14 60);           /* 主题紫 300° + 120° ≈ 60° 黄绿（亮底压深档） */
   --color-triad-b: oklch(0.5 0.14 180);          /* 主题紫 300° + 240° ≈ 180° 青（亮底压深档） */
 --color-complement: oklch(0.5 0.14 120);       /* 主题紫 300° + 180° ≈ 120° 草绿（亮底压深档） */
