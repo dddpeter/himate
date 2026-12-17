@@ -102,11 +102,14 @@
   line-height: 1.5;
 }
 
-/* footer 分列（coworker 同款）：左侧 muted 轻钮「稍后」，右侧主推进「执行计划」 */
+/* footer 按钮组：两个按钮紧挨成一组、整体靠右（同 ConfirmPanel 的 __actions 约定）。
+   不再 space-between 分列卡片两端——「稍后」与「按计划执行」是一组动作，不是对位两端。
+   窄卡放不下时整组折行，不挤压主推进钮。 */
 .plan-exec-panel__footer {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-2);
 }
 
