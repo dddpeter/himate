@@ -259,6 +259,7 @@ public class FilePreviewController {
     /**
      * 目录清单：X-File-Kind: directory + JSON（path/entries/truncated）。
      * 条目分目录在前、文件在后（与 list_dir 工具人话输出同款次序），文件带字节大小；
+     * 每条带创建/修改时间（epoch 毫秒），前端据此展示时间列并提供下载入口；
      * 前端点条目再走本端点——子目录嵌套进下一层清单，文件进常规预览，白名单逐层把关。
      */
     private static ResponseEntity<byte[]> directoryListing(Path dir) {
@@ -274,10 +275,11 @@ public class FilePreviewController {
                 }
                 String name = c.getFileName() == null ? c.toString() : c.getFileName().toString();
                 if (isDir) {
-                    dirs.add("{\"name\":\"" + jsonEscape(name) + "\",\"kind\":\"directory\"}");
+                    dirs.add("{\"name\":\"" + jsonEscape(name) + "\",\"kind\":\"directory\""
+                            + timesJson(c) + "}");
                 } else {
                     files.add("{\"name\":\"" + jsonEscape(name) + "\",\"kind\":\"file\",\"size\":"
-                            + Files.size(c) + "}");
+                            + Files.size(c) + timesJson(c) + "}");
                 }
             }
         } catch (Exception e) {
@@ -294,6 +296,23 @@ public class FilePreviewController {
                 .header("X-File-Name", encodedName)
                 .contentType(MediaType.APPLICATION_JSON)
                 .body(body.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 条目时间戳（epoch 毫秒）：createdAt=创建时间、modifiedAt=修改时间。
+     * 读属性失败（部分文件系统不提供创建时间）时省略该字段，不影响整条清单。
+     */
+    private static String timesJson(Path p) {
+        StringBuilder sb = new StringBuilder();
+        try {
+            sb.append(",\"createdAt\":")
+                    .append(Files.readAttributes(p, java.nio.file.attribute.BasicFileAttributes.class)
+                            .creationTime().toMillis());
+        } catch (Exception ignored) { /* 无创建时间则省略 */ }
+        try {
+            sb.append(",\"modifiedAt\":").append(Files.getLastModifiedTime(p).toMillis());
+        } catch (Exception ignored) { /* 无修改时间则省略 */ }
+        return sb.toString();
     }
 
     /** JSON 字符串转义：反斜杠/引号/控制字符（文件名可含任意合法字符） */

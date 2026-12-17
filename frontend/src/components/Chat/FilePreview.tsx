@@ -51,6 +51,10 @@ export interface DirEntry {
   name: string
   kind: 'file' | 'directory'
   size?: number
+  /** 创建时间（epoch 毫秒）；文件系统不提供时后端省略 */
+  createdAt?: number
+  /** 修改时间（epoch 毫秒） */
+  modifiedAt?: number
 }
 
 export interface PreviewFetch {
@@ -230,6 +234,14 @@ function humanSize(n: number): string {
   return `${v >= 100 ? Math.round(v) : Math.round(v * 10) / 10} ${units[i]}`
 }
 
+/** 时间戳人话化：目录清单的时间列（本地时区，分钟精度） */
+function humanTime(ms?: number): string {
+  if (typeof ms !== 'number' || !Number.isFinite(ms) || ms <= 0) return ''
+  const d = new Date(ms)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+}
+
 /** 目录清单渲染：条目可点击——子目录进下一层清单，文件进常规预览 */
 function DirectoryListing({ data }: { data: PreviewFetch }) {
   const entries = data.entries ?? []
@@ -244,21 +256,56 @@ function DirectoryListing({ data }: { data: PreviewFetch }) {
   return (
     <div className="file-preview__dir">
       {entries.map((e) => (
-        <button
+        <div
           key={`${e.kind}:${e.name}`}
-          type="button"
           className={`file-preview__dir-row ${e.kind === 'directory' ? 'file-preview__dir-row--dir' : ''}`}
           data-tip={e.kind === 'directory' ? '打开目录' : '点击预览'}
+          role="button"
+          tabIndex={0}
           onClick={() => openFilePreview(join(e.name), e.name)}
+          onKeyDown={(ev) => {
+            if (ev.key === 'Enter' || ev.key === ' ') {
+              ev.preventDefault()
+              openFilePreview(join(e.name), e.name)
+            }
+          }}
         >
           <span className="file-preview__dir-icon" aria-hidden="true">{e.kind === 'directory' ? <Icon.Folder /> : <Icon.FileText />}</span>
           <span className="file-preview__dir-name">{e.name}</span>
           <span className="file-preview__dir-size">{e.kind === 'file' && typeof e.size === 'number' ? humanSize(e.size) : ''}</span>
-        </button>
+          <span className="file-preview__dir-time" title="创建时间">{humanTime(e.createdAt)}</span>
+          <span className="file-preview__dir-time" title="修改时间">{humanTime(e.modifiedAt)}</span>
+          {e.kind === 'file' && (
+            <span
+              className="file-preview__dir-dl"
+              role="button"
+              tabIndex={-1}
+              title="下载"
+              aria-label={`下载 ${e.name}`}
+              onClick={(ev) => {
+                // 行本身是「打开预览」，下载图标独立：阻止冒泡避免误开预览
+                ev.stopPropagation()
+                void downloadEntry(join(e.name), e.name)
+              }}
+            >
+              <Icon.Download />
+            </span>
+          )}
+        </div>
       ))}
       {data.truncated && <div className="file-preview__truncated">条目过多，仅显示前 500 项</div>}
     </div>
   )
+}
+
+/** 目录清单里的文件下载：桌面壳=系统另存为对话框；网页=浏览器下载（复用预览字节链路） */
+async function downloadEntry(path: string, filename: string): Promise<void> {
+  try {
+    if (isDesktopShell()) await saveAsViaDesktop(path, filename)
+    else await downloadViaBrowser(path, filename)
+  } catch {
+    // 静默失败：清单行是快捷操作，失败不打断浏览（用户可点开文件再从工具条另存为）
+  }
 }
 
 /** 剪贴板：clipboard API 优先，execCommand 兑底（WebView2 权限拒绝/老路径） */
@@ -397,9 +444,10 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
   return (
     <div className="file-preview__root">
       <div className="file-preview__body">{body}</div>
-      {(toggleable || data.kind === 'text') && (
-        <div className="file-preview__bar">
-          {(data.kind === 'text' || showSource) && (
+      {/* 工具条常驻：任何可预览文件都能另存为/下载（目录除外，无字节可存）；
+          文本类叠加复制/换行，双模式类叠加渲染/源码切换 */}
+      <div className="file-preview__bar">
+        {(data.kind === 'text' || showSource) && (
             <>
               <button
                 type="button"
@@ -438,8 +486,10 @@ export function PreviewBody({ data, downloadUrl }: { data: PreviewFetch; downloa
               </button>
             </div>
           )}
-        </div>
-      )}
+          <div className="file-preview__bar-save">
+            <DownloadButton path={data.kind === 'directory' ? undefined : data.path} filename={data.filename} />
+          </div>
+      </div>
     </div>
   )
 }

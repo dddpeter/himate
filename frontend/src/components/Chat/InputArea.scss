@@ -291,23 +291,23 @@
 /* 观看端身份提示（另一端生成中，R6.3）：输入排队 + 全员刹车可用 */
 .input-area__watching {
   margin: 0 var(--space-4) var(--space-2);
-  padding: 6px 12px;
+  padding: 4px 10px;
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: var(--text-xs);
-  color: var(--color-text-secondary);
-  background: color-mix(in srgb, var(--color-primary) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 25%, transparent);
+  gap: 6px;
+  font-size: calc(var(--text-xs) - 1px);
+  color: var(--color-warning);
+  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 25%, transparent);
   border-radius: var(--radius-md);
 }
 
 .input-area__watching-dot {
-  width: 6px;
-  height: 6px;
+  width: 5px;
+  height: 5px;
   flex: none;
   border-radius: 50%;
-  background: var(--color-primary);
+  background: var(--color-warning);
   animation: breathe 1.4s ease-in-out infinite;
 }
 

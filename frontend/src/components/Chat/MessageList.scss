@@ -75,6 +75,7 @@
 .message-list__back-bottom,
 .message-list__back-turn {
   position: sticky;
+  z-index: 10; /* 高于消息气泡内的 positioned 元素（代码块工具条/TodoCard 等），否则吸底浮标被内容盖住 */
   align-self: flex-end;
   margin-right: 8px;
   width: 34px;

@@ -1,6 +1,10 @@
 /**
  * XLSX 渲染器样式：工作表切换条 + 固定列号/行号表格 + 虚拟化轻量方案（滚动容器）。
- * 令牌引用全局主题，不硬编码颜色。
+ * 【2026-12-17 师兄定案】表格固定浅色纸面（Excel 观感），不随主题变深——
+ * 本组件是「组件样式不硬编码颜色」约定的例外，色板刻意固定：
+ * 暗色主题的浅字/浅边框令牌在浅底上不可见，故文字边框一并固定深色系。
+ * 历史坑：前身误用不存在的 --border-color/--text-secondary 变量名，全走 fallback；
+ * 2026-12-17 曾改为 --color-codeblock-bg 深底被师兄否决（"不要深色"）。
  */
 
 .xlsx-view {
@@ -8,14 +12,15 @@
   flex-direction: column;
   min-height: 0;
   height: 100%;
+  position: relative; /* copied 浮条定位锚点 */
 
   &__sheetbar {
     display: flex;
     flex-wrap: wrap;
     gap: 4px;
     padding: 8px 12px;
-    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
-    background: var(--preview-code-bg, transparent);
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+    background: #f6f7f9;
     flex-shrink: 0;
   }
 
@@ -24,18 +29,20 @@
     border: 1px solid transparent;
     border-radius: 4px;
     background: transparent;
-    color: var(--text-secondary, #888);
+    color: #888;
     cursor: pointer;
     font-size: 12px;
 
     &:hover {
-      background: var(--hover-bg, rgba(128, 128, 128, 0.12));
+      background: rgba(128, 128, 128, 0.12);
+      color: #24292f;
     }
 
     &--active {
-      background: var(--accent-soft, rgba(88, 140, 255, 0.12));
-      color: var(--accent-color, #588cff);
-      border-color: var(--accent-color, #588cff);
+      background: rgba(88, 140, 255, 0.14);
+      color: #3b6fe0;
+      border-color: rgba(88, 140, 255, 0.55);
+      font-weight: 500;
     }
   }
 
@@ -44,24 +51,65 @@
     overflow: auto;
     min-height: 0;
     position: relative;
+    background: #fff;
   }
 
   &__table {
     border-collapse: collapse;
     font-size: 12px;
-    font-family: var(--preview-code-font, ui-monospace, monospace);
+    font-family: var(--font-mono, ui-monospace, monospace);
     font-variant-numeric: tabular-nums;
+    color: #24292f;
+    user-select: none; /* Excel 式选格不选文本，复制走 Ctrl+C 的 TSV 链路 */
   }
 
-  /* 列号表头与行号列：定位式 sticky，避免 scroll 时丢坐标 */
+  /* ===== Excel 式选区高亮（浅蓝底，固定浅色板）===== */
+  &__cell--sel {
+    background: rgba(88, 140, 255, 0.16);
+  }
+
+  /* 焦点格：主色描边（双线感），非选区尾格也有（单击即是 1 格选区） */
+  &__cell--focus {
+    outline: 2px solid #3b6fe0;
+    outline-offset: -2px;
+    position: relative;
+    z-index: 1;
+  }
+
+  /* 行列号表头选中态（整行/整列选中时联动高亮，Excel 同款） */
+  &__head--sel {
+    background: #d8e4fd !important;
+    color: #3b6fe0 !important;
+  }
+
+  /* 复制成功提示：右下角浮出，2 秒自动消失 */
+  &__copied {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    padding: 4px 10px;
+    border-radius: 4px;
+    background: #24292f;
+    color: #fff;
+    font-size: 12px;
+    pointer-events: none;
+    animation: xlsx-copied-in 0.15s ease-out;
+  }
+
+  @keyframes xlsx-copied-in {
+    from { opacity: 0; transform: translateY(4px); }
+    to { opacity: 1; transform: translateY(0); }
+  }
+
+  /* 列号表头与行号列：定位式 sticky，避免 scroll 时丢坐标（实色底盖住下层内容） */
   &__corner {
     position: sticky;
     top: 0;
     left: 0;
     z-index: 3;
-    background: var(--preview-code-bg, #f6f7f9);
-    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
-    border-right: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: #f1f3f5;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+    border-right: 1px solid rgba(128, 128, 128, 0.25);
     min-width: 44px;
   }
 
@@ -69,11 +117,11 @@
     position: sticky;
     top: 0;
     z-index: 2;
-    background: var(--preview-code-bg, #f6f7f9);
-    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: #f1f3f5;
+    border-bottom: 1px solid rgba(128, 128, 128, 0.25);
     padding: 2px 6px;
     text-align: center;
-    color: var(--text-secondary, #888);
+    color: #57606a;
     white-space: nowrap;
   }
 
@@ -81,18 +129,18 @@
     position: sticky;
     left: 0;
     z-index: 1;
-    background: var(--preview-code-bg, #f6f7f9);
-    border-right: 1px solid var(--border-color, rgba(128, 128, 128, 0.25));
+    background: #f1f3f5;
+    border-right: 1px solid rgba(128, 128, 128, 0.25);
     text-align: right;
     padding: 2px 6px;
-    color: var(--text-secondary, #888);
+    color: #57606a;
     white-space: nowrap;
     min-width: 44px;
   }
 
   &__cell {
-    border-bottom: 1px solid var(--border-color, rgba(128, 128, 128, 0.15));
-    border-right: 1px solid var(--border-color, rgba(128, 128, 128, 0.12));
+    border-bottom: 1px solid rgba(128, 128, 128, 0.15);
+    border-right: 1px solid rgba(128, 128, 128, 0.12);
     padding: 2px 8px;
     white-space: pre;
     max-width: 320px;
@@ -109,6 +157,6 @@
   &__more {
     padding: 6px 12px;
     font-size: 12px;
-    color: var(--text-secondary, #888);
+    color: #888;
   }
 }

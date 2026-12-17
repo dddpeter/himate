@@ -110,6 +110,17 @@
   text-overflow: ellipsis;
 }
 
+/* tab 前置图标：currentColor 继承 tab 文字色（普通态 secondary、激活态主色），随主题走 */
+.file-dock__tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  opacity: 0.82;
+}
+.file-dock__tab--active .file-dock__tab-icon {
+  opacity: 1;
+}
+
 .file-dock__tab-close {
   border: none;
   background: none;

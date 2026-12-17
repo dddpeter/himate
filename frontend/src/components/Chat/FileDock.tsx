@@ -3,6 +3,7 @@ import { usePreviewStore } from '../../stores/previewStore'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchPreview, PreviewBody } from './FilePreview'
 import { Icon } from './Sidebar'
+import { DockTabIcon } from './dockTabIcon'
 import type { PreviewFetch } from './FilePreview'
 import './FileDock.scss';
 
@@ -88,6 +89,7 @@ function DockChrome() {
             data-tip={t.path}
             onClick={() => setActiveTab(t.id)}
           >
+            <DockTabIcon path={t.path} />
             <span className="file-dock__tab-name">{t.filename}</span>
             <button
               type="button"

@@ -1,0 +1,6 @@
+# 外链打开：聊天气泡/预览里的 http(s)/mailto 链接交系统默认应用打开。
+# 同 save-file-as：远程来源下 app 自定义命令必须显式声明 permission 才能过 ACL。
+[[permission]]
+identifier = "allow-open-external"
+description = "Enables the open_external command without any pre-configured scope."
+commands.allow = ["open_external"]

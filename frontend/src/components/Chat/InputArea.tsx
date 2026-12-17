@@ -753,6 +753,14 @@ export default function InputArea() {
         </div>
       )}
 
+      {/* 观看端身份提示（R6.3）：另一端在生成，本端只读观看——置于快捷动作行上方 */}
+      {isViewer && (
+        <div className="input-area__watching" role="status">
+          <span className="input-area__watching-dot" aria-hidden />
+          <span>正在观看 · 另一端生成中{activeStream?.kind === 'media' ? '（媒体生成）' : ''}</span>
+        </div>
+      )}
+
       {/* 快捷动作行（原侧边栏「快捷操作」迁来）：点击填入输入框。doc 与「上传文档」按钮重复，不渲染 */}
       <div className="input-area__quick">
         {QUICK_ACTIONS.filter((a) => a.key !== 'doc').map((a) => (
@@ -773,14 +781,6 @@ export default function InputArea() {
       {steerNotice && (
         <div className="input-area__steer-notice" role="status">
           {steerNotice}
-        </div>
-      )}
-
-      {/* 观看端身份提示（R6.3）：另一端在生成，本端只读观看——输入排队、停止全员可用 */}
-      {isViewer && (
-        <div className="input-area__watching" role="status">
-          <span className="input-area__watching-dot" aria-hidden />
-          <span>正在观看 · 另一端生成中{activeStream?.kind === 'media' ? '（媒体生成）' : ''}</span>
         </div>
       )}
 

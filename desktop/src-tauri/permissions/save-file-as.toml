@@ -1,0 +1,7 @@
+# 预览面板「另存为」：页面把预览字节 base64 过 IPC 交给壳，壳弹系统保存对话框写盘。
+# 桌面壳的主窗口加载的是后端伺服的 UI（http://127.0.0.1:18089 起），属远程来源，
+# Tauri 对远程来源强制过 ACL——未声明 permission 的 app 自定义命令一律被拒。
+[[permission]]
+identifier = "allow-save-file-as"
+description = "Enables the save_file_as command without any pre-configured scope."
+commands.allow = ["save_file_as"]
