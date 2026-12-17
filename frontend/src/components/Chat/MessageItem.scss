@@ -8,6 +8,7 @@
   --avatar-size: 36px;
   --avatar-gap: 10px;
   display: block;
+  position: relative;
   padding: 5px 0 11px;
   max-width: 100%;
   animation: msg-in 0.18s ease-out;
@@ -224,6 +225,9 @@
 /* 悬停整条消息（含气泡下方动作区自身）保持可见 */
 .message-item:hover .message-bubble__actions,
 .message-bubble__actions:hover { opacity: 1; }
+/* 悬停的消息整行抬到后续消息之上：动作条不再被下一条 meta 行（头像+名称）遮住。
+   仅悬停态抬升（移开即恢复），不设固定基值，避免与 ConfirmPanel/TaskRail 等浮层抢层级 */
+.message-item:hover { z-index: 2; }
 /* 用户气泡的动作条跟随三角对位色（区别于 assistant 气泡的 H+240° 色） */
 .message-item--user .message-bubble__action {
   color: var(--color-triad-a);
@@ -237,11 +241,13 @@
   padding: 0 6px;
   font-size: var(--text-xs);
   font-family: inherit;
-  /* 无底无边的轻量图标：主题色稍浅（75% 不显突兀），hover 回到全饱和 */
+  /* 主题色稍浅（75% 不显突兀），hover 回到全饱和；不透明底 + 圆角：hover 抬升整行后
+     动作条会短暂压在下一条 meta 行上，无底透明图标显杂乱，实底 chip 保证可读 */
   color: var(--color-primary);
   opacity: 0.75;
-  background: transparent;
+  background: var(--color-surface);
   border: none;
+  border-radius: 6px;
   cursor: pointer;
 }
 .message-bubble__action:hover {

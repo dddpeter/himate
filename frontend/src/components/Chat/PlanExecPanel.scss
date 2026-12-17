@@ -8,15 +8,30 @@
 }
 
 .plan-exec-panel__card {
+  position: relative;
   padding: var(--space-3) var(--space-4);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+  border: 1px solid color-mix(in srgb, var(--color-primary) 28%, var(--color-border));
   border-radius: var(--radius-lg);
-  background: var(--color-surface);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25);
+  /* 主色轻染底：执行卡是「计划就绪，要不要动手」的流程推进卡（非危险审批），
+     整卡带主色倾向而不是一块灰板 */
+  background: color-mix(in srgb, var(--color-primary) 7%, var(--color-surface));
+  box-shadow: var(--shadow);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   animation: plan-exec-panel-in 160ms ease-out;
+}
+
+/* 主色左竖条：推进方向感；overflow:hidden 让其贴合圆角，不占文档流 */
+.plan-exec-panel__card::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background: var(--color-primary);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -45,6 +60,12 @@
 .plan-exec-panel__badge {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: var(--radius-sm);
+  background: var(--color-primary-light);
   font-size: var(--text-sm);
 }
 
@@ -56,8 +77,12 @@
 
 .plan-exec-panel__mode {
   margin-left: auto;
+  padding: 1px var(--space-2);
+  border-radius: var(--radius-full);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-2);
   font-size: var(--text-xs);
-  color: var(--color-faint);
+  color: var(--color-text-secondary);
   font-variant-numeric: tabular-nums;
 }
 
@@ -85,12 +110,15 @@
   transition: background 120ms ease;
 }
 
+/* 主推进动作：实心主色（与 ghost 次按钮拉开权重）；前景用 --color-bg 随主题翻转保对比 */
 .plan-exec-panel__btn--exec {
-  background: var(--color-primary-light);
-  border-color: color-mix(in srgb, var(--color-primary) 40%, transparent);
-  color: var(--color-text);
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-bg);
+  font-weight: 600;
 }
 
 .plan-exec-panel__btn--exec:hover {
-  background: color-mix(in srgb, var(--color-primary) 22%, transparent);
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
