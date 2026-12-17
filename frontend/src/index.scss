@@ -77,6 +77,8 @@
   /* ---- 边框（亮色半透明，暗底保持辨识度）---- */
   --color-border: rgba(150, 166, 220, 0.16);
   --color-border-light: rgba(150, 166, 220, 0.09);
+  /* 强边框：亮色主题加深（虚线容器等弱边框需要辨识度时用；暗色与普通边框同值） */
+  --color-border-strong: rgba(150, 166, 220, 0.16);
 
   /* ---- accent：电光克莱因蓝（IKB 血统，暗底提亮）---- */
   --color-primary: oklch(0.63 0.205 262);      /* ≈ #4d7cff */
@@ -190,6 +192,7 @@
 
   --color-border: rgba(230, 180, 150, 0.16);
   --color-border-light: rgba(230, 180, 150, 0.09);
+  --color-border-strong: rgba(230, 180, 150, 0.16);
 
   --color-primary: oklch(0.67 0.19 45);
   --color-primary-hover: oklch(0.72 0.18 45);
@@ -254,6 +257,7 @@
 
   --color-border: rgba(150, 220, 185, 0.16);
   --color-border-light: rgba(150, 220, 185, 0.09);
+  --color-border-strong: rgba(150, 220, 185, 0.16);
 
   --color-primary: oklch(0.7 0.17 162);        /* 翡翠绿（暗底提亮） */
   --color-primary-hover: oklch(0.75 0.16 162);
@@ -320,6 +324,8 @@
 
   --color-border: rgba(40, 110, 80, 0.18);
   --color-border-light: rgba(40, 110, 80, 0.1);
+  /* 亮色虚线框等弱边框需辨识度，strong 档加深 */
+  --color-border-strong: rgba(40, 110, 80, 0.32);
 
   --color-primary: oklch(0.55 0.14 162);       /* 亮底加深保对比 */
   --color-primary-hover: oklch(0.5 0.14 162);  /* 亮底 hover 走深不走浅 */
@@ -387,6 +393,7 @@
 
   --color-border: rgba(59, 76, 133, 0.18);
   --color-border-light: rgba(59, 76, 133, 0.1);
+  --color-border-strong: rgba(59, 76, 133, 0.32);
 
   --color-primary: oklch(0.55 0.2 262);        /* 亮底加深保对比 */
   --color-primary-hover: oklch(0.5 0.2 262);   /* 亮底 hover 走深不走浅 */
@@ -454,6 +461,7 @@
 
   --color-border: rgba(133, 90, 60, 0.18);
   --color-border-light: rgba(133, 90, 60, 0.1);
+  --color-border-strong: rgba(133, 90, 60, 0.32);
 
   --color-primary: oklch(0.56 0.19 45);
   --color-primary-hover: oklch(0.51 0.19 45);
@@ -519,6 +527,7 @@
 
   --color-border: rgba(240, 170, 205, 0.16);
   --color-border-light: rgba(240, 170, 205, 0.09);
+  --color-border-strong: rgba(240, 170, 205, 0.16);
 
   --color-primary: oklch(0.67 0.2 355);        /* 玫瑰粉（暗底提亮） */
   --color-primary-hover: oklch(0.72 0.19 355);
@@ -583,6 +592,7 @@
 
   --color-border: rgba(200, 175, 240, 0.16);
   --color-border-light: rgba(200, 175, 240, 0.09);
+  --color-border-strong: rgba(200, 175, 240, 0.16);
 
   --color-primary: oklch(0.66 0.19 300);       /* 紫罗兰（暗底提亮） */
   --color-primary-hover: oklch(0.71 0.18 300);
@@ -649,6 +659,7 @@
 
   --color-border: rgba(150, 60, 105, 0.18);
   --color-border-light: rgba(150, 60, 105, 0.1);
+  --color-border-strong: rgba(150, 60, 105, 0.32);
 
   --color-primary: oklch(0.53 0.2 355);        /* 亮底加深保对比（4.78:1，实测算得） */
   --color-primary-hover: oklch(0.48 0.2 355);  /* 亮底 hover 走深不走浅 */
@@ -716,6 +727,7 @@
 
   --color-border: rgba(105, 70, 160, 0.18);
   --color-border-light: rgba(105, 70, 160, 0.1);
+  --color-border-strong: rgba(105, 70, 160, 0.32);
 
   --color-primary: oklch(0.5 0.18 300);        /* 亮底加深保对比（紫罗兰 #9333EA 档） */
   --color-primary-hover: oklch(0.46 0.18 300);

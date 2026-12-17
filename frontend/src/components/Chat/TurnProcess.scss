@@ -5,7 +5,8 @@
    可读性由用户的字号设置自己兜底（评审 12px 线约束的是静态 token，不约束比例值）。 */
 .turn-process {
   background: var(--color-surface-2, rgba(128, 128, 128, 0.06));
-  border: 1px dashed var(--color-border);
+  /* 亮色主题虚线外框用 strong 档（0.18 太淡），暗色同普通边框观感不变 */
+  border: 1px dashed var(--color-border-strong, var(--color-border));
   border-radius: 8px;
   overflow: hidden;
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
@@ -94,11 +95,15 @@
 }
 
 /* ===== 块流：思考/工具/技能交替平铺的容器（替代旧二层缩进 body） ===== */
+/* 独立底色：原为透明（继承外框 surface-2），状态行与块流糊在一起分不出区域。
+   底色由 --color-text 混入 --color-bg 派生：亮色自动压深（沉入），暗色自动提亮
+   （内容区凸出），两端都有一层可辨差异，且随主题色相自动跟随，无需新增令牌。 */
 .turn-process__flow {
   display: flex;
   flex-direction: column;
   padding: 4px 8px 8px;
   gap: 3px;
+  background: color-mix(in srgb, var(--color-text) 5%, var(--color-bg));
 }
 
 /* （flow 内占位已撤：九宫格占位改在气泡内承载，避免双 spinner，2026-12-11） */
