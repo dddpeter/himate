@@ -104,14 +104,19 @@ export function PdfView({ url }: { url: string }) {
     }
   }, [url])
 
-  if (state === 'loading') return <div className="file-preview__loading">渲染中…</div>
-  if (state === 'error') {
-    return (
-      <div className="file-preview__empty">
-        <p>PDF 渲染失败：{errMsg || '文件可能已损坏或加密'}</p>
-        <p className="pdf-view__hint">可下载后用本地阅读器打开。</p>
-      </div>
-    )
-  }
-  return <div ref={wrapRef} className="pdf-view" />
+  // 渲染容器与 React 状态解耦：canvas 由渲染循环命令式追加，React 只管 loading/error
+  // 提示层。提示若放进 ref 容器，replaceChildren 会清掉 React 管理的节点，
+  // 后续 setState 卸载时 removeChild 抛 NotFoundError 崩掉整个组件树。
+  return (
+    <div className="pdf-view">
+      {state === 'loading' && <div className="file-preview__loading">渲染中…</div>}
+      {state === 'error' && (
+        <div className="file-preview__empty">
+          <p>PDF 渲染失败：{errMsg || '文件可能已损坏或加密'}</p>
+          <p className="pdf-view__hint">可下载后用本地阅读器打开。</p>
+        </div>
+      )}
+      <div ref={wrapRef} className="pdf-view__pages" />
+    </div>
+  )
 }
