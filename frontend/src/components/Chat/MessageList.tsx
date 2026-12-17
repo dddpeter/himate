@@ -118,6 +118,11 @@ export default function MessageList() {
   const activeNowRef = useRef(false)
   /** 合帧跳底的 rAF 句柄：一帧内多次消息变更合并成一次 scrollTop 写 */
   const rafRef = useRef<number | undefined>(undefined)
+  /** 进会话跳底后的结算循环句柄：WebKitGTK 无 scroll anchoring（Chrome 有，2026-12-17 探针实证），
+   *  跳底那一刻视口外消息还是 content-visibility 的 120px 估算高度，跳完真实高度替换估算、
+   *  scrollHeight 暴涨（实测 4808→12467），scrollTop 原地不动 = 落点停在半路，且「内容变高」
+   *  不产生 scroll 事件、handleScroll 无从补救——必须跳完后逐帧复核再补跳 */
+  const settleRafRef = useRef<number | undefined>(undefined)
   /** 挂 5s 静置定时器（幂等：已有定时器不重复挂；handleScroll 每次滚动先清后挂） */
   const armIdleTimer = () => {
     if (idleTimerRef.current !== undefined) return
@@ -135,6 +140,7 @@ export default function MessageList() {
   useEffect(() => () => {
     window.clearTimeout(idleTimerRef.current)
     if (rafRef.current !== undefined) window.cancelAnimationFrame(rafRef.current)
+    if (settleRafRef.current !== undefined) window.cancelAnimationFrame(settleRafRef.current)
   }, [])
 
   // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
@@ -186,6 +192,27 @@ export default function MessageList() {
     })
   }
 
+  /** 跳底结算循环：每帧复核距底，仍 >2px 且用户未上滑就补跳。上限 20 帧
+   *  （估算高度在视口推进中陆续替换，通常 3-5 帧收敛；20 帧兜底防极端长会话）。
+   *  用户上滑（stick=false）立即终止——不给「往上翻历史」的用户硬拽。
+   *  帧间静默跳底不写 lastJumpAtRef 以外的状态，与 lastJumpAtRef 100ms 静默窗口
+   *  配合，补跳触发的 scroll 事件不会把 stick 误判成 false。 */
+  const settleToBottom = () => {
+    if (settleRafRef.current !== undefined) return
+    let frames = 0
+    const step = () => {
+      settleRafRef.current = undefined
+      frames++
+      const el = bottomRef.current?.parentElement?.parentElement
+      const dist = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0
+      if (frames <= 20 && stickToBottom.current && dist > 2) {
+        jumpToBottom()
+        settleRafRef.current = window.requestAnimationFrame(step)
+      }
+    }
+    settleRafRef.current = window.requestAnimationFrame(step)
+  }
+
   /** 进入会话与回合开始的跳底（useLayoutEffect：绘制前执行，用户看不到中间态）。
    *  进会话：无条件瞬时跳底并恢复跟随——旧逻辑靠「消息条数变化」顺带滚动，两个会话
    *  条数相同时不触发，从会话列表进来就停在顶部；已停止与正在运行的会话都走这里。
@@ -210,6 +237,10 @@ export default function MessageList() {
     setShowBackToBottom(false)
     lastCount.current = messages.length
     jumpToBottom()
+    // WebKitGTK 无 scroll anchoring：跳底时视口外消息还是 120px 估算高度，真实高度
+    // 替换后 scrollHeight 暴涨把落点顶离底部且无 scroll 事件可依（Chrome 探针实证），
+    // 追加逐帧结算补跳；Chrome 有 anchoring 时 dist≈0，循环当帧即收敛，无害
+    settleToBottom()
     // messages.length 不入 deps：跳底读的是本次提交的 DOM，消息数变化由下方跟随 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, activeNow, sessionEnterTick])
