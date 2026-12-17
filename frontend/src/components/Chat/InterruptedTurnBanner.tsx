@@ -4,7 +4,7 @@ import type { InterruptedTurn } from '../../types'
 import './InterruptedTurnBanner.scss';
 
 /**
- * 会话中断横幅：上次回复因进程重启/崩溃被打断（服务端启动对账标记为 INTERRUPTED）时，
+ * 会话中断恢复卡：上次回复因进程重启/崩溃被打断（服务端启动对账标记为 INTERRUPTED）时，
  * 在输入区上方提示并提供两种补救：「从断点继续」（默认主按钮，不重跑——透传回合 id，
  * 服务端按存档家族直派原链路并绕过意图重分类，走 resume-turn 事件通道）与
  * 「重新发送」（原消息从零重跑，进度无法判断时用，走 quick-send 与提示词模板同链路）。
@@ -49,34 +49,50 @@ export default function InterruptedTurnBanner({ sessionId }: { sessionId: string
   const resumable = turn.family === 'chat' || turn.family === 'research'
 
   return (
-    <div className="interrupted-banner" role="status">
-      <span className="interrupted-banner__dot" aria-hidden="true" />
-      <span className="interrupted-banner__text">
-        上次回复在{turn.rounds > 0 ? `第 ${turn.rounds} 轮` : '开始后不久'}被中断（应用重启所致）
-      </span>
-      {resumable && (
-        <button
-          type="button"
-          className="interrupted-banner__action interrupted-banner__action--primary"
-          onClick={resume}
-        >
-          从断点继续
-        </button>
-      )}
-      {turn.userMessage.trim() && (
-        <button type="button" className="interrupted-banner__action" onClick={resend}>
-          重新发送
-        </button>
-      )}
-      <button
-        type="button"
-        className="interrupted-banner__dismiss"
-        onClick={() => setDismissedId(turn.id)}
-        aria-label="忽略"
-        data-tip="忽略"
-      >
-        ×
-      </button>
-    </div>
+    <section className="interrupted-banner" role="status" aria-label="会话中断恢复">
+      <div className="interrupted-banner__card">
+        <div className="interrupted-banner__head">
+          <span className="interrupted-banner__badge">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 1.5 13.5 3.6v4.1c0 3.4-2.3 5.9-5.5 6.8-3.2-.9-5.5-3.4-5.5-6.8V3.6L8 1.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              <path d="m8 5.2v3.6m0 2.6v.1" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+            </svg>
+            回合被中断
+          </span>
+          <button
+            type="button"
+            className="interrupted-banner__dismiss"
+            onClick={() => setDismissedId(turn.id)}
+            aria-label="忽略"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+            </svg>
+          </button>
+        </div>
+        <p className="interrupted-banner__text">
+          上次回复在{turn.rounds > 0 ? `第 ${turn.rounds} 轮` : '开始后不久'}被中断（应用重启所致）
+        </p>
+        <div className="interrupted-banner__footer">
+          {turn.userMessage.trim() && (
+            <button type="button" className="interrupted-banner__action" onClick={resend}>
+              重新发送
+            </button>
+          )}
+          {resumable && (
+            <button
+              type="button"
+              className="interrupted-banner__action interrupted-banner__action--primary"
+              onClick={resume}
+              aria-label="从断点继续"
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
   )
 }

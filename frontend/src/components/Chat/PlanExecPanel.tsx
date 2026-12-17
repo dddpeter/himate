@@ -46,25 +46,34 @@ export default function PlanExecPanel() {
     <section className="plan-exec-panel" role="status" aria-label="计划执行确认">
       <div className="plan-exec-panel__card">
         <div className="plan-exec-panel__head">
-          <span className="plan-exec-panel__badge" aria-hidden>📋</span>
-          <span className="plan-exec-panel__title">计划已就绪</span>
+          <span className="plan-exec-panel__badge">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M8 1.5 13.5 3.6v4.1c0 3.4-2.3 5.9-5.5 6.8-3.2-.9-5.5-3.4-5.5-6.8V3.6L8 1.5Z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+              <path d="m5.7 7.9 1.6 1.6 3-3.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+            计划已就绪
+          </span>
           <span className="plan-exec-panel__mode">plan → craft</span>
         </div>
         <p className="plan-exec-panel__desc">助手已给出执行计划。是否切换到自由执行（craft）并按计划动手？</p>
-        <div className="plan-exec-panel__actions">
+        <div className="plan-exec-panel__footer">
+          <button
+            type="button"
+            className="plan-exec-panel__btn plan-exec-panel__btn--later"
+            onClick={onDismiss}
+          >
+            稍后（继续讨论）
+          </button>
+          {/* 主推进钮（coworker ask-user 同款）：实心圆形箭头钮 */}
           <button
             type="button"
             className="plan-exec-panel__btn plan-exec-panel__btn--exec"
             onClick={onExec}
+            aria-label="执行计划"
           >
-            执行计划
-          </button>
-          <button
-            type="button"
-            className="plan-exec-panel__btn"
-            onClick={onDismiss}
-          >
-            稍后（继续讨论）
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
           </button>
         </div>
       </div>

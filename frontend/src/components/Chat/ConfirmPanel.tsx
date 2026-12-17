@@ -9,8 +9,8 @@ import './ConfirmPanel.scss';
  * 滚走看不见，2026-12-09 重设计）。危险命令/敏感文件写确认的唯一交互面：
  * 工具行只留「等待确认」徽标，折叠体里的 ConfirmBox 已删除。
  *
- * <p>多确认项（2026-12-09）：服务端可能同时挂多条（并行工具/多会话），卡片上方一排
- * 胶囊（确认 1/2/N）切换，单卡逐条回执——对标 hqins-coworker 的 AgentAskUser 胶囊行。
+ * <p>多确认项（2026-12-16 翻页导航改版）：服务端可能同时挂多条（并行工具/多会话），
+ * 卡头右侧 ‹ 1/N › 逐条切换 + X 拒绝当前（coworker ask-user 翻页导航同款），单卡逐条回执。
  *
  * <p>数据源双通道：①SSE confirm_required 即时入队（attachConfirm 同步挂工具行徽标）；
  * ②每 3 秒 + 窗口聚焦的服务端对账——SSE 是 fire-and-forget，断线/刷新/晚接入收不到，
@@ -123,23 +123,6 @@ export default function ConfirmPanel() {
 
   return (
     <section className="confirm-panel" role="alertdialog" aria-label="确认敏感操作">
-      {queue.length > 1 && (
-        <nav className="confirm-panel__tabs" aria-label="待确认操作列表">
-          {queue.map((c, i) => (
-            <button
-              key={c.confirmId}
-              type="button"
-              className={`confirm-panel__tab ${c.confirmId === selected.confirmId ? 'confirm-panel__tab--active' : ''}`}
-              onClick={() => {
-                setSelectedId(c.confirmId)
-                setError(null)
-              }}
-            >
-              确认 {i + 1}
-            </button>
-          ))}
-        </nav>
-      )}
       <div className="confirm-panel__card">
         <div className="confirm-panel__head">
           <span className="confirm-panel__badge">
@@ -150,39 +133,52 @@ export default function ConfirmPanel() {
             需要确认
           </span>
           <span className="confirm-panel__kind">{kindLabel}</span>
-          {queue.length > 1 && (
-            <span className="confirm-panel__count">
-              {index + 1}/{queue.length}
-            </span>
-          )}
+          {/* 翻页导航（coworker ask-user 同款）：‹ 1/N › 逐条切换，X = 拒绝当前项 */}
+          <nav className="confirm-panel__pager" aria-label="待确认操作翻页">
+            <button
+              type="button"
+              className="confirm-panel__pager-btn"
+              aria-label="上一条"
+              disabled={index === 0 || busy}
+              onClick={() => {
+                setSelectedId(queue[index - 1].confirmId)
+                setError(null)
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m15 18-6-6 6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <span className="confirm-panel__pager-count">{index + 1}/{queue.length}</span>
+            <button
+              type="button"
+              className="confirm-panel__pager-btn"
+              aria-label="下一条"
+              disabled={index === queue.length - 1 || busy}
+              onClick={() => {
+                setSelectedId(queue[index + 1].confirmId)
+                setError(null)
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="m9 18 6-6-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              className="confirm-panel__pager-btn confirm-panel__pager-btn--deny"
+              aria-label="拒绝当前"
+              disabled={busy || expired}
+              onClick={() => settle(false)}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+              </svg>
+            </button>
+          </nav>
         </div>
         <code className="confirm-panel__target">{selected.command ?? selected.description}</code>
-        <div className="confirm-panel__actions">
-          <button
-            type="button"
-            className="confirm-panel__btn confirm-panel__btn--allow"
-            disabled={busy || expired}
-            onClick={() => settle(true)}
-          >
-            {busy ? '提交中…' : '允许'}
-          </button>
-          <button
-            type="button"
-            className="confirm-panel__btn confirm-panel__btn--allow-all"
-            disabled={busy || expired}
-            title="本回合内该会话的所有确认请求不再弹卡，直接放行（新回合恢复弹卡）"
-            onClick={() => settle(true, true)}
-          >
-            本轮全部放行
-          </button>
-          <button
-            type="button"
-            className="confirm-panel__btn confirm-panel__btn--deny"
-            disabled={busy || expired}
-            onClick={() => settle(false)}
-          >
-            拒绝
-          </button>
+        <div className="confirm-panel__footer">
           <span className="confirm-panel__timeout">
             {expired
               ? '已超时自动拒绝，该操作未执行'
@@ -190,6 +186,33 @@ export default function ConfirmPanel() {
                 ? `剩余 ${remain} 秒，超时自动拒绝`
                 : '超时自动拒绝'}
           </span>
+          <div className="confirm-panel__actions">
+            <button
+              type="button"
+              className="confirm-panel__btn confirm-panel__btn--deny"
+              disabled={busy || expired}
+              onClick={() => settle(false)}
+            >
+              拒绝
+            </button>
+            <button
+              type="button"
+              className="confirm-panel__btn confirm-panel__btn--allow"
+              disabled={busy || expired}
+              onClick={() => settle(true)}
+            >
+              {busy ? '提交中…' : '允许'}
+            </button>
+            <button
+              type="button"
+              className="confirm-panel__btn confirm-panel__btn--allow-all"
+              disabled={busy || expired}
+              title="本回合内该会话的所有确认请求不再弹卡，直接放行（新回合恢复弹卡）"
+              onClick={() => settle(true, true)}
+            >
+              本轮全部放行
+            </button>
+          </div>
         </div>
         {shownError && <div className="confirm-panel__error">{shownError}</div>}
       </div>
