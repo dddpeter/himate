@@ -1,4 +1,5 @@
 import { useChatStore } from '../../stores/chatStore'
+import './PlanExecPanel.scss'
 
 /** 后端 plan 模式 system 提示约定的收尾标记（AssistantRegistry PLAN 注入段落）。 */
 const PLAN_END_MARKER = '计划结束'
@@ -55,7 +56,7 @@ export default function PlanExecPanel() {
           </span>
           <span className="plan-exec-panel__mode">plan → craft</span>
         </div>
-        <p className="plan-exec-panel__desc">助手已给出执行计划。是否切换到自由执行（craft）并按计划动手？</p>
+        <p className="plan-exec-panel__desc">计划已写好，可以开始执行了。执行时会切换到自由模式。</p>
         <div className="plan-exec-panel__footer">
           <button
             type="button"
@@ -64,15 +65,15 @@ export default function PlanExecPanel() {
           >
             稍后（继续讨论）
           </button>
-          {/* 主推进钮（coworker ask-user 同款）：实心圆形箭头钮 */}
+          {/* 主推进钮：主色 pill + 明确动作文字，一眼可认 */}
           <button
             type="button"
             className="plan-exec-panel__btn plan-exec-panel__btn--exec"
             onClick={onExec}
-            aria-label="执行计划"
           >
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+            按计划执行
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+              <path d="M5 12h14m-6-6 6 6-6 6" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
             </svg>
           </button>
         </div>
