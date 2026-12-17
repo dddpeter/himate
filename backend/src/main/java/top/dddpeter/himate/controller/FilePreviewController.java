@@ -400,9 +400,61 @@ public class FilePreviewController {
             // txt/log/json/yaml/代码等一律 text：前端代码高亮展示
             case "txt", "log", "json", "xml", "yml", "yaml", "csv", "ini", "conf",
                  "java", "kt", "ts", "tsx", "js", "jsx", "py", "go", "rs", "c", "h", "cpp",
-                 "cs", "sh", "bat", "ps1", "sql", "css", "toml", "properties", "gradle" -> "text";
-            default -> "binary";
+                 "cs", "sh", "bat", "ps1", "sql", "css", "toml", "properties", "gradle",
+                 // 2026-12-17 补：常见文本后缀曾一律落 binary（「暂不支持预览」），按内容实为纯文本
+                 "mdown", "mkd", "rst", "adoc",                        // 轻量标记
+                 "scss", "sass", "less", "styl", "vue", "svelte", "astro", // 前端组件/样式
+                 "dart", "swift", "scala", "m", "mm", "pl", "pm", "lua", "rb", "php", // 语言
+                 "r", "jl", "ex", "exs", "erl", "hs", "clj", "scm", "groovy",
+                 "cjs", "mjs", "mts", "cts",                          // JS 变体
+                 "hpp", "cc", "cxx", "hh",                            // C/C++ 变体
+                 "tf", "tfvars", "hcl",                               // 基础设施
+                 "env", "editorconfig", "npmrc", "gitignore", "dockerignore", // 点文件（带扩展名形态）
+                 "lock", "gemfile", "procfile", "browserslistrc",
+                 "diff", "patch",                                    // 补丁
+                 "tex", "bib", "srt", "vtt", "lrc",                  // 排版/字幕
+                 "as", "asm", "s", "v", "sv", "vhdl",                // 硬件/脚本
+                 "proto", "graphql", "gql", "thrift", "wsdl",        // 接口定义
+                 "cfg", "cnf", "prefs", "list", "desktop", "service", "socket", "timer", // 系统配置
+                 "strings", "po", "pot" -> "text";
+            default -> isBareTextFilename(filename) ? "text" : "binary";
         };
+    }
+
+    /**
+     * 无扩展名的常见裸文件名（约定俗成的文本文件）：Makefile/Dockerfile/.gitignore 这类。
+     * extOf 对无点号或点号在首位（.gitignore）返回空串，switch 落 default——曾一律 binary。
+     */
+    private static boolean isBareTextFilename(String filename) {
+        String base = filename;
+        int slash = Math.max(filename.lastIndexOf('/'), filename.lastIndexOf('\\'));
+        if (slash >= 0) {
+            base = filename.substring(slash + 1);
+        }
+        String lower = base.toLowerCase(Locale.ROOT);
+        // 无扩展名形式（点名即类型；CMakeLists.txt 有 .txt 扩展名，已由 txt 分支覆盖）。
+        // Dockerfile.dev / Makefile.win 等带后缀变体：点后部分不是已知扩展名时也视为文本
+        if (lower.equals("makefile") || lower.equals("gnumakefile") || lower.equals("dockerfile")
+                || lower.equals("jenkinsfile") || lower.equals("brewfile") || lower.equals("justfile")
+                || lower.equals("vagrantfile") || lower.equals("rakefile") || lower.equals("gemfile")
+                || lower.equals("procfile")) {
+            return true;
+        }
+        String stem = lower;
+        int dot = lower.indexOf('.');
+        if (dot > 0) {
+            stem = lower.substring(0, dot);
+        }
+        if (stem.equals("makefile") || stem.equals("dockerfile") || stem.equals("jenkinsfile")) {
+            // Dockerfile.dev：dev 不在已知二进制扩展名里（bin/png 之类仍走 binary）
+            String tail = dot > 0 ? lower.substring(dot + 1) : "";
+            return !tail.equals("bin") && !tail.equals("exe") && !tail.isEmpty();
+        }
+        // 点前缀配置文件（.env / .gitignore / .npmrc / .browserslistrc …）；无第二个点
+        if (lower.startsWith(".") && !lower.equals(".") && lower.indexOf('.', 1) < 0) {
+            return true;
+        }
+        return false;
     }
 
     private static MediaType contentTypeOf(String filename) {

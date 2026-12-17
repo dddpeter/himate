@@ -26,4 +26,34 @@ class FilePreviewControllerKindOfTest {
         assertEquals("binary", FilePreviewController.kindOf("a.zst"));
         assertEquals("binary", FilePreviewController.kindOf("noext"));
     }
+
+    /** 2026-12-17 补：常见文本后缀曾一律落 binary（「暂不支持预览」）。 */
+    @Test
+    void commonTextExtensionsAreText() {
+        assertEquals("text", FilePreviewController.kindOf("style.scss"));
+        assertEquals("text", FilePreviewController.kindOf("App.vue"));
+        assertEquals("text", FilePreviewController.kindOf("main.dart"));
+        assertEquals("text", FilePreviewController.kindOf("init.lua"));
+        assertEquals("text", FilePreviewController.kindOf("app.tf"));
+        assertEquals("text", FilePreviewController.kindOf("api.proto"));
+        assertEquals("text", FilePreviewController.kindOf("Dockerfile.dev"));
+        assertEquals("text", FilePreviewController.kindOf("main.hcl"));
+        assertEquals("text", FilePreviewController.kindOf("subtitle.srt"));
+        assertEquals("text", FilePreviewController.kindOf("weblink.env"));
+    }
+
+    /** 裸文件名（无扩展名约定文件）与点前缀配置文件走 text。 */
+    @Test
+    void bareAndDotPrefixedFilenamesAreText() {
+        assertEquals("text", FilePreviewController.kindOf("Makefile"));
+        assertEquals("text", FilePreviewController.kindOf("Dockerfile"));
+        assertEquals("text", FilePreviewController.kindOf("Jenkinsfile"));
+        assertEquals("text", FilePreviewController.kindOf(".env"));
+        assertEquals("text", FilePreviewController.kindOf(".gitignore"));
+        assertEquals("text", FilePreviewController.kindOf(".npmrc"));
+        assertEquals("text", FilePreviewController.kindOf("src\\app\\.browserslistrc"));
+        // 反例：无扩展名且非约定名仍 binary；带第二个点的点文件（.env.local）走 env 分支外的 default→binary
+        assertEquals("binary", FilePreviewController.kindOf("随便起的名字"));
+        assertEquals("binary", FilePreviewController.kindOf("data.bin"));
+    }
 }

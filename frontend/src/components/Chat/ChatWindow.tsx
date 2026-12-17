@@ -21,8 +21,9 @@ import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
 import FileDock from './FileDock'
 import TerminalPanel from './TerminalPanel'
+import DirectoryPickerDialog from './DirectoryPickerDialog'
 import PanelErrorBoundary from './PanelErrorBoundary'
-import { usePreviewStore } from '../../stores/previewStore'
+import { openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import { useSSE } from '../../hooks/useSSE'
 import './ChatWindow.scss';
 
@@ -128,6 +129,8 @@ export default function ChatWindow() {
   const toggleSidebar = () => (isNarrow ? setCollapsed((v) => !v) : toggleSidebarMode())
   const sidebarToggleLabel = isNarrow ? '切换侧边栏' : sidebarMode === 'rail' ? '展开侧边栏' : '收起为窄侧栏'
   const [drawerOpen, setDrawerOpen] = useState(false)
+  // 顶栏「打开文件夹」：选目录后在右侧文件 dock 里开该目录标签（2026-12-17）
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false)
   // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
   const view = useUiStore((s) => s.view)
   // 内嵌终端面板开关（持久化；后端总闸默认关，未启用时连接会被拒绝并提示）
@@ -404,6 +407,17 @@ export default function ChatWindow() {
           <button
             type="button"
             className="chat-header__settings"
+            onClick={() => setFolderPickerOpen(true)}
+            data-tip="打开文件夹"
+            aria-label="打开文件夹"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="chat-header__settings"
             onClick={() => setDrawerOpen(true)}
             data-tip="设置"
             aria-label="设置"
@@ -450,6 +464,17 @@ export default function ChatWindow() {
                 <TerminalPanel sessionId={sessionId} />
               </PanelErrorBoundary>
             )}
+
+            {/* 顶栏「打开文件夹」：选目录 → 右侧文件 dock 开该目录标签 */}
+            <DirectoryPickerDialog
+              open={folderPickerOpen}
+              onPick={(path) => {
+                setFolderPickerOpen(false)
+                const name = path.split(/[\\/]/).filter(Boolean).pop() || path
+                openFilePreview(path, name)
+              }}
+              onClose={() => setFolderPickerOpen(false)}
+            />
           </>
         )}
       </main>

@@ -175,6 +175,12 @@
   border-color: var(--color-primary);
   outline: none;
 }
+.draft-owner__hint {
+  color: var(--color-muted);
+}
+.draft-owner__error {
+  color: var(--color-danger, #d1242f);
+}
 
 .empty-hint__tags {
   display: flex;

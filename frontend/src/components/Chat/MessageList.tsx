@@ -3,6 +3,7 @@ import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../sto
 import type { CompactionNotice } from '../../types'
 import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
 import MessageItem from './MessageItem'
+import DirectoryPickerDialog from './DirectoryPickerDialog'
 import { Icon } from './Sidebar'
 import { EmptyTemplateCards } from './PromptTemplates'
 import { LessonPendingList } from './LessonPendingList'
@@ -17,26 +18,70 @@ function LessonCandidateLoader({ sessionId, onLoad }: { sessionId: string; onLoa
   return null
 }
 
-/** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。 */
+/** 草稿归属选择器：新会话发出首条消息前，可选归属项目或保持无项目任务（转正后随首条消息落库）。
+ *  select 尾部挂「选择文件夹新建项目…」哨兵项：选中后开目录选择对话框，选定任意文件夹
+ *  即以文件夹名+主目录一键建项目并把草稿归属切过去——省去先去侧栏建项目再回来选的两跳。 */
+const NEW_PROJECT_SENTINEL = '__new_project__'
+
 function DraftOwnerPicker() {
   const draft = useChatStore((s) => s.draft)
   const sessionId = useChatStore((s) => s.sessionId)
   const projects = useChatStore((s) => s.projects)
   const setDraftProject = useChatStore((s) => s.setDraftProject)
+  const createProject = useChatStore((s) => s.createProject)
+  const [pickerOpen, setPickerOpen] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   if (!draft || draft.id !== sessionId) return null
+
+  const handlePick = async (path: string) => {
+    setPickerOpen(false)
+    const name = path.split(/[\\/]/).filter(Boolean).pop() ?? ''
+    if (!name.trim()) {
+      setError('无法从目录路径推出项目名，请先在侧栏手动建项目')
+      return
+    }
+    setCreating(true)
+    setError(null)
+    try {
+      const project = await createProject(name, [path])
+      setDraftProject(project.id)
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '创建项目失败')
+    } finally {
+      setCreating(false)
+    }
+  }
+
   return (
     <label className="draft-owner">
       <span className="draft-owner__label">会话归属</span>
       <select
         className="draft-owner__select"
         value={draft.projectId ?? ''}
-        onChange={(e) => setDraftProject(e.target.value || null)}
+        disabled={creating}
+        onChange={(e) => {
+          if (e.target.value === NEW_PROJECT_SENTINEL) {
+            // 哨兵不是真实归属：select 受控回显原值，对话框决定后续
+            setPickerOpen(true)
+            return
+          }
+          setDraftProject(e.target.value || null)
+        }}
       >
         <option value="">无项目任务</option>
         {projects.map((p) => (
           <option key={p.id} value={p.id}>{p.name}</option>
         ))}
+        <option value={NEW_PROJECT_SENTINEL} disabled={creating}>选择文件夹新建项目…</option>
       </select>
+      {creating && <span className="draft-owner__hint">建项目中…</span>}
+      {error && <span className="draft-owner__error" role="alert">{error}</span>}
+      <DirectoryPickerDialog
+        open={pickerOpen}
+        onPick={(p) => void handlePick(p)}
+        onClose={() => setPickerOpen(false)}
+      />
     </label>
   )
 }
