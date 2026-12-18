@@ -33,10 +33,12 @@ public class HookController {
 
     private final HookRegistry registry;
     private final HookRunner runner;
+    private final HookService hookService;
 
-    public HookController(HookRegistry registry, HookRunner runner) {
+    public HookController(HookRegistry registry, HookRunner runner, HookService hookService) {
         this.registry = registry;
         this.runner = runner;
+        this.hookService = hookService;
     }
 
     /** hook 状态总览：计数、配置路径、加载时间、两级配置原文。 */
@@ -108,11 +110,12 @@ public class HookController {
         if (out.additionalContext() != null) {
             m.put("additionalContext", out.additionalContext());
         }
-        // v2.1：hook 请求改写工具入参——本版本只解析不生效，标出来让配置者看得见
+        // v3：hook 请求改写工具入参——开关开启则标 applied，否则沿用 v2.1 告警
         if (out.updatedInput() != null && !out.updatedInput().isBlank()) {
-            m.put("updatedInputIgnored", true);
+            boolean applied = hookService != null && hookService.rewriteEnabled();
+            m.put(applied ? "updatedInputApplied" : "updatedInputIgnored", true);
             m.put("updatedInput", out.updatedInput());
-            m.put("notice", HookService.UPDATED_INPUT_NOTICE);
+            m.put("notice", applied ? HookService.UPDATED_INPUT_APPLIED_NOTICE : HookService.UPDATED_INPUT_NOTICE);
         }
         m.put("continueFalse", out.continueFalse());
         m.put("durationMs", System.currentTimeMillis() - started);

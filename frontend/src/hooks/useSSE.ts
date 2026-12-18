@@ -219,6 +219,8 @@ export function useSSE() {
         case 'tool_result':
           if (payload.id) {
             updateToolCall(ids.assistantId, payload.id, {
+              // hook 改写生效时后端随结果带回生效参数，覆盖 tool_call 阶段的原参（三读者一致）
+              ...(payload.input ? { input: payload.input } : {}),
               output: payload.output,
               status: 'completed',
               durationMs: typeof payload.durationMs === 'number' ? payload.durationMs : undefined,

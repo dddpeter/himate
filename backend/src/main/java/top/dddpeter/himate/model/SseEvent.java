@@ -76,12 +76,21 @@ public final class SseEvent {
 
     /** tool_result：{@code durationMs} = 工具执行耗时（毫秒；起点缺失时为 null）。 */
     public static SseEmitter.SseEventBuilder toolResult(String id, String name, String output, Long durationMs) {
+        return toolResult(id, name, output, durationMs, null);
+    }
+
+    /** tool_result（带生效参数）：hook 改写生效时 input=改写后参数，前端覆盖 tool_call 阶段原参。 */
+    public static SseEmitter.SseEventBuilder toolResult(String id, String name, String output, Long durationMs,
+                                                        String effectiveInput) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("id", id);
         data.put("name", name);
         data.put("output", output == null ? "" : output);
         if (durationMs != null) {
             data.put("durationMs", durationMs);
+        }
+        if (effectiveInput != null) {
+            data.put("input", effectiveInput);
         }
         return of("tool_result", data);
     }

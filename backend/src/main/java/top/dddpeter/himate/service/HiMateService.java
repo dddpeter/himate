@@ -2334,18 +2334,18 @@ public class HiMateService {
                     Long start = toolStarts.remove(id);
                     Long durationMs = start == null ? null : (System.nanoTime() - start) / 1_000_000L;
                     String result = toolExecution.result();
+                    // hook 改写生效参数随结果带回（SSE 工具卡三读者一致；未命中即原参）
                     try {
-                        hub.sendProcess(id, SseEvent.toolResult(id, req.name(), result, durationMs));
+                        hub.sendProcess(id, SseEvent.toolResult(id, req.name(), result, durationMs,
+                                hooks.rewriteLookup(sessionId, req.id())));
                     } catch (Exception ignored) {}
                     notifyObserver(sessionId, o -> o.onToolResult(id, req.name(), result, durationMs));
                     emitToolProgress(hub, sessionId, family);
                     if (turnId != null) {
                         turnStore.removePendingTool(turnId, req.name());
                     }
-                    // 任务清单透出（PLAN-TODO-VISUALIZATION）：todo_write 落库成功后读回
-                    // 全量清单发 todo 事件；传 [] 清空时也发——前端整体归零。
-                    // 校验失败时清单未变且工具已提前返回错误，走不到这里
-                    // 实际注册名是方法名 todoWrite（LangChain4j 用 Java 方法名；todo_write 是文档口径，运行时从未出现）
+                    // 任务清单透出（PLAN-TODO-VISUALIZATION）：todoWrite 落库成功后读回全量清单发 todo 事件，
+                    // 传 [] 清空时也发；实际注册名是方法名 todoWrite（todo_write 是文档口径，兼容双名）
                     if ("todoWrite".equals(req.name()) || "todo_write".equals(req.name())) {
                         emitTodoEvent(hub, sessionId);
                     }
