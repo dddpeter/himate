@@ -324,6 +324,8 @@ const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegm
   const text = seg.text ?? ''
   return (
     <div className="turn-process__think">
+      {/* TODO(耗时)：思考块暂不显示耗时——SSE 的 thinking 事件不带思考起止时间戳，
+       *  前端拿不到数据源；补齐需改后端协议（收益不匹配风险，本轮按 plan §R4 砍掉） */}
       <button type="button" className="turn-process__think-head" onClick={() => setOpen((v) => !v)}>
         <span className="turn-process__row-icon" aria-hidden>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
