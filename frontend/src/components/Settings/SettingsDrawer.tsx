@@ -32,7 +32,7 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['key']
 
-/** 设置抽屉：右侧滑出，Tab 导航（界面/模型/记忆/MCP/Skill/本地工具/联网/媒体/运行环境）。 */
+/** 设置抽屉：右侧滑出，Tab 导航（界面/模型/记忆/MCP/Skill/本地工具/Hooks/渠道/定时任务/联网/媒体/运行环境）。 */
 export default function SettingsDrawer({ onClose }: { onClose: () => void }) {
   const [tab, setTab] = useState<TabKey>('model')
 
