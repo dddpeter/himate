@@ -14,7 +14,8 @@ import java.util.concurrent.ConcurrentHashMap;
  * 替换 AiMessage 的 tool_execution_requests arguments）、SSE 工具卡、AgentTurnStore pending。
  *
  * <p>回收：条目 TTL 1 小时，上限 {@value #MAX_ENTRIES} 条，超限整体清空（抄 SessionStart 善后口径）。
- * 总开关 {@code himate.hooks.rewrite-enabled}（默认 false）关闭时登记与查询全部直通——
+ * 总开关 {@code himate.hooks.rewrite-enabled}（application.yml 默认 true；可用环境变量
+ * HIMATE_HOOKS_REWRITE_ENABLED=false 覆盖）关闭时登记与查询全部直通——
  * 即 v2.1 行为（解析+告警不生效）。
  */
 @Component
@@ -29,7 +30,7 @@ public class HookRewriteRegistry {
 
     private final ConcurrentHashMap<String, Entry> entries = new ConcurrentHashMap<>();
 
-    public HookRewriteRegistry(@Value("${himate.hooks.rewrite-enabled:false}") boolean enabled) {
+    public HookRewriteRegistry(@Value("${himate.hooks.rewrite-enabled:true}") boolean enabled) {
         this.enabled = enabled;
     }
 

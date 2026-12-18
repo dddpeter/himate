@@ -179,6 +179,14 @@ openviking:
 himate:
   api:
     local-only: ${HIMATE_API_LOCAL_ONLY:true}   # 管理端点仅本机限制的首次默认值；「服务监听」保存后跟随 SQLite（localOnly 动态生效）
+  hooks:
+    # PreToolUse hook 返回的 updatedInput 是否真正改写工具入参（PLAN-HOOKS-REWRITE v3）：
+    # false=解析+告警不生效（v2.1 行为）；true=按改写后参数执行（仅 shell 家族工具，
+    # 三读者一致：SSE 工具卡 / turnStore / 模型历史）。
+    # 默认 true：所有部署形态（新装 / 升级 / 开发态）默认开启改写收益；
+    # 需回滚时用环境变量 HIMATE_HOOKS_REWRITE_ENABLED=false 覆盖（桌面版写 desktop.env，
+    # 改完重启应用生效），无需改代码。
+    rewrite-enabled: ${HIMATE_HOOKS_REWRITE_ENABLED:true}
   log:
     dir: ${HIMATE_LOG_DIR:}
   llm:

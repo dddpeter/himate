@@ -138,14 +138,14 @@ PostToolUse 审计：原参 + 生效参数双存（审计 JSON 串，log + hook 
 | 允许清单外的工具被改写 | 校验规则 4：非 shell 家族拒绝改写放原参 |
 | 回滚 | 特性开关 `himate.hooks.rewrite-enabled`（默认 true，配置可关）；关闭后走 v2.1 行为（解析+告警不生效）；回滚只需改配置 |
 
-**默认关闭 or 默认开启？** 建议默认关闭（default false）——改写改变工具入参语义，先让用户显式开启；rtk 场景单独在 hooks.json 旁配 `himate.hooks.rewrite-enabled: application.properties 或 hooks.json 的一个布尔字段，位置待 Phase 0 后定。
-开关落点候选：application.properties `himate.hooks.rewrite-enabled=false`（默认）+ hooks.json 不引入新字段
-（hooks.json 是 CC 兼容格式，不加 HiMate 秒自有字段）
+**默认关闭 or 默认开启？** 最终定为**默认开启（default true）**（2026-12-18 决策）：改写收益对所有部署形态通用（新装/升级/开发态），默认值抬到 yml，用户仍可用 `HIMATE_HOOKS_REWRITE_ENABLED=false` 覆盖回滚，无需改代码。开关落点：`application.yml` 的 `himate.hooks.rewrite-enabled`（hooks.json 是 CC 兼容格式，不加 HiMate 私有字段）。
+开关落点：application.yml `himate.hooks.rewrite-enabled`（默认 true）+ hooks.json 不引入新字段
+（hooks.json 是 CC 兼容格式，不加 HiMate 私有字段）
 
 ## 特性开关
-- `himate.hooks.rewrite-enabled`（application.properties，默认 false）：总开关。false=解析+告警（v2.1 行为）；true=改写生效。
+- `himate.hooks.rewrite-enabled`（application.yml，默认 true）：总开关。false=解析+告警（v2.1 行为）；true=改写生效。回滚方式：环境变量 `HIMATE_HOOKS_REWRITE_ENABLED=false`（桌面版写 `desktop.env`，改完重启生效）。
 - 开关关闭时：HookToolExecutor 不换参、登记表不登记、ChatMemoryStore 嫁接层直通——零开销直通。
-- 开关语义：改写是「信任面」——hooks.json 是用户自写信任文件（mcp.json 同级），但改写改变工具入参语义，先显式开启。
+- 开关语义：改写是「信任面」——hooks.json 是用户自写信任文件（mcp.json 同级），改写会改变工具入参语义；默认开启（2026-12-18 决策），关闭只需 `HIMATE_HOOKS_REWRITE_ENABLED=false`。
 - 开关 @Value 注入 HookToolExecutor/HookRewriteRegistry/ChatMemoryStore 嫁接层，false 时三处全部直通。
 
 ## 6. 不做（边界重申）
@@ -176,7 +176,7 @@ PostToolUse 审计：原参 + 生效参数双存（审计 JSON 串，log + hook 
 | SSE/turnStore 挄点 | HiMateService:2295-2308 beforeToolExecution | 查登记表取生效参数 |
 | memory 构建点 | AssistantRegistry:516-565（四处 builder 链） | ChatMemoryStore 嫁接层接入点 |
 | /hooks/test | HookController:108-114 | updatedInputIgnored → updatedInputApplied |
-| 开关注入点 | HookToolExecutor/HookRewriteRegistry/ChatMemoryStore 嫁接层 @Value | application.properties himate.hooks.rewrite-enabled |
+| 开关注入点 | HookToolExecutor/HookRewriteRegistry/ChatMemoryStore 嫁接层 @Value | application.yml himate.hooks.rewrite-enabled |
 | 改写判定 | 「rank≤ALLOW 且 updatedInput≠null」 | deny/ask 路径不生效改写，仅记录 |
 | 纯文本通道 execute(String,Object) | HookToolExecutor:45-55 | 保持 v2. execute(String,Object) 通道保持 v2.1 行为 |
 | Schema 校验 | McpToolGuard 校验参数校验参照；校验放 McpFirstToolProvider 加壳点（AiServiceTool 有 schema 元数据） | 满足 CC 2.1.300 先例（未知键/类型错拒绝改写放原参） |
@@ -195,4 +195,4 @@ PostToolUse 审计：原参 + 生效参数双存（审计 JSON 串，log + hook 
 | /hooks/test updatedInputHi
 | /hooks/test 回 updatedInputIgnored | → updatedInput 附录 B 不重复 |
 | 5 个 HookCodecTest 解析层测试 | 放行判定 + 换参执行 + memory 替换 + e2e |
-| 特性开关 | himate.hooks.rewrite-enabled（默认 false） |
+| 特性开关 | himate.hooks.rewrite-enabled（默认 true） |

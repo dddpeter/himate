@@ -4,6 +4,7 @@ import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
 import { useChatStore } from '../../stores/chatStore'
 import { copyText } from '../../utils/clipboard'
+import { stripNarration } from '../../utils/narrationDedup'
 import MarkdownContent, { CopyableHost } from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
@@ -309,6 +310,8 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
+  // assistant 正文 = 原文剥掉已进时间线的旁白前缀（旁白只在过程区显示一次；timeline 缺失时原样返回）
+  const body = isUser ? message.content : stripNarration(message.content ?? '', message.timeline)
 
   /** 复制气泡全文：成功后短暂显示「已复制」反馈 */
   const copyBubble = async () => {
