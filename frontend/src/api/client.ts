@@ -240,6 +240,8 @@ export interface SessionMetaDto {
   archived?: boolean | number
   /** 置顶标志（1/true = 已置顶）；SQLite 返回 0/1 */
   pinned?: boolean | number
+  /** 会话来源（服务端按渠道绑定/A2A 任务派生）：web / feishu / a2a */
+  source?: 'web' | 'feishu' | 'a2a'
 }
 
 /** 服务端历史会话列表（SQLite）；失败返回空 */

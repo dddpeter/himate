@@ -107,6 +107,8 @@ export interface SessionMeta {
   archived?: boolean
   /** 已置顶（侧栏置顶分区，仅未归档会话可置顶）；缺省 = 未置顶 */
   pinned?: boolean
+  /** 会话来源（服务端派生）：web=网页/本地，feishu=飞书渠道，a2a=A2A 协议；缺省按 web */
+  source?: 'web' | 'feishu' | 'a2a'
 }
 
 /** 标题来源优先级（合并服务端会话时用）：user > semantic > auto */
@@ -114,6 +116,11 @@ function titleRank(source?: string): number {
   if (source === 'user') return 3
   if (source === 'semantic') return 2
   return 1
+}
+
+/** 会话来源归一：只认 web/feishu/a2a，其余（含 undefined）按 web */
+function normalizeSource(source?: string): SessionMeta['source'] {
+  return source === 'feishu' || source === 'a2a' ? source : 'web'
 }
 
 /** localStorage 安全读写（隐私模式降级为内存态） */
@@ -668,6 +675,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             projectId: r.project_id ?? null,
             archived: !!r.archived,
             pinned: !!r.pinned,
+            source: normalizeSource(r.source),
           })
         } else if (!!local.archived !== !!r.archived || !!local.pinned !== !!r.pinned) {
           // 归档/置顶标志不走标题升级通道：任一窗口改动都即时同步（不改排序与标题）

@@ -665,6 +665,10 @@ const PINNED_ID = '__pinned__'
 const ARCHIVED_ID = '__archived__'
 /** 已归档项目分组在折叠集合中的哨兵 id（同上） */
 const ARCHIVED_PROJECTS_ID = '__archived_projects__'
+/** 飞书渠道会话分区在折叠集合中的哨兵 id（来源会话单独成组） */
+const FEISHU_ID = '__feishu__'
+/** A2A 会话分区在折叠集合中的哨兵 id（同上） */
+const A2A_ID = '__a2a__'
 /** 顶层「项目」分区折叠态（一级）：与各项目自己的折叠态互不影响 */
 const PROJECTS_SECTION_ID = '__projects_section__'
 /** 每个分组（项目/未分组）直接显示的最近会话数：其余进「更早会话」折叠区 */
@@ -999,12 +1003,18 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const pinnedSessions = visibleSessions.filter((s) => s.pinned)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []
+  const feishuSessions: SessionMeta[] = []
+  const a2aSessions: SessionMeta[] = []
   for (const s of visibleSessions) {
     if (s.pinned) continue
     if (s.projectId && projects.some((p) => p.id === s.projectId)) {
       const list = byProject.get(s.projectId!) ?? []
       list.push(s)
       byProject.set(s.projectId!, list)
+    } else if (s.source === 'feishu') {
+      feishuSessions.push(s)
+    } else if (s.source === 'a2a') {
+      a2aSessions.push(s)
     } else {
       ungrouped.push(s)
     }
@@ -1170,6 +1180,29 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       onRestore={restoreSession}
     />
   )
+
+  /** 顶层分区头（未分组/渠道/A2A 共用）：整行即折叠开关，计数随列表变化 */
+  const renderSectionHead = (groupId: string, label: string, count: number, icon: React.ReactNode) => {
+    const collapsed = collapsedProjects.has(groupId)
+    return (
+      <button
+        type="button"
+        className="sidebar__section-bar"
+        data-tip={collapsed ? '展开' : '折叠'}
+        aria-expanded={!collapsed}
+        onClick={() => toggleProjectCollapse(groupId)}
+      >
+        <span className="sidebar__nav-title">
+          <span className="sidebar__section-icon sidebar__section-icon--ungrouped" aria-hidden="true">{icon}</span>
+          {label}
+          <span className="sidebar__section-count">{count}</span>
+        </span>
+        <span className={`sidebar__project-chevron ${collapsed ? '' : 'sidebar__project-chevron--open'}`}>
+          <Icon.Chevron />
+        </span>
+      </button>
+    )
+  }
 
   /** 未分组分区头（无项目时叫「历史会话」）：与「项目」同级的顶层标题行，可折叠，计数随列表变化 */
   const renderUngroupedHead = (label: string) => (
@@ -1522,6 +1555,21 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           {!searchActive && !ungroupedCollapsed && renderGroupSessions(UNGROUPED_ID, ungrouped)}
           {!searchActive && !ungroupedCollapsed && projects.length > 0 && !ungrouped.length && (
             <p className="sidebar__project-empty">全部会话都已归类到项目</p>
+          )}
+
+          {/* 渠道/A2A 分区：来源会话从「未分组」移出单独成组（PLAN-A2A 后续），
+              折叠态沿用 collapsedProjects（哨兵 id 各自独立记忆） */}
+          {!searchActive && feishuSessions.length > 0 && (
+            <div className="sidebar__channel-group">
+              {renderSectionHead(FEISHU_ID, '飞书', feishuSessions.length, <Icon.Chat />)}
+              {!collapsedProjects.has(FEISHU_ID) && renderGroupSessions(FEISHU_ID, feishuSessions)}
+            </div>
+          )}
+          {!searchActive && a2aSessions.length > 0 && (
+            <div className="sidebar__channel-group">
+              {renderSectionHead(A2A_ID, 'A2A', a2aSessions.length, <Icon.Project />)}
+              {!collapsedProjects.has(A2A_ID) && renderGroupSessions(A2A_ID, a2aSessions)}
+            </div>
           )}
 
           {/* 已归档分区（「删除」的新语义：隐藏不删，可恢复）；搜索态下归档匹配并入平铺结果 */}
