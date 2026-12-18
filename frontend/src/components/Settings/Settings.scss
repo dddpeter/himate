@@ -135,6 +135,10 @@
 .settings-page__body {
   flex: 1;
   min-width: 0;
+  /* 拉伸到 layout 高度：.settings-layout 是 align-items:flex-start，不拉伸时正文高随内容，
+     永远不会溢出自己，overflow-y 失效、整页被撑高却没有滚动条 */
+  align-self: stretch;
+  min-height: 0;
   overflow-y: auto;
   padding: 0 28px var(--space-6) 0; /* 上/左间距由 .settings-layout 统一出 */
 }
