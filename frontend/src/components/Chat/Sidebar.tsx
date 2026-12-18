@@ -25,6 +25,32 @@ function relTime(ts: number): string {
   return new Date(ts).toLocaleDateString('zh-CN', { month: 'numeric', day: 'numeric' })
 }
 
+/** 距上次收尾的间隔（会话行行尾）：刚刚 / n 秒前 / n 分钟前 / n 小时前 / n 天前 / n 月前 / 超过 1 年 */
+function agoText(ts: number, now: number = Date.now()): string {
+  const s = Math.max(0, Math.floor((now - ts) / 1000))
+  if (s < 10) return '刚刚'
+  if (s < 60) return `${s} 秒前`
+  const m = Math.floor(s / 60)
+  if (m < 60) return `${m} 分钟前`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} 小时前`
+  const d = Math.floor(h / 24)
+  if (d < 30) return `${d} 天前`
+  const mo = Math.floor(d / 30)
+  if (mo < 12) return `${mo} 月前`
+  return '超过 1 年'
+}
+
+/** 会话行尾的收尾间隔：自带 30s 自计时——SessionRow 是 memo，props 不变时不会因时间流逝重渲染 */
+function SessionAgo({ ts }: { ts: number }) {
+  const [, tick] = useReducer((n: number) => n + 1, 0)
+  useEffect(() => {
+    const t = setInterval(tick, 30_000)
+    return () => clearInterval(t)
+  }, [])
+  return <span className="sidebar__session-ago">{agoText(ts)}</span>
+}
+
 /** 绝对时间（tooltip 创建时间用）：12/05 14:30 */
 function fmtDateTime(ts: number): string {
   return new Date(ts).toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
@@ -45,7 +71,9 @@ function sessionTooltip(s: SessionMeta, projectName?: string): string {
 /** 会话状态指示器：三态常驻占位（条件渲染会让标题左右跳动）。
  *  loading=环形轨道 + 缺口弧线旋转（ring spinner）；
  *  done=成功勾（--color-success 主题色，静态）——本轮对话完成后的稳定终态；
- *  空闲=不显示。切换只动 opacity/类名，位置不跳。 */
+ *  空闲=不显示。切换只动 opacity/类名，位置不跳。
+ *  位置（2026-12-19）：固定在标题之前，与上级项目组头的 folder icon 同一 14px 槽位；
+ *  行尾原位置改放「距上次收尾」间隔（SessionAgo），悬停让位给 ⋯ 的行为不变。 */
 function LiveIndicator({ on, done }: { on: boolean; done?: boolean }) {
   return (
     <svg
@@ -386,6 +414,12 @@ const Icon = {
       <circle cx="12" cy="12" r="9" /><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none" />
     </svg>
   ),
+  /** 加载中（lucide loader-circle）：配合 animation: spin 作进行中指示 */
+  Loader: () => (
+    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 12a9 9 0 1 1-6.219-8.56" />
+    </svg>
+  ),
   /** 空圈（lucide circle）：未开始状态 */
   Circle: () => (
     <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -590,11 +624,13 @@ const SessionRow = memo(function SessionRow({
           data-tip={sessionTooltip(s, projectName)}
         >
           <span className="sidebar__session-title-wrap">
-            <span className="sidebar__session-title">{s.title}</span>
             <LiveIndicator on={live} done={done} />
+            <span className="sidebar__session-title">{s.title}</span>
           </span>
         </button>
       )}
+      {/* 行尾（原 loading 位）：距上次收尾的间隔；绝对定位不进标题文字流 */}
+      <SessionAgo ts={s.updatedAt} />
       {!renamingValue && (
         /* 行尾唯一入口 ⋯：打开根级操作菜单（重命名/移动/压缩/归档+确认态）。
            hover / 菜单打开 / 键盘聚焦时显形，占掉标题尾部 loading 的位置（2026-12-12） */
@@ -701,8 +737,9 @@ const RailSessionRow = memo(function RailSessionRow({
         <button type="button" className="sidebar__flyout-main-btn" onClick={() => onSwitch(s.id)} data-tip={tip}>
           <span className="sidebar__flyout-main">
             <span className="sidebar__flyout-title">
-              <span className="sidebar__flyout-title-text">{s.title}</span>
               {variant !== 'archived' && <LiveIndicator on={live} done={done} />}
+              <span className="sidebar__flyout-title-text">{s.title}</span>
+              {variant !== 'archived' && <SessionAgo ts={s.updatedAt} />}
             </span>
           </span>
         </button>

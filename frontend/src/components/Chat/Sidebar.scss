@@ -225,9 +225,24 @@
   background: var(--color-hover);
   color: var(--color-text);
 }
-/* 悬停行：标题尾部 loading 让位给行尾操作键 */
-.sidebar__flyout-item:hover .sidebar__session-live {
+/* 悬停行：loading / 收尾间隔让位给行尾操作键 */
+.sidebar__flyout-item:hover .sidebar__session-live,
+.sidebar__flyout-item:hover .sidebar__session-ago {
   opacity: 0;
+}
+.sidebar__flyout-title .sidebar__session-live {
+  position: absolute;
+  left: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  pointer-events: none;
+}
+.sidebar__flyout-title .sidebar__session-ago {
+  flex-shrink: 0;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+  transition: opacity 0.2s ease;
 }
 .sidebar__flyout-act:disabled {
   opacity: 0.18;
@@ -296,6 +311,9 @@
   display: flex;
   align-items: center;
   gap: 5px;
+  /* 状态位固定 19px（14 图标 + 5 间距），指示器绝对定位：归档行无指示器时标题同线 */
+  position: relative;
+  padding-left: 19px;
   color: var(--color-text);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -669,7 +687,7 @@
   background: none;
   border: none;
   /* 左缘统一对齐「行」轨道 36px：10(容器) + 26(缩进)，与项目组头 folder icon 同缘 */
-  padding: 8px 9px 8px 26px;
+  padding: 8px 9px 8px var(--space-2);
   text-align: left;
   font-size: var(--sidebar-text-sm);
   color: inherit;
@@ -703,6 +721,10 @@
   gap: 6px;
   min-width: 0;
   flex: 1;
+  /* 状态位固定 15px：指示器绝对定位在槽位里，不再占文档流——
+     没有指示器的行（已归档）标题也落在同一条线上，分组之间不错位 */
+  position: relative;
+  padding-left: calc(var(--space-1) + 15px);
 }
 .sidebar__session-title {
   display: block;
@@ -722,32 +744,54 @@
 .sidebar__session--active .sidebar__session-title {
   font-weight: 500;
 }
-/* 会话时间不占行内：悬停在行 tooltip 里看（title 属性，见 Sidebar.tsx） */
+/* 行尾收尾间隔：占原 loading 的位置——绝对定位到行右缘，不进标题文字流；
+   悬停/菜单打开/键盘聚焦 ⋯ 时淡出让位（与原 loading 同规则） */
+.sidebar__session-ago {
+  position: absolute;
+  right: 10px;
+  top: 50%;
+  transform: translateY(-50%);
+  max-width: 64px;
+  overflow: hidden;
+  white-space: nowrap;
+  font-size: var(--sidebar-text-xs);
+  color: var(--color-faint);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
 
 /* 正在聊天动效：环形轨道 + 缺口弧线旋转（ring spinner）。
-   固定贴行尾（与 ⋯ 同一位置，不走标题文字流）：图标显隐只动透明度，标题不会被前后推，
-   悬停/行操作菜单打开/键盘聚焦操作键时原地淡出、让位给行尾 ⋯（两者不同时出现） */
+   固定在标题之前（2026-12-19）：14px 槽位的左缘 = 行轨道 36px，与项目组头 folder icon
+   同槽同宽（图标居中即对齐）；三态常驻占位，显隐只动透明度，标题不会被前后推，
+   悬停/行操作菜单打开/键盘聚焦操作键时原地淡出（行尾间隔同样淡出，让位给 ⋯） */
 .sidebar__session-live {
   flex-shrink: 0;
   color: var(--color-cyan);
   opacity: 0;
   transition: opacity 0.2s ease;
 }
-/* 宽栏会话行：绝对定位到行右缘，与 ⋯ 键中心对齐（⋯ 宽 26 + 右边距 2 → 中心距右 15px；
-   spinner 宽 14 → right 8px），不再紧跟在标题文字后面 */
+/* 宽栏会话行：指示器钉进标题前的状态槽 */
 .sidebar__session .sidebar__session-live {
   position: absolute;
-  right: 8px;
+  left: 2px;
   top: 50%;
   transform: translateY(-50%);
   pointer-events: none;
+}
+/* 标题区在行尾留出间隔文案的宽度，省略号不压到时间上 */
+.sidebar__session-title-wrap {
+  margin-right: 64px;
 }
 .sidebar__session-live--on {
   opacity: 1;
 }
 .sidebar__session:hover .sidebar__session-live,
 .sidebar__session--menu-open .sidebar__session-live,
-.sidebar__session:has(.sidebar__session-del:focus-visible) .sidebar__session-live {
+.sidebar__session:has(.sidebar__session-del:focus-visible) .sidebar__session-live,
+.sidebar__session:hover .sidebar__session-ago,
+.sidebar__session--menu-open .sidebar__session-ago,
+.sidebar__session:has(.sidebar__session-del:focus-visible) .sidebar__session-ago {
   opacity: 0;
 }
 /* 动画只在"正在聊天"时运行：图标常驻后，空闲会话不该白跑旋转 */
