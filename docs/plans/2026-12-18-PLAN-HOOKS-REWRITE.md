@@ -104,7 +104,8 @@ PostToolUse 审计：原参 + 生效参数双存（审计 JSON 串，log + hook 
 
 ## 3.1 修订记录
 | 2026-12-18 立项时核对 | HiMateService:2295 beforeToolExecution 拿到的 request 非引用传递（回调接收，改不动），SSE/turnStore 在此处查登记表取生效参数；turnStore.removePendingTool 按 name 清，改写不改 name 不受影响 |
-| 2026-12-18 Phase 0 待钉死 | langchain4j 工具结果回写 memory 的时序（写入前 vs 读取时替换可行性）——决定 HookRewrite明确ChatMemoryStore 的替换时机 |
+| 2026-12-18 Phase 0 已钉死 | 读取时替换可行：AiMessage（含 tool_execution_requests）在工具执行**之前**已写入 memory，执行后不再回写该消息，故在 `AutoCompactingChatMemory.messages()` 读取时查 HookRewriteRegistry 按 toolUseId 替换 arguments 即可，无需拦截写入路径；不新增 HookRewriteChatMemoryStore 嫁接层（清单第 4 项作废）。登记表 TTL 1h + 上限 1000 条 |
+| 2026-12-18 实施定案 | ①生效条件=总开关开 + 放行路径 + 工具在 REWRITABLE_TOOLS（executeCommand/executeCommandBackground/checkJob）；②SSE 工具卡：生效参数随 `toolResult` 事件带回（SseEvent.toolResult 新增 effectiveInput），不在 beforeToolExecution 查登记表——该回调先于 executor 执行，此刻登记表为空；③turnStore pending 保持原参（存活期短、removePendingTool 按 name 清不受影响）；④纯文本通道 `execute(String,Object)` 同样支持换参（有 sessionId 即登记） |
 
 ## 4. 实施步骤
 
