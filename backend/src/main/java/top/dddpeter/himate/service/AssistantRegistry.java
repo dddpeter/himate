@@ -128,6 +128,12 @@ public class AssistantRegistry {
     private final WebFetchTools webFetchTools;
     private final ImageTools imageTools;
     private final CouponTools couponTools;
+    /** A2A 出站工具（PLAN-A2A-V1 #15）：可选字段注入——构造器已 30 参，加参会破坏全部测试构造点。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.a2a.A2aTools a2aTools;
+    /** 条件注册判定（有启用的出站对端才挂工具，省 token）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.a2a.A2aClient a2aClient;
     private final top.dddpeter.himate.cron.CronTools cronTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
@@ -946,6 +952,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(imageTools);
                 tools.add(couponTools);
                 tools.add(cronTools);
+                addA2aTools(tools);
             }
             case RESEARCH -> {
                 addSearchToolWithBudget(tools);
@@ -959,6 +966,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(todoTools);
                 tools.add(webFetchTools);
                 tools.add(imageTools);
+                addA2aTools(tools);
             }
             case DOCQA -> {
                 // 无工具链路
@@ -972,6 +980,13 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
     private static void addIfPresent(List<Object> tools, Object tool) {
         if (tool != null) {
             tools.add(tool);
+        }
+    }
+
+    /** A2A 出站工具条件注册（#15）：无启用的出站对端时不挂，避免每次会话白付工具 spec token。 */
+    private void addA2aTools(List<Object> tools) {
+        if (a2aTools != null && a2aClient != null && a2aClient.hasEnabledPeers()) {
+            tools.add(a2aTools);
         }
     }
 
