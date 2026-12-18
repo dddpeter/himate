@@ -193,6 +193,15 @@ himate:
     enabled: ${HIMATE_A2A_ENABLED:true}
     # message/send 同步等待上限（秒）：超时返回 working 态 Task，客户端凭 taskId 轮询 tasks/get。
     send-timeout-seconds: ${HIMATE_A2A_SEND_TIMEOUT:120}
+    # 入站文本过滤（PLAN-A2A-V1 #7）：正则中和提示注入标记 + 边界声明；默认开。
+    inbound-filter:
+      enabled: ${HIMATE_A2A_INBOUND_FILTER_ENABLED:true}
+    # 限流（PLAN-A2A-V1 #11）：按身份分桶的每分钟请求额度（peer 可单独配）；0=不限流。
+    rate-limit-per-min: ${HIMATE_A2A_RATE_LIMIT_PER_MIN:60}
+    # 孤儿任务看门狗阈值（秒）：非终态且超过此时长无进展即置 failed。
+    orphan-timeout-seconds: ${HIMATE_A2A_ORPHAN_TIMEOUT:900}
+    # 出站调用超时（秒）。
+    outbound-timeout-seconds: ${HIMATE_A2A_OUTBOUND_TIMEOUT:120}
   log:
     dir: ${HIMATE_LOG_DIR:}
   llm:

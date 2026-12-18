@@ -1575,3 +1575,86 @@ export async function fetchA2aStatus(): Promise<A2aStatus | null> {
     return null
   }
 }
+
+/** 入站 peer（对端凭证）元信息（PLAN-A2A-V1 #9）：不含 token 明文。 */
+export interface A2aPeer {
+  name: string
+  enabled: number
+  rate_limit_per_min: number
+  created_at: number
+  last_used_at: number | null
+}
+
+/** 出站对端（PLAN-A2A-V1 #15）。 */
+export interface A2aOutboundPeer {
+  name: string
+  url: string
+  token: string | null
+  tenant: string | null
+  enabled: number
+  capabilities: string | null
+}
+
+/** 拉入站 peer 列表。 */
+export async function fetchA2aPeers(): Promise<A2aPeer[]> {
+  const { data } = await http.get<{ ok: boolean; peers: A2aPeer[] }>('/a2a/peers')
+  return data.peers ?? []
+}
+
+/** 新建入站 peer：明文 token 只在此返回一次，务必当场复制。 */
+export async function createA2aPeer(
+  name: string,
+  rateLimitPerMin = 60
+): Promise<{ ok: boolean; token?: string; error?: string }> {
+  try {
+    const { data } = await http.post<{ ok: boolean; token?: string; error?: string }>('/a2a/peers', {
+      name,
+      rateLimitPerMin
+    })
+    return data
+  } catch {
+    return { ok: false, error: '创建失败：无法连接后端服务' }
+  }
+}
+
+/** 吊销入站 peer（token 立即失效）。 */
+export async function deleteA2aPeer(name: string): Promise<boolean> {
+  try {
+    const { data } = await http.delete<{ ok: boolean }>(`/a2a/peers/${encodeURIComponent(name)}`)
+    return !!data.ok
+  } catch {
+    return false
+  }
+}
+
+/** 拉出站对端列表。 */
+export async function fetchA2aOutboundPeers(): Promise<A2aOutboundPeer[]> {
+  const { data } = await http.get<{ ok: boolean; peers: A2aOutboundPeer[] }>('/a2a/outbound-peers')
+  return data.peers ?? []
+}
+
+/** 新增/更新出站对端。 */
+export async function upsertA2aOutboundPeer(body: {
+  name: string
+  url: string
+  token?: string
+  tenant?: string
+  capabilities?: string
+}): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const { data } = await http.post<{ ok: boolean; error?: string }>('/a2a/outbound-peers', body)
+    return data
+  } catch {
+    return { ok: false, error: '保存失败：无法连接后端服务' }
+  }
+}
+
+/** 删除出站对端。 */
+export async function deleteA2aOutboundPeer(name: string): Promise<boolean> {
+  try {
+    const { data } = await http.delete<{ ok: boolean }>(`/a2a/outbound-peers/${encodeURIComponent(name)}`)
+    return !!data.ok
+  } catch {
+    return false
+  }
+}
