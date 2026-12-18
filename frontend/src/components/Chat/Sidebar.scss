@@ -1,12 +1,12 @@
 .sidebar {
   /* 侧栏局部字号阶梯：基于全局界面字号（--ui-font-size，设置→界面可调，body 基准 12px）
-     按比例缩放，整体比全站 token 档小一档（xs 12→11、sm 13→12、base 14→13、lg 15→14），
+     按比例缩放。2026-12-18 整体上调一档，与全站 token 对齐（xs 12、sm 13、base 14、lg 15）；
      只在本容器内生效，不污染聊天区/其他面板。设置里调界面字号时侧栏同步缩放。 */
-  --sidebar-text-xs: calc(var(--ui-font-size, 12px) * 11 / 12);
-  --sidebar-text-sm: calc(var(--ui-font-size, 12px) * 12 / 12);
-  --sidebar-text-base: calc(var(--ui-font-size, 12px) * 13 / 12);
-  --sidebar-text-lg: calc(var(--ui-font-size, 12px) * 14 / 12);
-  --sidebar-text-badge: calc(var(--ui-font-size, 12px) * 10 / 12); /* 计数徽标专用档，与分区标题档（硬编码 10px）同基准 */
+  --sidebar-text-xs: calc(var(--ui-font-size, 12px) * 12 / 12);
+  --sidebar-text-sm: calc(var(--ui-font-size, 12px) * 13 / 12);
+  --sidebar-text-base: calc(var(--ui-font-size, 12px) * 14 / 12);
+  --sidebar-text-lg: calc(var(--ui-font-size, 12px) * 15 / 12);
+  --sidebar-text-badge: calc(var(--ui-font-size, 12px) * 11 / 12); /* 计数徽标专用档，比分区标题低一档 */
   width: var(--sidebar-w);
   flex-shrink: 0;
   background: var(--color-sidebar); /* 侧栏独立面色：明度深一档+饱和度更高（暗 bg0.155→侧0.105 / 亮 bg0.93→侧0.86），着色面板感 */
@@ -425,10 +425,11 @@
 }
 
 .sidebar__nav-title {
+  /* 与设置页分类栏的分组标题同语言：加粗、次级文字色，不拉字距（中文拉字距发虚） */
   font-size: var(--sidebar-text-xs);
   font-weight: 600;
-    letter-spacing: 0.06em;
-  color: var(--color-faint);
+  letter-spacing: normal;
+  color: var(--color-text-secondary);
   padding: var(--space-2) var(--space-2) var(--space-1);
 }
 
@@ -473,6 +474,43 @@
 
 .sidebar__nav-item:hover:not(:disabled) .sidebar__nav-icon {
   color: var(--color-icon-hover);
+}
+
+/* 宽栏导航项向设置页分类栏看齐：图标装进凹槽小方块（像一枚按键），
+   选中态 = 主色浅底胶囊 + 实底主色图标块。rail 态图标在上文字在下，不套方块 */
+.sidebar:not(.sidebar--rail) .sidebar__nav-item {
+  gap: 10px;
+  height: 34px;
+  padding: 0 var(--space-2) 0 6px;
+  color: var(--color-muted);
+}
+.sidebar:not(.sidebar--rail) .sidebar__nav-item > .sidebar__nav-icon {
+  box-sizing: border-box;
+  width: 24px;
+  height: 24px;
+  align-items: center;
+  justify-content: center;
+  padding: 4px;
+  color: var(--color-muted);
+  background: var(--color-bg);
+  border-radius: 7px;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+.sidebar:not(.sidebar--rail) .sidebar__nav-item:hover:not(:disabled) { color: var(--color-text); }
+.sidebar:not(.sidebar--rail) .sidebar__nav-item:hover:not(:disabled) .sidebar__nav-icon {
+  color: var(--color-text);
+  background: var(--color-hover);
+}
+.sidebar:not(.sidebar--rail) .sidebar__nav-item--active,
+.sidebar:not(.sidebar--rail) .sidebar__nav-item--active:hover:not(:disabled) {
+  background: var(--color-primary-light);
+  color: var(--color-primary);
+  font-weight: 600;
+}
+.sidebar:not(.sidebar--rail) .sidebar__nav-item--active .sidebar__nav-icon,
+.sidebar:not(.sidebar--rail) .sidebar__nav-item--active:hover:not(:disabled) .sidebar__nav-icon {
+  color: #fff;
+  background: var(--color-primary);
 }
 
 /* 底部 */
@@ -858,7 +896,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  letter-spacing: 0.04em;
+  letter-spacing: normal;
 }
 /* 「项目」标题本身即一键折叠/展开开关（与 section-bar 同观感）：按钮重置 + 悬停底色 */
 .sidebar__project-bar__toggle {
@@ -1052,7 +1090,7 @@
   border: none;
   border-radius: 4px;
   color: var(--color-faint);
-  font-size: 11px;
+  font-size: 12px;
   line-height: 1;
   cursor: pointer;
 }
