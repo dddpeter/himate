@@ -29,6 +29,9 @@ export default function ConfirmPanel() {
   const [error, setError] = useState<{ id: string; text: string } | null>(null)
   // 已本地判死（超时）的确认项：出队前留 2 秒提示
   const expiredRef = useRef<Set<string>>(new Set())
+  // 最近一次回执成功时刻：对账响应只接受发起晚于它的结果，
+  // 拦截「回执前发出、回执后返回」的 stale 对账把已处理项重新塞回队列（关卡后重闪）
+  const settledAtRef = useRef<number>(0)
 
   // 选中项跟随队列：当前项出队后自动落到剩余第一项
   const selected = queue.find((c) => c.confirmId === selectedId) ?? queue[0] ?? null
@@ -39,8 +42,9 @@ export default function ConfirmPanel() {
     if (!sessionId) return
     let stopped = false
     const reconcile = () => {
+      const issuedAt = Date.now()
       void fetchShellStatus().then((s) => {
-        if (stopped || !s) return
+        if (stopped || !s || issuedAt < settledAtRef.current) return
         const items: ConfirmRequest[] = (s.pending ?? [])
           .filter((p) => p.sessionId === sessionId && p.state === 'pending')
           .map((p) => ({
@@ -106,8 +110,9 @@ export default function ConfirmPanel() {
       setTimeout(() => removeSessionConfirm(sessionId, id), 2500)
       return
     }
-    // 回执成功：立即出卡（结果由后续工具轨迹呈现）；
+    // 回执成功：立即出卡并打时间戳（拦后续 stale 对账），结果由后续工具轨迹呈现；
     // 「本轮全部放行」= 本会话队列整体出队，已挂起的其他确认项也由服务端一并放行
+    settledAtRef.current = Date.now()
     const clearedIds = allowRound ? queue.map((c) => c.confirmId) : [selected.confirmId]
     syncSessionConfirms(sessionId, allowRound ? [] : queue.filter((c) => c.confirmId !== selected.confirmId))
     // 同步把工具行 confirm 置 settled，徽标从「等待确认」回到「执行中」
