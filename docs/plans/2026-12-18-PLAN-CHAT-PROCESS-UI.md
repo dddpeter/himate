@@ -73,6 +73,8 @@ stripNarration(content: string, timeline?: TurnSegment[]): string
 
 **文档产物卡外移**：`DocArtifactCards` 从气泡内部移到消息项层（气泡之后），条件改为「有产物即渲染」，与正文气泡显隐解耦 → 空气泡消失后卡片不丢。
 
+**口径修订（2026-12-18 实现后）**：原「有卡片则 loading 不出现」作废——卡片是产出、不是「回复已出」，此时缺一条「还在处理」的指示会显得卡死。实现为**卡片与 loading 并存**：loading 只看「流式 + 无正文 + text 型」，与卡片无关。
+
 ### 4.3 过程区去整体折叠
 
 - `TurnProcess.tsx`：状态行由可点击 `<button>` 改为纯展示 `<div>`；删除折叠状态与 `.turn-process__collapse-icon` 渲染。
@@ -100,6 +102,8 @@ stripNarration(content: string, timeline?: TurnSegment[]): string
 - `error` → `--color-error`
 - `aborted` → `--color-faint`（灰）
 - 运行中 → `--color-warning`（与现有 running 徽章一致）
+
+**口径修订（2026-12-18 实现后）**：竖条方案作废——师兄口径「不要 border-left 这类装饰线」，过程区所有左边条（思考块/工具行/旁白/技能行）一并移除。状态区分改由**右侧徽章**承载：`执行中`（running 色）/`执行失败`（error 色 + 警告图标）/完成态只显耗时。aborted 无独立徽章，与完成态同款（只显耗时）。
 
 ## 5. 风险与边界
 
@@ -130,11 +134,11 @@ stripNarration(content: string, timeline?: TurnSegment[]): string
 1. 一轮含 ≥2 次工具调用的会话：过程区有旁白行，**正文气泡不再重复**同一段话。
 2. 老消息（timeline 为空）：正文仍显示全文，**不丢内容**。
 3. 流式中模型尚未产出正文：界面出现**一行** loading 占位，**无气泡边框与底色**；不出现空壳气泡。
-4. 流式中模型只写了文档、无正文：loading 行**不出现**（有卡片可展示），文档卡正常显示。
+4. 流式中模型只写了文档、无正文：文档卡正常显示，loading 行**照常显示**（卡片是产出不是回复，口径见 §4.2 修订）。
 5. 过程区状态行点击**不再整体折叠**；过程块始终可见。
 6. 连续 ≥3 个工具调用折叠为一行摘要（显示工具名 × 次数、总次数、总耗时），点击展开列出全部。
 7. 连续 2 个工具调用**不折叠**（门槛是 3）。
-8. 工具行按 completed/error/aborted 显示绿/红/灰竖条。
+8. 工具行按状态显示右侧徽章：执行中 / 执行失败（带警告图标）/ 完成只显耗时（原竖条方案作废，见 §4.6 修订）。
 9. 思考块头显示首行预览。
 10. `cd frontend && npx tsc -b --noEmit` 通过；`npm run build` 通过。
 11. 实机浏览器验证上述 1-9（不能只靠 build 绿灯——CSS 渲染语义需肉眼确认）。

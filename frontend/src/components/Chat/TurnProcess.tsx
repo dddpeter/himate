@@ -163,13 +163,15 @@ const ToolGroup = memo(function ToolGroup({
   open: boolean
   onToggle: () => void
 }) {
-  const toolCalls = message.toolCalls ?? []
+  // 组内按 id 建索引：百级工具时避免逐段 find 的 O(n·m) 比较（流式每秒重渲染会放大）
+  const tcById = new Map((message.toolCalls ?? []).map((t) => [t.id, t]))
   const byName = new Map<string, number>()
   let totalMs = 0
   for (const seg of group) {
-    const name = seg.name ?? toolCalls.find((t) => t.id === seg.id)?.name ?? '?'
+    const tc = tcById.get(seg.id)
+    const name = seg.name ?? tc?.name ?? '?'
     byName.set(name, (byName.get(name) ?? 0) + 1)
-    totalMs += toolCalls.find((t) => t.id === seg.id)?.durationMs ?? 0
+    totalMs += tc?.durationMs ?? 0
   }
   const summary = [...byName.entries()]
     .sort((a, b) => b[1] - a[1])
@@ -194,7 +196,7 @@ const ToolGroup = memo(function ToolGroup({
         <ToolRow
           key={seg.id}
           seg={seg}
-          toolCall={toolCalls.find((t) => t.id === seg.id)}
+          toolCall={tcById.get(seg.id)}
         />
       ))}
     </div>
