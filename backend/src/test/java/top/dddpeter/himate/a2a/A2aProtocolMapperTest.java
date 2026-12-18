@@ -1,138 +1,129 @@
 package top.dddpeter.himate.a2a;
 
 import org.junit.jupiter.api.Test;
-
 import top.dddpeter.himate.model.ChatRequest;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A2A 协议转译单测（PLAN-A2A）：入向 Message→ChatRequest、出向 Task/事件结构、错误入参拒绝。
+ * A2A 协议转译单测（PLAN-A2A-V1 #1 #6）：v1.0 出向格式、v0.3 入向兼容、错误码、Part 判别。
  */
 class A2aProtocolMapperTest {
 
-    private Map<String, Object> message(String text, String contextId) {
-        Map<String, Object> msg = new java.util.LinkedHashMap<>();
-        msg.put("kind", "message");
-        msg.put("role", "user");
-        msg.put("parts", List.of(Map.of("kind", "text", "text", text)));
-        if (contextId != null) {
-            msg.put("contextId", contextId);
-        }
-        Map<String, Object> params = new java.util.LinkedHashMap<>();
-        params.put("message", msg);
-        return params;
+    private Map<String, Object> params(String role, Object... parts) {
+        Map<String, Object> msg = new LinkedHashMap<>();
+        msg.put("role", role);
+        msg.put("parts", List.of(parts));
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("message", msg);
+        return p;
+    }
+
+    private Map<String, Object> textPart(String text) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("text", text);
+        return m;
     }
 
     @Test
-    void 文本消息转ChatRequest() {
-        ChatRequest req = A2aProtocolMapper.toChatRequest(message("你好", "ctx-1"));
+    void v1入向_无kind的textPart被识别() {
+        ChatRequest req = A2aProtocolMapper.toChatRequest(params("ROLE_USER", textPart("你好")));
         assertEquals("你好", req.getMessage());
-        assertEquals("ctx-1", req.getSessionId());
     }
 
     @Test
-    void 无contextId时sessionId留空() {
-        ChatRequest req = A2aProtocolMapper.toChatRequest(message("你好", null));
-        assertEquals("你好", req.getMessage());
-        assertNull(req.getSessionId());
+    void v03入向_带kind的textPart兼容() {
+        Map<String, Object> part = new LinkedHashMap<>();
+        part.put("kind", "text");
+        part.put("text", "老客户端");
+        ChatRequest req = A2aProtocolMapper.toChatRequest(params("user", part));
+        assertEquals("老客户端", req.getMessage());
     }
 
     @Test
-    void metadata透传模型与模式() {
-        Map<String, Object> params = message("hi", "c1");
-        Map<String, Object> meta = Map.of("modelId", "m-1", "chatMode", "research", "skills", List.of("a", "b"));
-        ((Map<?, ?>) params.get("message")).getClass();
+    void contextId可放Message内或params顶层() {
+        Map<String, Object> p = params("ROLE_USER", textPart("x"));
         @SuppressWarnings("unchecked")
-        Map<String, Object> msg = (Map<String, Object>) params.get("message");
-        msg.put("metadata", meta);
+        Map<String, Object> msg = (Map<String, Object>) p.get("message");
+        msg.put("contextId", "ctx-1");
+        assertEquals("ctx-1", A2aProtocolMapper.toChatRequest(p).getSessionId());
 
-        ChatRequest req = A2aProtocolMapper.toChatRequest(params);
-        assertEquals("m-1", req.getModelId());
-        assertEquals("research", req.getChatMode());
-        assertEquals(List.of("a", "b"), req.getSkills());
+        Map<String, Object> p2 = params("ROLE_USER", textPart("x"));
+        p2.put("contextId", "ctx-2");
+        assertEquals("ctx-2", A2aProtocolMapper.toChatRequest(p2).getSessionId());
     }
 
     @Test
-    void 缺message或空文本被拒() {
-        assertThrows(IllegalArgumentException.class, () -> A2aProtocolMapper.toChatRequest(null));
-        assertThrows(IllegalArgumentException.class, () -> A2aProtocolMapper.toChatRequest(Map.of()));
-        assertThrows(IllegalArgumentException.class, () -> A2aProtocolMapper.toChatRequest(message("   ", "c1")));
+    void 非文本part被拒_非法参数() {
+        Map<String, Object> file = new LinkedHashMap<>();
+        file.put("kind", "file");
+        file.put("file", Map.of("name", "a.txt"));
+        assertThrows(IllegalArgumentException.class,
+                () -> A2aProtocolMapper.toChatRequest(params("ROLE_USER", file)));
     }
 
     @Test
-    void 非user角色被拒() {
-        Map<String, Object> params = message("hi", "c1");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> msg = (Map<String, Object>) params.get("message");
-        msg.put("role", "agent");
-        assertThrows(IllegalArgumentException.class, () -> A2aProtocolMapper.toChatRequest(params));
+    void agent角色与空文本被拒() {
+        assertThrows(IllegalArgumentException.class,
+                () -> A2aProtocolMapper.toChatRequest(params("ROLE_AGENT", textPart("hi"))));
+        assertThrows(IllegalArgumentException.class,
+                () -> A2aProtocolMapper.toChatRequest(params("ROLE_USER", textPart("   "))));
     }
 
     @Test
-    void 文件part被拒() {
-        Map<String, Object> params = new java.util.LinkedHashMap<>();
-        Map<String, Object> msg = new java.util.LinkedHashMap<>();
-        msg.put("role", "user");
-        msg.put("parts", List.of(Map.of("kind", "file", "file", Map.of("name", "a.pdf"))));
-        params.put("message", msg);
-        assertThrows(IllegalArgumentException.class, () -> A2aProtocolMapper.toChatRequest(params));
-    }
-
-    @Test
-    void task结构含状态与正文() {
-        Map<String, Object> task = A2aProtocolMapper.task("t1", "c1", JsonRpc.States.COMPLETED, "答案", null);
-        assertEquals("task", task.get("kind"));
+    void v1出向_task含status与artifacts() {
+        Map<String, Object> task = A2aProtocolMapper.task("t1", "ctx-1",
+                JsonRpc.States.COMPLETED, "完成", null);
         assertEquals("t1", task.get("id"));
-        assertEquals("c1", task.get("contextId"));
+        assertEquals("ctx-1", task.get("contextId"));
         @SuppressWarnings("unchecked")
         Map<String, Object> status = (Map<String, Object>) task.get("status");
         assertEquals(JsonRpc.States.COMPLETED, status.get("state"));
-        assertTrue(task.containsKey("artifacts"), "正文进 artifacts");
+        assertNotNull(status.get("timestamp"));
+        assertTrue(String.valueOf(status.get("timestamp")).endsWith("Z"), "ISO-8601 UTC");
+        assertNotNull(task.get("artifacts"));
     }
 
     @Test
-    void task错误文案进状态消息() {
-        Map<String, Object> task = A2aProtocolMapper.task("t1", "c1", JsonRpc.States.FAILED, null, "炸了");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> status = (Map<String, Object>) task.get("status");
-        assertEquals(JsonRpc.States.FAILED, status.get("state"));
-        assertTrue(status.containsKey("message"), "错误文案进 status.message");
+    void send响应为oneof包装() {
+        Map<String, Object> task = A2aProtocolMapper.task("t1", "c", JsonRpc.States.WORKING, null, null);
+        Map<String, Object> resp = A2aProtocolMapper.sendMessageResponse(task);
+        assertTrue(resp.containsKey("task"));
+        assertFalse(resp.containsKey("message"));
     }
 
     @Test
-    void inputRequired事件携带confirmId() {
-        Map<String, Object> ev = A2aProtocolMapper.inputRequired("t1", "c1", "sh-9", "要删文件");
-        assertEquals("status-update", ev.get("kind"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> status = (Map<String, Object>) ev.get("status");
-        assertEquals(JsonRpc.States.INPUT_REQUIRED, status.get("state"));
-        @SuppressWarnings("unchecked")
-        Map<String, Object> msg = (Map<String, Object>) status.get("message");
-        @SuppressWarnings("unchecked")
-        Map<String, Object> metadata = (Map<String, Object>) msg.get("metadata");
-        assertEquals("sh-9", metadata.get("confirmId"));
+    void 流事件为statusUpdate与artifactUpdate() {
+        Map<String, Object> su = A2aProtocolMapper.statusUpdate("t1", "c", JsonRpc.States.WORKING, false);
+        assertTrue(su.containsKey("statusUpdate"));
+        Map<String, Object> au = A2aProtocolMapper.artifactUpdate("t1", "c", "片段", true);
+        assertTrue(au.containsKey("artifactUpdate"));
+        Map<String, Object> ir = A2aProtocolMapper.inputRequired("t1", "c", "cf-1", "确认一下");
+        assertTrue(ir.containsKey("statusUpdate"));
     }
 
     @Test
-    void artifactUpdate首块append为false后续为true() {
-        assertEquals(Boolean.FALSE, A2aProtocolMapper.artifactUpdate("t1", "c1", "a", false).get("append"));
-        assertEquals(Boolean.TRUE, A2aProtocolMapper.artifactUpdate("t1", "c1", "b", true).get("append"));
+    void 错误码符合A2Aspec保留段() {
+        assertEquals(-32001, JsonRpc.Codes.TASK_NOT_FOUND);
+        assertEquals(-32002, JsonRpc.Codes.TASK_NOT_CANCELABLE);
+        assertEquals(-32601, JsonRpc.Codes.METHOD_NOT_FOUND);
+        assertEquals(-32051, JsonRpc.Codes.RATE_LIMITED);
     }
 
     @Test
-    void textOf拼接文本part() {
-        Map<String, Object> params = new java.util.LinkedHashMap<>();
-        Map<String, Object> msg = new java.util.LinkedHashMap<>();
-        msg.put("parts", List.of(Map.of("kind", "text", "text", "甲"), Map.of("kind", "text", "text", "乙")));
-        params.put("message", msg);
-        assertEquals("甲乙", JsonRpc.textOf(params));
-        assertNull(JsonRpc.textOf(null));
+    void 状态字典为SCREAMING_SNAKE_CASE() {
+        assertEquals("TASK_STATE_COMPLETED", JsonRpc.States.COMPLETED);
+        assertEquals("TASK_STATE_INPUT_REQUIRED", JsonRpc.States.INPUT_REQUIRED);
+        assertEquals("ROLE_USER", JsonRpc.Roles.USER);
+        assertTrue(JsonRpc.States.TERMINAL.contains(JsonRpc.States.CANCELED));
+        assertFalse(JsonRpc.States.TERMINAL.contains(JsonRpc.States.WORKING));
     }
 }

@@ -3,18 +3,26 @@ package top.dddpeter.himate.a2a;
 import top.dddpeter.himate.model.ChatRequest;
 import top.dddpeter.himate.skills.Skill;
 
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 /**
- * A2A ⇄ HiMate 类型转译（PLAN-A2A）：协议细节只在本类与 {@link JsonRpc} 出现。
+ * A2A ⇄ HiMate 类型转译（PLAN-A2A / PLAN-A2A-V1 #1）：协议细节只在本类与 {@link JsonRpc} 出现。
  *
- * <p>入向：A2A Message → {@link ChatRequest}（parts 拼接为 message，contextId 即 sessionId，
- * metadata 透传 modelId/chatMode/skills）。出向：HiMate 文本/状态 → A2A Task / 事件 Map。
+ * <p>入向（宽容）：A2A Message → {@link ChatRequest}，v1.0 Part（无 kind）与 v0.3 Part（kind:text）都认，
+ * role 同时接受 ROLE_USER 与 user，contextId 接受 Message 内与 params 顶层两处。
+ * 出向（严格 v1.0）：Task / StreamResponse 事件，Part 按成员存在性判别（无 kind），
+ * send 响应为 {@code {"task":…}} / {@code {"message":…}} oneof，时间戳 ISO-8601 UTC 毫秒。
  */
 public final class A2aProtocolMapper {
+
+    private static final DateTimeFormatter ISO_MS =
+            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").withZone(ZoneOffset.UTC);
 
     private A2aProtocolMapper() {
     }
@@ -25,13 +33,13 @@ public final class A2aProtocolMapper {
             throw new IllegalArgumentException("params.message is required");
         }
         String role = str(msg.get("role"));
-        if (role != null && !"user".equals(role)) {
+        if (role != null && !isUserRole(role)) {
             throw new IllegalArgumentException("message.role must be user");
         }
         if (msg.get("parts") instanceof List<?> parts) {
             for (Object o : parts) {
-                if (o instanceof Map<?, ?> p && p.get("kind") != null && !"text".equals(str(p.get("kind")))) {
-                    throw new IllegalArgumentException("file parts are not supported");
+                if (o instanceof Map<?, ?> p && !JsonRpc.isTextPart(p)) {
+                    throw new IllegalArgumentException("file/data parts are not supported");
                 }
             }
         }
@@ -42,6 +50,9 @@ public final class A2aProtocolMapper {
         ChatRequest req = new ChatRequest();
         req.setMessage(text);
         String contextId = str(msg.get("contextId"));
+        if (contextId == null || contextId.isBlank()) {
+            contextId = str(params.get("contextId"));
+        }
         if (contextId != null && !contextId.isBlank()) {
             req.setSessionId(contextId);
         }
@@ -69,45 +80,57 @@ public final class A2aProtocolMapper {
         return req;
     }
 
-    /** A2A Task 对象（A2A 0.3.0 结构）：state + 可选 artifacts（正文）与 status.message（错误文案）。 */
+    /** v1.0 Task 对象：id/contextId/status{state,timestamp[,message]} + 可选 artifacts。 */
     public static Map<String, Object> task(String id, String contextId, String state, String text, String error) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("kind", "task");
         m.put("id", id);
         m.put("contextId", contextId);
         Map<String, Object> status = new LinkedHashMap<>();
         status.put("state", state);
+        status.put("timestamp", nowIso());
         if (error != null && !error.isBlank()) {
-            status.put("message", agentMessage(error));
+            status.put("message", agentMessage(error, contextId));
         }
         m.put("status", status);
         if (text != null && !text.isBlank()) {
-            m.put("artifacts", List.of(Map.of("kind", "artifact", "artifactId", "a-1",
-                    "parts", List.of(Map.of("kind", "text", "text", text)))));
+            m.put("artifacts", List.of(artifact(text)));
         }
         return m;
     }
 
-    /** status-update 事件（message/stream 推送；final=true 表示流结束）。 */
-    public static Map<String, Object> statusUpdate(String taskId, String contextId, String state, boolean finalEvent) {
+    /** v1.0 SendMessageResponse oneof：有 status+id 的是 Task，否则当 Message。 */
+    public static Map<String, Object> sendMessageResponse(Map<String, Object> payload) {
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("kind", "status-update");
-        m.put("taskId", taskId);
-        m.put("contextId", contextId);
-        m.put("status", Map.of("state", state));
-        m.put("final", finalEvent);
+        if (payload != null && payload.get("status") != null && payload.get("id") != null) {
+            m.put("task", payload);
+        } else {
+            m.put("message", payload);
+        }
         return m;
     }
 
-    /** artifact-update 事件（正文增量；append=false 首块，true 后续）。 */
-    public static Map<String, Object> artifactUpdate(String taskId, String contextId, String delta, boolean append) {
+    /** v1.0 statusUpdate 事件（message/stream 推送；终态后由调用方追加 SSE 注释 ": done"）。 */
+    public static Map<String, Object> statusUpdate(String taskId, String contextId, String state, boolean finalEvent) {
+        Map<String, Object> status = new LinkedHashMap<>();
+        status.put("state", state);
+        status.put("timestamp", nowIso());
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("taskId", taskId);
+        update.put("contextId", contextId);
+        update.put("status", status);
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("kind", "artifact-update");
-        m.put("taskId", taskId);
-        m.put("contextId", contextId);
-        m.put("artifact", Map.of("kind", "artifact", "artifactId", "a-1",
-                "parts", List.of(Map.of("kind", "text", "text", delta))));
-        m.put("append", append);
+        m.put("statusUpdate", update);
+        return m;
+    }
+
+    /** v1.0 artifactUpdate 事件（正文增量）。 */
+    public static Map<String, Object> artifactUpdate(String taskId, String contextId, String delta, boolean append) {
+        Map<String, Object> update = new LinkedHashMap<>();
+        update.put("taskId", taskId);
+        update.put("contextId", contextId);
+        update.put("artifact", artifact(delta));
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("artifactUpdate", update);
         return m;
     }
 
@@ -115,26 +138,47 @@ public final class A2aProtocolMapper {
     public static Map<String, Object> inputRequired(String taskId, String contextId,
                                                     String confirmId, String description) {
         Map<String, Object> m = statusUpdate(taskId, contextId, JsonRpc.States.INPUT_REQUIRED, false);
-        Map<String, Object> status = new LinkedHashMap<>();
-        status.put("state", JsonRpc.States.INPUT_REQUIRED);
-        status.put("message", agentMessage(description == null ? "" : description, confirmId));
-        m.put("status", status);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> status = (Map<String, Object>) ((Map<String, Object>) m.get("statusUpdate")).get("status");
+        Map<String, Object> msg = agentMessage(description == null ? "" : description, contextId);
+        msg.put("metadata", Map.of("confirmId", confirmId));
+        status.put("message", msg);
         return m;
     }
 
-    private static Map<String, Object> agentMessage(String text) {
-        return agentMessage(text, null);
+    /** ISO-8601 UTC 毫秒时间戳（A2A v1.0）。 */
+    public static String nowIso() {
+        return ISO_MS.format(Instant.now());
     }
 
-    private static Map<String, Object> agentMessage(String text, String confirmId) {
+    private static Map<String, Object> artifact(String text) {
+        Map<String, Object> a = new LinkedHashMap<>();
+        a.put("artifactId", "a-1");
+        a.put("parts", List.of(textPart(text)));
+        return a;
+    }
+
+    /** v1.0 text Part：成员存在性判别，无 kind。 */
+    static Map<String, Object> textPart(String text) {
+        Map<String, Object> p = new LinkedHashMap<>();
+        p.put("text", text);
+        p.put("mediaType", "text/plain");
+        return p;
+    }
+
+    private static Map<String, Object> agentMessage(String text, String contextId) {
         Map<String, Object> msg = new LinkedHashMap<>();
-        msg.put("kind", "message");
-        msg.put("role", "agent");
-        msg.put("parts", List.of(Map.of("kind", "text", "text", text)));
-        if (confirmId != null) {
-            msg.put("metadata", Map.of("confirmId", confirmId));
+        msg.put("role", JsonRpc.Roles.AGENT);
+        msg.put("parts", List.of(textPart(text)));
+        msg.put("messageId", java.util.UUID.randomUUID().toString());
+        if (contextId != null) {
+            msg.put("contextId", contextId);
         }
         return msg;
+    }
+
+    private static boolean isUserRole(String role) {
+        return JsonRpc.Roles.USER.equals(role) || "user".equals(role);
     }
 
     private static String str(Object o) {

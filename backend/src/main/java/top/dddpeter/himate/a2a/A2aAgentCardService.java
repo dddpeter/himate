@@ -20,14 +20,19 @@ public class A2aAgentCardService {
         this.skillRegistry = skillRegistry;
     }
 
-    /** 生成 Agent Card（A2A 0.3.0）。 */
+    /** 生成 Agent Card（A2A v1.0，PLAN-A2A-V1 #1）：supportedInterfaces 为权威字段，url 保留给 pre-1.0 客户端。 */
     public Map<String, Object> card(String scheme, String host) {
+        String url = (scheme == null ? "http" : scheme) + "://" + (host == null ? "127.0.0.1" : host) + "/a2a";
+        Map<String, Object> iface = new LinkedHashMap<>();
+        iface.put("url", url);
+        iface.put("protocolBinding", "JSONRPC");
+        iface.put("protocolVersion", "1.0");
         Map<String, Object> m = new LinkedHashMap<>();
-        m.put("protocolVersion", "0.3.0");
         m.put("name", "HiMate");
         m.put("description", "Personal Agent：对话、文档问答、联网调研、文件与本地命令执行");
-        m.put("url", (scheme == null ? "http" : scheme) + "://" + (host == null ? "127.0.0.1" : host) + "/a2a");
+        m.put("url", url);
         m.put("version", "0.3.12");
+        m.put("supportedInterfaces", List.of(iface));
         m.put("capabilities", Map.of("streaming", true, "pushNotifications", false, "stateTransitionHistory", true));
         m.put("defaultInputModes", List.of("text/plain"));
         m.put("defaultOutputModes", List.of("text/plain", "application/json"));
