@@ -495,12 +495,6 @@
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
-/* 下拉展开的选项列表跟随主题底色（Chromium/WebView2 生效，其他引擎安全忽略） */
-.input-area__effort option {
-  background: var(--color-surface);
-  color: var(--color-text);
-}
-
 /* 上下文环：svg 收到 13px（与 11px 文字同比例，旧 15px 显大），
    标签压掉自身 --text-xs/--weight 500（ContextRing.css 的 0,1,0 规则），随工具栏基准同号 */
 .input-area__toolbar .ctx-ring svg {
