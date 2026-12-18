@@ -213,4 +213,34 @@ class SessionMetaStoreTest {
         assertThrows(IllegalArgumentException.class, () -> store.load("../evil"));
         assertThrows(IllegalArgumentException.class, () -> store.load(""));
     }
+
+    @Test
+    void 会话来源按绑定与任务派生_飞书优先于A2A() throws Exception {
+        SessionMetaStore store = newMetaStore();
+        store.upsertSession("web-s", "网页会话", 1, 1);
+        store.upsertSession("fs-s", "飞书会话", 1, 2);
+        store.upsertSession("a2a-s", "A2A会话", 1, 3);
+        store.upsertSession("both-s", "双来源会话", 1, 4);
+        var jdbc = new JdbcTemplate(new SimpleDriverDataSource(new org.sqlite.JDBC(),
+                "jdbc:sqlite:" + tempDir.resolve("test.db").toAbsolutePath()));
+        // channel_bindings 由 ChannelBindingRegistry 自建，纯 Store 单测里手工补齐
+        jdbc.execute("CREATE TABLE IF NOT EXISTS channel_bindings (channel_type TEXT NOT NULL, chat_id TEXT NOT NULL, "
+                + "chat_type TEXT, session_id TEXT NOT NULL, created_at INTEGER NOT NULL)");
+        jdbc.update("INSERT INTO channel_bindings (channel_type, chat_id, chat_type, session_id, created_at) "
+                + "VALUES ('feishu', 'c1', 'p2p', 'fs-s', 1)");
+        jdbc.update("INSERT INTO a2a_tasks (id, session_id, state, created_at, updated_at) "
+                + "VALUES ('t1', 'a2a-s', 'completed', 1, 1)");
+        jdbc.update("INSERT INTO channel_bindings (channel_type, chat_id, chat_type, session_id, created_at) "
+                + "VALUES ('feishu', 'c2', 'group', 'both-s', 1)");
+        jdbc.update("INSERT INTO a2a_tasks (id, session_id, state, created_at, updated_at) "
+                + "VALUES ('t2', 'both-s', 'working', 1, 1)");
+
+        Map<String, String> source = store.listSessions().stream()
+                .collect(java.util.stream.Collectors.toMap(r -> String.valueOf(r.get("id")),
+                        r -> String.valueOf(r.get("source"))));
+        assertEquals("web", source.get("web-s"));
+        assertEquals("feishu", source.get("fs-s"));
+        assertEquals("a2a", source.get("a2a-s"));
+        assertEquals("feishu", source.get("both-s"), "同时命中时渠道绑定优先");
+    }
 }

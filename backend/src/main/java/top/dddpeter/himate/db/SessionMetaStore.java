@@ -1,5 +1,6 @@
 package top.dddpeter.himate.db;
 
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
@@ -37,9 +38,25 @@ public class SessionMetaStore {
 
     /** 全部会话元数据（按更新时间倒序，含项目归属、归档与置顶标志）。 */
     public List<Map<String, Object>> listSessions() {
+        try {
+            return jdbc.queryForList(
+                    "SELECT s.id, s.title, s.created_at, s.updated_at, s.title_source, s.project_id, "
+                            + "s.archived, s.pinned, "
+                            + "CASE WHEN EXISTS (SELECT 1 FROM channel_bindings cb WHERE cb.session_id = s.id) "
+                            + "THEN 'feishu' "
+                            + "WHEN EXISTS (SELECT 1 FROM a2a_tasks t WHERE t.session_id = s.id) THEN 'a2a' "
+                            + "ELSE 'web' END AS source "
+                            + "FROM sessions s ORDER BY s.updated_at DESC");
+        } catch (DataAccessException e) {
+            // channel_bindings / a2a_tasks 由各自组件建表，启动早期或精简部署下可能缺席：降级为无来源
+            return listSessionsWithoutSource();
+        }
+    }
+
+    private List<Map<String, Object>> listSessionsWithoutSource() {
         return jdbc.queryForList(
-                "SELECT id, title, created_at, updated_at, title_source, project_id, archived, pinned "
-                        + "FROM sessions ORDER BY updated_at DESC");
+                "SELECT id, title, created_at, updated_at, title_source, project_id, archived, pinned, "
+                        + "'web' AS source FROM sessions ORDER BY updated_at DESC");
     }
 
     /** 新增/更新会话元数据（来源默认 auto）。 */
