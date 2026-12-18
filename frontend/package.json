@@ -36,5 +36,9 @@
     "sass": "^1.109.0",
     "typescript": "^5.7.2",
     "vite": "^5.4.11"
+  },
+  "allowScripts": {
+    "@parcel/watcher@2.6.0": true,
+    "esbuild@0.21.5": true
   }
 }
