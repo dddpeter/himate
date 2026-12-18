@@ -513,6 +513,9 @@ export default function InputArea() {
       void (async () => {
         for (const t of texts) {
           if (currentBusyRef.current) return // 用户已抢先发起新回复：不自动插队，未送达气泡可手动重发
+          // 重发前摘原插话气泡：重发走正式消息（新 id），原插话气泡不删会残留成
+          // 「插话 + 正式消息」同文本双份并落盘，刷新后仍在（插话重复显示修复配套）
+          useChatStore.getState().dropInterjected(sid, t)
           await sendRef.current(t)
         }
       })()

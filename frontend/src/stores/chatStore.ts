@@ -283,6 +283,8 @@ interface ChatState {
   consumeInterjection: (sessionId: string, round: number) => void
   /** 插话未送达（interjection_undelivered 事件）：把匹配的气泡标记「未送达」供补发与展示 */
   markInterjectionsUndelivered: (sessionId: string, texts: string[]) => void
+  /** 插话补发重发成功后摘除原插话气泡：防「插话 + 补发正式消息」同文本双份固化落盘（刷新后仍可见） */
+  dropInterjected: (sessionId: string, text: string) => void
   /** 项目清单（活跃项目，会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
   /** 已归档项目摘要（仅 id/name/会话数）：侧栏归档分组只露条目，不露会话 */
@@ -1171,19 +1173,19 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     addInterjectedMessage: (sessionId, text, round) => {
-      const hit = get().lastInterjection[sessionId]
       const sid = sessionId
       const content = typeof text === 'string' && text.trim() ? text.trim() : ''
-      if (hit && content) {
-        // 插话端本地已上过气泡（send 路径 addMessage + markInterjected）：幂等跳过，
-        // 不重复上屏；观看端 lastInterjection 为空 → 走下方广播上屏
-        const source = get().sessionId === sid ? get().messages
-          : (get().messagesBySession[sid] ?? loadMessages(sid))
-        if (source.some((m) => m.id === hit.messageId || (m.interjected && m.content === content))) {
-          return
-        }
-      }
       if (!content) return
+      const hit = get().lastInterjection[sid]
+      const source = get().sessionId === sid ? get().messages
+        : (get().messagesBySession[sid] ?? loadMessages(sid))
+      // 幂等（去重口径与插话端 send 路径一致）：同文本插话气泡已上屏则跳过，不重复上屏。
+      // 此前该检查只在 lastInterjection 命中时生效——刷新后 lastInterjection 复位为空，
+      // 重连/跨窗口的 interjected 广播会无条件再加一条同文本气泡，而本地乐观气泡与
+      // 服务端副本（persistAndSync 全量推送）各存一份，刷新后同一条插话显示两次。
+      if (source.some((m) => (hit && m.id === hit.messageId) || (m.interjected && m.content === content))) {
+        return
+      }
       // 观看端上屏：当前窗口作为广播端接入活跃流，其余窗口的插话也要出现在本窗口
       const msgId = uid()
       get().addMessage({ id: msgId, role: 'user', content, type: 'text',
@@ -1251,6 +1253,19 @@ export const useChatStore = create<ChatState>((set, get) => {
         }
         persistAndSync(sid, next)
       }
+    },
+
+    dropInterjected: (sessionId, text) => {
+      const sid = sessionId
+      const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const next = source.filter((m) => !(m.role === 'user' && m.interjected && m.content === text))
+      if (next.length === source.length) return
+      if (get().sessionId === sid) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      persistAndSync(sid, next)
     },
 
     /**

@@ -16,6 +16,7 @@ HiMate（数字员工/智能助手）项目知识。构建红线见根目录 AGE
 - 记忆压缩「上下文粘滞」修复（2026-12-10，commit 0b487aa+b1c533f 已推 main）：keepFromFor 折叠边界护 pending 问答链（遇纯文本 AiMessage 即停防穿透历史回合）；sanitize 加 synthesizeUser 参数，记忆持久化传 false 防幽灵「继续。」UserMessage 落盘。测试坑：毫秒级单测里折叠会被「增量过小（MIN_SUMMARY_REGION_TOKENS=500）跳过 + SKIP_COOLDOWN_MS=5s 冷却」静默吞掉且零日志，工具对体量须 ≥500 tok；toolRounds fixture 自带 system 勿再手动加。
 - 桌面版 Linux 粘贴图片修复（2026-12-16 commit 79caa8a 已推 main，实机验证通过）：根因是 WebKitGTK paste 事件的 clipboardData.items/files 对图片恒为空（WebKit bug 218519 + 2.52 回归 bug 325114，2.52.6 复现），修法是 InputArea.tsx handlePaste 空文件分支降级调 navigator.clipboard.read()。deb 里前端产物嵌在 Tauri 二进制内，验证安装版是否含修复不能 grep 二进制字符串（压缩后搜不到），看 /usr/bin/himate mtime 对版本。
 - 项目级记忆功能（2026-12-16 commit 6704852+0d836e7 已推 main，已发版）：ProjectMemoryStore（memory/ 包）按项目目录实例化，单文件 16KB 上限+80% 软水位+超限先 dedupeExact 再重试；UserMemoryTools 用 @ToolMemoryId 自动路由——项目会话 saveMemory/rewriteMemory 落 {项目}/.agents/MEMORY.md，否则回落用户级（rewrite 与 save 同路由防跨文件误重写；目录不存在不建幽灵目录）；注入走 ProjectDocsReader.projectMemorySection（实时读，与 lessons 段并列），AssistantRegistry 零改动。注入与 recallProjectMemory 聚合 .agents/*.md（文件名升序、README.md 除外、单文件 64KB 上限、最多 6 文件/总预算 16000 字符）。
+- 插话气泡去重口径（2026-12-17 定案）：interjected 气泡是前端乐观气泡（本地 uid）+ persistAndSync 双写 localStorage/服务端副本。①addInterjectedMessage 的同文本幂等检查必须无条件生效（此前只在 lastInterjection 命中时检查，刷新后该 map 复位为空 → 重连/跨窗口广播无条件再加一条，刷新后同文本双份）；②未送达插话补发转正式消息（新 id）前必须 dropInterjected 摘原气泡（否则「插话+正式消息」双份固化落盘）。排查插话重复先查这两处口径。
 
 ## 工程坑
 
