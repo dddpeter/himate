@@ -77,6 +77,11 @@ public class ToolRepetitionGuard implements ToolExecutor {
     /** 单会话跟踪签名上限（LRU）：跨签名状态现在是按签名分桶的字典，长会话里模型会试
      *  很多种写法，不设界会无界增长——32 条足够覆盖一个回合内的全部重放变体。 */
     static final int MAX_SIGNATURES_PER_SESSION = 32;
+    /** 轮询类工具（结果随时间变化是正常语义，同参重查不是死循环）：不参与弱熔断硬上限，
+     * 只受「同结果连击」熔断约束。2026-12-18 实证：checkJob 查后台构建任务，90s 窗内查到
+     * 第 11 次撞 ABORT_COUNT_HARD_LIMIT 被硬终止——「仍在运行，已等待 N 秒」每次 N 都变，
+     * 指纹永远不同，弱熔断反而成了唯一触发路径。 */
+    static final java.util.Set<String> POLLING_TOOLS = java.util.Set.of("checkJob");
 
     /** 单签名连击状态：同签名出现序数 + 最近时刻 + 同结果连击数 + 最近结果指纹。 */
     private record Streak(int count, long lastAt, int identicalStreak, String lastResultHash) {
@@ -230,7 +235,7 @@ public class ToolRepetitionGuard implements ToolExecutor {
         if (!replay) {
             // 弱熔断兜底（复审 Y2）：指纹没到拦线但同签名序数已爆表（易变输出死循环）——
             // 与指纹无关地硬终止，给续跑/换路留干净起点
-            if (count > ABORT_COUNT_HARD_LIMIT) {
+            if (count > ABORT_COUNT_HARD_LIMIT && !POLLING_TOOLS.contains(request.name())) {
                 forget(session, signature);
                 log.error("工具重复调用熔断升级（弱熔断终止回合，结果指纹不同也拦）: session={} tool={} count={}",
                         session, request.name(), count);
@@ -240,7 +245,7 @@ public class ToolRepetitionGuard implements ToolExecutor {
         }
         log.warn("工具重复调用熔断: session={} tool={} count={} args={}",
                 session, request.name(), count, abbreviate(request.arguments()));
-        if (count > MAX_IDENTICAL_CALLS + ABORT_AFTER_BLOCKED) {
+        if (count > MAX_IDENTICAL_CALLS + ABORT_AFTER_BLOCKED && !POLLING_TOOLS.contains(request.name())) {
             // 升级终止：引导已给足 4 次，模型仍原样重发——连击状态一并清零，给续跑/重试留干净起点
             forget(session, signature);
             log.error("工具重复调用熔断升级（终止回合）: session={} tool={} count={}",
@@ -295,7 +300,8 @@ public class ToolRepetitionGuard implements ToolExecutor {
         String s = resultText
                 .replaceAll("durationMs:\\s*\\d+", "durationMs:*")
                 .replaceAll("\\b\\d{4}-\\d{2}-\\d{2}[ T]\\d{2}:\\d{2}:\\d{2}(?:\\.\\d+)?", "TS")
-                .replaceAll("\\b\\d+(?:\\.\\d+)?ms\\b", "*ms");
+                .replaceAll("\\b\\d+(?:\\.\\d+)?ms\\b", "*ms")
+                .replaceAll("(已等待|等待了|waited)\\s*\\d+\\s*秒", "$1*N秒");
         return String.valueOf(s.hashCode());
     }
 

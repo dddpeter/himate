@@ -441,6 +441,37 @@ class ToolRepetitionGuardTest {
     }
 
     @Test
+    void 轮询工具豁免弱熔断硬上限_同结果仍受连击熔断() {
+        AtomicInteger executions = new AtomicInteger();
+        // 2026-12-18 事故：checkJob 查后台任务，「仍在运行（已等待 N 秒）」每次 N 不同 → 指纹永远不同，
+        // 弱熔断硬上限成了唯一触发路径；归一后同结果连击熔断照拦（第 3 次起拦截，不再真实执行）
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest req, Object mem) {
+                return "";
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest req, InvocationContext ctx) {
+                int n = executions.incrementAndGet();
+                return ToolExecutionResult.builder().resultText("仍在运行（已等待 " + n * 5 + " 秒）：npm run build").build();
+            }
+        });
+        ToolExecutionRequest request = req("checkJob", "{\"jobId\":\"j1\"}");
+        String sess = "sess-1";
+
+        for (int i = 0; i < ToolRepetitionGuard.ABORT_COUNT_HARD_LIMIT + 3; i++) {
+            ToolExecutionResult r = guard.executeWithContext(request, context(sess));
+            if (i < 2) {
+                assertFalse(r.isError(), "前两次真实执行（第 " + (i + 1) + " 次）");
+            } else {
+                assertTrue(r.isError(), "同结果连击第 " + (i + 1) + " 次起拦截，不真实执行");
+            }
+        }
+        assertEquals(2, executions.get(), "只有前两次真实执行");
+    }
+
+    @Test
     void 指纹剥掉耗时与时间戳() {
         String a = "exitCode: 0\ndurationMs: 120\n[2026-12-11 21:18:06.111] ok";
         String b = "exitCode: 0\ndurationMs: 999\n[2026-12-12 08:00:01.222] ok";
