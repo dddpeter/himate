@@ -123,7 +123,7 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
  *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
  *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
  *  ——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回底部附近（≤64px）
- *  自动恢复跟随；离底且会话活跃时 5s 无滚动也自动恢复跟随（到点只复核是否仍离底）。
+ *  自动恢复跟随（2026-12-18 删除 5s 静置自动回底：用户上滑就是在看历史，到点被拽回是打断）。
  *  程序化滚动一律瞬时（无动画）：smooth 动画途中的 scroll 事件距底
  *  超过阈值，会把 stick 误判成 false 导致跟随停摆。 */
 /** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
@@ -140,16 +140,10 @@ export default function MessageList() {
   const lastCount = useRef(0)
   /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
   const stickToBottom = useRef(true)
-  /** 最近一次程序化跳底的时间戳：跳底触发的 scroll 事件是异步派发的，若派发前流式
-   *  内容又增高（单条 delta 增高 >64px 很常见），事件处理器会按「新 scrollHeight -
-   *  已设 scrollTop」误判用户离底 → stick 翻 false → 跟随停摆，且用户没滚动就不会
-   *  再有滚动事件去挂静置恢复——这就是「没动滚轮却不再自动跟底」的根源。
-   *  跳底后 100ms 内的 scroll 事件一律忽略（handleScroll 顶部短路）。 */
-  const lastJumpAtRef = useRef(0)
-  /** 最近一次跳底的落点：跳底触发的 scroll 事件派发可能迟于 100ms 静默窗口（真机实测
-   *  迟到 115ms），若派发前真实高度已替换估算高度，处理器会按「距底>64」误判用户离底
-   *  → stick 翻 false → 结算循环提前终止、无人补跳，页面停在中途。落点没漂移（|Δ|<4px）
-   *  的事件视为程序滚动残余，不翻 stick；真实用户滚动落点必然漂移，不受影响 */
+  /** 最近一次程序化跳底的落点：跳底触发的 scroll 事件派发可能迟于布局，若派发前真实高度
+   *  已替换估算高度，处理器会按「距底>64」误判用户离底 → stick 翻 false → 补跳被误终止、
+   *  页面停在中途。落点没漂移（|Δ|<4px）的事件视为程序滚动残余，不翻 stick；
+   *  真实用户滚动落点必然漂移，不受影响 */
   const lastJumpScrollRef = useRef(0)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
   const [showBackToBottom, setShowBackToBottom] = useState(false)
@@ -160,37 +154,14 @@ export default function MessageList() {
   const loadAnchorRef = useRef(0)
   /** 单页加载中的节流锁：惯性滚动会在一帧内多次触顶 */
   const loadingRef = useRef(false)
-  /** 上滑离底静置自动恢复跟随：离底且会话活跃后，5s 无滚动即恢复跟随跳底。到点只复核
-   *  stillAway——流若在这 5s 内恰好结束也照样回底（用户停在半路看不见收尾，2026-12-10 定）。
-   *  挂定时器入口有两处：handleScroll（滚动离底时）与跟随 effect（流式中已离底但无新
-   *  滚动事件时兜底，防「程序滚动误判离底后无事件可挂」的死局）。 */
-  const idleTimerRef = useRef<number | undefined>(undefined)
-  const activeNowRef = useRef(false)
   /** 合帧跳底的 rAF 句柄：一帧内多次消息变更合并成一次 scrollTop 写 */
   const rafRef = useRef<number | undefined>(undefined)
-  /** 进会话跳底后的结算循环句柄：WebKitGTK 无 scroll anchoring（Chrome 有，2026-12-17 探针实证），
-   *  跳底那一刻视口外消息还是 content-visibility 的 120px 估算高度，跳完真实高度替换估算、
-   *  scrollHeight 暴涨（实测 4808→12467），scrollTop 原地不动 = 落点停在半路，且「内容变高」
-   *  不产生 scroll 事件、handleScroll 无从补救——必须跳完后逐帧复核再补跳 */
-  const settleRafRef = useRef<number | undefined>(undefined)
-  /** 挂 5s 静置定时器（幂等：已有定时器不重复挂；handleScroll 每次滚动先清后挂） */
-  const armIdleTimer = () => {
-    if (idleTimerRef.current !== undefined) return
-    idleTimerRef.current = window.setTimeout(() => {
-      idleTimerRef.current = undefined
-      const box = bottomRef.current?.parentElement?.parentElement
-      if (!box) return
-      const stillAway = box.scrollHeight - box.scrollTop - box.clientHeight > 64
-      if (!stillAway) return
-      stickToBottom.current = true
-      setShowBackToBottom(false)
-      jumpToBottom()
-    }, 5000)
-  }
+  /** 跳底后监听内容区高度变化的 ResizeObserver：视口外消息真实高度替换估算高度时
+   *  scrollHeight 暴涨但不产生 scroll 事件（WebKitGTK 无 scroll anchoring），由它补跳 */
+  const resizeObsRef = useRef<ResizeObserver | undefined>(undefined)
   useEffect(() => () => {
-    window.clearTimeout(idleTimerRef.current)
     if (rafRef.current !== undefined) window.cancelAnimationFrame(rafRef.current)
-    if (settleRafRef.current !== undefined) window.cancelAnimationFrame(settleRafRef.current)
+    resizeObsRef.current?.disconnect()
   }, [])
 
   // 切走即重置折叠：换会话时回到「最近 20 条」，避免长会话展开后在来回切换中
@@ -201,11 +172,8 @@ export default function MessageList() {
   if (renderedSessionId !== sessionId) {
     setRenderedSessionId(sessionId)
     setExpandedCount(0)
-    // 切会话清残留：上一会话的补偿锚点与静置定时器不带走——锚点错会推歪新会话的
-    // 滚动补偿；定时器跨会话到点误跳底（虽有 stillAway 复核兜底，属防御缺口）
+    // 切会话清残留：上一会话的补偿锚点不带走——锚点错会推歪新会话的滚动补偿
     loadAnchorRef.current = 0
-    window.clearTimeout(idleTimerRef.current)
-    idleTimerRef.current = undefined
   }
 
   // 折叠窗口（仅「非活动会话」启用）：当前会话正在生成/有活跃流时不折叠——加载更多
@@ -217,8 +185,6 @@ export default function MessageList() {
     ? 0
     : Math.max(0, messages.length - COLLAPSE_PAGE - expandedCount)
   const visibleMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages
-  // activeNow 在渲染期同步进 ref（声明顺序原因，ref 初始化不能直接引用 activeNow）
-  activeNowRef.current = activeNow
 
   /** 程序化滚动一律瞬时跳底（scrollTop 直设，无动画）：瞬时滚动只触发一次 scroll
    *  事件且距底≈0，stick 不会被误判；smooth 长距离动画途中的 scroll 事件距底>64px
@@ -226,7 +192,6 @@ export default function MessageList() {
   const jumpToBottom = () => {
     const el = bottomRef.current?.parentElement?.parentElement
     if (el) {
-      lastJumpAtRef.current = Date.now()
       el.scrollTop = el.scrollHeight
       lastJumpScrollRef.current = el.scrollTop
     }
@@ -243,28 +208,22 @@ export default function MessageList() {
     })
   }
 
-  /** 跳底结算循环：固定跑满 20 帧、帧内复核距底，>2px 且用户未上滑就补跳。
-   *  不能 dist=0 就提前收工——layout effect 跑在浏览器布局前，首几帧量到的是
-   *  content-visibility 估算高度（实测：空态锚点修复后首跳落在 sh=652 的估算窗口，
-   *  首帧绘制后真实高度替换成 7455，此时循环已退出、无人补跳，页面停在中途）。
-   *  用户上滑（stick=false）立即终止——不给「往上翻历史」的用户硬拽。 */
+  /** 跳底后监听内容区高度变化补跳（替代原 20 帧结算循环）：视口外消息真实高度替换
+   *  估算高度时 scrollHeight 暴涨但不产生 scroll 事件，scrollTop 原地不动 = 落点停在半路。
+   *  高度稳定后 observer 自然静默；距底 ≤2px 不写 scrollTop，防自激循环。
+   *  用户上滑（stick=false）时不拽——不给「往上翻历史」的用户硬拉。 */
   const settleToBottom = () => {
-    // 可重启：冷会话切换时消息异步到达，空态期启动的循环可能已把 20 帧耗在空列表上，
-    // 消息挂载后必须重开满帧窗口（重开代价是 cancel 一次 rAF，收益是覆盖估算→真实高度全程）
-    if (settleRafRef.current !== undefined) window.cancelAnimationFrame(settleRafRef.current)
-    settleRafRef.current = undefined
-    let frames = 0
-    const step = () => {
-      settleRafRef.current = undefined
-      frames++
-      const el = bottomRef.current?.parentElement?.parentElement
-      const dist = el ? el.scrollHeight - el.scrollTop - el.clientHeight : 0
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el) return
+    if (resizeObsRef.current) return // 已在监听：高度变化时自动补跳，无需重挂
+    const obs = new ResizeObserver(() => {
+      const box = bottomRef.current?.parentElement?.parentElement
+      if (!box) return
+      const dist = box.scrollHeight - box.scrollTop - box.clientHeight
       if (dist > 2 && stickToBottom.current) jumpToBottom()
-      if (frames < 20 && stickToBottom.current) {
-        settleRafRef.current = window.requestAnimationFrame(step)
-      }
-    }
-    settleRafRef.current = window.requestAnimationFrame(step)
+    })
+    obs.observe(el.firstElementChild as Element | null ?? el)
+    resizeObsRef.current = obs
   }
 
   /** 进入会话与回合开始的跳底（useLayoutEffect：绘制前执行，用户看不到中间态）。
@@ -303,27 +262,18 @@ export default function MessageList() {
    *  （程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底）；
    *  触顶（≤48px）时再放一页较早消息 */
   const handleScroll = () => {
-    // 程序化跳底触发的 scroll 事件一律忽略（100ms 窗口）：它异步派发，若派发前流式内容
-    // 又增高 >64px，会按新 scrollHeight 误判「用户离底」把 stick 打成 false——跟随停摆
-    // 且用户没滚动就再无滚动事件，静置恢复也无从挂起（见 lastJumpAtRef 注释）
-    if (Date.now() - lastJumpAtRef.current < 100) return
-    // 跳底落点漂移判别（限跳底后 1.5s 内）：事件落点与跳底落点一致（|Δ|<4px）说明没有
-    // 人真滚——高度替换把距底量推大造成的「假离底」，不翻 stick（否则结算循环被误终止、
-    // 页面停在中途）。1.5s 后守卫失效，用户滚回同落点等正常事件不受影响
+    // 跳底落点漂移判别：事件落点与跳底落点一致（|Δ|<4px）说明没有人真滚——高度替换把距底量
+    // 推大造成的「假离底」，不翻 stick（否则补跳被误终止、页面停在中途）。真实用户滚动落点
+    // 必然漂移，不受影响。原 100ms 时间窗口已删（2026-12-18）：落点判别足以覆盖，且不受
+    // 流式 delta 连发导致的窗口持续灼热影响
     const el = bottomRef.current?.parentElement?.parentElement
     if (!el) return
-    if (Date.now() - lastJumpAtRef.current < 1500
-      && Math.abs(el.scrollTop - lastJumpScrollRef.current) < 4) return
+    if (Math.abs(el.scrollTop - lastJumpScrollRef.current) < 4) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     // 回到底部附近 → 恢复跟随；离底超阈值 → 暂停（含程序滚动后用户的后续上滑）
     stickToBottom.current = distance <= 64
     setShowBackToBottom(!stickToBottom.current)
     if (el.scrollTop <= 48) loadEarlier(el)
-    // 上滑离底 + 会话进行中 → 挂 5s 静置定时器：期间任何滚动都先清后挂；到点仍离底
-    // 则自动恢复跟随。静置或非活跃会话不拽
-    window.clearTimeout(idleTimerRef.current)
-    idleTimerRef.current = undefined
-    if (!stickToBottom.current && activeNowRef.current) armIdleTimer()
   }
 
   /** 用户上滑意图监听（wheel：滚轮/触控板）：跳底后 100ms 静默窗口会吞 scroll 事件
@@ -337,7 +287,6 @@ export default function MessageList() {
     if (e.deltaY >= 0) return // 向下滚交给 scroll 事件处理（回底恢复跟随）
     stickToBottom.current = false
     setShowBackToBottom(true)
-    if (activeNowRef.current) armIdleTimer()
   }
 
   /** 加载一页更早消息（滚动触顶与顶部哨兵共用）：节流防惯性滚动一帧内重复累加 */
@@ -381,18 +330,18 @@ export default function MessageList() {
   }
 
   /** 回到最新进度：滚到最后一个回复过程状态行（最新回合的 turn-process 头，不一定是底部
-   *  ——下方还有块尾与正文）。长会话往上翻历史后一键回当前进度；同时恢复跟随
-   *  （scrollIntoView 的 scroll 事件用 lastJumpAtRef 静默窗口吃掉，防距底>64 误判离底） */
+   *  ——下方还有块尾与正文）。长会话往上翻历史后一键回当前进度；同时恢复跟随 */
   const scrollToLatestTurn = () => {
     const el = bottomRef.current?.parentElement?.parentElement
     if (!el) return
     stickToBottom.current = true
     setShowBackToBottom(false)
-    lastJumpAtRef.current = Date.now()
     const heads = el.querySelectorAll('.turn-process__header')
     const target = heads[heads.length - 1]
     if (target) {
       target.scrollIntoView({ block: 'start' })
+      // 记录实际落点：scrollIntoView 触发的 scroll 事件由落点判别吃掉，防距底>64 误判离底
+      lastJumpScrollRef.current = el.scrollTop
     } else {
       jumpToBottom()
     }
@@ -419,10 +368,6 @@ export default function MessageList() {
       } else {
         scheduleJump()
       }
-    } else if (currentStreaming && !stickToBottom.current) {
-      // 流式中已离底但无滚动事件（程序滚动误判等路径）：兜底挂静置定时器，保证 5s
-      // 后仍能自愈回底。不先 clear——静置定时器要能在 delta 连发之间存活
-      armIdleTimer()
     }
   }, [messages, currentStreaming])
 
@@ -494,6 +439,21 @@ export default function MessageList() {
                     }
                   }
                   return undefined
+                })()
+              : undefined
+          }
+          /* 停止回合的重试入口（挂在上一条用户气泡的动作条里）：
+             紧随其后且非流式的 assistant 消息被叫停（stopped）→ 用户气泡 hover 出重试 icon，
+             点击按这条用户消息原样重发（requestRetry 管线按 messageId 回溯，传 assistant id
+             即从它往前找用户消息，与错误重试同一条链路）；纯文本用户消息才有（附件类无法重发） */
+          onRetryStoppedAssistant={
+            m.role === 'user' && !m.fileName && !!m.content?.trim()
+              // 折叠后 i 是可见窗口内下标，向前看必须用全局下标
+              ? (() => {
+                  const next = messages[messages.length - visibleMessages.length + i + 1]
+                  return next && next.role === 'assistant' && next.stopped && !next.isStreaming
+                    ? () => requestRetry(sessionId, next.id)
+                    : undefined
                 })()
               : undefined
           }

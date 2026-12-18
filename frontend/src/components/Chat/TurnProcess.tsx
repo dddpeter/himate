@@ -1,9 +1,11 @@
 import { memo, useEffect, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
 import type { Message, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
 import BarsSpinner from './BarsSpinner'
+import NarrationIcon from './NarrationIcon'
 import { Icon } from './Sidebar'
 import './TurnProcess.scss';
 
@@ -13,25 +15,26 @@ import './TurnProcess.scss';
  *
  * 解说段（kind='text'）来自模型在两次工具调用之间输出的正文：useSSE 在下一个
  * tool_call 到达时按正文游标切出，落进时间线；最终回答不切，仍独立渲染在组外
- * （MessageItem 负责）。正文气泡保留全文，解说段在时间线里另有一份，便于对照时序。
+ * （MessageItem 负责）。正文气泡渲染时按时间线把旁白前缀剥掉（narrationDedup），
+ * 旁白只在时间线显示一次。
  *
  * 结构：[状态行「正在处理/已处理，用时 X」] → [思考块/解说行/工具块/技能块交替] → 最终正文
+ *
+ * 状态行是纯展示（2026-12-18 去整体折叠：过程区与回复气泡地位等同，不再一键收起）；
+ * 连续 ≥3 个工具段折叠成一行摘要（TOOL_GROUP_MIN），点击展开——思考/旁白/技能天然打断分组。
  *
  * 数据源 message.timeline（useSSE 按事件到达顺序写入，随消息持久化）；旧消息没有
  * timeline 时从 thinking/toolCalls/skillsLoaded 推导，保证历史可渲染。
  *
- * 长度治理：块数超过 TAIL_COLLAPSE_LIMIT 时默认只留前 TAIL_KEEP 个 + 「展开其余 N 块」，
- * 防长任务（百级工具行）把气泡撑爆；点击后全量展开。
+ * 长度治理：百级工具行由工具折叠组（TOOL_GROUP_MIN）压缩——连续 ≥3 个工具段收成一行
+ * 摘要，思考/旁白/技能天然打断分组，不整体省略任何段（2026-12-18 取消尾段折叠：
+ * 「展开其余 N 块」会藏住末尾过程，与「过程区一眼看到在干什么」的目标相悖）。
  */
 
-/** 触发尾段折叠的块数阈值：超过即把第 TAIL_KEEP 块之后藏进展开按钮 */
-const TAIL_COLLAPSE_LIMIT = 14
-/** 尾段折叠时保留可见的头部块数 */
-const TAIL_KEEP = 8
+/** 连续工具段达到此数即折叠成一行摘要（门槛 3：2 个仍平铺） */
+const TOOL_GROUP_MIN = 3
 
 export default function TurnProcess({ message }: { message: Message }) {
-  // 状态行 = 总开关：收起时整个块流隐藏（只剩状态行），再点展开（2026-12-11 口准）
-  const [flowOpen, setFlowOpen] = useState(true)
   const streaming = !!message.isStreaming
   // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）。
   // 页面隐藏时停跳：计时展示无人看，Interval 照跑会让长 timeline 气泡每秒全量
@@ -52,17 +55,10 @@ export default function TurnProcess({ message }: { message: Message }) {
   }, [streaming])
 
   const segments = resolveTimeline(message)
-  // hooks 顺序安全：tailOpen 必须在条件 return 之前声明（hooks 顺序不能随渲染路径变）
-  const [tailOpen, setTailOpen] = useState(false)
+  /** 已展开的工具组（key = 组首段 id）：默认收起，点击摘要行展开 */
+  const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
   // 流式中即使还没有任何事件也渲染状态行（「正在处理」是唯一的活跃信号）
   if (!segments.length && !streaming) return null
-
-  // 长度治理：块多时尾段默认收起（流式追加中动态超限也一样处理）
-  const tailCollapsedByDefault = segments.length > TAIL_COLLAPSE_LIMIT
-  const visible = tailCollapsedByDefault && !tailOpen
-    ? segments.slice(0, TAIL_KEEP)
-    : segments
-  const hiddenCount = segments.length - visible.length
 
   const elapsedText = streaming
     ? formatElapsedShort(Math.max(0, Date.now() - message.timestamp))
@@ -76,15 +72,19 @@ export default function TurnProcess({ message }: { message: Message }) {
         ? '处理失败'
         : '已处理'
 
+  const toggleGroup = (key: string) => {
+    setOpenGroups((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
   return (
     <div className="turn-process">
-      <button
-        type="button"
-        className="turn-process__header"
-        onClick={() => setFlowOpen((v) => !v)}
-        data-tip={flowOpen ? '收起全部过程块' : '展开过程块'}
-        aria-expanded={flowOpen}
-      >
+      {/* 状态行：纯展示（类名 turn-process__header 被 MessageList.scrollToLatestTurn 定位，勿改） */}
+      <div className="turn-process__header">
         {streaming && <span className="turn-process__dot" aria-hidden />}
         <span className="turn-process__state">
           {stateText}
@@ -92,49 +92,114 @@ export default function TurnProcess({ message }: { message: Message }) {
         </span>
         {streaming && <ProgressChips message={message} />}
         {streaming && <CurrentTaskLabel message={message} segments={segments} />}
-        <span className={`turn-process__collapse-icon${flowOpen ? '' : ' turn-process__collapse-icon--closed'}`} aria-hidden>⌃</span>
-      </button>
-
-      {flowOpen && (
-      <div className="turn-process__flow">
-        {visible.map((seg, i) => {
-          const live = streaming && i === segments.length - 1
-          if (seg.kind === 'thinking') return <ThinkingBlock key={seg.id} seg={seg} live={live} />
-          if (seg.kind === 'text') return <NarrationRow key={seg.id} seg={seg} />
-          if (seg.kind === 'skill') return <SkillRow key={seg.id} seg={seg} />
-          return (
-            <ToolRow
-              key={seg.id}
-              seg={seg}
-              toolCall={(message.toolCalls ?? []).find((t) => t.id === seg.id)}
-            />
-          )
-        })}
-        {hiddenCount > 0 && (
-          <button
-            type="button"
-            className="turn-process__more"
-            onClick={() => setTailOpen(true)}
-          >
-            ⋯ 展开其余 {hiddenCount} 块
-          </button>
-        )}
-        {/* 收起全部：长任务 flow 很长时不必滚回顶部点状态行（2026-12-11 反馈）；无块时不用收起 */}
-        {visible.length > 0 && (
-        <button
-          type="button"
-          className="turn-process__more"
-          data-tip="收起全部过程块"
-          onClick={() => setFlowOpen(false)}
-        >
-          ⌃ 收起
-        </button>
-        )}
       </div>
-      )}
+
+      <div className="turn-process__flow">
+        {renderSegments(segments, message, streaming, openGroups, toggleGroup)}
+      </div>
     </div>
   )
 }
+
+/** 把段序列渲染成块流：连续 ≥TOOL_GROUP_MIN 个工具段并成一组折叠（展开态逐行平铺），
+ *  其余段（思考/旁白/技能）原样渲染并天然打断分组。 */
+function renderSegments(
+  segments: TurnSegment[],
+  message: Message,
+  streaming: boolean,
+  openGroups: Set<string>,
+  toggleGroup: (key: string) => void,
+) {
+  const out: ReactNode[] = []
+  let i = 0
+  while (i < segments.length) {
+    const seg = segments[i]
+    if (seg.kind !== 'tool') {
+      const live = streaming && i === segments.length - 1
+      if (seg.kind === 'thinking') out.push(<ThinkingBlock key={seg.id} seg={seg} live={live} />)
+      else if (seg.kind === 'text') out.push(<NarrationRow key={seg.id} seg={seg} />)
+      else out.push(<SkillRow key={seg.id} seg={seg} />)
+      i++
+      continue
+    }
+    // 统计从 i 起连续工具段长度
+    let j = i
+    while (j < segments.length && segments[j].kind === 'tool') j++
+    const group = segments.slice(i, j)
+    if (group.length >= TOOL_GROUP_MIN) {
+      const key = group[0].id
+      const open = openGroups.has(key)
+      out.push(
+        <ToolGroup
+          key={key}
+          group={group}
+          message={message}
+          open={open}
+          onToggle={() => toggleGroup(key)}
+        />,
+      )
+    } else {
+      for (const s of group) {
+        out.push(
+          <ToolRow
+            key={s.id}
+            seg={s}
+            toolCall={(message.toolCalls ?? []).find((t) => t.id === s.id)}
+          />,
+        )
+      }
+    }
+    i = j
+  }
+  return out
+}
+
+/** 工具折叠组：连续 ≥3 个工具段收成一行摘要（工具名 × 次数 + 总次数 + 总耗时），点击展开 */
+const ToolGroup = memo(function ToolGroup({
+  group, message, open, onToggle,
+}: {
+  group: TurnSegment[]
+  message: Message
+  open: boolean
+  onToggle: () => void
+}) {
+  const toolCalls = message.toolCalls ?? []
+  const byName = new Map<string, number>()
+  let totalMs = 0
+  for (const seg of group) {
+    const name = seg.name ?? toolCalls.find((t) => t.id === seg.id)?.name ?? '?'
+    byName.set(name, (byName.get(name) ?? 0) + 1)
+    totalMs += toolCalls.find((t) => t.id === seg.id)?.durationMs ?? 0
+  }
+  const summary = [...byName.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, n]) => (n > 1 ? `${name} ×${n}` : name))
+    .join(' · ')
+  const duration = formatToolDuration(totalMs)
+  return (
+    <div className={`turn-process__group${open ? ' turn-process__group--open' : ''}`}>
+      <button type="button" className="turn-process__group-head" onClick={onToggle} aria-expanded={open}>
+        <span className="turn-process__row-icon turn-process__row-icon--tool" aria-hidden>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
+          </svg>
+        </span>
+        <span className="turn-process__group-summary">{summary}</span>
+        <span className="turn-process__group-meta">
+          {group.length} 次调用{duration ? ` · ${duration}` : ''}
+        </span>
+        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`} aria-hidden><Icon.ChevronDown /></span>
+      </button>
+      {open && group.map((seg) => (
+        <ToolRow
+          key={seg.id}
+          seg={seg}
+          toolCall={toolCalls.find((t) => t.id === seg.id)}
+        />
+      ))}
+    </div>
+  )
+})
 
 /** 本条消息是否带有过程内容（timeline/思考/工具/技能任一非空）——MessageItem 抑制三点占位用。 */
 export function hasProcessContent(message: Message): boolean {
@@ -239,6 +304,12 @@ function ProgressChips({ message }: { message: Message }) {
   )
 }
 
+/** 思考首行预览（收起态替代字数）：取首个非空行，超 40 字省略 */
+function firstLineOf(text: string): string {
+  const line = text.split('\n').map((s) => s.trim()).find(Boolean) ?? ''
+  return line.length > 40 ? `${line.slice(0, 40)}…` : line
+}
+
 /** 思考块（2026-12-11 重设计）：气泡正文里的独立块——主色左边条 + 淡底，头行
  *  「思考中…/已思考 · N 字」可点折叠；live 段（流式末段）自动展开直播、结束后自动收起。
  *  memo：流式 delta 只替换末段 seg 引用，历史思考块跳过重渲染。 */
@@ -252,7 +323,7 @@ const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegm
   }, [live])
   const text = seg.text ?? ''
   return (
-    <div className={`turn-process__think ${live ? 'turn-process__think--live' : ''}`}>
+    <div className="turn-process__think">
       <button type="button" className="turn-process__think-head" onClick={() => setOpen((v) => !v)}>
         <span className="turn-process__row-icon" aria-hidden>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -268,7 +339,7 @@ const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegm
           </svg>
         </span>
         <span className="turn-process__row-label">{live ? '思考中…' : '已思考'}</span>
-        {!open && text && <span className="turn-process__row-preview">{text.length} 字</span>}
+        {!open && text && <span className="turn-process__row-preview">{firstLineOf(text)}</span>}
         <span className={`turn-process__row-arrow ${open ? 'open' : ''}`} aria-hidden><Icon.ChevronDown /></span>
       </button>
       {open && (
@@ -293,7 +364,7 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
   const previewPath = previewablePathOf(tc.name, tc.input)
   const hasDiff = editDiffPairsOf(tc.name, tc.input).length > 0
   return (
-    <div className={`turn-process__row ${running ? 'turn-process__row--running' : ''}`}>
+    <div className="turn-process__row">
       <button type="button" className="turn-process__row-head" onClick={() => setOpen((v) => !v)}>
         <span className="turn-process__row-icon turn-process__row-icon--tool" aria-hidden>
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -367,14 +438,14 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
  *  不折叠、不做省略号截断——它就是一句进度说明，藏起来就失去「边做边说」的意义；
  *  异常长文本靠 pre-wrap + word-break 换行完整展示。memo：流式追加其他段时已落定的解说行跳过重渲染。 */
 const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
-  const text = (seg.text ?? '').trim()
+  // 压缩连续换行（\n{2,} → 单个换行）：模型旁白常夹空行分段，过程区一行行堆叠太空；
+  // 单个换行保留（多句解说换行仍可读）
+  const text = (seg.text ?? '').replace(/\n{2,}/g, '\n').trim()
   if (!text) return null
   return (
     <div className="turn-process__narration" data-tip="模型在工具调用之间的解说">
       <span className="turn-process__narration-icon" aria-hidden>
-        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-        </svg>
+        <NarrationIcon />
       </span>
       <span className="turn-process__narration-text">{text}</span>
     </div>

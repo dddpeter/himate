@@ -8,7 +8,7 @@ import { stripNarration } from '../../utils/narrationDedup'
 import MarkdownContent, { CopyableHost } from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
-import NineSpinner from './NineSpinner'
+import ChatSpinner from './ChatSpinner'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -19,6 +19,11 @@ import './MessageItem.scss';
 
 /** 空回复占位文案（历史空消息/被取消的流在渲染层兜底）。 */
 const EMPTY_REPLY = '(回复为空)'
+
+/** 用户叫停后的气泡文案（2026-12-18 师兄口径，精确文案）。
+ *  此前 stopped 且无正文时整条气泡被外层条件排除 → 点了停止屏幕什么都不出，
+ *  用户不知道是「已停止」还是「卡住了」；此处显式给出终止语义。 */
+const STOPPED_NOTICE = '用户已经终止操作'
 
 // ==================== 快捷提示词推荐条（回合结束后挂在气泡下方） ====================
 
@@ -306,16 +311,16 @@ function MessageMedia({ message, onPreview }: { message: Message; onPreview: (ur
  *  memo：流式 delta 只重建目标消息对象（chatStore.updateMessage map+spread，其余消息引用不变），
  *  历史气泡 props 不变即整树跳过——会话气泡多时这是流式卡顿的主隔离层。
  *  子组件自带 store 订阅（ConfirmBox）不受影响：订阅变化仍会穿透 memo 触发其自身重渲染。 */
-const MessageItem = memo(function MessageItem({ message, onRetry }: { message: Message; onRetry?: () => void }) {
+const MessageItem = memo(function MessageItem({ message, onRetry, onRetryStoppedAssistant }: { message: Message; onRetry?: () => void; onRetryStoppedAssistant?: () => void }) {
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   // assistant 正文 = 原文剥掉已进时间线的旁白前缀（旁白只在过程区显示一次；timeline 缺失时原样返回）
   const body = isUser ? message.content : stripNarration(message.content ?? '', message.timeline)
 
-  /** 复制气泡全文：成功后短暂显示「已复制」反馈 */
+  /** 复制气泡正文（旁白已剥离，只复制最终回答）：成功后短暂显示「已复制」反馈 */
   const copyBubble = async () => {
-    if (await copyText(message.content)) {
+    if (await copyText(body)) {
       setCopied(true)
       setTimeout(() => setCopied(false), 1500)
     }
@@ -463,36 +468,40 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
 
         {/* 文本气泡（text / file / image / ppt 均渲染，ppt 大纲也是文本；image 型正文是用户随图/随文件输入的文字，
             2026-12-12 修复：此前 image 型只渲染附件不渲染正文；报错/停止/重试后无正文不渲染壳——语义由错误块/组头徽标承载；
-            流式中 text 型无可见正文（含工具后先吐 \n\n 的瞬态）保留壳 + NineSpinner 占位（用户指定 2026-12-11）；
+            流式中 text 型无可见正文：不渲染气泡壳，改为独占一行的 loading 占位（无边框透明容器，PLAN-CHAT-PROCESS-UI §4.2）；
             file/image/ppt 无正文仍不渲染壳（生成图片、纯图发送等，内容走附件/场景卡区） */}
         {(message.type === 'text' || message.type === 'file' || message.type === 'ppt' || message.type === 'image')
-          && !(message.error && !message.content) && !(message.stopped && !message.content)
+          && !(message.error && !message.content)
           && !(message.retried && !message.content)
           && !(message.type === 'image' && !message.content?.trim())
-          && (!(!isUser && message.isStreaming && !message.content?.trim()) || message.type === 'text') && (
+          && !(!isUser && message.isStreaming && !body.trim()) && (
           <div className={`message-bubble ${isUser ? 'message-bubble--user' : 'message-bubble--assistant'}`}>
             {isUser ? (
               /* 用户消息：纯文本 */
               <span className="message-text">{message.content}</span>
-            ) : message.content?.trim() ? (
-              /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图） */
-              <MarkdownContent text={message.content} className="message-text" />
-            ) : message.isStreaming && message.type === 'text' ? (
-              /* 流式中尚无可见正文：九宫格占位，正文到达即替换（\n\n 瞬态靠 trim 判定拦住，不闪空泡；用户指定 2026-12-11） */
-              <span className="message-typing" aria-label="正在思考">
-                <NineSpinner />
-              </span>
             ) : (
-              /* 已结束但内容为空时显示占位（覆盖历史空消息；停止/流式场景已在外层排除）；
-               * 清错重试后的气泡（retried 且无正文）不显占位——过程都在，正文缺失是本次失败的语义 */
-              <div className="message-text">
-                {!message.isStreaming && !message.error && !message.retried && EMPTY_REPLY}
-              </div>
+              /* Assistant 消息：Markdown 渲染（共享管线，mermaid/svg 代码块内联成图）
+               * stopped 分支统一收口终止语义：有残留正文先显正文，再补终止提示；
+               * 无正文时只显提示（不落 (回复为空) 占位——空占位会让「已停止」
+               * 看起来像「空回复」，两者语义不同） */
+              <>
+                {body.trim() && <MarkdownContent text={body} className="message-text" />}
+                {message.stopped && (
+                  <div className="message-text message-text--stopped">{STOPPED_NOTICE}</div>
+                )}
+                {!body.trim() && !message.stopped && (
+                  /* 已结束但内容为空时显示占位（覆盖历史空消息；清错重试后的气泡
+                   * （retried 且无正文）不显占位——过程都在，正文缺失是本次失败的语义 */
+                  <div className="message-text">
+                    {!message.isStreaming && !message.error && !message.retried && EMPTY_REPLY}
+                  </div>
+                )}
+              </>
             )}
-            {/* 文档产物卡：本轮 write_file/edit_file 写出的文档，挂在气泡内正文最下方（用户插话 2026-12-09），点击打开预览侧边栏 */}
-            {!isUser && <DocArtifactCards message={message} />}
-            {/* 气泡悬浮动作：复制（两种气泡都有）+ 从此处编辑（仅用户气泡） */}
-            {!message.isStreaming && !!message.content && (
+            {/* 气泡悬浮动作：复制（两种气泡都有）+ 从此处编辑（仅用户气泡）；
+                停止回合的重试（仅用户气泡）：紧随其后的 assistant 回合被叫停时入口在此，
+                点击按这条用户消息原样重发——与错误气泡重试共用 requestRetry 管线 */}
+            {!message.isStreaming && !!body && (
               <div className="message-bubble__actions">
                 <button
                   type="button"
@@ -507,6 +516,20 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
                     </svg>
                   )}
                 </button>
+                {isUser && onRetryStoppedAssistant && (
+                  <button
+                    type="button"
+                    className="message-bubble__action"
+                    data-tip="重新发送：上一轮回复已被停止"
+                    onClick={onRetryStoppedAssistant}
+                  >
+                    {/* lucide rotate-ccw（逆时针重试箭头），与既有 13px 线性图标一致 */}
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+                      <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                      <path d="M3 3v5h5" />
+                    </svg>
+                  </button>
+                )}
                 {isUser && (
                   <button
                     type="button"
@@ -523,6 +546,19 @@ const MessageItem = memo(function MessageItem({ message, onRetry }: { message: M
             )}
           </div>
         )}
+
+        {/* 流式占位：最终回复气泡未出现前一直显示，不因产物卡/文档卡提前消失——
+            卡片是产出、不是「回复已出」，此时缺一条明确的「还在处理」指示会显得卡死。
+            正文到达时气泡出现、此占位让位（两者互斥，不叠加） */}
+        {!isUser && message.isStreaming && !body.trim() && message.type === 'text' && (
+          <div className="message-typing-line" aria-label="正在思考">
+            <ChatSpinner />
+          </div>
+        )}
+
+        {/* 文档产物卡：本轮 write_file/edit_file 写出的文档（原挂气泡内，PLAN-CHAT-PROCESS-UI §4.2 外移——
+            气泡不显示时卡片不丢），点击打开预览侧边栏 */}
+        {!isUser && <DocArtifactCards message={message} />}
 
         {/* 快捷提示词推荐：助理气泡封卡后（非流式、有正文、正常收尾）挂在气泡下方。
             stopped 排除：用户叫停的残回合不该被追问（且 done/abort 竞态窗里推荐请求也可能已发出） */}

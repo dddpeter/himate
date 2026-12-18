@@ -210,7 +210,7 @@
   position: relative;
 }
 
-/* ---- 气泡动作条：复制 / 从此处编辑，悬停气泡所在消息行才浮现；
+/* ---- 气泡动作条：复制 / 重试 / 从此处编辑，悬停气泡所在消息行才浮现；
       置于气泡外部右下角（锚在气泡下沿），不遮内容。
       容器 pointer-events:none + 按钮 auto：隐藏态（opacity:0）的透明容器不拦截
       下方推荐词/下一消息的点击，只有按钮本体可点 ---- */
@@ -250,17 +250,19 @@
   padding: 0 6px;
   font-size: var(--text-xs);
   font-family: inherit;
-  /* 主题色稍浅（75% 不显突兀），hover 回到全饱和；不透明底 + 圆角：hover 抬升整行后
-     动作条会短暂压在下一条 meta 行上，无底透明图标显杂乱，实底 chip 保证可读 */
+  /* 2026-12-18 师兄口径：动作条元素一律无底色（与 .message-item__main 同为透明），
+     主题色图标直接坐在页面底上；可读性由 hover 反馈承接——
+     悬停按钮给 6% 主色洗底（hover 抬升整行时压过 meta 行也不显杂乱） */
   color: var(--color-primary);
   opacity: 0.75;
-  background: var(--color-surface);
+  background: transparent;
   border: none;
   border-radius: 6px;
   cursor: pointer;
 }
 .message-bubble__action:hover {
   opacity: 1;
+  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
 }
 /* 「已复制」文字反馈随图标同色 */
 .message-bubble__action:disabled { cursor: default; opacity: 0.9; }
@@ -272,6 +274,13 @@
 
 .message-text > :first-child {
   margin-top: 0;
+}
+
+/* 用户叫停后的气泡正文：次要色（非报错红——停止不是失败），略小字重，
+   让它一眼看出是「系统交代」而不是模型真输出 */
+.message-text--stopped {
+  color: var(--color-muted);
+  font-size: 0.94em;
 }
 
 .message-text > :last-child {
@@ -652,54 +661,31 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .bars-spinner rect,
-  .nine-spinner rect { animation: none; }
+  .bars-spinner rect { animation: none; }
 }
 
-/* 输入中占位：九宫格方块脉冲（SVG 几何动画：x/y/width/height 走 CSS，SVG2 geometry properties）
-   颜色走 currentColor = AI 三角色（--color-triad-b），暗/亮主题均可见；原 SVG 默认黑 fill 在暗底不可见 */
-/* ---- 气泡内流式占位：九宫格方块脉冲（NineSpinner，1em），色随 AI 三角色 ---- */
+/* ---- 气泡内流式占位（ChatSpinner）：环形指示器，色随主题主色（currentColor） ---- */
 .message-typing {
   display: inline-flex;
   padding: 3px 0;
-  color: var(--color-triad-b);
 }
 
-.message-typing svg {
+/* ---- 独占一行的流式 loading 占位（PLAN-CHAT-PROCESS-UI §4.2）：不套气泡壳——
+   无边框、背景透明，仅 spinner 本体；spinner 走 currentColor（环形指示器跟随主色），
+   左侧缩进与气泡内容对齐（由 .message-item__main > :not(.message-item__meta) 规则统一给） ---- */
+.message-typing-line {
+  display: flex;
+  align-items: center;
+  min-height: 1.6em;
+  padding: 6px 0;
+  color: var(--color-primary);
+  background: transparent;
+  border: 0;
+}
+
+.message-typing svg,
+.chat-spinner {
   display: block;
-}
-
-.message-typing rect {
-  fill: currentColor;
-}
-
-.spinner_zWVm { animation: spinner-shrink 1.2s linear infinite, spinner-pos-1 1.2s linear infinite; }
-.spinner_gfyD { animation: spinner-shrink 1.2s linear infinite, spinner-pos-2 1.2s linear infinite; animation-delay: 0.1s; }
-.spinner_T5JJ { animation: spinner-shrink 1.2s linear infinite, spinner-pos-3 1.2s linear infinite; animation-delay: 0.1s; }
-.spinner_E3Wz { animation: spinner-shrink 1.2s linear infinite, spinner-pos-4 1.2s linear infinite; animation-delay: 0.2s; }
-.spinner_g2vs { animation: spinner-shrink 1.2s linear infinite, spinner-pos-5 1.2s linear infinite; animation-delay: 0.2s; }
-.spinner_ctYB { animation: spinner-shrink 1.2s linear infinite, spinner-pos-6 1.2s linear infinite; animation-delay: 0.2s; }
-.spinner_BDNj { animation: spinner-shrink 1.2s linear infinite, spinner-pos-7 1.2s linear infinite; animation-delay: 0.3s; }
-.spinner_rCw3 { animation: spinner-shrink 1.2s linear infinite, spinner-pos-8 1.2s linear infinite; animation-delay: 0.3s; }
-.spinner_Rszm { animation: spinner-shrink 1.2s linear infinite, spinner-pos-9 1.2s linear infinite; animation-delay: 0.4s; }
-
-@keyframes spinner-shrink {
-  0%, 50% { width: 7.33px; height: 7.33px; }
-  25% { width: 1.33px; height: 1.33px; }
-}
-
-@keyframes spinner-pos-1 { 0%, 50% { x: 1px; y: 1px; } 25% { x: 4px; y: 4px; } }
-@keyframes spinner-pos-2 { 0%, 50% { x: 8.33px; y: 1px; } 25% { x: 11.33px; y: 4px; } }
-@keyframes spinner-pos-3 { 0%, 50% { x: 1px; y: 8.33px; } 25% { x: 4px; y: 11.33px; } }
-@keyframes spinner-pos-4 { 0%, 50% { x: 15.66px; y: 1px; } 25% { x: 18.66px; y: 4px; } }
-@keyframes spinner-pos-5 { 0%, 50% { x: 8.33px; y: 8.33px; } 25% { x: 11.33px; y: 11.33px; } }
-@keyframes spinner-pos-6 { 0%, 50% { x: 1px; y: 15.66px; } 25% { x: 4px; y: 18.66px; } }
-@keyframes spinner-pos-7 { 0%, 50% { x: 15.66px; y: 8.33px; } 25% { x: 18.66px; y: 11.33px; } }
-@keyframes spinner-pos-8 { 0%, 50% { x: 8.33px; y: 15.66px; } 25% { x: 11.33px; y: 18.66px; } }
-@keyframes spinner-pos-9 { 0%, 50% { x: 15.66px; y: 15.66px; } 25% { x: 18.66px; y: 18.66px; } }
-
-@media (prefers-reduced-motion: reduce) {
-  .bars-spinner rect { animation: none; }
 }
 
 /* ---- PPT 下载卡片：暗色 chip 卡 ---- */

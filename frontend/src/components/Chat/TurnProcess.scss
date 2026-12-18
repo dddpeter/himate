@@ -12,7 +12,7 @@
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
 }
 
-/* 状态行（一键收起全部入口）：dot + 状态文本 + chips + 当前事项预览，点击折叠所有块 */
+/* 状态行（纯展示，2026-12-18 去整体折叠）：dot + 状态文本 + chips + 当前事项预览 */
 .turn-process__header {
   display: flex;
   align-items: center;
@@ -23,25 +23,6 @@
   font-size: inherit;
   font-weight: 500;
   text-align: left;
-  cursor: pointer;
-  transition: background 0.15s;
-}
-
-.turn-process__header:hover {
-  background: color-mix(in srgb, var(--color-primary) 6%, transparent);
-}
-
-/* 一键收起图标：右侧弱收起暗示 */
-.turn-process__collapse-icon {
-  margin-left: auto;
-  flex-shrink: 0;
-  color: var(--color-faint);
-  font-size: 0.9em;
-}
-
-/* 有当前事项预览时图标紧跟其后不抢位置 */
-.turn-process__current + .turn-process__collapse-icon {
-  margin-left: 0;
 }
 
 /* 状态行与块流之间补一条分隔线（截图式分组观感） */
@@ -123,14 +104,8 @@
 /* ===== 思考块（独立块状设计）：主色左边条 + 淡底，与工具行（虚线行）视觉区分 ===== */
 
 .turn-process__think {
-  border-left: 2px solid color-mix(in srgb, var(--color-primary) 55%, transparent);
-  border-radius: 0 6px 6px 0;
   background: color-mix(in srgb, var(--color-primary) 5%, transparent);
-}
-
-/* live（流式末段）左边条实色提醒 */
-.turn-process__think--live {
-  border-left-color: var(--color-primary);
+  border-radius: 6px;
 }
 
 .turn-process__think-head {
@@ -138,20 +113,64 @@
   align-items: center;
   gap: 8px;
   width: 100%;
-  padding: 5px 8px;
+  /* 与旁白行同 padding（2026-12-18 师兄口径）：思考块头与解说行左右呼吸一致 */
+  padding: 4px 4px;
   color: var(--color-muted);
   font-size: inherit;
   text-align: left;
 }
 
-/* ===== 子行（工具/技能共用行骨架） ===== */
+/* ===== 子行（工具/技能共用行骨架）：无左边条装饰（2026-12-18 师兄口径：不要
+ *  border-left 这类装饰线），工具行状态区分靠右侧徽章文字与图标色 ===== */
 
 .turn-process__row {
   border-radius: 6px;
+  /* 比旁白/思考块缩进一点（2026-12-18 师兄口径）：旁白是叙述主线顶格铺，
+   * 工具行是旁白的从属动作，靠缩进体现层级 */
+  padding-left: 14px;
 }
 
-.turn-process__row--running .turn-process__row-head {
+/* ===== 工具折叠组（连续 ≥3 个工具段收成一行摘要，2026-12-18） ===== */
+
+.turn-process__group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.turn-process__group-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 4px;
+  /* 折叠组是工具行的折叠形态，与展开态同行色（主色） */
+  color: var(--color-primary);
+  font-size: inherit;
+  text-align: left;
+}
+
+.turn-process__group-head:hover {
   color: var(--color-text);
+}
+
+.turn-process__group-summary {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  font-size: inherit;
+  font-weight: 500;
+  color: var(--color-text);
+}
+
+.turn-process__group-meta {
+  font-size: inherit;
+  color: var(--color-faint);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .turn-process__row-head {
@@ -160,10 +179,9 @@
   gap: 8px;
   width: 100%;
   padding: 5px 4px;
-  color: var(--color-muted);
+  color: var(--color-primary);
   font-size: inherit;
   text-align: left;
-  border-left: 1px dashed var(--color-border);
 }
 
 .turn-process__row-icon {
@@ -180,9 +198,9 @@
   height: 0.92em;
 }
 
-/* 工具行的 wrench 再弱化一档：思考是主角，工具是支撑信息 */
+/* 工具行的 wrench 跟随行色（主色）：图标与文字同色，不再单独弱化 */
 .turn-process__row-icon--tool {
-  color: var(--color-muted);
+  color: inherit;
 }
 
 .turn-process__row-label {
@@ -193,7 +211,9 @@
   font-family: var(--font-mono);
   font-size: inherit;
   font-weight: 600;
-  color: var(--color-text);
+  /* 稍浅一档（2026-12-18 师兄口径）：从 text 派生 75% 透明度混合而非直接用 muted——
+   * 任意主题自动适配，比纯 text 柔和但保持对 surface 底可读 */
+  color: color-mix(in srgb, var(--color-text) 75%, transparent);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -271,28 +291,29 @@
 .turn-process__row-body {
   margin: 0 0 6px 13px;
   padding-left: 10px;
-  border-left: 1px dashed var(--color-border);
   display: flex;
   flex-direction: column;
   gap: 6px;
 }
 
-/* 解说行：模型在工具调用之间的旁白——比思考块更轻，细虚线左边条 + 正文色。
- * 与思考块（主色左边条/淡底）和工具行（实心行）三者视觉上可区分。 */
+/* 解说行：模型在工具调用之间的旁白——过程区的叙述主线，与工具行（主色）拉开层级：
+ * 正文色 + 加粗（600）+ 大一号字号（1.08em，随 --chat-font-size 缩放体系联动） */
 .turn-process__narration {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  padding: 4px 4px 4px 8px;
-  border-left: 1px dashed color-mix(in srgb, var(--color-primary) 35%, var(--color-border));
+  padding: 4px 4px;
   color: var(--color-text);
+  font-size: 1.08em;
+  font-weight: 600;
   line-height: 1.55;
 }
 
 .turn-process__narration-icon {
-  flex: 0 0 13px;
-  margin-top: 2px;
-  color: var(--color-muted);
+  flex: 0 0 14px;
+  margin-top: 3px;
+  color: inherit;
+  display: inline-flex;
 }
 
 .turn-process__narration-text {
@@ -309,7 +330,6 @@
   align-items: center;
   gap: 8px;
   padding: 5px 4px;
-  border-left: 1px dashed var(--color-border);
 }
 
 .turn-process__skill-name {
