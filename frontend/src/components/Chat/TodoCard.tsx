@@ -67,7 +67,7 @@ export default function TodoCard() {
   const sessionId = useChatStore((s) => s.sessionId)
   const batches = useChatStore((s) => s.todosBySession[sessionId]) ?? []
   /** head 点击收起整卡（窄条态）；batch-meta 点击只收当前批 items——范围更小 */
-  const [cardCollapsed, setCardCollapsed] = useState(false)
+  const [cardCollapsed, setCardCollapsed] = useState(true)
   /** head 点击只收当前批 items：批次概要与进度条保留，历史批各有独立开关 */
   const [itemsCollapsed, setItemsCollapsed] = useState(false)
   const [openBatches, setOpenBatches] = useState<Set<string>>(new Set())
@@ -76,6 +76,11 @@ export default function TodoCard() {
   const current = batches.find((b) => b.closedAt == null)
   const history = batches.filter((b) => b.closedAt != null)
   const hasActive = current?.items.some((t) => t.status === 'in_progress' && t.startedAt) ?? false
+
+  // 切换会话视为「重新进入」：无论上个会话展开与否，新会话一律回到收缩态
+  useEffect(() => {
+    setCardCollapsed(true)
+  }, [sessionId])
 
   // in_progress 实时计时：本地每秒跳动（以 SSE 到达时刻为基准，plan §3.4）
   useEffect(() => {
@@ -116,7 +121,9 @@ export default function TodoCard() {
         onClick={() => setCardCollapsed((v) => !v)}
         aria-expanded={!cardCollapsed}
       >
-        <span className="todo-card__head-icon" aria-hidden><Icon.Check /></span>
+        <span className={`todo-card__head-icon${hasActive ? " todo-card__head-icon--loading" : ""}`} aria-hidden>
+          {hasActive ? <Icon.Loader /> : <Icon.Check />}
+        </span>
         <span className="todo-card__head-title">任务清单</span>
         {!cardCollapsed && total > 0 && (
           <span className="todo-card__head-count">{done}/{total}</span>

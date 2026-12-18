@@ -9,7 +9,8 @@
    二次收敛（2026-12-16 用户反馈「todo item 字体可以小一些」）：整体再降一档，
    标题 11 / 条目 10 / 辅助 9（基准 --ui-font-size = 12px）。
 
-   宽度口径（2026-12-16 用户反馈「展开宽一些、收起更窄」）：卡片宽度两档。
+   宽度口径：卡片宽度两档——展开 360px，收缩 max-content 只包住头部文字与图标
+     （2026-12-19 调整：400 → 360px；此前收缩钉死 132px 比内容宽出一截）。
    两级折叠语义独立：head 点击收起整卡（窄条态，只剩标题）；
    batch-meta 点击只收当前批 items（范围更小，概要行与进度条保留）；
    历史批各有独立展开开关。 */
@@ -19,10 +20,8 @@
   --rail-text-title: calc(var(--ui-font-size, 12px) * 11 / 12);
   --rail-text-base: calc(var(--ui-font-size, 12px) * 10 / 12);
   --rail-text-xs: calc(var(--ui-font-size, 12px) * 9 / 12);
-  /* 卡片宽度两档：展开可读更多行，收起只占右上角一小条
-     （2026-12-16 用户反馈「展开可以更宽」：320 → 400px） */
-  --task-rail-w: 400px;
-  --task-rail-w-collapsed: 132px;
+  /* 展开宽度：可读更多行；收缩宽度由内容撑开（max-content），不设变量 */
+  --task-rail-w: 360px;
 
   position: absolute;
   right: var(--space-3);
@@ -57,14 +56,16 @@
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  /* 宽度跟随机位状态：展开占满 rail 宽，收起收成窄条（rail 用 align-items:flex-end 右对齐） */
+  /* 展开占满 rail 宽；收缩态覆写为 max-content（rail 用 align-items:flex-end 右对齐） */
   width: 100%;
   max-width: 100%;
   transition: width 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+/* 收缩态：宽度只包住头部（图标 + 标题 + 箭头）。max-content 与 px 之间无法插值，
+   故不给 width 过渡——收缩即时落位，展开由 .todo-card 的过渡接管 */
 .todo-card--collapsed {
-  width: var(--task-rail-w-collapsed);
+  width: max-content;
   max-width: 100%;
 }
 
@@ -94,6 +95,15 @@
   color: var(--color-primary);
   flex-shrink: 0;
   line-height: 1;
+}
+
+/* 头部进行中指示：Loader 弧线旋转（spin 为全站关键帧） */
+.todo-card__head-icon svg {
+  display: block;
+}
+
+.todo-card__head-icon--loading svg {
+  animation: spin 0.8s linear infinite;
 }
 
 .todo-card__head-title {
@@ -427,9 +437,6 @@
     top: var(--space-2);
   }
 
-  .todo-card--collapsed {
-    width: 108px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -443,5 +450,8 @@
   .todo-card__batch-meta,
   .todo-card__progress-fill {
     transition: none;
+  }
+  .todo-card__head-icon--loading svg {
+    animation: none;
   }
 }
