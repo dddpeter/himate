@@ -697,8 +697,9 @@ export default function SettingsMcpTab() {
                     {stateLabel(s)}
                   </span>
                   {source && <span className="settings-skill__source">{source === 'user' ? '用户级' : '项目级'}</span>}
+                  {/* 命令/地址并入名称行（2026-12-19 用户反馈卡片内容可放一行）：单行省略，title 带全文 */}
+                  <span className="settings-memory__path settings-mcp__cmd" title={s.command || s.url}>{s.command || s.url}</span>
                 </div>
-                <p className="settings-memory__path">{s.command || s.url}</p>
                 {s.enabled && !s.connected && s.error && (
                   <p className="settings-mcp__error-line" title={s.error}>连接失败：{s.error}</p>
                 )}

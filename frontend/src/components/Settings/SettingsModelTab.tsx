@@ -558,11 +558,14 @@ export default function SettingsModelTab() {
                         {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
                       </span>
                       <span className="settings-item__meta">
-                        {p.model || ''}
-                        {p.reasoning ? ' · 推理' : ''}
-                        {p.vision !== false ? ' · 视觉' : ''}
-                        {p.streaming === false ? ' · 非流式' : ''}
-                        {p.contextWindow ? ` · ${Math.round(p.contextWindow / 1000)}K ctx` : ''}
+                        {/* 模型标识与档案名同值时不重复（导入多按模型名建档，此前两行同一串字） */}
+                        {[
+                          p.model && p.model !== p.name ? p.model : '',
+                          p.reasoning ? '推理' : '',
+                          p.vision !== false ? '视觉' : '',
+                          p.streaming === false ? '非流式' : '',
+                          p.contextWindow ? `${Math.round(p.contextWindow / 1000)}K ctx` : '',
+                        ].filter(Boolean).join(' · ')}
                       </span>
                     </div>
                     <div className="settings-item__actions">

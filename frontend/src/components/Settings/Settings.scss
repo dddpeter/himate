@@ -1087,6 +1087,17 @@
   transition: transform 0.15s ease;
 }
 .settings-mcp__chevron--open { transform: rotate(90deg); }
+/* 名称行内的命令/地址：带底色的小 tag（与工具 chip 同配方），占满标签之后的余量，超长单行省略 */
+.settings-mcp__cmd {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 1px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-2);
+}
 .settings-mcp__tools {
   display: flex;
   flex-wrap: wrap;
