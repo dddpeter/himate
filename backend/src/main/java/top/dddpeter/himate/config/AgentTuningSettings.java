@@ -103,7 +103,11 @@ public class AgentTuningSettings {
                     : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawEffort);
         }
         String rawClassifyEffort = store.getConfig(KEY_CLASSIFY_REASONING_EFFORT);
-        this.classifyReasoningEffort = rawClassifyEffort == null || rawClassifyEffort.isBlank() ? null
+        // 出厂兜底 low：分类是单轮小请求，此前 db 无记录时不带 effort → 走模型默认强度，
+        // 每回合首 token 前都多烧一轮 reasoning。显式清除落空串记录，重启后仍为 null
+        // （不被兜底覆盖），与 defaultReasoningEffort 同口径
+        this.classifyReasoningEffort = rawClassifyEffort == null ? "low"
+                : rawClassifyEffort.isBlank() ? null
                 : top.dddpeter.himate.llm.ReasoningEffort.sanitize(rawClassifyEffort);
         log.info("Agent 参数: 温度 chat={} research={} docqa={} classify={} 研究预算={} 轮数 chat={} research={}"
                 + "自动续跑={}（db 优先，env 兜底）",

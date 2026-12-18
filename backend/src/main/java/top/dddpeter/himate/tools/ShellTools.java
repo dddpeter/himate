@@ -470,7 +470,8 @@ public class ShellTools {
                         + "而不是「执行成功且无输出」。当前 shell 是 ").append(shell.display())
                         .append("：Windows 风格路径（cd D:\\...）与 powershell -Command 包装在这里常不生效；"
                                 + "请改用当前 shell 的语法（如 cd /d/... && 命令）或换工具核实，"
-                                + "不要换引号/包装样式原样重发。");
+                                + "不要换引号/包装样式原样重发。若命令本就静默成功"
+                                + "（git add、mkdir、cp 等），视为已完成，不必再核实。");
             } else if (!finished) {
                 // 超时同样要讲清楚：换包装/换引号重试同一条慢命令大概率仍超时，得缩范围或提超时
                 sb.append("\n\n【超时提示】命令超时被强杀，已产生的结果可能不完整。换引号或换包装"

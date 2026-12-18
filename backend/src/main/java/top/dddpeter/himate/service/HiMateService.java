@@ -848,9 +848,13 @@ public class HiMateService {
                 mime = mimeTypeOf(path.getFileName().toString());
             }
             // Image.base64Data + mimeType 构造，OpenAI 兼容网关转成 image_url 的 data URI
+            // 图像域缩放（长边 >2000px 等比缩小 / >5MB 重编码）：大截图原图直发 base64 体积大、
+            // 部分网关按像素上限直接 400；限内的图原样不动
+            top.dddpeter.himate.tools.ImageScale.Scaled scaled =
+                    top.dddpeter.himate.tools.ImageScale.scaleIfNeeded(bytes, mime);
             dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
-                    .base64Data(Base64.getEncoder().encodeToString(bytes))
-                    .mimeType(mime)
+                    .base64Data(Base64.getEncoder().encodeToString(scaled.bytes()))
+                    .mimeType(scaled.mime())
                     .build();
             return dev.langchain4j.data.message.ImageContent.from(image);
         } catch (java.io.IOException e) {
@@ -2671,6 +2675,14 @@ public class HiMateService {
     private void emitUsage(StreamHub hub, ProfileRef ref, String sessionId,
             dev.langchain4j.model.chat.response.ChatResponse resp, long totalMs) {
         try {
+            // 终答到达即以它的真实用量刷新锚点：锚点是会话共用的一格，意图分类/标题等辅助小调用
+            // 跑在会话线程上会写入几百 token 的小用量，而主对话只在工具轮更新——纯聊天回合
+            // （无工具轮）会停在辅助调用的数字上，占用显示成接近 0
+            dev.langchain4j.model.output.TokenUsage finalUsage = resp.tokenUsage();
+            if (finalUsage != null && finalUsage.inputTokenCount() != null && finalUsage.outputTokenCount() != null) {
+                registry.updateRealUsage(sessionId,
+                        finalUsage.inputTokenCount().longValue() + finalUsage.outputTokenCount().longValue());
+            }
             java.util.Map<String, Object> usage = usagePayload(ref, resp, registry.contextTokens(sessionId),
                     roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId));
             hub.send(SseEvent.usage(usage));

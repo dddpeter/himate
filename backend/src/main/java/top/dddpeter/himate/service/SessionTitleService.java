@@ -78,7 +78,8 @@ public class SessionTitleService {
             return persist(sessionId, fallback);
         }
         try {
-            String out = modelFactory.chatModelOf(profile).chat(prompt(userText, assistantText));
+            // 标题是十余字短句，不需要思考链：显式关掉 reasoning（同推荐词/教训蒸馏做法）
+            String out = modelFactory.chatModelOf(profile, "none").chat(prompt(userText, assistantText));
             String title = sanitize(out);
             if (title.isBlank()) {
                 return persist(sessionId, fallback);
