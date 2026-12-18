@@ -12,15 +12,18 @@
   flex-direction: column;
   background: var(--color-bg);
   color: var(--color-text);
+  /* 容器查询基准：指标栅格列数看主区宽度（侧栏宽窄会变），不看视口 */
+  container-type: inline-size;
 }
 
-/* 顶栏：与聊天/场景页同构（汉堡键 + 标题 + 右侧范围切换） */
+/* 顶栏：与聊天/场景/设置页同构（汉堡键 + 标题，60px + 主色装订线） */
 .stats-page__header {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: var(--space-3) var(--space-5);
-  border-bottom: 1px solid var(--color-border-light);
+  height: 60px;
+  padding: 0 var(--space-5) 0 var(--space-2); /* 左间隙 8px：汉堡键近贴边（同 chat-header） */
+  background: var(--color-surface);
   flex-shrink: 0;
 }
 
@@ -67,29 +70,36 @@
 
 /* ==================== 指标卡片阵（每张指标独立带背景色卡片） ==================== */
 
+/* 固定列数而不是 auto-fit：8 张指标永远排满整行（4+4），不再出现 6+2 的孤儿行 */
 .stats-metrics {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-3);
+}
+
+@container (max-width: 1000px) {
+  .stats-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
 .stats-metric {
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: var(--space-3) var(--space-4);
+  gap: 4px;
+  padding: var(--space-4) var(--space-4) var(--space-3);
   min-width: 0;
   background: var(--color-surface);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
 }
 
+/* 指标数字是整页唯一放大处理的元素：其余一律小字 */
 .stats-metric__value {
-  font-size: 26px;
+  font-size: 30px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   font-variant-numeric: tabular-nums;
-  line-height: 1.15;
+  line-height: 1.1;
   color: var(--color-text);
+  white-space: nowrap;
 }
 
 .stats-metric__value small {
@@ -116,30 +126,32 @@
 /* ==================== 内容区 ==================== */
 
 .stats-body {
-  padding: var(--space-3) var(--space-5) var(--space-6);
+  padding: var(--space-5) 28px var(--space-6);
   display: grid;
   grid-template-columns: 1.25fr 1fr;
-  gap: var(--space-5) var(--space-5);
+  gap: var(--space-4) var(--space-4);
   align-content: start;
 }
+
+/* 指标阵独占一行 */
+.stats-body > .stats-metrics { grid-column: 1 / -1; }
 
 .stats-section {
   min-width: 0;
   display: flex;
   flex-direction: column;
   background: var(--color-surface);
-  border: 1px solid var(--color-border-light);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   padding: var(--space-4) var(--space-5);
 }
 
 .stats-section--wide { grid-column: 1 / -1; }
 
 .stats-section__title {
-  margin: 0 0 var(--space-2);
-  font-size: var(--text-sm);
+  margin: 0 0 var(--space-3);
+  font-size: var(--text-base);
   font-weight: 600;
-  color: var(--color-text-secondary);
+  color: var(--color-text);
 }
 
 /* 卡片内的空态不再套虚线框（外层已是卡片，双层边框凌乱） */
@@ -214,6 +226,15 @@
 
 @media (max-width: 900px) {
   .stats-trend-pair { flex-direction: column; }
+}
+
+/* 明细状态：成功收成淡色胶囊（逐行重复的文字不再抢眼），失败保留红字+原因 */
+.stats-status {
+  display: inline-block;
+  padding: 1px 9px;
+  border-radius: var(--radius-full);
+  background: var(--color-success-soft);
+  color: var(--color-success);
 }
 
 /* ==================== 图表 hover 浮层（跟随指针，主题变量自适应） ==================== */
@@ -534,12 +555,13 @@
   font-size: var(--text-sm);
 }
 
-/* ==================== 响应式 ==================== */
+/* ==================== 响应式（按主区宽度，容器查询） ==================== */
 
-@media (max-width: 900px) {
+@container (max-width: 900px) {
   .stats-body { grid-template-columns: 1fr; }
-  .stats-metric__value { font-size: 22px; }
   .stats-trend-pair { flex-direction: column; }
+  .stats-metric__value { font-size: 26px; }
+  .stats-body { padding: var(--space-4) var(--space-4) var(--space-5); }
 }
 
 @media (prefers-reduced-motion: reduce) {

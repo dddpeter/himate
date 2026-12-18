@@ -719,7 +719,7 @@ function DetailTables({ range }: { range: string }) {
                 <td>{r.output_tokens == null ? '—' : fmtInt(r.output_tokens)}</td>
                 <td>{r.cached_tokens == null ? '—' : fmtInt(r.cached_tokens)}</td>
                 <td className={Number(r.success) === 1 ? '' : 'stats-cell__err'} title={r.error ?? undefined}>
-                  {Number(r.success) === 1 ? '成功' : `失败：${r.error ?? ''}`}
+                  {Number(r.success) === 1 ? <span className="stats-status">成功</span> : `失败：${r.error ?? ''}`}
                 </td>
               </tr>
             ))}
@@ -748,7 +748,7 @@ function DetailTables({ range }: { range: string }) {
                 </td>
                 <td>{fmtMs(r.duration_ms)}</td>
                 <td className={Number(r.success) === 1 ? '' : 'stats-cell__err'} title={r.error ?? undefined}>
-                  {Number(r.success) === 1 ? '成功' : `失败：${r.error ?? ''}`}
+                  {Number(r.success) === 1 ? <span className="stats-status">成功</span> : `失败：${r.error ?? ''}`}
                 </td>
               </tr>
             ))}
