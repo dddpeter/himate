@@ -45,10 +45,15 @@ public class HookService {
     /** v2.1 提示文案：hook 请求改写工具入参但本版本不生效（解析+告警，不阻断决策）。 */
     public static final String UPDATED_INPUT_NOTICE = "hook 请求改写工具参数，本版本未生效（参数按原样执行）";
 
+    /** v3 提示文案：改写已生效（开关开启 + 放行路径 + 工具在允许清单内）。 */
+    public static final String UPDATED_INPUT_APPLIED_NOTICE = "hook 已改写工具参数，按改写后参数执行";
+
     private final HookRegistry registry;
     private final HookRunner runner;
     private final ShellSettings shellSettings;
     private final ShellConfirmService confirmService;
+    /** 改写登记表（PLAN-HOOKS-REWRITE）：可为 null（测试/未装配），null 时改写不生效。 */
+    private final HookRewriteRegistry rewrites;
 
     /** 会话级 hook 事件推送监听（流式链路持有；同步链路无 hub 不注册、仅日志审计）。 */
     private final ConcurrentHashMap<String, HookNotifier> notifiers = new ConcurrentHashMap<>();
@@ -65,13 +70,20 @@ public class HookService {
         public static final PromptGate PASS = new PromptGate(false, null, null);
     }
 
-    @Autowired
     public HookService(HookRegistry registry, HookRunner runner,
                        ShellSettings shellSettings, ShellConfirmService confirmService) {
+        this(registry, runner, shellSettings, confirmService, null);
+    }
+
+    @Autowired
+    public HookService(HookRegistry registry, HookRunner runner,
+                       ShellSettings shellSettings, ShellConfirmService confirmService,
+                       HookRewriteRegistry rewrites) {
         this.registry = registry;
         this.runner = runner;
         this.shellSettings = shellSettings;
         this.confirmService = confirmService;
+        this.rewrites = rewrites;
     }
 
     /** 挂/摘某会话的 hook 事件推送监听（传 null 即摘除）。 */
@@ -131,27 +143,60 @@ public class HookService {
 
     // ==================== PreToolUse（HookToolExecutor 调用） ====================
 
+    /** PreToolUse 评估结果：blocked 非 null=拦截文本；updatedInput 非 null=hook 请求改写（放行路径）。
+     *  ask 已在评估内走完确认卡（未批准即 blocked）。 */
+    public record PreToolEval(String blocked, String updatedInput) {
+        public static final PreToolEval PASS = new PreToolEval(null, null);
+    }
+
     /**
      * PreToolUse 门禁。@return null=放行；非 null=已拦截的错误文本（isError 喂回模型）。
      * ask 走确认卡：等待期间阻塞工具线程（与危险命令确认同款阻塞语义）。
      */
     public String preToolUseBlock(String sessionId, String toolName, String toolInputJson, String toolUseId) {
+        return preToolUseEvaluate(sessionId, toolName, toolInputJson, toolUseId).blocked();
+    }
+
+    /** PreToolUse 评估（PLAN-HOOKS-REWRITE）：拦截判定与改写请求一并返回。 */
+    public PreToolEval preToolUseEvaluate(String sessionId, String toolName, String toolInputJson, String toolUseId) {
         if (!registry.hasHooks()) {
-            return null;
+            return PreToolEval.PASS;
         }
         String payload = HookEvent.preToolUse(sessionId, cwdString(sessionId), toolName, toolInputJson, toolUseId);
         HookProtocol.HookOutput out = runEvent(HookEvent.PRE_TOOL_USE, sessionId, toolName, payload);
         if (out.rank() == HookProtocol.RANK_DENY) {
-            return denyText(toolName, out.reason());
+            return new PreToolEval(denyText(toolName, out.reason()), null);
         }
         if (out.rank() == HookProtocol.RANK_ASK) {
             boolean approved = askViaCard(sessionId, toolName, out.reason());
             if (!approved) {
-                return denyText(toolName, "用户拒绝或未在时限内确认（hook ask）："
-                        + (out.reason() == null ? "hook 请求人工确认" : out.reason()));
+                return new PreToolEval(denyText(toolName, "用户拒绝或未在时限内确认（hook ask）："
+                        + (out.reason() == null ? "hook 请求人工确认" : out.reason())), null);
             }
         }
-        return null;
+        return new PreToolEval(null, out.updatedInput());
+    }
+
+    /** 改写登记表（HookToolExecutor 登记用；可为 null）。 */
+    public HookRewriteRegistry rewrites() {
+        return rewrites;
+    }
+
+    /** 改写生效参数查询（SSE 工具卡/turnStore 用；未命中或开关关闭返回 null）。 */
+    public String rewriteLookup(String sessionId, String toolUseId) {
+        return rewrites == null ? null : rewrites.lookup(sessionId, toolUseId);
+    }
+
+    /** 改写是否生效（总开关 + 登记表已装配）。 */
+    public boolean rewriteEnabled() {
+        return rewrites != null && rewrites.isEnabled();
+    }
+
+    /** 改写生效的 SSE 轨迹（HookToolExecutor 换参执行后调用；无会话/无监听时零开销）。 */
+    public void notifyRewriteApplied(String sessionId, String toolName) {
+        sendEvent(sessionId, SseEvent.hook(HookEvent.PRE_TOOL_USE, toolName, "allow", null,
+                UPDATED_INPUT_APPLIED_NOTICE, 0L));
+        log.info("hook 改写工具入参已生效（SSE notice 已发）: session={} tool={}", sessionId, toolName);
     }
 
     // ==================== PostToolUse ====================
@@ -159,11 +204,17 @@ public class HookService {
     /** PostToolUse 审计：结果照常返回给模型，deny/block 仅记录不生效（v2 口径）。 */
     public void postToolUseAudit(String sessionId, String toolName, String toolInputJson,
                                  String toolUseId, String resultText) {
+        postToolUseAudit(sessionId, toolName, toolInputJson, toolUseId, resultText, null);
+    }
+
+    /** PostToolUse 审计（改写双存）：originalInputJson 非 null 时 payload 同时携带原参与生效参数。 */
+    public void postToolUseAudit(String sessionId, String toolName, String toolInputJson,
+                                 String toolUseId, String resultText, String originalInputJson) {
         if (!registry.hasHooks()) {
             return;
         }
         String payload = HookEvent.postToolUse(sessionId, cwdString(sessionId), toolName,
-                toolInputJson, toolUseId, truncateResponse(resultText));
+                toolInputJson, toolUseId, truncateResponse(resultText), originalInputJson);
         runEvent(HookEvent.POST_TOOL_USE, sessionId, toolName, payload);
     }
 
@@ -189,8 +240,10 @@ public class HookService {
         long started = System.currentTimeMillis();
         Path cwd = sessionCwd(sessionId);
         HookProtocol.HookOutput out = runner.runAll(eventName, groups, subject, payload, sessionId, cwd);
-        // v2.1：hook 请求改写工具入参——本版本只解析不生效，显式告警（不阻断决策）
-        String notice = out.updatedInput() == null ? null : UPDATED_INPUT_NOTICE;
+        // v3：hook 请求改写工具入参——开关关闭时只解析不生效，显式告警；开关开启时由
+        // HookToolExecutor 换参执行并发「已改写」notice（此处不重复告警）
+        String notice = out.updatedInput() == null ? null
+                : rewriteEnabled() ? null : UPDATED_INPUT_NOTICE;
         sendEvent(sessionId, SseEvent.hook(eventName, subject, HookProtocol.rankName(out.rank()),
                 out.reason(), notice, System.currentTimeMillis() - started));
         if (out.rank() >= HookProtocol.RANK_ASK) {
@@ -198,7 +251,7 @@ public class HookService {
                     eventName, subject, HookProtocol.rankName(out.rank()), out.reason());
         }
         if (notice != null) {
-            log.warn("hook 请求改写工具入参，本版本未生效（参数按原样执行）: event={} subject={} updatedInput={}",
+            log.warn("hook 请求改写工具入参，改写开关未开启（参数按原样执行）: event={} subject={} updatedInput={}",
                     eventName, subject, out.updatedInput());
         }
         return out;

@@ -47,8 +47,21 @@ public final class HookEvent {
     /** PostToolUse：PreToolUse 字段 + {@code tool_response}（截断由调用方负责）。 */
     public static String postToolUse(String sessionId, String cwd, String toolName,
                                      String toolInputJson, String toolUseId, String toolResponse) {
+        return postToolUse(sessionId, cwd, toolName, toolInputJson, toolUseId, toolResponse, null);
+    }
+
+    /**
+     * PostToolUse（改写审计双存）：{@code tool_input} 为生效参数；originalInput 非 null 时
+     * 额外带 {@code original_tool_input}（HiMate 扩展字段，CC schema 无此键，脚本可忽略）。
+     */
+    public static String postToolUse(String sessionId, String cwd, String toolName,
+                                     String toolInputJson, String toolUseId, String toolResponse,
+                                     String originalInputJson) {
         JSONObject o = toolBase(POST_TOOL_USE, sessionId, cwd, toolName, toolInputJson, toolUseId);
         o.put("tool_response", toolResponse == null ? "" : toolResponse);
+        if (originalInputJson != null) {
+            o.put("original_tool_input", toolInput(originalInputJson));
+        }
         return finish(o);
     }
 

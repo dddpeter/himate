@@ -688,7 +688,58 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     @Override
     public List<ChatMessage> messages() {
-        return messages.get();
+        return applyToolArgRewrites(messages.get());
+    }
+
+    /** 工具入参改写查询（PLAN-HOOKS-REWRITE）：toolUseId → 生效参数 JSON；未命中返回 null。 */
+    @FunctionalInterface
+    public interface ToolArgRewriter {
+        String effectiveArgs(String toolUseId);
+    }
+
+    private volatile ToolArgRewriter toolArgRewriter;
+
+    /** 挂改写登记表查询（AssistantRegistry 构建记忆时挂；null 即不替换）。 */
+    public void setToolArgRewriter(ToolArgRewriter rewriter) {
+        this.toolArgRewriter = rewriter;
+    }
+
+    /**
+     * 读取时替换：hook 改写生效的工具调用，模型历史里 tool_use 的 arguments 换成生效参数
+     * （三读者一致性：与实际执行、SSE 工具卡、turnStore 同参）。落盘仍是原参，读取时按
+     * 登记表替换——登记表 TTL 1h，过期后历史回落原参（可接受：改写收益集中在当前回合）。
+     */
+    private List<ChatMessage> applyToolArgRewrites(List<ChatMessage> list) {
+        ToolArgRewriter rewriter = toolArgRewriter;
+        if (rewriter == null || list == null || list.isEmpty()) {
+            return list;
+        }
+        boolean changed = false;
+        List<ChatMessage> out = new ArrayList<>(list.size());
+        for (ChatMessage m : list) {
+            if (m instanceof AiMessage am && am.hasToolExecutionRequests()) {
+                List<dev.langchain4j.agent.tool.ToolExecutionRequest> reqs = am.toolExecutionRequests();
+                List<dev.langchain4j.agent.tool.ToolExecutionRequest> rebuilt = null;
+                for (int i = 0; i < reqs.size(); i++) {
+                    dev.langchain4j.agent.tool.ToolExecutionRequest r = reqs.get(i);
+                    String effective = r.id() == null ? null : rewriter.effectiveArgs(r.id());
+                    if (effective != null && !effective.equals(r.arguments())) {
+                        if (rebuilt == null) {
+                            rebuilt = new ArrayList<>(reqs);
+                        }
+                        rebuilt.set(i, dev.langchain4j.agent.tool.ToolExecutionRequest.builder()
+                                .id(r.id()).name(r.name()).arguments(effective).build());
+                    }
+                }
+                if (rebuilt != null) {
+                    out.add(am.toBuilder().toolExecutionRequests(rebuilt).build());
+                    changed = true;
+                    continue;
+                }
+            }
+            out.add(m);
+        }
+        return changed ? out : list;
     }
 
     /**

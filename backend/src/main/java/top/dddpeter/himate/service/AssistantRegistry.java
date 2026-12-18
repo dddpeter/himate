@@ -187,6 +187,9 @@ public class AssistantRegistry {
 /** hook 编排（PLAN-HOOKS）：给工具包装链最外层套用户策略闸；可为 null（测试）。 */
 private final top.dddpeter.himate.hooks.HookService hookService;
 
+/** hook 改写登记表（PLAN-HOOKS-REWRITE）：模型历史读取时按登记替换工具入参；可为 null。 */
+private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
+
     public AssistantRegistry(ModelFactory modelFactory,
                              top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
                              AiConfig aiConfig,
@@ -218,7 +221,8 @@ private final top.dddpeter.himate.hooks.HookService hookService;
                              top.dddpeter.himate.chat.ChatModeService chatModeService,
                              top.dddpeter.himate.db.SessionMetaStore sessionMetaStore,
                              top.dddpeter.himate.hooks.HookService hookService,
-                             org.springframework.core.env.Environment env) {
+                             org.springframework.core.env.Environment env,
+                             top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites) {
         this.modelFactory = modelFactory;
         this.llmCancellation = llmCancellation;
         this.aiConfig = aiConfig;
@@ -227,6 +231,7 @@ private final top.dddpeter.himate.hooks.HookService hookService;
         this.usageStatsStore = usageStatsStore;
         this.lessonRecorder = lessonRecorder;
         this.hookService = hookService;
+        this.hookRewrites = hookRewrites;
         this.webSearchTool = webSearchToolProvider.getIfAvailable();
         this.memoryTools = memoryToolsProvider.getIfAvailable();
         this.userMemoryStore = userMemoryStore;
@@ -1057,6 +1062,10 @@ private final top.dddpeter.himate.hooks.HookService hookService;
             });
             // 停止信号探针：键表回填（叫停时压缩让路，防回合线程被分钟级摘要占死）
             memory.setStopCheck(memoryStopChecks.get(k));
+            // hook 改写读取时替换（PLAN-HOOKS-REWRITE）：模型历史里的 tool_use 参数与实际执行同参
+            if (hookRewrites != null && hookRewrites.isEnabled()) {
+                memory.setToolArgRewriter(toolUseId -> hookRewrites.lookup(k, toolUseId));
+            }
             return memory;
         });
     }
