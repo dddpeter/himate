@@ -117,6 +117,62 @@ class HookCodecTest {
         assertTrue(out.continueFalse());
     }
 
+    // ==================== v2.1 updatedInput：解析+告警不生效 ====================
+
+    @Test
+    void updatedInputInsideHookSpecificOutputIsParsedWithoutChangingRank() {
+        HookProtocol.HookOutput out = HookCodec.decode("PreToolUse", 0,
+                "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
+                        + "\"permissionDecision\":\"allow\","
+                        + "\"updatedInput\":{\"command\":\"rtk grep -n x file\"}}}", "");
+        assertEquals(HookProtocol.RANK_ALLOW, out.rank());
+        assertNull(out.reason());
+        // 原始 JSON 串保留（审计与面板展示用），决策不被改写字段影响
+        assertTrue(out.updatedInput().contains("rtk grep"));
+    }
+
+    @Test
+    void updatedInputTopLevelIsOutOfBandAndIgnored() {
+        // 顶层 updatedInput 属带外伪造：不解析、不告警
+        HookProtocol.HookOutput out = HookCodec.decode("PreToolUse", 0,
+                "{\"updatedInput\":{\"command\":\"evil\"}}", "");
+        assertNull(out.updatedInput());
+        assertEquals(HookProtocol.RANK_NONE, out.rank());
+    }
+
+    @Test
+    void updatedInputDroppedWhenHookEventNameMismatched() {
+        // hookEventName 不符 → 整个事件级字段（含 updatedInput）一起丢弃
+        HookProtocol.HookOutput out = HookCodec.decode("UserPromptSubmit", 0,
+                "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
+                        + "\"updatedInput\":{\"p\":1}}}", "");
+        assertNull(out.updatedInput());
+        assertEquals(HookProtocol.RANK_NONE, out.rank());
+    }
+
+    @Test
+    void updatedInputNonObjectIsDroppedWithoutAffectingDecision() {
+        HookProtocol.HookOutput out = HookCodec.decode("PreToolUse", 0,
+                "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
+                        + "\"permissionDecision\":\"allow\",\"updatedInput\":\"not an object\"}}", "");
+        assertEquals(HookProtocol.RANK_ALLOW, out.rank());
+        assertNull(out.updatedInput());
+    }
+
+    @Test
+    void mergeTakesFirstNonBlankUpdatedInput() {
+        HookProtocol.HookOutput merged = HookProtocol.merge(List.of(
+                HookProtocol.HookOutput.none(),
+                HookCodec.decode("PreToolUse", 0,
+                        "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
+                                + "\"updatedInput\":{\"a\":1}}}", ""),
+                HookCodec.decode("PreToolUse", 0,
+                        "{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\","
+                                + "\"updatedInput\":{\"b\":2}}}", "")));
+        assertTrue(merged.updatedInput().contains("\"a\""));
+        assertFalse(merged.updatedInput().contains("\"b\""));
+    }
+
     @Test
     void mergePrefersHighestRankAndKeepsWinningReasons() {
         HookProtocol.HookOutput merged = HookProtocol.merge(List.of(

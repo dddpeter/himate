@@ -127,7 +127,36 @@ backend/src/main/java/top/dddpeter/himate/hooks/
 | hook 脚本注入恶意命令 | hooks.json 是用户自写信任文件（mcp.json 同级信任面）；不透传凭证环境变量；stderr/stdout 截断（500 字） |
 | hooks.json 损坏致 agent 拒启动 | 解析失败=注册 0 hook+WARN，agent 照常启动 |
 
-## 10. 明确不做（v2 边界）
+## 10. v2.1 增量：updatedInput 解析 + 告警（2026-12-18 定稿）
+
+**问题**：v2 计划承诺「updatedInput 解析+告警不生效」，但实现里 hooks 包 8 类 grep `updated` 零命中——既没解析也没告警，等于**静默丢弃**。CC 用户迁配置过来会看到 hook 照跑、参数没改，无声失败比明确不支持更坑。
+
+**本增量做**：解析 + 显式告警（三处落地），不做改写本体。
+
+| 落点 | 行为 |
+|---|---|
+| `HookCodec.decode` | 解析 `hookSpecificOutput.updatedInput`（须为对象），存入 `HookOutput.updatedInput`（原始 JSON 串）；顶层同名字段属带外伪造忽略；`hookEventName` 不符时随整个事件级字段一起丢弃；该字段坏格式只丢该字段、不影响 rank/reason/context |
+| `HookCodec` 日志 | 解析到即 `log.warn`（事件名 + 键名），明示「本版本不支持改写」 |
+| `HookService.runEvent` | 审计日志 + `SseEvent.hook` 的 notice 字段（「hook 请求改写工具参数，本版本未生效」） |
+| `HookController /hooks/test` | 干跑结果回 `updatedInputIgnored=true` + `updatedInput` 原文，设置 → Hooks 面板可见 |
+
+**本增量不做**（改写本体，见 §11 与下方前置条件）：
+
+- 不改工具入参：唯一能拿到 `ToolExecutionRequest` 的落点是 ToolExecutor 层，但它跑在 `onBeforeToolExecution` **之后**——SSE 工具卡（`HiMateService:2299`）与 AgentTurnStore pending 登记（`HiMateService:2305`）已用原参数推送/落库
+- 不改模型历史（模型自己的 tool_use block 仍是原参，下轮模型看到的还是它自己发的那版）
+
+**改写本体的前置条件**（真要做时按序，缺一条就别做）：
+
+1. 落点定死 ToolExecutor 层（ChatModel 层拿不到 sessionId 与 hook 上下文）
+2. 口径照 CC 主流实测：**replace 整个 input，不 merge**（CC issue 30770 与社区实测一致——hook 须提交完整参数集）
+3. 未知键/类型错 → 拒绝改写 + 告警，不放行到工具报错（CC 2.1.300 才加了这层校验）
+4. 只放行 shell 家族工具
+5. 审计 sidecar 同存原参与生效参数
+6. 三读者一致性：SSE 工具卡 / AgentTurnStore pending / 模型历史必须与实际执行同参
+
+**参照**：dsh `hook-protocol` 同款口径（解析但 honors 不做，bridge 记日志+告警）——见其 `codec.ts` `updatedInput` 分支与 `pre-tool-input-rewrite` Agent Note。
+
+## 11. 明确不做（v2 边界）
 
 - updatedInput 参数改写（dsh 也只 log+warn，一致性设计难题延期）
 - http/mcp_tool/prompt/agent handler（只跑 command 形态）

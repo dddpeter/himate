@@ -28,6 +28,7 @@ import java.util.concurrent.ConcurrentHashMap;
  *       additionalContext 追加到用户消息尾部；</li>
  *   <li>SessionStart additionalContext → 会话首回合一次性注入用户消息（进程内去重）；</li>
  *   <li>Stop / PostToolUse → v2 notify-only：审计日志 + SSE hook 轨迹，deny 不改变行为。</li>
+ *   <li>updatedInput（hook 请求改写工具入参）→ v2.1 只解析不生效：审计日志 + SSE notice 显式告警。</li>
  * </ul>
  *
  * <p>SSE：{@link HookNotifier} 按会话注册（流式链路进 hub 前挂上、收尾摘除，与确认卡
@@ -40,6 +41,9 @@ public class HookService {
 
     /** SessionStart 去重表上限：超出整体清空（粗放回收；会话数量级下足够用）。 */
     private static final int MAX_SESSION_START_TRACKED = 512;
+
+    /** v2.1 提示文案：hook 请求改写工具入参但本版本不生效（解析+告警，不阻断决策）。 */
+    public static final String UPDATED_INPUT_NOTICE = "hook 请求改写工具参数，本版本未生效（参数按原样执行）";
 
     private final HookRegistry registry;
     private final HookRunner runner;
@@ -185,11 +189,17 @@ public class HookService {
         long started = System.currentTimeMillis();
         Path cwd = sessionCwd(sessionId);
         HookProtocol.HookOutput out = runner.runAll(eventName, groups, subject, payload, sessionId, cwd);
+        // v2.1：hook 请求改写工具入参——本版本只解析不生效，显式告警（不阻断决策）
+        String notice = out.updatedInput() == null ? null : UPDATED_INPUT_NOTICE;
         sendEvent(sessionId, SseEvent.hook(eventName, subject, HookProtocol.rankName(out.rank()),
-                out.reason(), System.currentTimeMillis() - started));
+                out.reason(), notice, System.currentTimeMillis() - started));
         if (out.rank() >= HookProtocol.RANK_ASK) {
             log.info("hook 决策: event={} subject={} rank={} reason={}",
                     eventName, subject, HookProtocol.rankName(out.rank()), out.reason());
+        }
+        if (notice != null) {
+            log.warn("hook 请求改写工具入参，本版本未生效（参数按原样执行）: event={} subject={} updatedInput={}",
+                    eventName, subject, out.updatedInput());
         }
         return out;
     }

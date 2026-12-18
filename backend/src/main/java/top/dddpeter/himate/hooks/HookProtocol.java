@@ -45,28 +45,39 @@ public final class HookProtocol {
     public record MatcherGroup(String matcher, List<CommandHook> hooks) {
     }
 
-    /** 方言中立执行结果：rank + reason + 附加上下文 + continue:false 粘滞标记。 */
-    public record HookOutput(int rank, String reason, String additionalContext, boolean continueFalse) {
+    /**
+     * 方言中立执行结果：rank + reason + 附加上下文 + continue:false 粘滞标记 + 请求改写的工具入参。
+     *
+     * @param updatedInput hook 请求的工具入参改写（原始 JSON 串）；v2.1 只解析不生效——
+     *                   非 null 即代表「hook 请求改写但本版本未生效」，须告警（见 HookCodec/HookService）
+     */
+    public record HookOutput(int rank, String reason, String additionalContext, boolean continueFalse,
+                             String updatedInput) {
 
         public static HookOutput none() {
-            return new HookOutput(RANK_NONE, null, null, false);
+            return new HookOutput(RANK_NONE, null, null, false, null);
         }
 
         public static HookOutput allow() {
-            return new HookOutput(RANK_ALLOW, null, null, false);
+            return new HookOutput(RANK_ALLOW, null, null, false, null);
         }
 
         public static HookOutput deny(String reason) {
-            return new HookOutput(RANK_DENY, truncate(reason), null, false);
+            return new HookOutput(RANK_DENY, truncate(reason), null, false, null);
         }
 
         public static HookOutput ask(String reason) {
-            return new HookOutput(RANK_ASK, truncate(reason), null, false);
+            return new HookOutput(RANK_ASK, truncate(reason), null, false, null);
         }
 
         /** 附加上下文（不改变决策 rank）。 */
         public HookOutput withContext(String context) {
-            return new HookOutput(rank, reason, context, continueFalse);
+            return new HookOutput(rank, reason, context, continueFalse, updatedInput);
+        }
+
+        /** 挂上 hook 请求的工具入参改写（v2.1 只记录不生效）。 */
+        public HookOutput withUpdatedInput(String updatedInputJson) {
+            return new HookOutput(rank, reason, additionalContext, continueFalse, updatedInputJson);
         }
     }
 
@@ -82,6 +93,7 @@ public final class HookProtocol {
         List<String> reasons = new ArrayList<>();
         StringBuilder ctx = new StringBuilder();
         boolean stop = false;
+        String updatedInput = null;
         for (HookOutput o : outputs) {
             if (o == null) {
                 continue;
@@ -100,10 +112,13 @@ public final class HookProtocol {
                 ctx.append(o.additionalContext());
             }
             stop = stop || o.continueFalse();
+            if (updatedInput == null && o.updatedInput() != null && !o.updatedInput().isBlank()) {
+                updatedInput = o.updatedInput();
+            }
         }
         String reason = reasons.isEmpty() ? null : String.join("\n\n", reasons);
         String context = ctx.length() == 0 ? null : ctx.toString();
-        return new HookOutput(rank, reason, context, stop);
+        return new HookOutput(rank, reason, context, stop, updatedInput);
     }
 
     /** rank → 展示名（审计日志/SSE 用）。 */

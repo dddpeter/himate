@@ -56,6 +56,7 @@ public final class HookCodec {
             // continue:false → 粘滞 stop（v2 仅记录）
             boolean stop = o.containsKey("continue") && !o.getBooleanValue("continue");
             String context = null;
+            String updatedInput = null;
             JSONObject hso = o.getJSONObject("hookSpecificOutput");
             if (hso != null) {
                 String ev = hso.getString("hookEventName");
@@ -81,13 +82,37 @@ public final class HookCodec {
                     }
                     String ac = hso.getString("additionalContext");
                     context = ac == null || ac.isBlank() ? null : ac;
+                    updatedInput = parseUpdatedInput(eventName, hso);
                 }
             }
-            return new HookProtocol.HookOutput(rank, HookProtocol.truncate(reason), context, stop);
+            return new HookProtocol.HookOutput(rank, HookProtocol.truncate(reason), context, stop, updatedInput);
         } catch (Exception e) {
             log.debug("hook stdout JSON 解析失败，按纯文本处理: {}", e.getMessage());
             return HookProtocol.HookOutput.none();
         }
+    }
+
+    /**
+     * 解析 hook 请求的工具入参改写（v2.1：只解析、只告警，<b>不生效</b>）。
+     *
+     * <p>口径照 dsh hook-protocol：字段只认 {@code hookSpecificOutput.updatedInput}
+     * （顶层同名字段属带外伪造，忽略）；须为 JSON 对象；坏格式只丢该字段，
+     * 不影响 rank/reason/additionalContext。
+     *
+     * @return 原始 JSON 串；无改写请求时 null
+     */
+    private static String parseUpdatedInput(String eventName, JSONObject hso) {
+        Object raw = hso.get("updatedInput");
+        if (raw == null) {
+            return null;
+        }
+        if (!(raw instanceof JSONObject obj)) {
+            log.warn("hook 请求改写工具入参但 updatedInput 不是对象，已忽略该字段: event={}", eventName);
+            return null;
+        }
+        log.warn("hook 请求改写工具入参（updatedInput），本版本不支持改写，参数按原样执行: event={} keys={}",
+                eventName, obj.keySet());
+        return obj.toJSONString();
     }
 
     private static String firstNonBlank(String a, String b) {

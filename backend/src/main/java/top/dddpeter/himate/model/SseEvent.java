@@ -262,18 +262,28 @@ public final class SseEvent {
 
     /**
      * hook 执行轨迹事件（PLAN-HOOKS，{@code hook}）：hook 脚本执行完成时透出，
-     * 前端思考过程区渲染决策轨迹。载荷 {@code {event,subject,rank,reason?,durationMs}}：
+     * 前端思考过程区渲染决策轨迹。载荷 {@code {event,subject,rank,reason?,notice?,durationMs}}：
      * event 为官方事件名（SessionStart/UserPromptSubmit/PreToolUse/PostToolUse/Stop），
-     * subject 为匹配主体（工具名/source，可空），rank ∈ deny/ask/allow/none。
+     * subject 为匹配主体（工具名/source，可空），rank ∈ deny/ask/allow/none，
+     * notice 为非阻断提示（如 v2.1「hook 请求改写工具参数，本版本未生效」）。
      */
     public static SseEmitter.SseEventBuilder hook(String event, String subject, String rank,
                                                   String reason, Long durationMs) {
+        return hook(event, subject, rank, reason, null, durationMs);
+    }
+
+    /** 同上，带 notice 提示字段（v2.1 updatedInput 告警等非阻断提示）。 */
+    public static SseEmitter.SseEventBuilder hook(String event, String subject, String rank,
+                                                  String reason, String notice, Long durationMs) {
         Map<String, Object> data = new java.util.LinkedHashMap<>();
         data.put("event", event == null ? "" : event);
         data.put("subject", subject == null ? "" : subject);
         data.put("rank", rank == null ? "none" : rank);
         if (reason != null && !reason.isBlank()) {
             data.put("reason", reason);
+        }
+        if (notice != null && !notice.isBlank()) {
+            data.put("notice", notice);
         }
         if (durationMs != null) {
             data.put("durationMs", durationMs);

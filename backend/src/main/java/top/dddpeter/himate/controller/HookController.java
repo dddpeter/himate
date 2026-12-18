@@ -11,6 +11,7 @@ import top.dddpeter.himate.hooks.HookEvent;
 import top.dddpeter.himate.hooks.HookProtocol;
 import top.dddpeter.himate.hooks.HookRegistry;
 import top.dddpeter.himate.hooks.HookRunner;
+import top.dddpeter.himate.hooks.HookService;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -106,6 +107,12 @@ public class HookController {
         }
         if (out.additionalContext() != null) {
             m.put("additionalContext", out.additionalContext());
+        }
+        // v2.1：hook 请求改写工具入参——本版本只解析不生效，标出来让配置者看得见
+        if (out.updatedInput() != null && !out.updatedInput().isBlank()) {
+            m.put("updatedInputIgnored", true);
+            m.put("updatedInput", out.updatedInput());
+            m.put("notice", HookService.UPDATED_INPUT_NOTICE);
         }
         m.put("continueFalse", out.continueFalse());
         m.put("durationMs", System.currentTimeMillis() - started);
