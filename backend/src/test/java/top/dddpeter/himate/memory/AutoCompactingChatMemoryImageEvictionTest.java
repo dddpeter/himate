@@ -5,6 +5,7 @@ import dev.langchain4j.data.message.ChatMessage;
 import dev.langchain4j.data.message.ImageContent;
 import dev.langchain4j.data.message.SystemMessage;
 import dev.langchain4j.data.message.TextContent;
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
 import dev.langchain4j.data.message.UserMessage;
 import org.junit.jupiter.api.Test;
 
@@ -118,4 +119,22 @@ class AutoCompactingChatMemoryImageEvictionTest {
         assertEquals(1, first, "首次回收 1 张图");
         assertEquals(0, second, "已回收后无 image part 可回收（幂等）");
     }
+    /** 中间轮（带工具调用请求的 AiMessage）不回收：同一回合调一次工具后第 2 轮仍要看图。 */
+    @Test
+    void toolCallAiMessageKeepsImageParts() {
+        List<ChatMessage> seed = new ArrayList<>();
+        seed.add(SystemMessage.from("sys"));
+        seed.add(userWithImage("看图 [image:/x/a.png]", "AAAA"));
+        AutoCompactingChatMemory m = newMemory(seed);
+
+        m.add(AiMessage.from(ToolExecutionRequest.builder()
+                .id("call_1").name("todoWrite").arguments("{}").build()));
+
+        assertTrue(anyImage(m.messages()), "工具调用中间轮进窗不应回收 image part");
+
+        m.add(AiMessage.from("终答"));   // 终答进窗 → 回收
+
+        assertFalse(anyImage(m.messages()), "终答进窗后 image part 应被回收");
+    }
 }
+

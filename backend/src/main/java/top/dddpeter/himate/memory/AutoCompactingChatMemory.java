@@ -504,7 +504,9 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 // 本轮模型已出结论（AiMessage 进窗）：前轮直注的图片 base64 使命完成，
                 // 就地回收为路径标签（text part 里并存了 [image:path]），base64 不再跨轮重放。
                 // 识别失败无 AiMessage，走 markContextOverflow → evictImageParts 兜底。
-                if (normalized instanceof AiMessage) {
+                // 只认终答：带工具调用请求的 AiMessage 是中间轮（框架在工具执行前就 add），
+                // 此时回收会让同一回合的第 2 轮起就看不到图——模型调一次工具图片即失效
+                if (normalized instanceof AiMessage ai && !ai.hasToolExecutionRequests()) {
                     next.replaceAll(m -> hasImagePart(m) ? stripImageParts((UserMessage) m) : m);
                 }
             }
