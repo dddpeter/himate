@@ -172,6 +172,7 @@ function CodeSource({ code, ext, wrap }: { code: string; ext: string; wrap: bool
         minHeight: '100%',
         borderRadius: 0,
         fontSize: 'var(--preview-code-font-size, 13px)',
+        fontFamily: 'var(--font-mono)',
         lineHeight: 1.7,
         background: 'var(--preview-code-bg, transparent)',
         border: 'none',

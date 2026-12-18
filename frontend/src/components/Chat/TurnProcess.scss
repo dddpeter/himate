@@ -218,6 +218,11 @@
   flex-shrink: 0;
 }
 
+/* 思考块内的首行预览也用技术等宽体（与展开后的思考正文同气质） */
+.turn-process__think .turn-process__row-preview {
+  font-family: var(--font-mono);
+}
+
 /* 行内预览（工具人话摘要 / 思考字数）：占满剩余宽度，超长省略 */
 .turn-process__row-preview {
   flex: 1 1 auto;
@@ -341,6 +346,7 @@
 
 .turn-process__thinking {
   color: var(--color-muted);
+  font-family: var(--font-mono);
   font-size: inherit;
   line-height: 1.6;
   white-space: pre-wrap;
