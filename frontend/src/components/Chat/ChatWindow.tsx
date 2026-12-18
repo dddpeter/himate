@@ -14,7 +14,7 @@ import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 import { compactionScopeText } from '../../utils/compaction'
 
-import SettingsDrawer from '../Settings/SettingsDrawer'
+import SettingsPage from '../Settings/SettingsPage'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
 import StatsPage from '../Stats/StatsPage'
 import ThemePicker from '../Theme/ThemePicker'
@@ -128,7 +128,6 @@ export default function ChatWindow() {
   // 顶栏汉堡键（聊天/场景页共用）：窄屏开关覆盖层，桌面切换宽窄侧栏
   const toggleSidebar = () => (isNarrow ? setCollapsed((v) => !v) : toggleSidebarMode())
   const sidebarToggleLabel = isNarrow ? '切换侧边栏' : sidebarMode === 'rail' ? '展开侧边栏' : '收起为窄侧栏'
-  const [drawerOpen, setDrawerOpen] = useState(false)
   // 顶栏「打开文件夹」：选目录后在右侧文件 dock 里开该目录标签（2026-12-17）
   const [folderPickerOpen, setFolderPickerOpen] = useState(false)
   // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
@@ -154,7 +153,7 @@ export default function ChatWindow() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
-  // ===== hash 路由：#/chat/:sessionId、#/new[/:projectId]、#/scenes =====
+  // ===== hash 路由：#/chat/:sessionId、#/new[/:projectId]、#/scenes、#/stats、#/settings =====
   // 读：首次挂载 + hashchange（刷新/直链/前进后退都恢复视图与会话上下文）
   useEffect(() => {
     const applyRoute = () => {
@@ -165,6 +164,10 @@ export default function ChatWindow() {
       }
       if (hash.startsWith('#/stats')) {
         useUiStore.getState().setView('stats')
+        return
+      }
+      if (hash.startsWith('#/settings')) {
+        useUiStore.getState().setView('settings')
         return
       }
       useUiStore.getState().setView('chat')
@@ -194,15 +197,17 @@ export default function ChatWindow() {
       ? '#/scenes'
       : v === 'stats'
         ? '#/stats'
-        : st.draft && st.draft.id === st.sessionId
+        : v === 'settings'
+          ? '#/settings'
+          : st.draft && st.draft.id === st.sessionId
           ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
           : `#/chat/${encodeURIComponent(st.sessionId)}`
     if (window.location.hash !== desired) history.replaceState(null, '', desired)
   }, [view, sessionId, draft])
 
-  // ModelPicker「管理模型档案」派发的 open-settings 事件 → 打开设置抽屉
+  // ModelPicker/InputArea/Sidebar 派发的 open-settings 事件 → 主区切到设置页面
   useEffect(() => {
-    const open = () => setDrawerOpen(true)
+    const open = () => useUiStore.getState().setView('settings')
     window.addEventListener('open-settings', open)
     return () => window.removeEventListener('open-settings', open)
   }, [])
@@ -327,8 +332,7 @@ export default function ChatWindow() {
       />
 
       <main className="chat-main">
-        {/* 设置抽屉 / 提示词模板弹窗：常驻挂载（防丢编辑状态），与视图切换无关 */}
-        {drawerOpen && <SettingsDrawer onClose={() => setDrawerOpen(false)} />}
+        {/* 提示词模板弹窗：常驻挂载（防丢编辑状态），与视图切换无关 */}
         <PromptTemplateDialogs />
 
         {view === 'scenes' ? (
@@ -340,6 +344,12 @@ export default function ChatWindow() {
         ) : view === 'stats' ? (
           /* 用量统计页面：token 与工具调用两维度（PLAN-USAGE-STATS） */
           <StatsPage
+            onToggleSidebar={toggleSidebar}
+            sidebarToggleLabel={sidebarToggleLabel}
+          />
+        ) : view === 'settings' ? (
+          /* 设置页面（原右侧抽屉） */
+          <SettingsPage
             onToggleSidebar={toggleSidebar}
             sidebarToggleLabel={sidebarToggleLabel}
           />
@@ -415,7 +425,7 @@ export default function ChatWindow() {
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           </button>
-          {/* 设置入口已迁到左下角侧栏服务状态区（2026-12-17），顶栏不再放齿轮 */}
+          {/* 设置入口在侧栏品牌区尾部（rail 态在底部），顶栏不放齿轮 */}
         </header>
 
             {/* header 下方：聊天流 + 文件 dock 并排（bottom 模式切纵向堆叠） */}

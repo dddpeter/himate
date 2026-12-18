@@ -185,11 +185,84 @@ const Icon = {
       <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
     </svg>
   ),
-  /** 设置（lucide settings 齿轮）：侧栏底部入口（2026-12-17 从顶栏右上移到左下角服务状态区） */
+  /** 设置（lucide settings 齿轮）：宽栏品牌区尾部 / rail 态底部入口 */
   Settings: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="3" />
       <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  ),
+  /* ---- 设置页分类图标（lucide 线性，16px，跟文字色） ---- */
+  /** 微调滑杆：常规组 / 界面 */
+  Sliders: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <line x1="21" y1="4" x2="14" y2="4" /><line x1="10" y1="4" x2="3" y2="4" /><line x1="21" y1="12" x2="12" y2="12" /><line x1="8" y1="12" x2="3" y2="12" /><line x1="21" y1="20" x2="16" y2="20" /><line x1="12" y1="20" x2="3" y2="20" /><line x1="14" y1="2" x2="14" y2="6" /><line x1="8" y1="10" x2="8" y2="14" /><line x1="16" y1="18" x2="16" y2="22" />
+    </svg>
+  ),
+  /** 立方体：模型 */
+  Box: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" /><path d="m3.3 7 8.7 5 8.7-5" /><path d="M12 22V12" />
+    </svg>
+  ),
+  /** 摊开的书：记忆 */
+  BookOpen: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 7v14" /><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />
+    </svg>
+  ),
+  /** 插头：能力组 / MCP */
+  Plug: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M12 22v-5" /><path d="M9 8V2" /><path d="M15 8V2" /><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z" />
+    </svg>
+  ),
+  /** 星芒：Skill */
+  Sparkles: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z" /><path d="M20 3v4" /><path d="M22 5h-4" /><path d="M4 17v2" /><path d="M5 18H3" />
+    </svg>
+  ),
+  /** 钩环：Hooks */
+  Webhook: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M18 16.98h-5.99c-1.1 0-1.95.94-2.48 1.9A4 4 0 0 1 2 17c.01-.7.2-1.4.57-2" /><path d="m6 17 3.13-5.78c.53-.97.1-2.18-.5-3.1a4 4 0 1 1 6.89-4.02" /><path d="M12 6l3.13 5.73C15.66 12.7 16.9 13 18 13a4 4 0 0 1 0 8" />
+    </svg>
+  ),
+  /** 纸飞机：渠道 */
+  Send: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z" /><path d="m21.854 2.147-10.94 10.939" />
+    </svg>
+  ),
+  /** 时钟：定时任务 */
+  Clock: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" />
+    </svg>
+  ),
+  /** 地球：联网 */
+  Globe: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="10" /><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" /><path d="M2 12h20" />
+    </svg>
+  ),
+  /** 胶片：媒体 */
+  Film: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="2" width="20" height="20" rx="2.18" /><path d="M7 2v20" /><path d="M17 2v20" /><path d="M2 12h20" /><path d="M2 7h5" /><path d="M2 17h5" /><path d="M17 17h5" /><path d="M17 7h5" />
+    </svg>
+  ),
+  /** 机架：系统组 / 运行环境 */
+  Server: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" /><line x1="6" y1="6" x2="6.01" y2="6" /><line x1="6" y1="18" x2="6.01" y2="18" />
+    </svg>
+  ),
+  /** 分享节点：连接组 */
+  Share: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="18" cy="5" r="3" /><circle cx="6" cy="12" r="3" /><circle cx="18" cy="19" r="3" /><line x1="8.59" y1="13.51" x2="15.42" y2="17.49" /><line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
     </svg>
   ),
   /** 项目分区头（lucide layers）：层叠表示一个项目聚合多个工作目录 */
@@ -767,6 +840,8 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   }, [autoExpandedOlder])
   /** 会话标题搜索词（空 = 非搜索态；宽栏与 rail 浮层共用，输入即时过滤） */
   const [search, setSearch] = useState('')
+  /** 搜索框聚焦前保持只读：字段不可写时浏览器自动填充/密码管理器填不进来（聚焦即解除） */
+  const [searchEditable, setSearchEditable] = useState(false)
   /** 打开中的会话行溢出操作菜单：会话 id + 视口锚点（fixed 定位，同移动菜单通道） */
   const [actionsMenu, setActionsMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
@@ -1343,6 +1418,18 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <>
             <Icon.Logo />
             <span className="sidebar__brand-name">HiMate</span>
+            {/* 设置入口：宽栏钉在品牌区尾部（2026-12-18 从底部服务状态区上移）；rail 态仍在底部 */}
+            {!collapsed && (
+              <button
+                type="button"
+                className="sidebar__brand-settings"
+                onClick={() => window.dispatchEvent(new Event('open-settings'))}
+                data-tip="设置"
+                aria-label="设置"
+              >
+                <Icon.Settings />
+              </button>
+            )}
           </>
         )}
       </div>
@@ -1411,8 +1498,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <div className="sidebar__search">
             <span className="sidebar__search-icon" aria-hidden="true"><Icon.Search /></span>
             <input
+              type="text"
+              id="sidebar-search-main"
+              name="session-search"
+              role="searchbox"
               className="sidebar__search-input"
               placeholder="搜索会话标题"
+              autoComplete="off"
+              readOnly={!searchEditable}
+              onFocus={() => setSearchEditable(true)}
+              onBlur={() => setSearchEditable(false)}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -1646,8 +1741,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <div className="sidebar__search sidebar__search--flyout">
             <span className="sidebar__search-icon" aria-hidden="true"><Icon.Search /></span>
             <input
+              type="text"
+              id="sidebar-search-flyout"
+              name="session-search"
+              role="searchbox"
               className="sidebar__search-input"
               placeholder="搜索会话标题"
+              autoComplete="off"
+              readOnly={!searchEditable}
+              onFocus={() => setSearchEditable(true)}
+              onBlur={() => setSearchEditable(false)}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
             />
@@ -1825,16 +1928,6 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <div className={`sidebar__footer-status ${online === false ? 'sidebar__footer-status--down' : ''}`}>
             <span className={`sidebar__dot ${online === false ? 'sidebar__dot--down' : ''}`} />
             <span>{online === null ? '检测中…' : online ? '服务在线' : '服务离线'}</span>
-            {/* 设置入口：从顶栏右上角迁到服务状态区尾部（2026-12-17） */}
-            <button
-              type="button"
-              className="sidebar__footer-settings"
-              onClick={() => window.dispatchEvent(new Event('open-settings'))}
-              data-tip="设置"
-              aria-label="设置"
-            >
-              <Icon.Settings />
-            </button>
           </div>
           <button
             type="button"

@@ -105,6 +105,24 @@ export default function SettingsModelTab() {
     return [...byName.values()]
   }, [profiles, providers])
 
+  /** 列表态的卡片：一个提供商一张卡（卡内列它的模型），组序 = 提供商创建序；
+   *  没有提供商实体的档案组（按协议名兜底成组）排在后面。原先「提供商表 + 模型分组表」
+   *  上下分离，同一批提供商要对照着看。 */
+  const cards = useMemo(() => {
+    const matched = new Set<string>()
+    const list: { key: string; name: string; color?: string; provider: ModelProviderDto | null; profiles: ModelProfileView[] }[] = []
+    for (const pv of providers) {
+      const g = groups.find((x) => x.name === pv.name)
+      if (g) matched.add(g.name)
+      list.push({ key: `p:${pv.id}`, name: pv.name, color: pv.color, provider: pv, profiles: g?.profiles ?? [] })
+    }
+    for (const g of groups) {
+      if (matched.has(g.name)) continue
+      list.push({ key: `g:${g.name}`, name: g.name, color: g.color, provider: null, profiles: g.profiles })
+    }
+    return list
+  }, [groups, providers])
+
   const openForm = (view: ModelProfileView | null) => {
     setError(null)
     setTestResult(null)
@@ -508,90 +526,71 @@ export default function SettingsModelTab() {
       {msg && <p className="settings-ok">{msg}</p>}
       {error && <p className="settings-error">{error}</p>}
 
-      {providers.length > 0 && (
-        <>
-          <p className="settings-group-title">提供商</p>
-          <ul className="settings-list">
-            {providers.map((g) => (
-              <li key={g.id} className="settings-item">
-                <div className="settings-item__main">
-                  <span className="settings-item__title">
-                    <ProviderBadge name={g.name} color={g.color} />
-                  </span>
-                  <span className="settings-item__meta">
-                    {PROTOCOL_LABEL[g.protocol] ?? g.protocol}
-                    {g.baseUrl ? ` · ${g.baseUrl}` : ''}
-                    {g.apiKeyMasked ? ` · ${g.apiKeyMasked}` : ''}
-                    {g.keyIdMasked ? ` · ${g.keyIdMasked}` : ''}
-                    {` · ${g.modelCount ?? 0} 个模型`}
-                  </span>
-                </div>
-                <div className="settings-item__actions">
-                  <button type="button" className="settings-btn" onClick={() => openProviderForm(g)}>编辑</button>
-                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void removeProvider(g)}>删除</button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-
-      <p className="settings-group-title">模型</p>
-      {profiles.length === 0 && !wizardOpen && (
+      {cards.length === 0 && !wizardOpen && (
         <p className="settings-hint">暂无模型，聊天走服务端默认模型。</p>
       )}
-      {groups.map((g) => {
-        // 组内模型共享提供商级信息（协议/端点/key 掩码），只在组头显示一次，行内不再重复
-        const gProvider = providers.find((x) => x.id === g.profiles[0]?.providerId)
-        const hint = [
-          gProvider?.baseUrl || (g.profiles[0]?.baseUrl ?? ''),
-          gProvider?.apiKeyMasked || gProvider?.keyIdMasked || g.profiles[0]?.apiKeyMasked || '',
+      {cards.map((c) => {
+        // 组内模型共享提供商级信息（协议/端点/key 掩码），只在卡头显示一次，行内不再重复
+        const pv = c.provider
+        const meta = [
+          pv ? (PROTOCOL_LABEL[pv.protocol] ?? pv.protocol) : '',
+          pv?.baseUrl || (c.profiles[0]?.baseUrl ?? ''),
+          pv?.apiKeyMasked || pv?.keyIdMasked || c.profiles[0]?.apiKeyMasked || '',
+          `${c.profiles.length} 个模型`,
         ].filter(Boolean).join(' · ')
         return (
-        <div key={g.name} className="settings-provider-group">
-          <div className="settings-provider-group__head">
-            <ProviderBadge name={g.name} color={g.color} />
-            {hint && <span className="settings-provider-group__hint">{hint}</span>}
-          </div>
-          <ul className="settings-list">
-            {g.profiles.map((p) => (
-              <li
-                key={p.id}
-                className={`settings-item ${p.isDefault ? 'settings-item--default' : ''} ${p.enabled === false ? 'settings-item--disabled' : ''}`}
-              >
-                <div className="settings-item__main">
-                  <span className="settings-item__title">
-                    {p.name}
-                    {p.isDefault && <em className="settings-item__badge">默认</em>}
-                    {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
-                  </span>
-                  <span className="settings-item__meta">
-                    {p.model || ''}
-                    {p.reasoning ? ' · 推理' : ''}
-                    {p.vision !== false ? ' · 视觉' : ''}
-                    {p.streaming === false ? ' · 非流式' : ''}
-                    {p.contextWindow ? ` · ${Math.round(p.contextWindow / 1000)}K ctx` : ''}
-                  </span>
-                </div>
-                <div className="settings-item__actions">
-                  <button
-                    type="button"
-                    className={`settings-btn ${p.enabled === false ? '' : 'settings-btn--ghost'}`}
-                    disabled={busyId === p.id}
-                    onClick={() => void toggleEnabled(p)}
+          <section key={c.key} className="settings-memory__card settings-model-group">
+            <div className="settings-memory__head">
+              <span className="settings-memory__title"><ProviderBadge name={c.name} color={c.color} /></span>
+              <span className="settings-memory__meta">{meta}</span>
+            </div>
+            {c.profiles.length > 0 && (
+              <ul className="settings-list">
+                {c.profiles.map((p) => (
+                  <li
+                    key={p.id}
+                    className={`settings-item ${p.isDefault ? 'settings-item--default' : ''} ${p.enabled === false ? 'settings-item--disabled' : ''}`}
                   >
-                    {p.enabled === false ? '启用' : '关闭'}
-                  </button>
-                  {!p.isDefault && p.enabled !== false && (
-                    <button type="button" className="settings-btn" onClick={() => void setDefault(p)}>设为默认</button>
-                  )}
-                  <button type="button" className="settings-btn" onClick={() => openForm(p)}>编辑</button>
-                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void remove(p)}>删除</button>
-                </div>
-              </li>
-            ))}
-          </ul>
-        </div>
+                    <div className="settings-item__main">
+                      <span className="settings-item__title">
+                        {p.name}
+                        {p.isDefault && <em className="settings-item__badge">默认</em>}
+                        {p.enabled === false && <em className="settings-item__badge settings-item__badge--muted">已关闭</em>}
+                      </span>
+                      <span className="settings-item__meta">
+                        {p.model || ''}
+                        {p.reasoning ? ' · 推理' : ''}
+                        {p.vision !== false ? ' · 视觉' : ''}
+                        {p.streaming === false ? ' · 非流式' : ''}
+                        {p.contextWindow ? ` · ${Math.round(p.contextWindow / 1000)}K ctx` : ''}
+                      </span>
+                    </div>
+                    <div className="settings-item__actions">
+                      <button
+                        type="button"
+                        className={`settings-btn ${p.enabled === false ? '' : 'settings-btn--ghost'}`}
+                        disabled={busyId === p.id}
+                        onClick={() => void toggleEnabled(p)}
+                      >
+                        {p.enabled === false ? '启用' : '关闭'}
+                      </button>
+                      {!p.isDefault && p.enabled !== false && (
+                        <button type="button" className="settings-btn settings-btn--ghost" onClick={() => void setDefault(p)}>设为默认</button>
+                      )}
+                      <button type="button" className="settings-btn" onClick={() => openForm(p)}>编辑</button>
+                      <button type="button" className="settings-btn settings-btn--danger" onClick={() => void remove(p)}>删除</button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {pv && (
+              <div className="settings-model-group__actions">
+                <button type="button" className="settings-btn settings-btn--ghost" onClick={() => openProviderForm(pv)}>编辑提供商</button>
+                <button type="button" className="settings-btn settings-btn--danger settings-btn--ghost" onClick={() => void removeProvider(pv)}>删除提供商</button>
+              </div>
+            )}
+          </section>
         )
       })}
     </div>

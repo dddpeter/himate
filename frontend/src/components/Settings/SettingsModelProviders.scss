@@ -1,36 +1,31 @@
-/* 模型 Tab 提供商分组（设置页；独立文件避免与并行改动冲突） */
+/* 模型 Tab 提供商卡片（设置页；独立文件避免与并行改动冲突） */
 
+/* 分组小标题（导入向导等处仍在用）：与分区标题同档，不用大写字距 */
 .settings-group-title {
-  margin: 18px 0 8px;
-  font-size: var(--text-xs, 12px);
+  margin: var(--space-2) 0 0;
+  font-size: var(--text-base);
   font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--color-faint, var(--color-muted));
-  text-transform: uppercase;
-}
-.settings-group-title:first-of-type {
-  margin-top: 12px;
+  color: var(--color-text);
 }
 
-/* 按提供商分组的模型列表：组头徽章 + 组内列表 */
-.settings-provider-group {
-  margin-bottom: 14px;
+/* 一个提供商一张卡：卡头 = 徽章 + 协议/端点/key/模型数，卡身 = 该提供商的模型行，
+   卡底右对齐放提供商级操作（编辑/删除提供商），与模型行操作区分开 */
+.settings-model-group .settings-memory__meta {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
-.settings-provider-group__head {
+
+.settings-model-group .settings-list { gap: 6px; }
+
+.settings-model-group__actions {
   display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 2px 8px;
-}
-.settings-provider-group__hint {
-  font-size: var(--text-xs, 12px);
-  color: var(--color-faint, var(--color-muted));
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--color-border-light);
 }
 
-/* 模型行 meta 里的徽章与文字间距 */
+/* 模型 meta 里的徽章与文字间距 */
 .settings-item__meta .provider-badge {
   margin-right: 4px;
 }

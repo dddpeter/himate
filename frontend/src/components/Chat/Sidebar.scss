@@ -507,9 +507,9 @@
   color: var(--color-error);
 }
 
-/* 设置入口（2026-12-17 从顶栏右上角迁到左下角服务状态区尾部；rail 态钉在在线状态上方） */
-.sidebar__footer-settings {
-  margin-left: auto; /* 推到状态行尾部（右端） */
+/* 设置入口：宽栏钉在品牌区尾部（2026-12-18 从底部服务状态区上移）；rail 态钉在底部在线状态上方 */
+.sidebar__brand-settings {
+  margin-left: auto; /* 推到品牌区尾部（右端） */
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -522,12 +522,12 @@
   color: var(--color-icon);
   cursor: pointer;
 }
-.sidebar__footer-settings:hover {
+.sidebar__brand-settings:hover {
   color: var(--color-icon-hover);
   background: var(--color-primary-lighter);
 }
 
-/* rail（窄菜单）态：设置入口钉在在线状态块上方（64px 栏，40×40 与状态块同节奏） */
+/* rail（窄菜单）态：设置入口钉在在线状态块上方（64px 栏，40×40 与状态块同节奏）——设计保持不变 */
 .sidebar__rail-bottom {
   margin-top: auto; /* 整组钉到侧栏底部（rail 态没有 flex:1 的会话列表撑开） */
   margin-bottom: var(--space-4);

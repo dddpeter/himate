@@ -9,6 +9,7 @@ import {
 } from '../../api/client'
 import type { CronJobView } from '../../api/client'
 import { useChatStore } from '../../stores/chatStore'
+import './SettingsCronTab.scss';
 
 const STATUS_LABEL: Record<string, string> = {
   ok: '正常',
@@ -100,7 +101,6 @@ export default function SettingsCronTab() {
 
   return (
     <div className="settings-tab">
-      <h3>定时任务</h3>
       <p className="settings-tab__hint">
         到点自动投递：TEXT 型直推文案不烧 token；AGENT 型每轮真实跑一次模型。
         对话里也可以直接说「每天 9 点帮我…」让助手自建任务。
@@ -168,7 +168,10 @@ export default function SettingsCronTab() {
         ))}
       </div>
 
-      <h4>新建任务</h4>
+      <div className="settings-memory__card">
+      <div className="settings-memory__head">
+        <span className="settings-memory__title">新建任务</span>
+      </div>
       <div className="settings-cron__form">
         <label>名称<input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="如：晨间天气播报" /></label>
         <label>触发描述
@@ -191,7 +194,8 @@ export default function SettingsCronTab() {
           <textarea value={form.prompt} onChange={(e) => setForm({ ...form, prompt: e.target.value })}
             rows={3} placeholder="TEXT=到点推送的文案；AGENT=到点让模型执行的指令" />
         </label>
-        <button type="button" disabled={busy} onClick={() => void create()}>创建任务</button>
+        <button type="button" className="settings-btn settings-btn--primary" disabled={busy} onClick={() => void create()}>创建任务</button>
+      </div>
       </div>
     </div>
   )

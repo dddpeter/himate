@@ -468,12 +468,17 @@ export default function SettingsChannelTab() {
               value={peerName}
               onChange={(e) => setPeerName(e.target.value)}
             />
-            <input
-              className="settings-input"
-              placeholder="每分钟额度"
-              value={peerRate}
-              onChange={(e) => setPeerRate(e.target.value)}
-            />
+            <span className="settings-input-wrap">
+              <input
+                className="settings-input"
+                placeholder="每分钟额度"
+                aria-label="每分钟额度（次/分钟）"
+                inputMode="numeric"
+                value={peerRate}
+                onChange={(e) => setPeerRate(e.target.value)}
+              />
+              <span className="settings-input-unit" aria-hidden="true">次/分钟</span>
+            </span>
             <button
               className="settings-btn"
               disabled={busy || !peerName.trim()}
