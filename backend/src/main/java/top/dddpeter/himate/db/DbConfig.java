@@ -57,6 +57,12 @@ public class DbConfig {
         return new top.dddpeter.himate.a2a.A2aTaskStore(appJdbcTemplate);
     }
 
+    /** A2A 对端凭证/出站对端 CRUD（PLAN-A2A-V1 批次 S/O）：只存 SHA-256 hash，不含明文 token。 */
+    @Bean
+    public top.dddpeter.himate.a2a.A2aPeerStore a2aPeerStore(JdbcTemplate appJdbcTemplate) {
+        return new top.dddpeter.himate.a2a.A2aPeerStore(appJdbcTemplate);
+    }
+
     /** 解析库文件路径：默认 ~/.himate/db/himate.db；支持 ~ 前缀。 */
     public static Path resolveDbFile(String dbPath) {
         String raw = (dbPath == null || dbPath.isBlank())
@@ -324,6 +330,7 @@ public class DbConfig {
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_lessons_pending_session ON lessons_pending(session_id, status)");
         // A2A 任务表（PLAN-A2A）：主键即 A2A taskId，session_id 映射 HiMate 会话（= contextId）。
         initA2aTasksTable(jdbc);
+        initA2aPeersTable(jdbc);
         // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS llm_providers (
@@ -500,6 +507,33 @@ public class DbConfig {
                     error       TEXT
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_a2a_tasks_session ON a2a_tasks(session_id)");
+        // PLAN-A2A-V1 #10：任务归属键（peer 名 / user:<sub>）；旧库幂等补列，历史行归空池
+        addColumnIfMissing(jdbc, "ALTER TABLE a2a_tasks ADD COLUMN owner_peer TEXT NOT NULL DEFAULT ''");
+        // PLAN-A2A-V1 #17：看门狗按 state+updated_at 扫孤儿，补索引防全表扫
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_a2a_tasks_state_updated ON a2a_tasks(state, updated_at)");
+    }
+
+    /** A2A 对端表建段（PLAN-A2A-V1 #9/#15）：入站 peer 凭证（只存 hash）与出站对端配置分表。 */
+    private static void initA2aPeersTable(JdbcTemplate jdbc) {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS a2a_peers (
+                    name              TEXT PRIMARY KEY,
+                    token_hash        TEXT NOT NULL,
+                    enabled           INTEGER NOT NULL DEFAULT 1,
+                    rate_limit_per_min INTEGER NOT NULL DEFAULT 60,
+                    created_at        INTEGER NOT NULL,
+                    last_used_at      INTEGER
+                )""");
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS a2a_outbound_peers (
+                    name         TEXT PRIMARY KEY,
+                    url          TEXT NOT NULL,
+                    token        TEXT,
+                    tenant       TEXT,
+                    enabled      INTEGER NOT NULL DEFAULT 1,
+                    capabilities TEXT,
+                    created_at   INTEGER NOT NULL
+                )""");
     }
 
     /** todos 表建段（PLAN-TASK-RAIL 批次化）：五列时间/批次字段 + 旧库幂等迁移 + 批次查询索引。 */

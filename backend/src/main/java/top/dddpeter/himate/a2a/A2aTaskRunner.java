@@ -41,9 +41,9 @@ public class A2aTaskRunner {
     }
 
     /** message/send：建 task → 调 chatStreamObserved → 阻塞等终态（超时 working）。 */
-    public Map<String, Object> send(ChatRequestHolder holder) {
+    public Map<String, Object> send(ChatRequestHolder holder, String owner) {
         String taskId = UUID.randomUUID().toString();
-        taskStore.create(taskId, holder.sessionId());
+        taskStore.create(taskId, holder.sessionId(), owner);
         CompletableFuture<Map<String, Object>> future = new CompletableFuture<>();
         StreamCardObserver observer = observer(taskId, holder.sessionId(), null, future);
         hiMateService.chatStreamObserved(holder.request(), observer, "a2a:" + taskId);
@@ -64,22 +64,27 @@ public class A2aTaskRunner {
     }
 
     /** message/stream：建 task 行并启动流（SSE 推送由调用方 observer 负责）。 */
-    public String startStream(ChatRequestHolder holder, StreamCardObserver sseObserver) {
+    public String startStream(ChatRequestHolder holder, StreamCardObserver sseObserver, String owner) {
         String taskId = UUID.randomUUID().toString();
-        taskStore.create(taskId, holder.sessionId());
+        taskStore.create(taskId, holder.sessionId(), owner);
         hiMateService.chatStreamObserved(holder.request(), sseObserver, "a2a:" + taskId);
         return taskId;
     }
 
-    /** tasks/cancel：取消流并把 task 置 canceled。 */
-    public boolean cancel(String taskId) {
-        Map<String, Object> row = taskStore.find(taskId);
+    /**
+     * tasks/cancel：归属内取消（#10）。返回 null=不存在/归属不符；返回 row=已取消或已终态（调用方按 state 判 -32002）。
+     */
+    public Map<String, Object> cancel(String taskId, String owner) {
+        Map<String, Object> row = taskStore.findOwned(taskId, owner);
         if (row == null) {
-            return false;
+            return null;
+        }
+        if (JsonRpc.States.TERMINAL.contains(String.valueOf(row.get("state")))) {
+            return row;
         }
         hiMateService.cancelStream(String.valueOf(row.get("session_id")));
         taskStore.update(taskId, JsonRpc.States.CANCELED, null, null);
-        return true;
+        return taskStore.find(taskId);
     }
 
     /** 放行/拒绝确认（input-required → working → 终态）。 */

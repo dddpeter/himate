@@ -6,6 +6,8 @@ import org.springframework.core.annotation.Order;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 
+import top.dddpeter.himate.a2a.A2aAuthenticator;
+import top.dddpeter.himate.a2a.A2aIdentity;
 import top.dddpeter.himate.auth.AgentTokenService;
 import top.dddpeter.himate.auth.AuthService;
 
@@ -60,10 +62,12 @@ public class AuthFilter implements Filter {
 
     private final AuthService authService;
     private final AgentTokenService agentToken;
+    private final A2aAuthenticator a2aAuth;
 
-    public AuthFilter(AuthService authService, AgentTokenService agentToken) {
+    public AuthFilter(AuthService authService, AgentTokenService agentToken, A2aAuthenticator a2aAuth) {
         this.authService = authService;
         this.agentToken = agentToken;
+        this.a2aAuth = a2aAuth;
     }
 
     @Override
@@ -85,6 +89,17 @@ public class AuthFilter implements Filter {
         boolean authenticated = authService.verifyToken(token)
                 || agentToken.matches(RequestSource.remoteOf(req),
                         req.getHeader(AgentTokenService.TOKEN_HEADER));
+        // PLAN-A2A-V1 #9：/a2a 额外接受 peer token（与登录 JWT 解耦）；命中写 identity 供归属/限流用
+        if (!authenticated && A2A_PATH.equals(uri)) {
+            A2aIdentity peer = a2aAuth.authenticate(token);
+            if (peer != null) {
+                authenticated = true;
+                req.setAttribute(A2aIdentity.ATTR, peer);
+            }
+        }
+        if (authenticated && A2A_PATH.equals(uri) && req.getAttribute(A2aIdentity.ATTR) == null) {
+            req.setAttribute(A2aIdentity.ATTR, A2aIdentity.USER);
+        }
         req.setAttribute(RequestSource.ATTR_AUTHENTICATED, authenticated);
         if (!authenticated) {
             log.info("拒绝未认证请求: remote={} uri={}", RequestSource.remoteOf(req), uri);
