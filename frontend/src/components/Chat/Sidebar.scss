@@ -74,9 +74,6 @@
   /* rail 态没有 flex:1 的会话列表撑开，自己顶到侧栏底部（对齐宽栏 footer 位置）；
      带软色底：在线=绿底 / 离线=红底；52×52 圆角正方形，水平居中（左右间隙一致），
      margin-bottom 让它与底边留出距离 */
-  margin-top: auto;
-  margin-bottom: var(--space-4);
-  margin-inline: auto;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -508,6 +505,53 @@
 
 .sidebar__footer-status--down {
   color: var(--color-error);
+}
+
+/* 设置入口（2026-12-17 从顶栏右上角迁到左下角服务状态区尾部；rail 态钉在在线状态上方） */
+.sidebar__footer-settings {
+  margin-left: auto; /* 推到状态行尾部（右端） */
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-icon);
+  cursor: pointer;
+}
+.sidebar__footer-settings:hover {
+  color: var(--color-icon-hover);
+  background: var(--color-primary-lighter);
+}
+
+/* rail（窄菜单）态：设置入口钉在在线状态块上方（64px 栏，40×40 与状态块同节奏） */
+.sidebar__rail-bottom {
+  margin-top: auto; /* 整组钉到侧栏底部（rail 态没有 flex:1 的会话列表撑开） */
+  margin-bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.sidebar__rail-settings {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--color-icon);
+  cursor: pointer;
+}
+.sidebar__rail-settings:hover {
+  color: var(--color-icon-hover);
+  background: var(--color-primary-lighter);
 }
 
 .sidebar__footer-ver {

@@ -183,6 +183,13 @@ const Icon = {
       <polyline points="4 17 10 11 4 5" /><line x1="12" y1="19" x2="20" y2="19" />
     </svg>
   ),
+  /** 设置（lucide settings 齿轮）：侧栏底部入口（2026-12-17 从顶栏右上移到左下角服务状态区） */
+  Settings: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="3" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+    </svg>
+  ),
   /** 项目分区头（lucide layers）：层叠表示一个项目聚合多个工作目录 */
   Folder: () => (
     <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -1768,6 +1775,16 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <div className={`sidebar__footer-status ${online === false ? 'sidebar__footer-status--down' : ''}`}>
             <span className={`sidebar__dot ${online === false ? 'sidebar__dot--down' : ''}`} />
             <span>{online === null ? '检测中…' : online ? '服务在线' : '服务离线'}</span>
+            {/* 设置入口：从顶栏右上角迁到服务状态区尾部（2026-12-17） */}
+            <button
+              type="button"
+              className="sidebar__footer-settings"
+              onClick={() => window.dispatchEvent(new Event('open-settings'))}
+              data-tip="设置"
+              aria-label="设置"
+            >
+              <Icon.Settings />
+            </button>
           </div>
           <button
             type="button"
@@ -1780,11 +1797,23 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
         </div>
       )}
       {rail && (
-        <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} data-tip={(online === null ? '检测中…' : online ? '服务在线' : '服务离线') + (appVersion ? ` · v${appVersion}` : '')}>
-          <span className={`sidebar__rail-dot ${online === false ? 'sidebar__rail-dot--down' : ''}`} />
-          <span className={`sidebar__rail-status ${online === false ? 'sidebar__rail-status--down' : ''}`}>
-            {online === null ? '检测中' : online ? '在线' : '离线'}
-          </span>
+        /* rail（窄菜单）态：设置入口与在线状态一起钉在侧栏底部，设置在其上方（2026-12-17） */
+        <div className="sidebar__rail-bottom">
+          <button
+            type="button"
+            className="sidebar__rail-settings"
+            onClick={() => window.dispatchEvent(new Event('open-settings'))}
+            data-tip="设置"
+            aria-label="设置"
+          >
+            <Icon.Settings />
+          </button>
+          <div className={`sidebar__rail-foot ${online === false ? 'sidebar__rail-foot--down' : ''}`} data-tip={(online === null ? '检测中…' : online ? '服务在线' : '服务离线') + (appVersion ? ` · v${appVersion}` : '')}>
+            <span className={`sidebar__rail-dot ${online === false ? 'sidebar__rail-dot--down' : ''}`} />
+            <span className={`sidebar__rail-status ${online === false ? 'sidebar__rail-status--down' : ''}`}>
+              {online === null ? '检测中' : online ? '在线' : '离线'}
+            </span>
+          </div>
         </div>
       )}
     </aside>
