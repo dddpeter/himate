@@ -1553,3 +1553,23 @@ export async function testHook(body: {
     return { ok: false, error: '干跑失败：无法连接后端服务' }
   }
 }
+
+/** A2A 只读状态（PLAN-A2A：设置页与渠道同组的 A2A 面板） */
+export interface A2aStatus {
+  enabled: boolean
+  protocolVersion: string
+  url: string
+  agentCardUrl: string
+  skillCount: number
+  taskCount: number
+}
+
+/** 拉 A2A 状态；失败返回 null。 */
+export async function fetchA2aStatus(): Promise<A2aStatus | null> {
+  try {
+    const { data } = await http.get<A2aStatus>('/a2a/status')
+    return data
+  } catch {
+    return null
+  }
+}

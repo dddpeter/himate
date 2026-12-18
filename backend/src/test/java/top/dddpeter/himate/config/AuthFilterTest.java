@@ -36,6 +36,15 @@ class AuthFilterTest {
     }
 
     @Test
+    @DisplayName("A2A: Agent Card 免鉴权，/a2a 与状态/确认端点仍要 token")
+    void a2aExemption() {
+        assertTrue(AuthFilter.isExempt("/.well-known/agent-card.json"), "Agent Card 免鉴权");
+        assertFalse(AuthFilter.isExempt("/a2a"), "JSON-RPC 端点要 token（非 /api/ 前缀须显式收回）");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/a2a/status"), "状态端点要 token");
+        assertFalse(AuthFilter.isExempt("/api/v1/himate/a2a/tasks/t1/confirm"), "确认回传要 token");
+    }
+
+    @Test
     @DisplayName("Bearer 解析: 标准/大小写/空值/无Bearer前缀")
     void bearerParsing() {
         assertEquals("tok1", AuthFilter.bearerOf("Bearer tok1"));

@@ -53,6 +53,10 @@ public class AuthFilter implements Filter {
     static final String TERMINAL_WS_PATH = "/api/v1/himate/terminal/ws";
     /** 免认证存活探测：外部监控/探活约定路径，仅回显存活状态（见 HealthController）。 */
     static final String HEALTH_PATH = "/api/health";
+    /** A2A JSON-RPC 端点（PLAN-A2A）：不在 /api/ 前缀下，默认被非 /api/ 规则豁免——必须显式收回，否则无 token 可调。 */
+    static final String A2A_PATH = "/a2a";
+    /** A2A Agent Card：能力发现端点免鉴权（只暴露能力清单与端点地址，无敏感数据）。 */
+    static final String AGENT_CARD_PATH = "/.well-known/agent-card.json";
 
     private final AuthService authService;
     private final AgentTokenService agentToken;
@@ -95,7 +99,16 @@ public class AuthFilter implements Filter {
 
     /** 白名单：SPA 静态资源 / 登录体系自身 / 壳轮询端点 / 终端 WS 握手 / 免认证存活探测。 */
     static boolean isExempt(String uri) {
-        return uri == null || !uri.startsWith("/api/")
+        if (uri == null) {
+            return true;
+        }
+        // A2A JSON-RPC 端点要 Bearer：它不在 /api/ 前缀下，默认会被下面的非 /api/ 规则放行，
+        // 这里显式收回——Agent Card 仍免鉴权（发现端点只暴露能力清单）。
+        if (A2A_PATH.equals(uri)) {
+            return false;
+        }
+        return !uri.startsWith("/api/")
+                || AGENT_CARD_PATH.equals(uri)
                 || uri.startsWith(AUTH_PREFIX)
                 || READY_PATH.equals(uri)
                 || TERMINAL_WS_PATH.equals(uri)

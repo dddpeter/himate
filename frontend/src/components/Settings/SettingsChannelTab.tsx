@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
+  fetchA2aStatus,
   fetchChannelStatus,
   saveChannelConfig,
   unbindChannel,
 } from '../../api/client'
-import type { FeishuChannelStatus } from '../../api/client'
+import type { A2aStatus, FeishuChannelStatus } from '../../api/client'
 import feishuLogo from '../../assets/feishu-logo.png'
 import { Icon } from '../Chat/Sidebar'
 
@@ -18,6 +19,7 @@ import { Icon } from '../Chat/Sidebar'
  */
 export default function SettingsChannelTab() {
   const [status, setStatus] = useState<FeishuChannelStatus | null>(null)
+  const [a2a, setA2a] = useState<A2aStatus | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [appId, setAppId] = useState('')
   const [appSecret, setAppSecret] = useState('')
@@ -50,6 +52,7 @@ export default function SettingsChannelTab() {
 
   useEffect(() => {
     void load()
+    void fetchA2aStatus().then(setA2a)
   }, [load])
 
   const toggleExpand = () => {
@@ -304,6 +307,76 @@ export default function SettingsChannelTab() {
           <p className="settings-hint">绑定指向既有会话；解绑后该飞书会话下次发消息会新建 HiMate 会话。</p>
         </div>
       )}
+      {/* A2A 只读面板（PLAN-A2A）：与渠道同组，独立分组；只读展示开关/端点/能力数 */}
+      <div className="settings-memory__card settings-channel__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">A2A 协议接入</span>
+          <span
+            className={`settings-mcp__state ${
+              a2a === null
+                ? 'settings-mcp__state--off'
+                : a2a.enabled
+                  ? 'settings-mcp__state--ok'
+                  : 'settings-mcp__state--off'
+            }`}
+          >
+            <span className="settings-mcp__dot" />
+            {a2a === null ? '后端未连接' : a2a.enabled ? '已启用' : '已停用'}
+          </span>
+        </div>
+        {a2a && (
+          <>
+            <ul className="settings-skill__list">
+              <li className="settings-skill__item">
+                <div className="settings-skill__main">
+                  <div className="settings-skill__head">
+                    <span className="settings-memory__meta">协议版本</span>
+                    <code className="settings-shell__cmd">{a2a.protocolVersion}</code>
+                  </div>
+                </div>
+              </li>
+              <li className="settings-skill__item">
+                <div className="settings-skill__main">
+                  <div className="settings-skill__head">
+                    <span className="settings-memory__meta">JSON-RPC 端点</span>
+                    <code className="settings-shell__cmd">{a2a.url}</code>
+                  </div>
+                </div>
+              </li>
+              <li className="settings-skill__item">
+                <div className="settings-skill__main">
+                  <div className="settings-skill__head">
+                    <span className="settings-memory__meta">Agent Card</span>
+                    <code className="settings-shell__cmd">{a2a.agentCardUrl}</code>
+                  </div>
+                </div>
+              </li>
+              <li className="settings-skill__item">
+                <div className="settings-skill__main">
+                  <div className="settings-skill__head">
+                    <span className="settings-memory__meta">已暴露能力</span>
+                    <span className="settings-memory__meta">{a2a.skillCount} 项</span>
+                  </div>
+                </div>
+              </li>
+              <li className="settings-skill__item">
+                <div className="settings-skill__main">
+                  <div className="settings-skill__head">
+                    <span className="settings-memory__meta">累计任务</span>
+                    <span className="settings-memory__meta">{a2a.taskCount} 个</span>
+                  </div>
+                </div>
+              </li>
+            </ul>
+            <p className="settings-hint">
+              外部 A2A 客户端凭本机 JWT 调 /a2a（JSON-RPC 2.0）：message/send 同步等结果、
+              message/stream 走 SSE、tasks/get 轮询、tasks/cancel 取消；危险操作照常走确认卡，
+              客户端经 /api/v1/himate/a2a/tasks/&#123;taskId&#125;/confirm 回传放行。停用只需设环境变量
+              HIMATE_A2A_ENABLED=false 后重启。
+            </p>
+          </>
+        )}
+      </div>
     </div>
   )
 }

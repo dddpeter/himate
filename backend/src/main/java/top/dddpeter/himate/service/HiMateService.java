@@ -56,6 +56,9 @@ public class HiMateService {
     /** Agent 回合持久化（日志性质：落盘失败不影响对话）。 */
     private final top.dddpeter.himate.db.AgentTurnStore turnStore;
     private final top.dddpeter.himate.db.TodoStore todoStore;
+    /** A2A 任务表（PLAN-A2A）：deleteSession 级联清理；可选注入（纯内存单测无此 Bean 时为 null）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.a2a.A2aTaskStore a2aTaskStore;
     /** 任务清单工具（todo_write）：onToolExecuted 检测到该工具成功落库后读回清单发 todo 事件。 */
     private final top.dddpeter.himate.tools.TodoTools todoTools;
     /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
@@ -3352,7 +3355,7 @@ public class HiMateService {
 
     // ======================== 工具方法 ========================
 
-    static String ensureSession(String sessionId) {
+    public static String ensureSession(String sessionId) {
         if (sessionId == null || sessionId.isBlank()) {
             return UUID.randomUUID().toString();
         }
@@ -3376,6 +3379,9 @@ public class HiMateService {
         sessionMetaStore.deleteSession(sessionId);
         todoStore.deleteBySession(sessionId);
         turnStore.deleteBySession(sessionId);
+        if (a2aTaskStore != null) {
+            a2aTaskStore.deleteBySession(sessionId);
+        }
         imageSticky.remove(sessionId);
         pendingImagePrompts.remove(sessionId);
         pendingMediaKinds.remove(sessionId);

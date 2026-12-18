@@ -51,6 +51,12 @@ public class DbConfig {
         return jdbc;
     }
 
+    /** A2A 任务表 CRUD（PLAN-A2A）：与 appJdbcTemplate 同生命周期。 */
+    @Bean
+    public top.dddpeter.himate.a2a.A2aTaskStore a2aTaskStore(JdbcTemplate appJdbcTemplate) {
+        return new top.dddpeter.himate.a2a.A2aTaskStore(appJdbcTemplate);
+    }
+
     /** 解析库文件路径：默认 ~/.himate/db/himate.db；支持 ~ 前缀。 */
     public static Path resolveDbFile(String dbPath) {
         String raw = (dbPath == null || dbPath.isBlank())
@@ -316,6 +322,8 @@ public class DbConfig {
                     confidence REAL, source_json TEXT, status TEXT NOT NULL DEFAULT 'PENDING'
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_lessons_pending_session ON lessons_pending(session_id, status)");
+        // A2A 任务表（PLAN-A2A）：主键即 A2A taskId，session_id 映射 HiMate 会话（= contextId）。
+        initA2aTasksTable(jdbc);
         // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS llm_providers (
@@ -477,6 +485,21 @@ public class DbConfig {
 
     private static String text(com.fasterxml.jackson.databind.JsonNode node, String field) {
         return node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    /** A2A 任务表建段（PLAN-A2A）：主键即 A2A taskId，session_id 映射 HiMate 会话（= contextId）。 */
+    private static void initA2aTasksTable(JdbcTemplate jdbc) {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS a2a_tasks (
+                    id          TEXT PRIMARY KEY,
+                    session_id  TEXT NOT NULL,
+                    state       TEXT NOT NULL,
+                    created_at  INTEGER NOT NULL,
+                    updated_at  INTEGER NOT NULL,
+                    last_text   TEXT,
+                    error       TEXT
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_a2a_tasks_session ON a2a_tasks(session_id)");
     }
 
     /** todos 表建段（PLAN-TASK-RAIL 批次化）：五列时间/批次字段 + 旧库幂等迁移 + 批次查询索引。 */

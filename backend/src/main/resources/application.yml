@@ -187,6 +187,12 @@ himate:
     # 需回滚时用环境变量 HIMATE_HOOKS_REWRITE_ENABLED=false 覆盖（桌面版写 desktop.env，
     # 改完重启应用生效），无需改代码。
     rewrite-enabled: ${HIMATE_HOOKS_REWRITE_ENABLED:true}
+  a2a:
+    # A2A 协议接入总开关（PLAN-A2A）：false 时 /a2a 返回 404、Agent Card 不发布。
+    # 默认 true；回滚只需环境变量 HIMATE_A2A_ENABLED=false，无需改代码。
+    enabled: ${HIMATE_A2A_ENABLED:true}
+    # message/send 同步等待上限（秒）：超时返回 working 态 Task，客户端凭 taskId 轮询 tasks/get。
+    send-timeout-seconds: ${HIMATE_A2A_SEND_TIMEOUT:120}
   log:
     dir: ${HIMATE_LOG_DIR:}
   llm:
