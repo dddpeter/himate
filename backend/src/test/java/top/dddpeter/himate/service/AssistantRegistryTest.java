@@ -133,7 +133,8 @@ class AssistantRegistryTest {
                 mock(top.dddpeter.himate.chat.ChatModeService.class),
                 mock(top.dddpeter.himate.db.SessionMetaStore.class),
                 null,
-                new MockEnvironment());
+                new MockEnvironment(),
+                null);
     }
 
     /**

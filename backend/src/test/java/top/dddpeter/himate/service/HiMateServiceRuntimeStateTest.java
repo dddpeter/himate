@@ -80,7 +80,8 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.chat.ChatModeService.class),
                 Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
                 null,
-                new MockEnvironment());
+                new MockEnvironment(),
+                null);
     }
 
     private top.dddpeter.himate.config.ModelFactory newRegistryModelFactory() {

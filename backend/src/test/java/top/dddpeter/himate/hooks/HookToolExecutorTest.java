@@ -1,11 +1,13 @@
 package top.dddpeter.himate.hooks;
 
 import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.invocation.InvocationContext;
 import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -21,9 +23,31 @@ class HookToolExecutorTest {
     /** 桩 HookService：按工具名决策（Bash→deny，其余放行），记录审计调用。 */
     private static final class StubHookService extends HookService {
         final AtomicBoolean postAudited = new AtomicBoolean(false);
+        String rewriteInput;
+        HookRewriteRegistry rewrites;
 
         StubHookService() {
             super(null, null, null, null);
+        }
+
+        @Override
+        public PreToolEval preToolUseEvaluate(String sessionId, String toolName, String toolInputJson, String toolUseId) {
+            return new PreToolEval("Bash".equals(toolName) ? "被拦截" : null, rewriteInput);
+        }
+
+        @Override
+        public boolean rewriteEnabled() {
+            return true;
+        }
+
+        @Override
+        public HookRewriteRegistry rewrites() {
+            return rewrites;
+        }
+
+        @Override
+        public void notifyRewriteApplied(String sessionId, String toolName) {
+            // 测试桩：不触 SSE
         }
 
         @Override
@@ -33,7 +57,7 @@ class HookToolExecutorTest {
 
         @Override
         public void postToolUseAudit(String sessionId, String toolName, String toolInputJson,
-                                     String toolUseId, String resultText) {
+                                     String toolUseId, String resultText, String originalInputJson) {
             postAudited.set(true);
         }
     }
@@ -106,6 +130,60 @@ class HookToolExecutorTest {
     }
 
     @Test
+    void rewriteAppliedWhenEnabledAndToolAllowed() {
+        HookRewriteRegistry reg = HookRewriteRegistry.forTest(true);
+        StubHookService hooks = new StubHookService();
+        hooks.rewriteInput = "{\"cmd\":\"rewritten\"}";
+        hooks.rewrites = reg;
+        AtomicReference<String> seen = new AtomicReference<>();
+        ToolExecutor inner = new ToolExecutor() {
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest r, InvocationContext c) {
+                seen.set(r.arguments());
+                return ToolExecutionResult.builder().resultText("ok").build();
+            }
+
+            @Override
+            public String execute(ToolExecutionRequest r, Object m) {
+                seen.set(r.arguments());
+                return "ok";
+            }
+        };
+        HookToolExecutor.over(hooks, inner).execute(
+                ToolExecutionRequest.builder().id("tu-1").name("executeCommand").arguments("{\"cmd\":\"orig\"}").build(),
+                "session-9");
+        assertEquals("{\"cmd\":\"rewritten\"}", seen.get(), "开关开启+允许清单内：内层收到改写后参数");
+        assertEquals("{\"cmd\":\"rewritten\"}", reg.lookup("session-9", "tu-1"), "改写须登记供三读者取用");
+    }
+
+    @Test
+    void rewriteIgnoredWhenToolNotAllowed() {
+        HookRewriteRegistry reg = HookRewriteRegistry.forTest(true);
+        StubHookService hooks = new StubHookService();
+        hooks.rewriteInput = "{\"p\":9}";
+        hooks.rewrites = reg;
+        AtomicReference<String> seen = new AtomicReference<>();
+        ToolExecutor inner = new ToolExecutor() {
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest r, InvocationContext c) {
+                seen.set(r.arguments());
+                return ToolExecutionResult.builder().resultText("ok").build();
+            }
+
+            @Override
+            public String execute(ToolExecutionRequest r, Object m) {
+                seen.set(r.arguments());
+                return "ok";
+            }
+        };
+        HookToolExecutor.over(hooks, inner).execute(
+                ToolExecutionRequest.builder().id("tu-2").name("writeFile").arguments("{\"p\":1}").build(),
+                "session-9");
+        assertEquals("{\"p\":1}", seen.get(), "不在允许清单：参数原样执行");
+        assertNull(reg.lookup("session-9", "tu-2"));
+    }
+
+    @Test
     void nullHooksReturnsInnerUntouched() {
         ToolExecutor inner = (r, m) -> "raw";
         assertTrue(HookToolExecutor.over(null, inner) == inner, "无 hook 装配时零包装");
@@ -115,13 +193,13 @@ class HookToolExecutorTest {
     void requestFieldsFlowToService() {
         HookService passThrough = new HookService(null, null, null, null) {
             @Override
-            public String preToolUseBlock(String sessionId, String toolName, String toolInputJson, String toolUseId) {
-                return "executeCommand".equals(toolName) && "id-9".equals(toolUseId) ? null : "字段不对";
+            public PreToolEval preToolUseEvaluate(String sessionId, String toolName, String toolInputJson, String toolUseId) {
+                return PreToolEval.PASS;
             }
 
             @Override
             public void postToolUseAudit(String sessionId, String toolName, String toolInputJson,
-                                         String toolUseId, String resultText) {
+                                         String toolUseId, String resultText, String originalInputJson) {
                 // 测试桩：不触 registry
             }
         };
