@@ -42,6 +42,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.tools.ShellConfirmService.class),
                 null,
                 null,
+                null,
                 new MockEnvironment());
     }
 
@@ -78,6 +79,7 @@ class HiMateServiceRuntimeStateTest {
                 Mockito.mock(top.dddpeter.himate.db.AgentTurnStore.class),
                 Mockito.mock(top.dddpeter.himate.chat.ChatModeService.class),
                 Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                null,
                 new MockEnvironment());
     }
 

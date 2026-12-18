@@ -20,6 +20,7 @@
 | 共享记忆 | OpenViking 语义召回/保存，跨会话团队记忆 | OpenViking（可选） |
 | 技能启停 | 目录式技能逐项启用/禁用 + 重新扫描；禁用不进入提示与工具 | 无 |
 | MCP 管理 | mcp.json 热重载、粘贴导入/启停/删除、可用性指示与工具清单；配置文件损坏（非法 JSON / 顶层非对象）时拒绝写入并保留原文件 | MCP 服务（可选） |
+| Hooks 策略闸 | Claude Code 兼容 `hooks.json`（用户级 `~/.himate` + 项目级 `.himate/`，热重载）：5 事件（SessionStart/UserPromptSubmit/PreToolUse/PostToolUse/Stop）子进程执行；deny 拦截工具调用、ask 弹确认卡、additionalContext 注入对话上下文；配置损坏降级为 0 hook 不阻断启动；`/hooks/test` 单事件干跑 | 无（未配置零开销直通） |
 | Skill 管理 | 启停、重扫、.zip/SKILL.md 上传安装（覆盖安装先拷贝再原子替换，失败不丢旧版）、附带文件按需读取（.env / *.pem / *.key 等密钥类文件拒绝读取） | — |
 | 本地命令 | 三层安全门（总闸/模式/黑名单）+ 危险命令人工确认 + 执行历史；普通命令零确认直接执行，黑名单命中的真正危险命令（删除/格式化/关机等）在聊天输入框上方弹确认浮卡由用户拍板（多条待确认时胶囊切换，回执即消失），未确认 60 秒自动拒绝；ssh 远端载荷不参与本机黑名单判定；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切） | 需 `agent.shell.allowed=true` |
 | 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
@@ -163,6 +164,9 @@ services:
 | GET | `/api/v1/himate/mcp` | MCP server 列表（连接状态/工具清单/来源） |
 | POST | `/api/v1/himate/mcp/reload` | 热重载 mcp.json（免重启） |
 | POST | `/api/v1/himate/mcp/import` | 粘贴批量导入 mcp.json（`dryRun` 预览；stdio 条目跳过并给原因） |
+| GET | `/api/v1/himate/hooks` | hook 状态总览（计数/配置路径/两级配置原文/lastError） |
+| POST | `/api/v1/himate/hooks/reload` | 热重载 hooks.json（免重启） |
+| POST | `/api/v1/himate/hooks/test` | 单事件干跑（真实执行命中的 hook 命令，返回合并决策） |
 | PUT | `/api/v1/himate/mcp/servers/{name}/enabled` | 启用/禁用 server（写 enabled 并重载，返回真实连接状态） |
 | DELETE | `/api/v1/himate/mcp/servers/{name}?target=user\|project` | 从指定层级配置删除 server |
 | GET | `/api/v1/himate/tools/shell` | 本地命令状态（总闸/模式/允许目录/默认工作目录/待确认） |

@@ -1026,3 +1026,36 @@ export interface AgentTuningDto {
   /** 意图分类器推理强度（空=不设置；分类只需意图标签，不需要思考链） */
   classifyReasoningEffort?: string
 }
+
+/** hooks.json 状态总览（设置 → Hooks，PLAN-HOOKS） */
+export interface HooksStatus {
+  eventCount: number
+  hookCount: number
+  configPaths: string[]
+  loadedAt: string
+  userConfig: string | null
+  projectConfig: string | null
+  lastError?: string
+}
+
+/** hooks 热重载结果 */
+export interface HooksReloadResult {
+  ok: boolean
+  message?: string
+  error?: string
+  eventCount?: number
+  hookCount?: number
+}
+
+/** 单事件干跑结果 */
+export interface HooksTestResult {
+  ok: boolean
+  error?: string
+  event?: string
+  subject?: string
+  rank?: string
+  reason?: string
+  additionalContext?: string
+  continueFalse?: boolean
+  durationMs?: number
+}

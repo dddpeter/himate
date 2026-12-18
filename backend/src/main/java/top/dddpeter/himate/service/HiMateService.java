@@ -136,6 +136,8 @@ public class HiMateService {
     private final top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder;
     /** 教训蒸馏服务（PLAN-LESSON-PIPELINE 阶段 2）：会话收尾 COMPLETED 异步触发。 */
     private final LessonDistillService lessonDistill;
+    /** hook 编排（PLAN-HOOKS）：UserPromptSubmit/SessionStart/Stop 门禁与轨迹；可为 null（测试）。 */
+    private final top.dddpeter.himate.hooks.HookService hooks;
     /** 蒸馏执行器：异步触发不阻塞解锁，单守护线程（蒸馏失败静默，主对话零感知）。 */
     private final java.util.concurrent.ExecutorService lessonDistillExecutor =
             Executors.newSingleThreadExecutor(r -> {
@@ -165,6 +167,7 @@ public class HiMateService {
                                   top.dddpeter.himate.tools.ShellConfirmService confirmService,
                                   top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder,
                                   LessonDistillService lessonDistill,
+                                  top.dddpeter.himate.hooks.HookService hookService,
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
@@ -172,6 +175,7 @@ public class HiMateService {
         this.confirmService = confirmService;
         this.lessonRecorder = lessonRecorder;
         this.lessonDistill = lessonDistill;
+        this.hooks = hookService;
         this.registry = registry;
         this.modelFactory = modelFactory;
         this.aiConfig = aiConfig;
@@ -285,6 +289,11 @@ public class HiMateService {
         if (entry != null) {
             runtimeStreams.remove(sessionId, entry);
         }
+        // Stop hook（PLAN-HOOKS v2 notify-only）：异步审计不改变收尾行为；挂在终态迁移点上，
+        // 流式/媒体两链路统一覆盖（幂等：entry 已出表后仅多一次重复审计，无副作用面）
+        if (hooks.hasHooks()) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> hooks.stopHook(sessionId));
+        }
     }
 
     /** 测试入口：登记一条运行态（媒体/chat 回合占锁语义模拟；包可见）。 */
@@ -366,6 +375,7 @@ public class HiMateService {
         registry.setCurrentTaskSupplier(sessionId, null);
         registry.setFileConfirmNotifier(sessionId, null);
         registry.setShellConfirmNotifier(sessionId, null);
+        hooks.setHookNotifier(sessionId, null);
         confirmService.clearRoundGrant(sessionId);
         registry.setStopCheck(sessionId, null);
         notifyObserverFinal(sessionId, null, "INTERRUPTED", "LEASE_EXPIRED");
@@ -454,6 +464,19 @@ public class HiMateService {
             if (isImageRequest(request)) {
                 return handleImageChat(request, sessionId);
             }
+            // hook 门禁（PLAN-HOOKS）：同步链路与流式同口径
+            top.dddpeter.himate.hooks.HookService.PromptGate syncGate =
+                    hooks.checkUserPrompt(sessionId, request.getMessage());
+            if (syncGate.blocked()) {
+                return ChatResponse.error(syncGate.notice(), sessionId);
+            }
+            if (syncGate.additionalContext() != null && request.getMessage() != null) {
+                request.setMessage(request.getMessage() + "\n\n" + syncGate.additionalContext());
+            }
+            String hookCtx = hooks.sessionStartContext(sessionId);
+            if (hookCtx != null && !hookCtx.isBlank() && request.getMessage() != null) {
+                request.setMessage(request.getMessage() + "\n\n" + hookCtx);
+            }
             Intent intent = classifyIntent(request);
             if (intent == Intent.MEDIA_GENERATION && chatModeService.readOnly(sessionId)) {
                 return mediaDeniedInReadOnly(sessionId);
@@ -471,6 +494,9 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             registry.unbindEffort(sessionId);
             registry.unbindForcedSkills(sessionId);
+            if (hooks.hasHooks()) {
+                java.util.concurrent.CompletableFuture.runAsync(() -> hooks.stopHook(sessionId));
+            }
             registry.setStopCheck(sessionId, null);
         }
     }
@@ -1369,6 +1395,28 @@ public class HiMateService {
         if (request.getResumeTurnId() != null && !request.getResumeTurnId().isBlank()) {
             return resumeInterruptedTurn(request, emitter, sessionId, clientId);
         }
+        // hook 门禁（PLAN-HOOKS）：UserPromptSubmit（deny/ask 拦截本轮）与 SessionStart
+        // （首回合一次性注入）都先于意图分类——用户策略先于一切路由。上下文追加到消息尾，
+        // 与 messageWithTags 拼接同向（模型看到的仍是「用户消息+附加段」）。
+        top.dddpeter.himate.hooks.HookService.PromptGate gate =
+                hooks.checkUserPrompt(sessionId, request.getMessage());
+        if (gate.blocked()) {
+            String notice = gate.notice();
+            try {
+                emitter.send(SseEvent.text(notice));
+                emitter.send(SseEvent.done(sessionId));
+                emitter.complete();
+            } catch (Exception ignored) {}
+            notifyObserverFinal(sessionId, notice, null, null);
+            return false;
+        }
+        if (gate.additionalContext() != null && request.getMessage() != null) {
+            request.setMessage(request.getMessage() + "\n\n" + gate.additionalContext());
+        }
+        String hookSessionCtx = hooks.sessionStartContext(sessionId);
+        if (hookSessionCtx != null && !hookSessionCtx.isBlank() && request.getMessage() != null) {
+            request.setMessage(request.getMessage() + "\n\n" + hookSessionCtx);
+        }
         Intent intent = classifyIntent(request);
         ProfileRef ref = resolveProfile(request);
 
@@ -1774,6 +1822,8 @@ public class HiMateService {
                     hub.send(SseEvent.confirmRequired(confirmId, description, kind));
                     notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
                 });
+        // hook 执行轨迹事件（PLAN-HOOKS）：hook 完成即广播，前端思考过程区渲染决策
+        hooks.setHookNotifier(sessionId, hub::send);
         // 上个回合遗留的未回执确认项（如用户停止后确认卡仍挂着）：新流首帧即补发，
         // 覆盖「确认卡广播时该窗口不在场、后续也未再 join」的丢失窗口
         replayPendingConfirms(sessionId, hub);
@@ -2037,6 +2087,7 @@ public class HiMateService {
                 registry.setCurrentTaskSupplier(sessionId, null);
                 registry.setFileConfirmNotifier(sessionId, null);
                 registry.setShellConfirmNotifier(sessionId, null);
+        hooks.setHookNotifier(sessionId, null);
                 confirmService.clearRoundGrant(sessionId);
                 registry.setStopCheck(sessionId, null);
                 notifyObserverFinal(sessionId, null, "INTERRUPTED", null);
@@ -2164,6 +2215,7 @@ public class HiMateService {
                     registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
+        hooks.setHookNotifier(sessionId, null);
                     confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);
                 },

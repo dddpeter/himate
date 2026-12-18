@@ -7,6 +7,8 @@ import dev.langchain4j.service.tool.ToolProviderRequest;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolService;
 import top.dddpeter.himate.db.LlmUsageStatsStore;
+import top.dddpeter.himate.hooks.HookService;
+import top.dddpeter.himate.hooks.HookToolExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -59,6 +61,9 @@ public class McpFirstToolProvider implements ToolProvider {
     /** 教训观察记录器（PLAN-LESSON-PIPELINE）：可为 null（测试/观察关闭），null 时零包装。 */
     private final LessonObservationRecorder lessonRecorder;
 
+    /** hook 编排（PLAN-HOOKS）：null 时 hook 层零包装（无配置/测试）。 */
+    private final HookService hookService;
+
     /** schema 遥测限频：memoryId → 上次汇总时间戳（毫秒）。 */
     private final java.util.concurrent.ConcurrentHashMap<Object, Long> lastSchemaLogAt =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -66,26 +71,33 @@ public class McpFirstToolProvider implements ToolProvider {
     static final long SCHEMA_LOG_INTERVAL_MS = 60_000;
 
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects) {
-        this(manager, builtinToolObjects, Set.of(), null, null);
+        this(manager, builtinToolObjects, Set.of(), null, null, null);
     }
 
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
             Set<String> protectedBuiltinNames) {
-        this(manager, builtinToolObjects, protectedBuiltinNames, null, null);
+        this(manager, builtinToolObjects, protectedBuiltinNames, null, null, null);
     }
 
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
             Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore) {
-        this(manager, builtinToolObjects, protectedBuiltinNames, usageStatsStore, null);
+        this(manager, builtinToolObjects, protectedBuiltinNames, usageStatsStore, null, null);
     }
 
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
             Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
             LessonObservationRecorder lessonRecorder) {
+        this(manager, builtinToolObjects, protectedBuiltinNames, usageStatsStore, lessonRecorder, null);
+    }
+
+    public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
+            Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
+            LessonObservationRecorder lessonRecorder, HookService hookService) {
         this.manager = manager;
         this.protectedBuiltinNames = Set.copyOf(protectedBuiltinNames);
         this.usageStatsStore = usageStatsStore;
         this.lessonRecorder = lessonRecorder;
+        this.hookService = hookService;
         this.builtinTools = builtinToolObjects.stream()
                 .map(ToolService::findTools)
                 .flatMap(List::stream)
@@ -102,13 +114,15 @@ public class McpFirstToolProvider implements ToolProvider {
             ToolProviderResult mcpResult = current.provideTools(request);
             if (mcpResult != null) {
                 for (AiServiceTool tool : mcpResult.aiServiceTools()) {
-                    // MCP 工具全部包三层（外→内）：教训观察（PLAN-LESSON-PIPELINE，纯旁路不改行为）
-                    // → 重复调用熔断（2026-12-08 死循环事故，拦截优先于执行——熔断的调用不产生真实
-                    // 网络开销）→ 失败守卫（异常/超时改写成带重试指引的结构化错误）。见各自类注释。
+                    // MCP 工具全部包四层（外→内）：hook 策略闸（PLAN-HOOKS，用户策略先于一切，
+                    // 被拦截的调用不进内层——不计数、不观察、不执行）→ 教训观察（PLAN-LESSON-PIPELINE，
+                    // 纯旁路不改行为）→ 重复调用熔断（2026-12-08 死循环事故，拦截优先于执行——熔断的
+                    // 调用不产生真实网络开销）→ 失败守卫（异常/超时改写成带重试指引的结构化错误）。
                     tools.add(tool.toBuilder()
-                            .toolExecutor(LessonObservationRecorder.observe(lessonRecorder,
-                                    new ToolRepetitionGuard(
-                                            new McpToolGuard(tool.name(), tool.toolExecutor()))))
+                            .toolExecutor(HookToolExecutor.over(hookService,
+                                    LessonObservationRecorder.observe(lessonRecorder,
+                                            new ToolRepetitionGuard(
+                                                    new McpToolGuard(tool.name(), tool.toolExecutor())))))
                             .build());
                 }
             }
@@ -205,14 +219,17 @@ public class McpFirstToolProvider implements ToolProvider {
     }
 
     /**
-     * 内置工具统一包装（外→内）：教训观察（PLAN-LESSON-PIPELINE 纯旁路）+ 重复调用熔断 +
-     * 统计装饰器（PLAN-USAGE-STATS，mcpServer=null）。
-     * 统计在熔断内层：被熔断拦截的调用不产生真实执行，不计数；观察在最外层：熔断拦截的
-     * 结构化错误文本也进观察——模型反复撞同一堵墙是教训的强信号。
+     * 内置工具统一包装（外→内）：hook 策略闸（PLAN-HOOKS，null 时零开销直通）+
+     * 教训观察（PLAN-LESSON-PIPELINE 纯旁路）+ 重复调用熔断 + 统计装饰器（PLAN-USAGE-STATS，
+     * mcpServer=null）。
+     * 统计在熔断内层：被熔断拦截的调用不产生真实执行，不计数；观察在熔断外层：熔断拦截的
+     * 结构化错误文本也进观察——模型反复撞同一堵墙是教训的强信号；hook 在最外层：
+     * 用户策略闸先于一切装饰，被 deny 的调用连统计都不产生。
      */
     private ToolExecutor wrapBuiltin(AiServiceTool builtin) {
         ToolExecutor inner = new ToolCallStatsExecutor(builtin.name(), null,
                 builtin.toolExecutor(), usageStatsStore);
-        return LessonObservationRecorder.observe(lessonRecorder, new ToolRepetitionGuard(inner));
+        return HookToolExecutor.over(hookService,
+                LessonObservationRecorder.observe(lessonRecorder, new ToolRepetitionGuard(inner)));
     }
 }

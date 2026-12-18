@@ -1,0 +1,13 @@
+/** Hooks Tab：两级配置原文展示块（只读 pre，超长滚动）。 */
+.settings-hooks__raw {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--color-codeblock-bg);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  max-height: 180px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

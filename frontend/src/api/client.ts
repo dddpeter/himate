@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -1517,4 +1517,39 @@ export async function fetchStatsLlmCalls(days: string, limit = 200, offset = 0):
 export async function fetchStatsToolCalls(days: string, limit = 200, offset = 0): Promise<{ items: StatsToolCallRow[] }> {
   const { data } = await http.get('/stats/tool-calls', { params: { days, limit, offset } })
   return data
+}
+
+/** hooks.json 状态总览（计数/配置路径/两级配置原文/lastError）；失败返回 null。 */
+export async function fetchHooksStatus(): Promise<HooksStatus | null> {
+  try {
+    const { data } = await http.get<HooksStatus>('/hooks')
+    return data
+  } catch {
+    return null
+  }
+}
+
+/** 热重载 hooks.json（免重启）；失败返回 { ok:false }。 */
+export async function reloadHooks(): Promise<HooksReloadResult> {
+  try {
+    const { data } = await http.post<HooksReloadResult>('/hooks/reload')
+    return data
+  } catch {
+    return { ok: false, error: '重载失败：无法连接后端服务' }
+  }
+}
+
+/** 单事件干跑（真实执行命中的 hook 命令，返回合并决策）；失败返回 { ok:false }。 */
+export async function testHook(body: {
+  event: string
+  subject?: string
+  input?: unknown
+  prompt?: string
+}): Promise<HooksTestResult> {
+  try {
+    const { data } = await http.post<HooksTestResult>('/hooks/test', body)
+    return data
+  } catch {
+    return { ok: false, error: '干跑失败：无法连接后端服务' }
+  }
 }

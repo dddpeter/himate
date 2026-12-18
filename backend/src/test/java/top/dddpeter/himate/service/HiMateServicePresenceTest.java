@@ -41,6 +41,7 @@ class HiMateServicePresenceTest {
                 Mockito.mock(top.dddpeter.himate.tools.ShellConfirmService.class),
                 null,
                 null,
+                null,
                 new MockEnvironment());
     }
 

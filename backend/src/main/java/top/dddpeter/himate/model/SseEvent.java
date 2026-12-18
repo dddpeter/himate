@@ -42,6 +42,8 @@ import java.util.Map;
  *   <li>{@code interjection_undelivered} — 插话未送达 {@code {texts:[...]}}，见 {@link #interjectionUndelivered}</li>
  *   <li>{@code todo}       — 会话任务清单全量快照 {@code {batches:[{batchId,closedAt?,items:[…]}]}}
  *       （todo_write 落库成功后推送，全量替换语义，见 {@link #todo}）</li>
+ *   <li>{@code hook}       — hook 执行轨迹 {@code {event,subject,rank,reason?,durationMs?}}，
+ *       见 {@link #hook}</li>
  * </ul>
  */
 public final class SseEvent {
@@ -256,5 +258,26 @@ public final class SseEvent {
      */
     public static SseEmitter.SseEventBuilder todo(List<Map<String, Object>> batches) {
         return of("todo", Map.of("batches", batches == null ? List.of() : batches));
+    }
+
+    /**
+     * hook 执行轨迹事件（PLAN-HOOKS，{@code hook}）：hook 脚本执行完成时透出，
+     * 前端思考过程区渲染决策轨迹。载荷 {@code {event,subject,rank,reason?,durationMs}}：
+     * event 为官方事件名（SessionStart/UserPromptSubmit/PreToolUse/PostToolUse/Stop），
+     * subject 为匹配主体（工具名/source，可空），rank ∈ deny/ask/allow/none。
+     */
+    public static SseEmitter.SseEventBuilder hook(String event, String subject, String rank,
+                                                  String reason, Long durationMs) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("event", event == null ? "" : event);
+        data.put("subject", subject == null ? "" : subject);
+        data.put("rank", rank == null ? "none" : rank);
+        if (reason != null && !reason.isBlank()) {
+            data.put("reason", reason);
+        }
+        if (durationMs != null) {
+            data.put("durationMs", durationMs);
+        }
+        return of("hook", data);
     }
 }
