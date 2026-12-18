@@ -810,6 +810,18 @@ button {
   color: inherit;
 }
 
+input,
+select,
+option {
+  font-family: inherit;
+}
+
+/* 原生 option 弹出层跟随主题底色（WebKitGTK/Chromium 生效，其余引擎安全忽略） */
+select option {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
 textarea {
   font-family: inherit;
 }
