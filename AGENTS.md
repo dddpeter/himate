@@ -46,9 +46,14 @@
   - **`upstream_request_rejected` 不是上下文超限**：agnes 上游自身故障返回的无特征 400，与对话水位无关，严禁误触强制压缩/自动续跑链路（MessageSanitizerTest.upstreamRequestRejectedIsNotContextOverflow 钉住）。
   - **MIME 嗅探优先于文件名推断**：`AttachmentMime.sniff(bytes)` 按 magic bytes 判类型比 `FileTypeDetector.imageMimeType(fileName)` 按扩展名猜靠谱得多——文件名可伪造、缺失或错误。`HiMateService.imageContentOf` 已改为嗅探优先回退文件名。
 - **样式改动坑（2026-12-15 实证）**：同一文件多处替换优先用**单条 editFile 逐个改**，别用 editFileBatch 批量编辑——该工具曾报「已修改」但落盘拼接错乱（选择器截断成 `.sideba`、属性值中段被相邻行拼接 `stroke-linejoi color:`），CSS 解析容错不报错、vite build 照样绿灯，表现为「样式大面积丢失」。改完必须 grep 扫损坏碎片复核落盘真实内容；现在 SCSS 编译期能拦下语法错，但**截断的选择器名/拼接残渣未必是语法错**，仍要人工读回
+- **【@Tool 方法名 = 运行时工具名】**（2026-12-16 实证）：LangChain4j 用 Java 方法名注册工具——`todoWrite` 而非注释里写的 `todo_write`。触发点写死 snake_case 会导致 SSE 事件**永不推送**（GET 端点正常，全靠工具落库掩盖）。同类排查 `grep '"工具蛇形名"'`。修法兼容双名匹配。验证用隔离实例：`mvn spring-boot:run --server.port=18099 --himate.db.path=独立路径` + `/auth/setup`→login 拿 JWT；8080 dev 与桌面版共用 `~/.himate/db/himate.db`（密码互通，**agent token 不互通**——各实例进程内随机生成）
+- **【sass CLI 两参数都是「输入:输出」对】**：`npx sass a.scss b.scss` 会把 b.scss 当**输出文件直接覆盖**（不是两个输入）！2026-12-17 实测把 FileDock.scss 覆盖成编译产物，靠本回合读过的原文重写恢复。正确姿势 `sass in.scss:out.css`（冒号配对）或输出到临时目录；SCSS 校验一律 `sass in.scss:临时路径` 再删临时文件
+- **【executeCommand 走 pwsh，剥双引号】**：本机 shellCommand 包装为 pwsh 时命令里的双引号被剥掉（`git commit -m "中文"` 变裸词报错），`-m` 内含中文/冒号必炸；正确姿势 writeFile 成临时文件后 `git commit -F 文件`。连带坑：同一命令里 commit 失败但 `;` 后的 git tag 照样执行——多动作命令失败后必须逐步回查真实落位（`git rev-parse tag`），不能只看退出码
+- **【评审报告输出纪律】**：收尾阶段 token 涨满时输出会混入占位符残渣（finding2/发现修复等），必须重出干净版并把未实测项降级标注「推断」。2026-12-17 评审遗留低危：ConfirmPanel footer 窄卡长文案换行挤压（建议 flex-wrap）、`--shadow-card` 暗色 0.25 与 4 亮色 0.05 覆写并存（一致性选择）、200px 窄卡下 batch-meta 进度条可能折行、确认面板家族 SCSS 未做三主题实机回归（发版前抽查）
+- **XlsxView 固定浅色（师兄明令）**：表格固定浅色纸面（#fff 底 / #f1f3f5 表头 / #24292f 字），不随主题变深、不用 `--color-*` 令牌——这是「组件样式不硬编码颜色」约定的**显式例外**；此前误用不存在的 `--border-color`（暗色发白）又改 `--color-codeblock-bg` 深底，两次都不对。列头按行最大列数补全（原只渲染 1 个 A 列）
 - 安全敏感面（ShellTools / ShellGuard / LocalOnlyFilter / 日志目录）改动必须跑对应单测，并在提交说明里讲清威胁模型
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
-- 本机 shellCommand 走 cmd /c，无 heredoc；写多行文件用 bash -c 配合 printf 逐行拼接
+- 本机 shellCommand 包装为 pwsh 7（PowerShell），无 heredoc；写多行文件用 writeFile 工具或 bash -c 配合 printf 逐行拼接
 - 不提交：logs/、dist/、*.log、.zcode/（.gitignore 已覆盖，别手动 git add）
 - env 文件（.env / .env.example / desktop.env）注释一律独立成行，别写行内 `# 注释`：三套加载器只有 bash source 与 dev-backend.bat 的 for /f 会剥，Tauri load_desktop_env 等多数解析器会把注释并进值（曾致 `${AGENT_WEB_FETCH_JINA:true}` 解析出脏值、boolean 绑定失败后端起不来；desktop.env 侧已兼容剥离）；值里也避免 ` #`（bat 的 delims=# 会截断）
 - 桌面化三坑（详情见坑清单）：① `bundle.resources` 必须显式条目——glob 形式丢目录条目（MSI 缺 JRE 且构建绿灯）；② tauri `resource_dir()` 返回 verbatim `\\?\` 路径，传给 java 前必须剥前缀（否则 CNFE JarLauncher）；③ 同版本 `msiexec REINSTALL` 会静默空转——升级装完必查 exe mtime，别信成功输出
