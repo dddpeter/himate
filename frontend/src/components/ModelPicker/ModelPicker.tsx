@@ -12,6 +12,17 @@ const PROTOCOL_LABEL: Record<string, string> = {
   demo: '演示端点',
 }
 
+/** 选项第二行文本：档案名与模型标识同值时不重复展示同一串字。
+ *  多数档案 name===model（导入时按模型名建档），不去重就会在两行各显示一遍。
+ *  同值时退而展示协议标签（OpenAI 兼容 / Anthropic / …），信息不丢。 */
+function metaTextOf(p: ModelProfileView): string {
+  const model = p.model ?? ''
+  const label = PROTOCOL_LABEL[p.protocol] || p.protocol
+  if (model && model !== p.name) return model
+  if (label && label !== p.name) return label
+  return ''
+}
+
 /** 输入框工具栏模型选择器：下拉卡片按提供商分组（组头=徽章+名称），底部直达设置。
  *  挂载与每次展开时重新拉取档案（设置抽屉改动后回到输入框即最新）。
  */
@@ -129,9 +140,10 @@ export default function ModelPicker() {
                             {p.name}
                             {p.isDefault && <em className="model-picker__badge">默认</em>}
                           </span>
-                          <span className="model-picker__option-meta">
-                            {p.model || PROTOCOL_LABEL[p.protocol] || p.protocol}
-                          </span>
+                          {/* 档案名与模型标识同值时不重复渲染第二行（很多档案 name===model） */}
+                          {metaTextOf(p) && (
+                            <span className="model-picker__option-meta">{metaTextOf(p)}</span>
+                          )}
                         </span>
                         {p.id === currentId && (
                           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
