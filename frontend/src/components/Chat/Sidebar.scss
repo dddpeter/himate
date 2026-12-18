@@ -594,9 +594,9 @@
   height: 0;
   border-radius: 8px;
   pointer-events: none;
-  /* 只过渡 transform / height / opacity：前两者走合成层，不触发布局 */
-  transition: transform 0.32s cubic-bezier(0.22, 1, 0.36, 1), height 0.32s cubic-bezier(0.22, 1, 0.36, 1),
-    opacity 0.2s ease;
+  /* 只过渡 transform / height / opacity：前两者走合成层，不触发布局
+     弱化档：0.32s 弹跳曲线 → 0.18s 线性淡入，切换干脆不拖尾 */
+  transition: transform 0.18s ease, height 0.18s ease, opacity 0.15s ease;
 }
 /* 首次落位前完全不过渡：页面打开时直接出现在选中项上，既不滑动也不淡入 */
 .sidebar__session-indicator:not(.sidebar__session-indicator--placed) {
@@ -680,11 +680,9 @@
 .sidebar__session--active .sidebar__session-title {
   color: var(--color-text);
 }
-/* 选中项标题：提亮 + 加粗 + 轻微字距，配合浮块底色形成层次 */
+/* 选中项标题：仅提亮（弱化档：去掉加粗/字距/发光阴影，避免与浮块动效叠加闪烁） */
 .sidebar__session--active .sidebar__session-title {
   font-weight: 500;
-  letter-spacing: 0.01em;
-  text-shadow: 0 0 12px color-mix(in srgb, var(--color-primary) 18%, transparent);
 }
 /* 会话时间不占行内：悬停在行 tooltip 里看（title 属性，见 Sidebar.tsx） */
 
@@ -823,6 +821,12 @@
 .sidebar__project-add:hover {
   color: var(--color-text);
   background: var(--color-hover);
+}
+/* 新建项目专属图标：文件夹+加号，尺寸随按钮字号 */
+.icon-project-add svg {
+  width: 1em;
+  height: 1em;
+  display: block;
 }
 /* 一键折叠/展开按钮复用分区头的箭头旋转类；颜色跟随按钮本身以保留 hover 反馈 */
 .sidebar__project-add .sidebar__project-chevron {

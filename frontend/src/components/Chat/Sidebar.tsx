@@ -9,6 +9,8 @@ import AboutDialog from './AboutDialog'
 import './Sidebar.scss';
 // 新会话按钮图标：coworker 设计稿 SVG（fill=currentColor，可吃主题色）
 import newSessionIcon from '../../assets/icon-new-session.svg?raw'
+// 新建项目按钮图标：文件夹+加号专属图形（stroke=currentColor，跟主题色）
+import projectAddIcon from '../../assets/icon-project-add.svg?raw'
 
 /** 相对时间：刚刚 / n 分钟前 / n 小时前 / 昨天 / n 天前 / M/D */
 function relTime(ts: number): string {
@@ -1441,7 +1443,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
               </button>
             )}
             <button type="button" className="sidebar__project-add" onClick={openCreateDialog} data-tip="新建项目">
-              <Icon.Plus />
+              <span className="icon-project-add" dangerouslySetInnerHTML={{ __html: projectAddIcon }} />
             </button>
           </div>
           {projects.length === 0 && !searchActive && (

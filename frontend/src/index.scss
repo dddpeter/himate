@@ -327,11 +327,11 @@
   /* 亮色虚线框等弱边框需辨识度，strong 档加深 */
   --color-border-strong: rgba(40, 110, 80, 0.32);
 
-  --color-primary: oklch(0.55 0.14 162);       /* 亮底加深保对比 */
-  --color-primary-hover: oklch(0.5 0.14 162);  /* 亮底 hover 走深不走浅 */
-  --color-primary-dark: oklch(0.45 0.13 162);
-  --color-primary-light: oklch(0.55 0.14 162 / 0.12);
-  --color-primary-lighter: oklch(0.55 0.14 162 / 0.06);
+  --color-primary: oklch(0.38 0.14 162);       /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.33 0.14 162);  /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.28 0.13 162);
+  --color-primary-light: oklch(0.38 0.14 162 / 0.12);
+  --color-primary-lighter: oklch(0.38 0.14 162 / 0.06);
   --color-cyan: oklch(0.6 0.1 195);
   --color-cyan-soft: oklch(0.6 0.1 195 / 0.12);
   --color-assistant-bubble: rgba(100, 140, 120, 0.07);
@@ -395,11 +395,11 @@
   --color-border-light: rgba(59, 76, 133, 0.1);
   --color-border-strong: rgba(59, 76, 133, 0.32);
 
-  --color-primary: oklch(0.55 0.2 262);        /* 亮底加深保对比 */
-  --color-primary-hover: oklch(0.5 0.2 262);   /* 亮底 hover 走深不走浅 */
-  --color-primary-dark: oklch(0.45 0.19 262);
-  --color-primary-light: oklch(0.55 0.2 262 / 0.12);
-  --color-primary-lighter: oklch(0.55 0.2 262 / 0.06);
+  --color-primary: oklch(0.38 0.2 262);        /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.33 0.2 262);  /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.28 0.19 262);
+  --color-primary-light: oklch(0.38 0.2 262 / 0.12);
+  --color-primary-lighter: oklch(0.38 0.2 262 / 0.06);
   --color-cyan: oklch(0.6 0.11 210);
   --color-cyan-soft: oklch(0.6 0.11 210 / 0.12);
   --color-assistant-bubble: rgba(100, 116, 139, 0.07);
@@ -463,11 +463,11 @@
   --color-border-light: rgba(133, 90, 60, 0.1);
   --color-border-strong: rgba(133, 90, 60, 0.32);
 
-  --color-primary: oklch(0.56 0.19 45);
-  --color-primary-hover: oklch(0.51 0.19 45);
-  --color-primary-dark: oklch(0.47 0.18 45);
-  --color-primary-light: oklch(0.6 0.19 45 / 0.12);
-  --color-primary-lighter: oklch(0.6 0.19 45 / 0.06);
+  --color-primary: oklch(0.38 0.19 45);
+  --color-primary-hover: oklch(0.33 0.19 45);
+  --color-primary-dark: oklch(0.29 0.18 45);
+  --color-primary-light: oklch(0.38 0.19 45 / 0.12);
+  --color-primary-lighter: oklch(0.38 0.19 45 / 0.06);
   --color-cyan: oklch(0.6 0.12 70);
   --color-cyan-soft: oklch(0.6 0.12 70 / 0.12);
   --color-assistant-bubble: rgba(139, 110, 90, 0.07);
@@ -661,11 +661,11 @@
   --color-border-light: rgba(150, 60, 105, 0.1);
   --color-border-strong: rgba(150, 60, 105, 0.32);
 
-  --color-primary: oklch(0.53 0.2 355);        /* 亮底加深保对比（4.78:1，实测算得） */
-  --color-primary-hover: oklch(0.48 0.2 355);  /* 亮底 hover 走深不走浅 */
-  --color-primary-dark: oklch(0.43 0.19 355);
-  --color-primary-light: oklch(0.55 0.2 355 / 0.12);
-  --color-primary-lighter: oklch(0.55 0.2 355 / 0.06);
+  --color-primary: oklch(0.36 0.2 355);        /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.31 0.2 355);  /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.26 0.19 355);
+  --color-primary-light: oklch(0.36 0.2 355 / 0.12);
+  --color-primary-lighter: oklch(0.36 0.2 355 / 0.06);
   --color-cyan: oklch(0.55 0.12 330);
   --color-cyan-soft: oklch(0.55 0.12 330 / 0.12);
   --color-assistant-bubble: rgba(160, 100, 130, 0.07);
@@ -729,11 +729,11 @@
   --color-border-light: rgba(105, 70, 160, 0.1);
   --color-border-strong: rgba(105, 70, 160, 0.32);
 
-  --color-primary: oklch(0.5 0.18 300);        /* 亮底加深保对比（紫罗兰 #9333EA 档） */
-  --color-primary-hover: oklch(0.46 0.18 300);
-  --color-primary-dark: oklch(0.42 0.17 300);
-  --color-primary-light: oklch(0.5 0.18 300 / 0.12);
-  --color-primary-lighter: oklch(0.5 0.18 300 / 0.06);
+  --color-primary: oklch(0.34 0.18 300);        /* 亮底加深保对比（紫罗兰 #9333EA 档） */
+  --color-primary-hover: oklch(0.29 0.18 300);
+  --color-primary-dark: oklch(0.25 0.17 300);
+  --color-primary-light: oklch(0.34 0.18 300 / 0.12);
+  --color-primary-lighter: oklch(0.34 0.18 300 / 0.06);
   --color-cyan: oklch(0.55 0.12 250);
   --color-cyan-soft: oklch(0.55 0.12 250 / 0.12);
   --color-assistant-bubble: rgba(120, 105, 160, 0.07);
