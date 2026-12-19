@@ -206,7 +206,7 @@ public class HiMateService {
 
     // ==================== 模型档案解析 ====================
 
-    private record ProfileRef(String id, top.dddpeter.himate.model.ModelProfile profile) {}
+    record ProfileRef(String id, top.dddpeter.himate.model.ModelProfile profile) {}
 
     /**
      * 解析请求的模型档案：modelId 空/未知（含被删除后的陈旧 id）一律回退默认档案，
@@ -2745,7 +2745,7 @@ public class HiMateService {
      * rounds 是本次回复的 agent 轮数（>0 时携带；完成时的权威值，兜底迟到接入的观看窗口）。
      * durationMs 是整条流（首轮请求到完成）的总耗时。
      */
-    private static java.util.Map<String, Object> usagePayload(ProfileRef ref,
+    static java.util.Map<String, Object> usagePayload(ProfileRef ref,
             dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds, long durationMs,
             String reasoningEffort) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
@@ -2771,6 +2771,13 @@ public class HiMateService {
         if (contextTokens > 0) {
             data.put("contextTokens", contextTokens);
         }
+        // 档案窗口缺失/非正时下发压缩兜底窗口（PLAN-CONTEXT-RING-OVER-100）：
+        // 与 AutoCompactingChatMemory 压缩阈值同源，前端分母不再拍脑袋 128K 假超
+        top.dddpeter.himate.model.ModelProfile winProfile = ref.profile();
+        data.put("contextWindow", (winProfile == null || winProfile.getContextWindow() == null
+                || winProfile.getContextWindow() <= 0)
+                        ? top.dddpeter.himate.memory.AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW
+                        : winProfile.getContextWindow());
         if (rounds > 0) {
             data.put("rounds", rounds);
         }
@@ -2794,10 +2801,6 @@ public class HiMateService {
         }
         if (cached != null) {
             data.put("cachedTokens", cached);
-        }
-        top.dddpeter.himate.model.ModelProfile p = ref.profile();
-        if (p != null && p.getContextWindow() != null && p.getContextWindow() > 0) {
-            data.put("contextWindow", p.getContextWindow());
         }
         return data;
     }

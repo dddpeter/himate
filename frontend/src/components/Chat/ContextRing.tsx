@@ -7,8 +7,8 @@ import './ContextRing.scss';
 const R = 8
 const CIRC = 2 * Math.PI * R
 
-/** 档案未配 contextWindow 时的估算窗口（仅用于比例展示，悬停会注明"估算"）。 */
-const ESTIMATED_WINDOW = 128_000
+/** 档案未配 contextWindow 时的极端降级分母（仅老后端不带 contextWindow 时兜底，新后端恒下发真实/兜底窗口）。 */
+const LEGACY_FALLBACK_WINDOW = 128_000
 
 /** token 数人性化格式：13447 → 13.4k，1048576 → 1.0M，999 以下原样。 */
 export function fmtTokens(n: number): string {
@@ -40,8 +40,9 @@ export default function ContextRing() {
     if (u) { usage = u; break }
   }
 
+  // 服务端恒下发窗口（缺档走压缩兜底 256K，PLAN-CONTEXT-RING-OVER-100）；常量只兜老后端
   const estimated = !usage?.contextWindow
-  const windowTokens = usage?.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : ESTIMATED_WINDOW
+  const windowTokens = usage?.contextWindow && usage.contextWindow > 0 ? usage.contextWindow : LEGACY_FALLBACK_WINDOW
   // 上下文占用按服务端记忆窗口的体量算：inputTokens 是一轮内多次模型调用（工具循环）的累计值，
   // 带 agentic 轮次时能到真实上下文的十几倍，不能当占用率用。contextTokens 缺失（旧后端/记忆
   // 未建/多实例）时显示「--」——绝不拿累计输入冒充占用率（2026-12-08 "1.0M/1.0M 红环" 事故实证）
@@ -90,6 +91,12 @@ export default function ContextRing() {
       {hover && usage && (
         <span className="ctx-ring__tip">
           <b>上下文 {pct}%</b> · {fmtTokens(used)} / {fmtTokens(windowTokens)} tokens{estimated && '（估算）'}
+          {contextKnown && used > windowTokens && (
+            <>
+              <br />
+              <i>真实水位已超档案窗口，等待服务端压缩</i>
+            </>
+          )}
           {usage.outputTokens != null && <> · 上轮输出 {fmtTokens(usage.outputTokens)}</>}
           {cachedPct != null && <> · 缓存 {cachedPct}%</>}
           {unknownUsage && (
