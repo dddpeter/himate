@@ -552,8 +552,8 @@ const SessionRow = memo(function SessionRow({
           </span>
         </button>
       )}
-      {/* 行尾（原 loading 位）：距上次收尾的间隔；绝对定位不进标题文字流 */}
-      <SessionAgo ts={s.updatedAt} />
+      {/* 行尾（原 loading 位）：距上次运行收尾的间隔（访问/改名不再影响此时间）；绝对定位不进标题文字流 */}
+      <SessionAgo ts={s.runEndedAt ?? s.updatedAt} />
       {!renamingValue && (
         /* 行尾唯一入口 ⋯：打开根级操作菜单（重命名/移动/压缩/归档+确认态）。
            hover / 菜单打开 / 键盘聚焦时显形，占掉标题尾部 loading 的位置（2026-12-12） */
@@ -662,7 +662,7 @@ const RailSessionRow = memo(function RailSessionRow({
             <span className="sidebar__flyout-title">
               {variant !== 'archived' && <LiveIndicator on={live} done={done} />}
               <span className="sidebar__flyout-title-text">{s.title}</span>
-              {variant !== 'archived' && <SessionAgo ts={s.updatedAt} />}
+              {variant !== 'archived' && <SessionAgo ts={s.runEndedAt ?? s.updatedAt} />}
             </span>
           </span>
         </button>

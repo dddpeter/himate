@@ -97,6 +97,10 @@ export interface SessionMeta {
   id: string
   title: string
   updatedAt: number
+  /** 上次会话运行结束时刻（毫秒）：流结束/停止/异常断流统一在 setSessionStreaming(false) 落账。
+   *  与 updatedAt（访问/改名/发消息都会 bump）解耦——侧栏行尾「xx 前」显示运行收尾时间，
+   *  不是「最后访问时间」。旧数据缺省回落 updatedAt */
+  runEndedAt?: number
   /** 创建时间（毫秒）；旧本地数据可能缺省，服务端合并时补齐 */
   createdAt?: number
   /** 标题来源：auto=兜底/首条消息，semantic=LLM 语义，user=用户重命名 */
@@ -669,6 +673,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         const remoteHigher = titleRank(remoteSource) > titleRank(localSource)
         const sameRankNewer = titleRank(remoteSource) === titleRank(localSource) && (!local || r.updated_at > local.updatedAt)
         // 只在「服务端来源更高」或「同来源但更新」时采纳，避免旧 auto 推送压过本地 semantic
+        // 服务端会话行缺 runEndedAt 列：local 有就保留（跨窗口合并不清掉收尾时间）
         if (!local || remoteHigher || sameRankNewer) {
           byId.set(r.id, {
             id: r.id,
@@ -681,6 +686,7 @@ export const useChatStore = create<ChatState>((set, get) => {
             archived: !!r.archived,
             pinned: !!r.pinned,
             source: normalizeSource(r.source),
+            runEndedAt: local?.runEndedAt,
           })
         } else if (!!local.archived !== !!r.archived || !!local.pinned !== !!r.pinned) {
           // 归档/置顶标志不走标题升级通道：任一窗口改动都即时同步（不改排序与标题）
@@ -1058,6 +1064,16 @@ export const useChatStore = create<ChatState>((set, get) => {
         raw[sessionId] = Date.now()
       } else {
         delete raw[sessionId]
+        // 运行收尾落账（侧栏行尾「xx 前」的显示源）：done/停止/异常断流都走这里，
+        // 不再依赖 updatedAt——那会被切会话/重命名/发消息 bump 成「最后访问时间」。
+        // 永只前进（乱序事件不倒拨）；服务端推送异步静默（会话已删则 404 被吞）
+        const list = get().sessions.map((s) => (s.id === sessionId ? { ...s, runEndedAt: Math.max(s.runEndedAt ?? 0, Date.now()) } : s))
+        const meta = list.find((s) => s.id === sessionId)
+        if (meta) {
+          set({ sessions: list })
+          lsSet(SESSIONS_KEY, { list, activeId: get().sessionId })
+          void putSessionMeta(sessionId, meta.title, meta.runEndedAt!, meta.createdAt ?? meta.runEndedAt!, meta.titleSource ?? 'auto')
+        }
       }
       lsSet(STREAMING_KEY, raw)
       set({ streamingSessions: streamingInitClean() })
