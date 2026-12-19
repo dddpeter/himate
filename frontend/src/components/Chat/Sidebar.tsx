@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, memo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, memo, useReducer, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
@@ -482,83 +482,6 @@ interface SidebarProps {
   /** rail 态点击 logo 展开 */
   onExpand?: () => void
   onToggle?: () => void
-}
-
-/**
- * 滑动式选中指示器：一块绝对定位的浮层，用 transform 在选中项之间平滑移动。
- * 位置由 JS 量取（useLayoutEffect，绘制前同步，避免闪烁）；过渡只动 transform，
- * 走合成层不触发布局。列表滚动 / 窗口缩放 / 会话增删时重新定位。
- */
-function SessionIndicator({ listRef, activeId, contentVersion }: {
-  listRef: React.RefObject<HTMLDivElement>
-  activeId: string
-  /** 内容代数：会话列表内容/折叠状态变化计数——驱动重定位。不用具体数据结构做依赖
-   *  （对象每次引用都变会过度触发），只传「变了」这一事实 */
-  contentVersion: number
-}) {
-  const [rect, setRect] = useState<{ top: number; height: number } | null>(null)
-  // 是否已落位：首次定位（页面打开 / 侧栏展开）直接出现，之后的位移才启用滑动过渡。
-  // 用 state 而非 ref——置位后要触发重渲染把过渡类挂上去
-  const [placed, setPlaced] = useState(false)
-
-  useLayoutEffect(() => {
-    const list = listRef.current
-    if (!list) return
-    const item = list.querySelector<HTMLElement>(`[data-session-id="${CSS.escape(activeId)}"]`)
-    if (item) {
-      setRect({ top: item.offsetTop, height: item.offsetHeight })
-    } else if (placed) {
-      // 选中项已不在列表里（分区折叠 / 被删 / 列表尚未同步）：先隐藏，
-      // 等下一次内容变化（展开/列表同步）再找。折叠时若不清，浮块会悬空挂在旧坐标上
-      setRect(null)
-    }
-  }, [listRef, activeId, placed, contentVersion])
-
-  // 列表内容变化（会话增删、标题换行、删除确认条出现）后重量一次；
-  // 同时观察列表容器本身：rail↔宽栏切换有 0.2s 宽度过渡，列表在 rail 宽度下挂载，
-  // 首测偏移是错的，而会话项是单行省略号（宽度变化不触发自身 resize），
-  // 只有容器宽度的逐帧变化能让指示器跟着收敛到动画结束后的正确位置
-  useLayoutEffect(() => {
-    const list = listRef.current
-    if (!list) return
-    const measure = () => {
-      const item = list.querySelector<HTMLElement>('[data-session-id].sidebar__session--active')
-      if (item) {
-        setRect({ top: item.offsetTop, height: item.offsetHeight })
-      } else {
-        // 选中行不在列表里（分区折叠 / 被删）：清空位置，否则浮块悬空挂在旧坐标上
-        //（2026-12-09 实测：折叠未分组后 active 高亮残留在分区头附近）
-        setRect(null)
-      }
-    }
-    const observer = new ResizeObserver(measure)
-    observer.observe(list)
-    Array.from(list.querySelectorAll('[data-session-id]')).forEach((el) => observer.observe(el))
-    return () => observer.disconnect()
-  }, [listRef, activeId])
-
-  // 开启过渡的时机：挂载后连等两个动画帧。
-  // 首屏会话列表是异步合并进来的（服务端历史 + 排序），选中项的位置在挂载后头几帧里还会变；
-  // 若量到位置就立刻开启过渡，这些首屏重排会变成"选中块从上方滑下来"的动画。
-  // 两帧足以覆盖"提交 → 浏览器已绘制首屏"的间隔，此后的位移才是用户操作触发的。
-  useEffect(() => {
-    let second = 0
-    const first = requestAnimationFrame(() => {
-      second = requestAnimationFrame(() => setPlaced(true))
-    })
-    return () => {
-      cancelAnimationFrame(first)
-      cancelAnimationFrame(second)
-    }
-  }, [])
-
-  return (
-    <span
-      className={`sidebar__session-indicator ${placed ? 'sidebar__session-indicator--placed' : ''}`}
-      aria-hidden="true"
-      style={rect ? { transform: `translateY(${rect.top}px)`, height: rect.height, opacity: 1 } : { opacity: 0 }}
-    />
-  )
 }
 
 /** 项目分区折叠状态的 localStorage 键 */
@@ -1131,28 +1054,6 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       ungrouped.push(s)
     }
   }
-  /** 列表内容代数（SessionIndicator 重定位触发器）：会话数/项目数/归档数/折叠状态
-   *  任何一项变化都意味着 DOM 行集合变了；只取「变了」事实，避免对象引用做依赖过度触发。
-   *  折叠状态用成员拼串（仅 size/length 会在成员互换时碰撞出相同版本号）；
-   *  搜索词变化改变平铺结果行集合，同样计入 */
-  const collapseKey = [...collapsedProjects].sort().join(',')
-  // 自动展开同样改变 DOM 行集合（older 区行从隐藏变可见），计入代数让 SessionIndicator 重定位
-  const autoKey = [...autoExpandedOlder].sort().join(',')
-  // 置顶集合变化同样改变行集合与行归属（成员拼串：仅用条数会在两条互换时碰撞）
-  const pinnedKey = pinnedSessions.map((s) => s.id).join(',')
-  // 排序结果变化同样改变行顺序（点开会话上浮、running 会话被顶到分区首位）：
-  // 行数与折叠态都没变，但行顺序变了 → 指示器必须重新定位，否则浮块停在旧行上
-  const orderKey = sortedSessions.map((s) => s.id).join(',')
-  const sidebarContentVersion = sessions.length + projects.length + archivedSessions.length + collapseKey.length
-    + (collapseKey ? collapseKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 7) : 0)
-    + autoKey.length
-    + (autoKey ? autoKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 11) : 0)
-    + pinnedKey.length
-    + (pinnedKey ? pinnedKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 13) : 0)
-    + orderKey.length
-    + (orderKey ? orderKey.split('').reduce((a, ch) => (a * 31 + ch.charCodeAt(0)) | 0, 17) : 0)
-    + search.length
-
   /** 「更早会话」区是否处于收起视图：展开态落盘（app_config：sidebar.olderExpanded），
    *  刷新后保持上次展开/收起；从未落过盘时默认收起。
    *  变更仅来自「用户点击折叠头」或「点击 older 会话临时展开」，不再依赖 collapsedProjects */
@@ -1221,7 +1122,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   const matchedArchived = searchActive ? archivedSessions.filter(matchesQuery) : []
 
   // 选中会话落在某组「更早」折叠区时自动展开：切到旧会话必须立刻可见，否则选中高亮
-  // 消失（SessionIndicator 折叠清除逻辑）会让人以为会话丢了。
+  // 消失（选中高亮随行隐藏）会让人以为会话丢了。
   // 口径（2026-12-12 二次修订）：只有「本组件用户点击」切到折叠区内会话才撑开，
   // 刷新恢复/服务端恢复 sessionId/跨窗口同步等一切非点击变化一律不动折叠态——
   // 桌面版实测：sessions 同步初始化后 activeId 仍会经服务端水合再变一次，
@@ -1525,12 +1426,6 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
       {/* 项目 + 会话列表（窄屏完全隐藏态与桌面 rail 态都收起） */}
       {!collapsed && !rail && (
         <div className="sidebar__sessions" ref={sessionListRef}>
-          <SessionIndicator
-              listRef={sessionListRef}
-              activeId={sessionId}
-              contentVersion={sidebarContentVersion}
-            />
-
           {/* 会话标题搜索：钉在滚动区顶部（不随列表滚动），搜索态下平铺结果替代分组树 */}
           <div className="sidebar__search">
             <span className="sidebar__search-icon" aria-hidden="true"><Icon.Search /></span>

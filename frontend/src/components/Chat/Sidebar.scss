@@ -645,50 +645,28 @@
   align-items: center;
   border-radius: 8px;
   transition: background 0.15s ease;
+  /* 选中描边的固定占位：1px 透明描边常驻，选中换色——高度不跳 */
+  border: 1px solid transparent;
 }
 .sidebar__session:hover {
   background: var(--color-hover);
 }
 
-/* 滑动式选中指示器：浮块随选中项平滑移动（位移见 tsx 的 transform） */
-.sidebar__session-indicator {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 0;
-  height: 0;
-  border-radius: 8px;
-  pointer-events: none;
-  /* 只过渡 transform / height / opacity：前两者走合成层，不触发布局
-     弱化档：0.32s 弹跳曲线 → 0.18s 线性淡入，切换干脆不拖尾 */
-  transition: transform 0.18s ease, height 0.18s ease, opacity 0.15s ease;
-}
-/* 首次落位前完全不过渡：页面打开时直接出现在选中项上，既不滑动也不淡入 */
-.sidebar__session-indicator:not(.sidebar__session-indicator--placed) {
-  transition: none;
-}
-.sidebar__session-indicator--placed {
-  will-change: transform;
-}
-/* 系统开启"减少动态效果"：指示器直接跳到目标位置，不做滑动 */
-@media (prefers-reduced-motion: reduce) {
-  .sidebar__session-indicator {
-    transition: none;
-  }
-}
-/* 浮块本体：主题色平涂 + 细描边（平面化：无渐变无投影，层次靠色块与描边） */
-.sidebar__session-indicator::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
+/* 选中态：整行主色淡底 + 细描边 + 标题主色（2026-12-19 桌面端错位根治——
+   原滑动指示器浮层依赖 JS 量取 offsetTop + ResizeObserver 追重排，桌面 webview
+   过渡后仍有迟到布局修正（字体替换/滚动条出现）会让浮块停在旧坐标；纯 CSS
+   无测量永不错位） */
+.sidebar__session--active,
+.sidebar__session--active:hover {
   background: var(--color-primary-light);
   border: 1px solid color-mix(in srgb, var(--color-primary) 28%, transparent);
 }
-/* 选中项本身不再各自上色：底色统一由指示器承载，切换时才有连续的位移 */
-.sidebar__session--active,
 .sidebar__session--active:hover {
-  background: transparent;
+  background: color-mix(in srgb, var(--color-primary-light) 88%, var(--color-hover));
+}
+/* 选中行标题提主色：与描边/淡底同一主语，扫视时三处信号一个颜色 */
+.sidebar__session--active .sidebar__session-title {
+  color: var(--color-primary);
 }
 .sidebar__session-btn {
   flex: 1;
@@ -745,8 +723,7 @@
   color: var(--color-text-secondary);
   transition: color 0.15s ease;
 }
-.sidebar__session:hover .sidebar__session-title,
-.sidebar__session--active .sidebar__session-title {
+.sidebar__session:hover .sidebar__session-title {
   color: var(--color-text);
 }
 /* 选中项标题：仅提亮（弱化档：去掉加粗/字距/发光阴影，避免与浮块动效叠加闪烁） */
