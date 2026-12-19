@@ -38,7 +38,8 @@ class HiMateServiceCompactionPayloadTest {
         Map<String, Object> payload = HiMateService.compactionPayload(degraded);
         assertEquals("degraded", payload.get("type"));
         assertEquals(0, payload.get("incrementTokens"));
-        assertEquals(0L, payload.get("contextWindow"));
+        // 复评 M4：事件未带窗口时下发兜底窗口，前端分母不再时有时无
+        assertEquals(256000L, payload.get("contextWindow"));
         assertEquals(0L, payload.get("gateTokens"));
         assertNull(payload.get("reason"));
 

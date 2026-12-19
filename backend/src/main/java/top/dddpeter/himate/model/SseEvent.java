@@ -163,7 +163,7 @@ public final class SseEvent {
      * 收口后服务端把计划落盘到项目 docs/plans/，载荷带绝对路径，前端 toast 展示。
      */
     public static SseEmitter.SseEventBuilder planSaved(String path) {
-        return of("plan_saved", Map.of("path", path));
+        return of("plan_saved", Map.of("planPath", path));
     }
 
     public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {

@@ -38,6 +38,13 @@ public class ChatModeService {
     /** 进程内缓存：每次请求入口刷新，工具调用高频读走内存。 */
     private final ConcurrentHashMap<String, String> cache = new ConcurrentHashMap<>();
 
+    /**
+     * 本回合模式快照（sessionId → 回合开工时的模式）：回合收口判定用。
+     * 粘滞值在回合中途可能被改（用户切档），收口读粘滞值会把「plan 档回合」判成 craft
+     * 导致计划不落盘（或反之）——快照按回合开工时锁定，与实际能力面一致。
+     */
+    private final ConcurrentHashMap<String, String> turnModes = new ConcurrentHashMap<>();
+
     public ChatModeService(SessionMetaStore store) {
         this.store = store;
     }
@@ -83,6 +90,33 @@ public class ChatModeService {
         store.putConfig(CONFIG_KEY_PREFIX + sessionId, normalized);
         cache.put(sessionId, normalized);
         return normalized;
+    }
+
+    /**
+     * 锁定本回合模式快照（回合开工时调用）：收口判定用本回合实际生效的模式，
+     * 不受回合中途用户切档影响。无快照时回落当前粘滞值。
+     */
+    public void lockTurnMode(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return;
+        }
+        turnModes.put(sessionId, modeOf(sessionId));
+    }
+
+    /** 本回合模式快照（回合收口时读）；无快照回落当前粘滞值。 */
+    public String turnModeOf(String sessionId) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return CRAFT;
+        }
+        String snap = turnModes.get(sessionId);
+        return snap != null ? snap : modeOf(sessionId);
+    }
+
+    /** 清本回合模式快照（回合收尾调用；幂等）。 */
+    public void clearTurnMode(String sessionId) {
+        if (sessionId != null) {
+            turnModes.remove(sessionId);
+        }
     }
 
     /** 供写类工具调用的拒绝文案（带模式名，便于模型向用户解释）。 */

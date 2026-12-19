@@ -467,6 +467,23 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         return memory == null ? 0 : memory.estimatedTokens();
     }
 
+    /**
+     * 某会话当前生效的上下文窗口 token（PLAN-CONTEXT-RING-OVER-100 复评 M2）：
+     * 现读该会话当前绑定的模型档案（与压缩阈值同源：{@link #resolveSessionProfile}），
+     * 档案未配窗口/非正时回退 {@link AutoCompactingChatMemory#FALLBACK_CONTEXT_WINDOW}。
+     *
+     * <p>不取「请求入口快照」：用户在回合中途切档案时，usage 事件仍下发旧档窗口，
+     * 而服务端压缩已按新档阈值执行——分母与阈值错位，占用显示仍会假超 100%。
+     */
+    public long contextWindowOf(String sessionId) {
+        ModelProfile profile = resolveSessionProfile(
+                profileIdBySession.get(sessionId), profileCatalog, defaultProfile());
+        Long window = profile == null ? null : profile.getContextWindow();
+        return window == null || window <= 0
+                ? AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW
+                : window;
+    }
+
     // ==================== 构建逻辑 ====================
 
     private static String cacheKey(String profileId, Family family, String mode) {

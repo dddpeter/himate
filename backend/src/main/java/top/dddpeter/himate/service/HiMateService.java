@@ -488,7 +488,7 @@ public class HiMateService {
             if (intent == Intent.MEDIA_GENERATION && chatModeService.readOnly(sessionId)) {
                 return mediaDeniedInReadOnly(sessionId);
             }
-            return switch (intent) {
+            ChatResponse response = switch (intent) {
                 case FILE_QA -> handleFileQa(request, sessionId);
                 case RESEARCH -> handleResearch(request, sessionId);
                 case MEDIA_GENERATION -> handleMedia(request, sessionId, MediaTrace.NOOP);
@@ -496,6 +496,11 @@ public class HiMateService {
                 // 领券场景走 chat 链路（CouponTools 承接），意图仅遥测口径区分
                 case COUPON_CLAIM, COUPON_QUERY -> handleSimpleChat(request, sessionId);
             };
+            // 同步链路的 plan 存档（PLAN-PLAN-MODE-AUTOSAVE 复评 M1）：流式链路在
+            // onCompleteResponse 存档，同步 chat() 此前不存档——API 直调/渠道同步入口
+            // 产生的 plan 回合永远不落盘。此处补齐（不广播 SSE：同步链路无观看端）。
+            archivePlanQuietly(null, sessionId, response == null ? null : response.getContent());
+            return response;
         } finally {
             unlockSession(sessionId);
             AssistantRegistry.CURRENT_SESSION_ID.remove();
@@ -1878,7 +1883,12 @@ public class HiMateService {
         data.put("estTokensAfter", event.estTokensAfter());
         data.put("checkpointSeq", event.checkpointSeq());
         data.put("incrementTokens", event.incrementTokens());
-        data.put("contextWindow", event.contextWindow());
+        // 窗口口径与 usage 事件同源（复评 M4）：压缩事件未带窗口（档案未配）时也下发兜底窗口，
+        // 前端展示「窗口 xxx」不再时有时无
+        long window = event.contextWindow() > 0
+                ? event.contextWindow()
+                : top.dddpeter.himate.memory.AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW;
+        data.put("contextWindow", window);
         data.put("gateTokens", event.gateTokens());
         data.put("reason", event.reason());
         return data;
@@ -2187,6 +2197,9 @@ public class HiMateService {
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
                              ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
         resetInterjectionStateForTurn(sessionId, userMessage);
+        // 回合模式快照锁定（PLAN-PLAN-MODE-AUTOSAVE 复评 L3）：收口判定读本回合开工时的模式，
+        // 回合中途用户切档（plan→craft）不会让本回合计划误判不落盘
+        chatModeService.lockTurnMode(sessionId);
         // 压缩摘要注入进行中任务：供给器查活跃回合的任务链目标（续跑回合继承原始目标，旧数据回退 user_message）
         registry.setCurrentTaskSupplier(sessionId, () -> activeTaskGoalOf(sessionId));
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
@@ -2229,6 +2242,8 @@ public class HiMateService {
         hooks.setHookNotifier(sessionId, null);
                     confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);
+                    // 回合模式快照用完即弃（幂等）：下回合开工会重新锁
+                    chatModeService.clearTurnMode(sessionId);
                 },
                 (status, error) -> {
                     endRuntimeStream(sessionId, rtEntry);
@@ -2368,7 +2383,7 @@ public class HiMateService {
                 .onCompleteResponse(resp -> {
                     long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
                     emitUsage(hub, ref, sessionId, resp, totalMs);
-                    archivePlanQuietly(hub, sessionId, resp);
+                    archivePlanQuietly(hub, sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
                     // 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：先置 closing 再发 done——done 后插话即拒，前端落回排队
                     markClosingQuietly(rtEntry);
                     try {
@@ -2688,19 +2703,21 @@ public class HiMateService {
                         finalUsage.inputTokenCount().longValue() + finalUsage.outputTokenCount().longValue());
             }
             java.util.Map<String, Object> usage = usagePayload(ref, resp, registry.contextTokens(sessionId),
-                    roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId));
+                    roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId),
+                    registry.contextWindowOf(sessionId));
             hub.send(SseEvent.usage(usage));
             notifyObserver(sessionId, o -> o.onUsage(usage));
         } catch (Exception ignored) {}
     }
 
-    /** plan 模式计划自动存档（PLAN-PLAN-MODE-AUTOSAVE）：非 plan 档/无标记/无项目返回 null 零噪音；失败不影响收尾。 */
-    private void archivePlanQuietly(StreamHub hub, String sessionId,
-            dev.langchain4j.model.chat.response.ChatResponse resp) {
+    /**
+     * plan 模式计划自动存档（PLAN-PLAN-MODE-AUTOSAVE）：非 plan 档/无标记/无项目返回 null 零噪音；
+     * 失败不影响收尾。hub 为 null 时（同步链路）只落盘不广播。
+     */
+    private void archivePlanQuietly(StreamHub hub, String sessionId, String assistantText) {
         try {
-            String planPath = planArchive.archiveIfPlan(sessionId,
-                    resp.aiMessage() == null ? null : resp.aiMessage().text());
-            if (planPath != null) {
+            String planPath = planArchive.archiveIfPlan(sessionId, assistantText);
+            if (planPath != null && hub != null) {
                 hub.send(SseEvent.planSaved(planPath));
             }
         } catch (Exception ignored) {}
@@ -2748,6 +2765,16 @@ public class HiMateService {
     static java.util.Map<String, Object> usagePayload(ProfileRef ref,
             dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds, long durationMs,
             String reasoningEffort) {
+        return usagePayload(ref, resp, contextTokens, rounds, durationMs, reasoningEffort, null);
+    }
+
+    /**
+     * 同上，但窗口分母可显式传入（复评 M2：现读会话当前档案，与压缩阈值同源）。
+     * contextWindow 为 null 时按请求入口档案取值（旧口径，仅供无会话上下文的调用方/单测）。
+     */
+    static java.util.Map<String, Object> usagePayload(ProfileRef ref,
+            dev.langchain4j.model.chat.response.ChatResponse resp, int contextTokens, int rounds, long durationMs,
+            String reasoningEffort, Long contextWindow) {
         java.util.Map<String, Object> data = new java.util.LinkedHashMap<>();
         String model = resp.modelName();
         if (model == null || model.isBlank()) {
@@ -2774,10 +2801,16 @@ public class HiMateService {
         // 档案窗口缺失/非正时下发压缩兜底窗口（PLAN-CONTEXT-RING-OVER-100）：
         // 与 AutoCompactingChatMemory 压缩阈值同源，前端分母不再拍脑袋 128K 假超
         top.dddpeter.himate.model.ModelProfile winProfile = ref.profile();
-        data.put("contextWindow", (winProfile == null || winProfile.getContextWindow() == null
-                || winProfile.getContextWindow() <= 0)
-                        ? top.dddpeter.himate.memory.AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW
-                        : winProfile.getContextWindow());
+        long window;
+        if (contextWindow != null && contextWindow > 0) {
+            window = contextWindow;
+        } else if (winProfile == null || winProfile.getContextWindow() == null
+                || winProfile.getContextWindow() <= 0) {
+            window = top.dddpeter.himate.memory.AutoCompactingChatMemory.FALLBACK_CONTEXT_WINDOW;
+        } else {
+            window = winProfile.getContextWindow();
+        }
+        data.put("contextWindow", window);
         if (rounds > 0) {
             data.put("rounds", rounds);
         }

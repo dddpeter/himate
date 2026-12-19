@@ -330,6 +330,11 @@ interface ChatState {
   compactions: Record<string, CompactionNotice>
   /** 记录某会话的压缩进度（SSE notice 事件）；传 null 清除 */
   setCompaction: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
+  /** 各会话最近一次 plan 存档提示（sessionId → notice）：与压缩提示分槽，避免互相顶掉
+   *  （PLAN-PLAN-MODE-AUTOSAVE 复评：plan_saved 复用压缩槽时，压缩事件会把存档路径吞掉） */
+  planNotices: Record<string, CompactionNotice>
+  /** 记录某会话的 plan 存档提示；传 null 清除 */
+  setPlanNotice: (sessionId: string, notice: Omit<CompactionNotice, 'receivedAt'> | null) => void
   /** 各会话待确认教训候选（sessionId → 候选列表；拉取为主，PLAN-LESSON-CONFIRM-LITE） */
   lessonCandidates: Record<string, LessonCandidate[]>
   /** 拉取某会话的待确认教训候选（失败静默返空）；候选处置后本地移除 */
@@ -895,6 +900,17 @@ export const useChatStore = create<ChatState>((set, get) => {
         delete next[sessionId]
       }
       set({ compactions: next })
+    },
+
+    planNotices: {},
+    setPlanNotice: (sessionId, notice) => {
+      const next = { ...get().planNotices }
+      if (notice) {
+        next[sessionId] = { ...notice, receivedAt: Date.now() }
+      } else {
+        delete next[sessionId]
+      }
+      set({ planNotices: next })
     },
 
     lessonCandidates: {},
@@ -1619,6 +1635,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       lsDel(MSGS_KEY_PREFIX + id)
       const { [id]: _removed, ...restCache } = messagesBySession
       const { [id]: _removedNotice, ...restCompactions } = get().compactions
+      const { [id]: _removedPlan, ...restPlanNotices } = get().planNotices
       const { [id]: _removedLessons, ...restLessonCandidates } = get().lessonCandidates
       const { [id]: _removedTodos, ...restTodos } = get().todosBySession
       // 会话级模型/强度选择一并清掉，防 localStorage 按会话的 map 无限增长
@@ -1632,18 +1649,18 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (list.length === 0) {
         // 删空后转入草稿态：不立即建会话，首条消息才真正创建；当前消息属于被删会话，不落盘
         const fresh: SessionMeta = { id: uid(), title: '新会话', updatedAt: Date.now(), createdAt: Date.now(), titleSource: 'auto' }
-        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: [], draft: fresh, sessionId: fresh.id, messages: [], messagesBySession: restCache, compactions: restCompactions, planNotices: restPlanNotices, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list: [], activeId: '' })
         return
       }
       if (id === sessionId) {
         const target = list[0]
-        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: list, sessionId: target.id, messages: loadMessages(target.id), messagesBySession: restCache, compactions: restCompactions, planNotices: restPlanNotices, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: target.id })
         void hydrateFromServer(target.id)
         fetchTodosInto(target.id)
       } else {
-        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
+        set({ sessions: list, messagesBySession: restCache, compactions: restCompactions, planNotices: restPlanNotices, lessonCandidates: restLessonCandidates, todosBySession: restTodos, sessionModels: restModels, sessionEfforts: restEfforts, sessionChatModes: restChatModes, sessionSkills: restSkills })
         lsSet(SESSIONS_KEY, { list, activeId: sessionId })
       }
     },

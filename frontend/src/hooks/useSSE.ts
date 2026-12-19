@@ -45,6 +45,7 @@ export function useSSE() {
     setProcessing,
     setSessionStreaming,
     setCompaction,
+    setPlanNotice,
     attachConfirm,
     addSessionConfirm,
     dropMessage,
@@ -374,10 +375,11 @@ export function useSSE() {
           }, 5000)
           break
         case 'plan_saved':
-          // plan 模式计划存档（PLAN-PLAN-MODE-AUTOSAVE）：服务端落盘后广播路径，
-          // 复用压缩横幅位展示（终态 8s 淡出同款），不落消息体
-          if (typeof payload.path === 'string' && payload.path) {
-            setCompaction(sid, { type: 'plan_saved', planPath: payload.path })
+          // plan 模式计划存档（PLAN-PLAN-MODE-AUTOSAVE）：服务端落盘后广播路径。
+          // 独立槽位（planNotices）——与压缩提示分槽：同槽会互相顶掉，存档路径恰是
+          // 用户「确认执行时引用」的凭据，不能被压缩横幅吞掉
+          if (typeof payload.planPath === 'string' && payload.planPath) {
+            setPlanNotice(sid, { type: 'plan_saved', planPath: payload.planPath })
           }
           break
         case 'notice':

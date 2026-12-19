@@ -61,6 +61,6 @@
 
 ## 文档约定
 
-- 新规划文档进 docs/plans/，评审报告进 docs/reviews/
+- 新规划文档进 docs/plans/，评审报告进 docs/reviews/。plan 文档命名 `PLAN-<主题>.md`（手写）或 `YYYY-MM-DD-PLAN-<主题>.md`（带日期）；PlanArchiveService 自动存档为 `PLAN-<yyyyMMdd-HHmmss>-<slug>.md`，勿手改自动存档文件名
 - 仓库根目录只保留 README.md 与 ARCHITECTURE.md
 - 改动公开行为（接口/配置/目录布局）时同步更新 README 与 ARCHITECTURE 对应段落

@@ -167,6 +167,8 @@ function CodeSource({ code, ext, wrap }: { code: string; ext: string; wrap: bool
       PreTag="div"
       showLineNumbers
       wrapLongLines={wrap}
+      // 行号槽左右 padding/居中走库 prop（行内样式），类选择器只管字号与颜色，无需 !important
+      lineNumberStyle={{ paddingRight: '6px', textAlign: 'center' }}
       customStyle={{
         margin: 0,
         minHeight: '100%',

@@ -30,7 +30,12 @@ public class PlanArchiveService {
     /** 低于该字符数的计划视为碎问答，不落盘。 */
     static final int MIN_PLAN_CHARS = 200;
 
+    /** 计划正文上限（字符）：超长截断后落盘——模型偶发输出超长计划，不做无界写盘。 */
+    static final int MAX_PLAN_CHARS = 200_000;
+
     private static final DateTimeFormatter TS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss");
+    /** 毫秒级时间戳：仅用于重名兜底（同一秒内同名文件）。 */
+    private static final DateTimeFormatter TS_MS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
     private static final int SLUG_MAX = 30;
 
     private final ShellSettings shellSettings;
@@ -49,7 +54,8 @@ public class PlanArchiveService {
             if (sessionId == null || assistantText == null || assistantText.isBlank()) {
                 return null;
             }
-            if (!ChatModeService.PLAN.equals(chatModeService.modeOf(sessionId))) {
+            // 模式按「本回合快照」判定：用户在回合中途切档（plan→craft）不该让本回合计划不落盘
+            if (!ChatModeService.PLAN.equals(chatModeService.turnModeOf(sessionId))) {
                 return null;
             }
             int markerIdx = assistantText.indexOf(PLAN_END_MARKER);
@@ -60,19 +66,26 @@ public class PlanArchiveService {
             if (body.length() < MIN_PLAN_CHARS) {
                 return null;
             }
+            if (body.length() > MAX_PLAN_CHARS) {
+                body = body.substring(0, MAX_PLAN_CHARS) + "\n\n（计划正文超长，已截断存档）";
+            }
             Path projectDir = shellSettings.projectDirOfSession(sessionId);
             if (projectDir == null) {
                 return null;
             }
             Path plansDir = projectDir.resolve("docs/plans");
             Files.createDirectories(plansDir);
-            String fileName = "PLAN-" + LocalDateTime.now().format(TS) + "-" + slugOf(body) + ".md";
-            Path target = plansDir.resolve(fileName);
+            String slug = slugOf(body);
+            Path target = plansDir.resolve("PLAN-" + LocalDateTime.now().format(TS) + "-" + slug + ".md");
             int suffix = 0;
             while (Files.exists(target) && suffix < 5) {
                 suffix++;
                 target = plansDir.resolve("PLAN-" + LocalDateTime.now().plusSeconds(suffix).format(TS)
-                        + "-" + slugOf(body) + ".md");
+                        + "-" + slug + ".md");
+            }
+            if (Files.exists(target)) {
+                // 重名兜底：加毫秒级时间戳后缀（此前 CREATE_NEW 抛异常被吞 → 静默不落盘）
+                target = plansDir.resolve("PLAN-" + LocalDateTime.now().format(TS_MS) + "-" + slug + ".md");
             }
             Files.writeString(target, withFooter(body, sessionId), StandardCharsets.UTF_8,
                     java.nio.file.StandardOpenOption.CREATE_NEW);
@@ -101,18 +114,23 @@ public class PlanArchiveService {
             return "plan";
         }
         StringBuilder sb = new StringBuilder();
-        for (char c : title.toCharArray()) {
-            sb.append(safeChar(c));
+        title.codePoints().forEach(cp -> sb.appendCodePoint(safeCodePoint(cp)));
+        // 按 code point 截断：按 char 截会把代理对切一半（emoji 变乱码）
+        String slug = sb.toString();
+        int cpCount = slug.codePointCount(0, slug.length());
+        if (cpCount <= SLUG_MAX) {
+            return slug;
         }
-        return sb.length() > SLUG_MAX ? sb.substring(0, SLUG_MAX) : sb.toString();
+        return slug.substring(0, slug.offsetByCodePoints(0, SLUG_MAX));
     }
 
-    private static char safeChar(char c) {
-        if (c == '\\' || c == '/' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>'
-                || c == '|' || c == ':' || Character.isISOControl(c)) {
+    /** 单个 code point 的文件名安全化：非法字符与控制符替为下划线，代理对原样保留。 */
+    private static int safeCodePoint(int cp) {
+        if (cp == '\\' || cp == '/' || cp == '*' || cp == '?' || cp == '"' || cp == '<'
+                || cp == '>' || cp == '|' || cp == ':' || Character.isISOControl(cp)) {
             return '_';
         }
-        return c;
+        return cp;
     }
 
     private static String withFooter(String body, String sessionId) {

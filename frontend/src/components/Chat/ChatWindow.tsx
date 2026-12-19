@@ -44,6 +44,7 @@ export default function ChatWindow() {
   const sessionId = useChatStore((s) => s.sessionId)
   const presenceCounts = useChatStore((s) => s.presenceCounts)
   const compactions = useChatStore((s) => s.compactions)
+  const planNotices = useChatStore((s) => s.planNotices)
   const { refreshActiveStreams, refreshPresence } = useChatStore(
     useShallow((s) => ({ refreshActiveStreams: s.refreshActiveStreams, refreshPresence: s.refreshPresence })),
   )
@@ -308,6 +309,12 @@ export default function ChatWindow() {
       statusTitle = `已用 ${compaction.round ?? '?'} / ${compaction.roundsMax ?? '?'} 轮——即将进入预算耗尽的分段续跑`
     }
   }
+  // plan 存档提示（独立槽）：顶栏也有一行文案，别让它成为唯一无文案的事件类型
+  const planNotice = planNotices[sessionId]
+  if (planNotice && Date.now() - planNotice.receivedAt <= COMPACTION_TTL_MS && !busy) {
+    statusText = '计划已存档'
+    statusTitle = `存档路径：${planNotice.planPath ?? ''}（项目 docs/plans/，确认执行时可直接引用）`
+  }
   // 终态提示（已压缩/失败）几秒后淡出，别一直盖住「在线」；组件需重渲染才来得及清
   useEffect(() => {
     const current = compactions[sessionId]
@@ -316,6 +323,15 @@ export default function ChatWindow() {
     const timer = setTimeout(() => useChatStore.getState().setCompaction(sessionId, null), Math.max(left, 0))
     return () => clearTimeout(timer)
   }, [compactions, sessionId])
+
+  // plan 存档提示独立清理（独立槽位）：同样按 TTL 淡出，不与压缩提示共用计时
+  useEffect(() => {
+    const current = planNotices[sessionId]
+    if (!current) return
+    const left = COMPACTION_TTL_MS - (Date.now() - current.receivedAt)
+    const timer = setTimeout(() => useChatStore.getState().setPlanNotice(sessionId, null), Math.max(left, 0))
+    return () => clearTimeout(timer)
+  }, [planNotices, sessionId])
 
   const sessionTitle = useChatStore((s) => s.sessions.find((x) => x.id === sessionId)?.title) ?? '新会话'
   // dock 模式（right/bottom）决定布局容器方向；切模式 FileDock 内部订阅即可，这里只跟 class

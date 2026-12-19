@@ -130,19 +130,27 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
  *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
  *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
  *  ——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回底部附近（≤64px）
- *  自动恢复跟随（2026-12-18 删除 5s 静置自动回底：用户上滑就是在看历史，到点被拽回是打断）。
+ *  自动恢复跟随。**不做静置自动回底**：用户上滑就是在看历史，2026-12-19 撤掉
+ *  「会话静置 5s 自动跳底」（同日以 45c08f1 引入又次日撤回）——静置不等于想回到底部，
+ *  读长计划/长日志时手不动是常态，到点被拽回底是打断。只保留浮标与滚回底两种显式回底。
  *  程序化滚动一律瞬时（无动画）：smooth 动画途中的 scroll 事件距底
  *  超过阈值，会把 stick 误判成 false 导致跟随停摆。 */
 /** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
 const COLLAPSE_PAGE = 20
+/** 距底 ≤ 此值视为「在底部」：恢复跟随、隐藏回底浮标（全文件唯一口径） */
+const NEAR_BOTTOM_PX = 64
 
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId, sessionEnterTick, requestRetry, compactions, activeStreams, dismissedStreams, lessonCandidates, refreshLessonCandidates, removeLessonCandidate } = useChatStore()
+  const { messages, streamingSessions, sessionId, sessionEnterTick, requestRetry, compactions, planNotices, activeStreams, dismissedStreams, lessonCandidates, refreshLessonCandidates, removeLessonCandidate } = useChatStore()
   const currentStreaming = !!streamingSessions[sessionId]
   // 压缩横幅只认「进行中/终态未过期」的通知；终态由 ChatWindow 既有定时器清理
   const compactionNotice = compactions[sessionId]
   const stale = !!compactionNotice && Date.now() - compactionNotice.receivedAt > COMPACTION_TTL_MS
   const bannerNotice = compactionNotice && !stale ? compactionNotice : null
+  // plan 存档提示独立槽（与压缩提示分槽）：两者同时到达时各自展示，互不顶掉
+  const planNotice = planNotices[sessionId]
+  const planStale = !!planNotice && Date.now() - planNotice.receivedAt > COMPACTION_TTL_MS
+  const planBannerNotice = planNotice && !planStale ? planNotice : null
   const bottomRef = useRef<HTMLDivElement>(null)
   const lastCount = useRef(0)
   /** 是否粘底跟随：用户上滑即 false，滚回底部/点浮标即 true。ref 避免订阅重渲染。 */
@@ -278,7 +286,7 @@ export default function MessageList() {
     if (Math.abs(el.scrollTop - lastJumpScrollRef.current) < 4) return
     const distance = el.scrollHeight - el.scrollTop - el.clientHeight
     // 回到底部附近 → 恢复跟随；离底超阈值 → 暂停（含程序滚动后用户的后续上滑）
-    stickToBottom.current = distance <= 64
+    stickToBottom.current = distance <= NEAR_BOTTOM_PX
     setShowBackToBottom(!stickToBottom.current)
     if (el.scrollTop <= 48) loadEarlier(el)
   }
@@ -286,7 +294,7 @@ export default function MessageList() {
   /** 用户上滑意图监听（wheel：滚轮/触控板）：跳底后 100ms 静默窗口会吞 scroll 事件
    *  （流式 delta 连发让窗口持续灼热），用户上滑在窗口内被无视、下个 delta 又被拽回底
    *  ——「流式跑得快时往上滚会被弹回」的根源。wheel 在滚动发生前就携带意图，直接暂停
-   *  跟随；静置定时器顺手挂上（scroll 被吞时 handleScroll 挂不了）。内容不足一屏时
+   *  跟随（scroll 被吞时 handleScroll 挂不了）。内容不足一屏时
    *  无跟随可言，直接忽略（避免误报浮标）。 */
   const handleWheel = (e: WheelEvent) => {
     const el = bottomRef.current?.parentElement?.parentElement
@@ -335,51 +343,6 @@ export default function MessageList() {
     setShowBackToBottom(false)
     jumpToBottom()
   }
-
-  /** 静置自动回底（仅进行中的会话）：用户 5s 无任何操作 → 跳底并恢复跟随。
-   *  口径三条，缺一不可：
-   *   ① 会话有活跃流（activeNow）——已结束的会话没人盯着进度，拽回底只是打扰；
-   *   ② 窗口可见（visibilityState=visible）——最小化的窗口不该动视口；
-   *   ③ 真实交互才算「活动」：滚轮/按键/指针按下都重置计时，用户正在翻历史或打字时
-   *      不打断（5s 静置意味着人已经放手，正是回底的时机）。
-   *  跳底只触发一次，之后流式新内容由 stick 跟随接管。 */
-  const IDLE_JUMP_MS = 5000
-  const activeNowRef = useRef(activeNow)
-  activeNowRef.current = activeNow
-  const jumpToBottomRef = useRef(jumpToBottom)
-  jumpToBottomRef.current = jumpToBottom
-  useEffect(() => {
-    const el = bottomRef.current?.parentElement?.parentElement
-    if (!el) return
-    let timer: number | undefined
-    const schedule = () => {
-      if (timer !== undefined) window.clearTimeout(timer)
-      timer = window.setTimeout(() => {
-        timer = undefined
-        if (!activeNowRef.current) return
-        if (document.visibilityState !== 'visible') return
-        const box = bottomRef.current?.parentElement?.parentElement
-        if (!box) return
-        const dist = box.scrollHeight - box.scrollTop - box.clientHeight
-        if (dist <= 4) return // 已在底部，不动
-        stickToBottom.current = true
-        setShowBackToBottom(false)
-        jumpToBottomRef.current()
-      }, IDLE_JUMP_MS)
-    }
-    const onActivity = () => schedule()
-    el.addEventListener('wheel', onActivity, { passive: true })
-    window.addEventListener('keydown', onActivity)
-    window.addEventListener('pointerdown', onActivity)
-    schedule()
-    return () => {
-      if (timer !== undefined) window.clearTimeout(timer)
-      el.removeEventListener('wheel', onActivity)
-      window.removeEventListener('keydown', onActivity)
-      window.removeEventListener('pointerdown', onActivity)
-    }
-    // activeNow 入依赖：活跃态翻转时重启计时，避免流刚开始就错过回底时机
-  }, [sessionId, messages.length > 0, activeNow])
 
   /** 回到最新进度：滚到最后一个回复过程状态行（最新回合的 turn-process 头，不一定是底部
    *  ——下方还有块尾与正文）。长会话往上翻历史后一键回当前进度；同时恢复跟随 */
@@ -460,6 +423,8 @@ export default function MessageList() {
     <div className="message-list">
       {/* 上下文压缩进度横幅：压缩/失败/完成三态（顶栏小字看不见，消息流顶部必须可见） */}
       {bannerNotice && <CompactionBanner notice={bannerNotice} />}
+      {/* plan 存档横幅（独立槽）：与压缩横幅同时到达时各自展示，互不顶掉 */}
+      {planBannerNotice && <CompactionBanner notice={planBannerNotice} />}
       {/* 待确认教训候选（拉取为主）：默认折叠一行轻提示，展开逐条采纳/丢弃（PLAN-LESSON-CONFIRM-LITE） */}
       <LessonPendingList
         candidates={lessonCandidates[sessionId] ?? []}

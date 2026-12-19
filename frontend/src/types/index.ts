@@ -377,8 +377,8 @@ export interface SsePayload {
   userFiles?: { name: string; path: string; kind: 'image' | 'doc' }[]
   /** notice(watching)：发起端 assistant 消息 id（观看端复用） */
   assistantId?: string
-  /** plan_saved 事件：plan 模式计划存档文件绝对路径 */
-  path?: string
+  /** plan_saved 事件：plan 模式计划存档文件绝对路径（字段名带前缀，勿与将来通用 path 冲突） */
+  planPath?: string
   /** usage 事件：本轮 token 用量 */
   model?: string
   inputTokens?: number
