@@ -8,8 +8,6 @@ import dev.langchain4j.model.output.TokenUsage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.function.BiConsumer;
-
 /**
  * 同步链路真实用量锚点监听器：每次 HTTP 调用完成后把模型返回的 input+output token
  * 经路由器注入会话记忆（压缩/降级触发只吃这个锚点，本地一概不估算）。
@@ -23,12 +21,18 @@ import java.util.function.BiConsumer;
  */
 public class UsageAnchorListener implements ChatModelListener {
 
+    /** 拆分口径路由（压力锚 input+output / 展示锚 input-only）。 */
+    @FunctionalInterface
+    public interface AnchorRouter {
+        void accept(String sessionId, long pressureTokens, long displayTokens);
+    }
+
     private static final Logger log = LoggerFactory.getLogger(UsageAnchorListener.class);
 
-    /** 路由器：sessionId → 锚点注入（AssistantRegistry::updateRealUsage）。可空（无路由即丢弃）。 */
-    private final BiConsumer<String, Long> router;
+    /** 路由器：sessionId → (压力锚, 展示锚) 注入（AssistantRegistry::updateRealUsage）。可空（无路由即丢弃）。 */
+    private final AnchorRouter router;
 
-    public UsageAnchorListener(BiConsumer<String, Long> router) {
+    public UsageAnchorListener(AnchorRouter router) {
         this.router = router;
     }
 
@@ -40,7 +44,7 @@ public class UsageAnchorListener implements ChatModelListener {
     @Override
     public void onResponse(ChatModelResponseContext context) {
         try {
-            BiConsumer<String, Long> r = router;
+            AnchorRouter r = router;
             if (r == null) {
                 return;
             }
@@ -54,8 +58,8 @@ public class UsageAnchorListener implements ChatModelListener {
             if (usage == null || usage.inputTokenCount() == null || usage.outputTokenCount() == null) {
                 return;   // 上游未回传用量：无锚不动旧值
             }
-            // input+output（cache 不加——OpenAI 口径 cached 是 input 子集，已含在 input 里）
-            r.accept(sessionId, usage.inputTokenCount().longValue() + usage.outputTokenCount().longValue());
+            r.accept(sessionId, usage.inputTokenCount().longValue() + usage.outputTokenCount().longValue(),
+                    usage.inputTokenCount().longValue());
         } catch (Exception e) {
             log.debug("真实用量锚点注入失败（忽略）: {}", e.toString());
         }

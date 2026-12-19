@@ -2339,12 +2339,7 @@ public class HiMateService {
                         int round = roundTracker.current(sessionId);
                         long durationMs = (System.nanoTime() - roundStart[0]) / 1_000_000L;
                         var tu = resp.tokenUsage();
-                        // 真实用量锚点：per-round 小计（input+output，cache 不加——cached 是 input 子集），
-                        // 压缩/降级触发只吃这个锚点（本地一概不估算）
-                        if (tu != null && tu.inputTokenCount() != null && tu.outputTokenCount() != null) {
-                            registry.updateRealUsage(sessionId,
-                                    tu.inputTokenCount().longValue() + tu.outputTokenCount().longValue());
-                        }
+                        updateUsageAnchors(sessionId, tu);
                         hub.sendProcess("round_stat", SseEvent.roundStat(round,
                                 tu == null || tu.inputTokenCount() == null ? null : tu.inputTokenCount().longValue(),
                                 tu == null || tu.outputTokenCount() == null ? null : tu.outputTokenCount().longValue(),
@@ -2688,6 +2683,20 @@ public class HiMateService {
     }
 
     /**
+     * 注入真实用量锚点（拆分口径）：压力锚 = input+output（压缩/降级触发，cache 不加
+     * ——cached 是 input 子集）；展示锚 = input-only（上下文占用展示，output 不计入
+     * 水位——计入会把「贴窗 input + 大 output」显示成必然超 100%）。用量缺失不动旧值。
+     */
+    private void updateUsageAnchors(String sessionId, dev.langchain4j.model.output.TokenUsage tu) {
+        if (tu == null || tu.inputTokenCount() == null || tu.outputTokenCount() == null) {
+            return;
+        }
+        registry.updateRealUsage(sessionId,
+                tu.inputTokenCount().longValue() + tu.outputTokenCount().longValue(),
+                tu.inputTokenCount().longValue());
+    }
+
+    /**
      * 回合用量出口：SSE 下发 + 渠道观察者落地（模型/推理强度/↑↓token/缓存/上下文——封卡 footer 用）。
      * 全程吞异常（用量展示失败不影响回合收尾）。
      */
@@ -2698,10 +2707,7 @@ public class HiMateService {
             // 跑在会话线程上会写入几百 token 的小用量，而主对话只在工具轮更新——纯聊天回合
             // （无工具轮）会停在辅助调用的数字上，占用显示成接近 0
             dev.langchain4j.model.output.TokenUsage finalUsage = resp.tokenUsage();
-            if (finalUsage != null && finalUsage.inputTokenCount() != null && finalUsage.outputTokenCount() != null) {
-                registry.updateRealUsage(sessionId,
-                        finalUsage.inputTokenCount().longValue() + finalUsage.outputTokenCount().longValue());
-            }
+            updateUsageAnchors(sessionId, finalUsage);
             java.util.Map<String, Object> usage = usagePayload(ref, resp, registry.contextTokens(sessionId),
                     roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId),
                     registry.contextWindowOf(sessionId));

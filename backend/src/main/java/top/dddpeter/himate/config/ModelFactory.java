@@ -335,11 +335,11 @@ public class ModelFactory {
     }
 
     /** 锚点路由：懒取 AssistantRegistry（避免构造期循环依赖），不可用即丢弃。 */
-    private java.util.function.BiConsumer<String, Long> usageAnchorRouter() {
-        return (sessionId, total) -> {
+    private top.dddpeter.himate.llm.UsageAnchorListener.AnchorRouter usageAnchorRouter() {
+        return (sessionId, pressure, display) -> {
             AssistantRegistry registry = assistantRegistryProvider.getIfAvailable();
             if (registry != null) {
-                registry.updateRealUsage(sessionId, total);
+                registry.updateRealUsage(sessionId, pressure, display);
             }
         };
     }

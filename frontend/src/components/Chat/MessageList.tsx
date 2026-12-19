@@ -130,9 +130,9 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
  *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
  *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
  *  ——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回底部附近（≤64px）
- *  自动恢复跟随。**不做静置自动回底**：用户上滑就是在看历史，2026-12-19 撤掉
- *  「会话静置 5s 自动跳底」（同日以 45c08f1 引入又次日撤回）——静置不等于想回到底部，
- *  读长计划/长日志时手不动是常态，到点被拽回底是打断。只保留浮标与滚回底两种显式回底。
+ *  自动恢复跟随。静置自动回底（45c08f1）保留：进行中的会话 5s 无滚轮/按键/指针操作
+ *  即跳底恢复跟随——用户切回进行中的会话不动手，多半是想看最新进度，不拽回底反而像卡死
+ *  （师兄 2026-12-19 明确要求保留此行为）。已结束的会话与最小化窗口不打扰。
  *  程序化滚动一律瞬时（无动画）：smooth 动画途中的 scroll 事件距底
  *  超过阈值，会把 stick 误判成 false 导致跟随停摆。 */
 /** 非活动会话默认渲染的最近消息条数；上滑到顶每次再放这么多条 */
@@ -343,6 +343,51 @@ export default function MessageList() {
     setShowBackToBottom(false)
     jumpToBottom()
   }
+
+  /** 静置自动回底（仅进行中的会话）：用户 5s 无任何操作 → 跳底并恢复跟随。
+   *  口径三条，缺一不可：
+   *   ① 会话有活跃流（activeNow）——已结束的会话没人盯着进度，拽回底只是打扰；
+   *   ② 窗口可见（visibilityState=visible）——最小化的窗口不该动视口；
+   *   ③ 真实交互才算「活动」：滚轮/按键/指针按下都重置计时，用户正在翻历史或打字时
+   *      不打断（5s 静置意味着人已经放手，正是回底的时机）。
+   *  跳底只触发一次，之后流式新内容由 stick 跟随接管。 */
+  const IDLE_JUMP_MS = 5000
+  const activeNowRef = useRef(activeNow)
+  activeNowRef.current = activeNow
+  const jumpToBottomRef = useRef(jumpToBottom)
+  jumpToBottomRef.current = jumpToBottom
+  useEffect(() => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el) return
+    let timer: number | undefined
+    const schedule = () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = undefined
+        if (!activeNowRef.current) return
+        if (document.visibilityState !== 'visible') return
+        const box = bottomRef.current?.parentElement?.parentElement
+        if (!box) return
+        const dist = box.scrollHeight - box.scrollTop - box.clientHeight
+        if (dist <= 4) return // 已在底部，不动
+        stickToBottom.current = true
+        setShowBackToBottom(false)
+        jumpToBottomRef.current()
+      }, IDLE_JUMP_MS)
+    }
+    const onActivity = () => schedule()
+    el.addEventListener('wheel', onActivity, { passive: true })
+    window.addEventListener('keydown', onActivity)
+    window.addEventListener('pointerdown', onActivity)
+    schedule()
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      el.removeEventListener('wheel', onActivity)
+      window.removeEventListener('keydown', onActivity)
+      window.removeEventListener('pointerdown', onActivity)
+    }
+    // activeNow 入依赖：活跃态翻转时重启计时，避免流刚开始就错过回底时机
+  }, [sessionId, messages.length > 0, activeNow])
 
   /** 回到最新进度：滚到最后一个回复过程状态行（最新回合的 turn-process 头，不一定是底部
    *  ——下方还有块尾与正文）。长会话往上翻历史后一键回当前进度；同时恢复跟随 */

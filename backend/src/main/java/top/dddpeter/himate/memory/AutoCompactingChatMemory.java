@@ -27,7 +27,7 @@ import java.util.function.UnaryOperator;
  * 回头查细节。长期事实仍由 userMemoryTools 链路写 ~/.himate/MEMORY.md，两者互补。
  *
  * <p>触发时机（水位只吃模型真实用量，本地绝不盲估）：每轮 HTTP 调用完成后，编排层把该轮
- * 真实 input+output token 经 {@link #updateRealUsage(long)} 注入为「真实用量锚点」（cache
+ * 真实 input+output token 经 {@link #updateRealUsage(long)} 注入为「压力锚点」（触发压缩/降级；cache
  * 不加——OpenAI 口径 cached 是 input 子集）。锚点 ≥ 有效阈值（档案窗口 ×
  * {@link #COMPACT_CONTEXT_RATIO}，未配窗口回退兜底值）即折叠；条数超线同样触发。无锚点
  * （0=未知，如启动首轮回传缺失）不触发，靠条数线与 reactive 链路兜底。折叠/降级成功后锚点
@@ -290,15 +290,41 @@ public class AutoCompactingChatMemory implements ChatMemory {
      * 唯有模型返回的用量可信。折叠/降级/清空后归零：旧锚不再描述压缩后的上下文。
      */
     private volatile long realContextTokens = 0;
+    /**
+     * 展示水位锚点（token，input-only）：上一轮请求瞬间的完整上下文（系统提示+工具定义+全部
+     * 历史）——下一轮请求的 input 才包含 assistant 回复，把 output 计入水位会系统性高估，
+     * input 贴窗 + 大 output 时 ContextRing 必然「超 100%」而真实可用上下文未必超。
+     * 仅展示口径（estimatedTokens 优先读它），不参与压缩/降级任何决策；0=未知回退压力锚。
+     */
+    private volatile long displayContextTokens = 0;
 
     /**
      * 注入真实用量锚点（每轮 HTTP 调用完成后的 input+output 总量）。0 或负数忽略。
      * 由编排层调用：流式在 onIntermediateResponse（per-round 小计），同步经 ChatModelListener。
+     * 单参重载压力/展示两锚同值：只知总量不知拆分的调用方与单测用。
      */
     public void updateRealUsage(long total) {
-        if (total > 0) {
-            realContextTokens = total;
+        updateRealUsage(total, total);
+    }
+
+    /**
+     * 注入真实用量锚点（拆分口径，2026-12-19 ContextRing 超 100% 修复）：
+     * pressureTokens = input+output（压缩/降级触发保守一点没错——生成也要占空间）；
+     * displayTokens = input-only（展示水位，见 displayContextTokens 注释）。各自 0/负忽略。
+     */
+    public void updateRealUsage(long pressureTokens, long displayTokens) {
+        if (pressureTokens > 0) {
+            realContextTokens = pressureTokens;
         }
+        if (displayTokens > 0) {
+            displayContextTokens = displayTokens;
+        }
+    }
+
+    /** 双锚一并清零：折叠/降级/清空后旧锚已不描述新上下文，等下一轮真实上报再武装。 */
+    private void resetAnchors() {
+        realContextTokens = 0;
+        displayContextTokens = 0;
     }
     /** 缺 id 工具调用的合成 id 序列（call_mem_N），AtomicInteger 防并发 add 撞号。 */
     private final java.util.concurrent.atomic.AtomicInteger idSeq = new java.util.concurrent.atomic.AtomicInteger();
@@ -432,7 +458,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
             // session 互斥锁保证该 session 无并发 add）——直接 set 即可，无需 CAS。
             messages.set(next);
             persist();
-            realContextTokens = 0; // 锚点已不描述占位后的上下文：清零等下一轮真实上报
+            resetAnchors(); // 锚点已不描述占位后的上下文：清零等下一轮真实上报
             log.warn("占位窗口内超大工具结果: id={} {} 条（单条预算 {} token）",
                     memoryId, healed, perResultBudget);
         }
@@ -569,13 +595,13 @@ public class AutoCompactingChatMemory implements ChatMemory {
             }
         } while (!messages.compareAndSet(cur, next));
         if (instantSeq > 0) {
-            realContextTokens = 0;
+            resetAnchors();
             log.warn("单条工具结果过大即时占位: id={} 已完整归档为检查点 #{}（整条 tombstone，原文可 recallHistory）",
                     memoryId, instantSeq);
         }
         if (degradeSeq > 0) {
             // 锚点已不描述降级后的上下文：清零等下一轮真实上报再武装（防同一旧锚反复触发）
-            realContextTokens = 0;
+            resetAnchors();
             log.info("占位降级完成: id={} {} 条工具输出已归档为检查点 #{}（展示水位 {} → {}）",
                     memoryId, degradePicked.size(), degradeSeq, estimateTokens(cur), estimateTokens(next));
             refreshWindowCache();
@@ -583,7 +609,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
                     next.size(), estimateTokens(next), degradeSeq, 0, cachedWindow, 0, null));
         }
         if (emergencySeq > 0) {
-            realContextTokens = 0;
+            resetAnchors();
             log.warn("当前回合工具输出超出窗口预算，紧急占位降级: id={} {} 条已归档为检查点 #{}（展示水位 {} → {}）",
                     memoryId, emergencyPicked.size(), emergencySeq, estimateTokens(cur), estimateTokens(next));
         }
@@ -745,10 +771,14 @@ public class AutoCompactingChatMemory implements ChatMemory {
     }
 
     /**
-     * 当前窗口展示水位（token）：真实用量锚点优先（模型返回，唯一可信），无锚时回退一次
-     * legacy 字符估算兜底展示。仅展示用途，禁止参与任何决策。
+     * 当前窗口展示水位（token）：展示锚（input-only，模型返回，唯一可信）优先——
+     * 压力锚含 output 会高估水位；展示锚未知时回退压力锚，再回退 legacy 字符估算兜底展示。
+     * 仅展示用途，禁止参与任何决策。
      */
     public int estimatedTokens() {
+        if (displayContextTokens > 0) {
+            return (int) Math.min(displayContextTokens, Integer.MAX_VALUE);
+        }
         if (realContextTokens > 0) {
             return (int) Math.min(realContextTokens, Integer.MAX_VALUE);
         }
@@ -805,7 +835,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
                 return 0;
             }
             if (messages.compareAndSet(cur, rebuilt)) {
-                realContextTokens = 0; // 锚点已不描述回收后的上下文：清零等下一轮真实上报
+                resetAnchors(); // 锚点已不描述回收后的上下文：清零等下一轮真实上报
                 persist();
                 log.info("图片 base64 已回收: id={} {} 条 UserMessage 重建为路径标签（base64 不再跨轮重放）",
                         memoryId, count);
@@ -846,7 +876,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
     public void clear() {
         messages.set(new ArrayList<>());
         contextOverflowSeen = false;
-        realContextTokens = 0;
+        resetAnchors();
         persist();
     }
 
@@ -1357,7 +1387,7 @@ public class AutoCompactingChatMemory implements ChatMemory {
         // 折叠成功即认为窗口已回到可控水位：清掉 provider 超限信号，避免每轮都强制折
         contextOverflowSeen = false;
         // 旧锚已不描述折叠后的上下文：清零等下一轮真实上报再武装（防每 60s 空折）
-        realContextTokens = 0;
+        resetAnchors();
         // 成功冷却：至多每分钟折叠一次（锚点触发天然一次性，冷却只压频率上限）
         noCompactBeforeAt = System.currentTimeMillis() + SUCCESS_COOLDOWN_MS;
         // 归档失败会抛出：宁可不折叠，也不能在没有检查点的情况下丢原文

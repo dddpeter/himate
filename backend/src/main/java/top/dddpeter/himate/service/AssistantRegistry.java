@@ -395,13 +395,19 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
     }
 
     /**
-     * 注入真实用量锚点（每轮 HTTP 调用后的 input+output token，模型返回值）：压缩/降级
-     * 触发只吃这个锚点。会话尚无记忆时为空操作。
+     * 注入真实用量锚点（模型返回值）：压力锚 = input+output（压缩/降级触发），
+     * 展示锚 = input-only（上下文占用展示）。会话尚无记忆时为空操作。
+     * 单参重载两锚同值：只知总量的调用方与单测用。
      */
     public void updateRealUsage(String sessionId, long totalTokens) {
+        updateRealUsage(sessionId, totalTokens, totalTokens);
+    }
+
+    /** 拆分口径重载：displayTokens ≤0 时只更新压力锚。 */
+    public void updateRealUsage(String sessionId, long pressureTokens, long displayTokens) {
         AutoCompactingChatMemory memory = memoryStore.get(sessionId);
         if (memory != null) {
-            memory.updateRealUsage(totalTokens);
+            memory.updateRealUsage(pressureTokens, displayTokens);
         }
     }
 
