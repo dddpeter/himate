@@ -2210,8 +2210,7 @@ public class HiMateService {
                 new java.util.concurrent.atomic.AtomicBoolean(false);
         // 收尾控制三段分离：abort（幽灵期轻量，不摘任何挂件）/ detach（真正结束的完整摘除）/ release（放锁+终态）。
         // 自然结束（onComplete/onError）走 self → finish()（完整摘除+放锁）；SSE 超时走 abortStream → abort()——幽灵流保活：
-        // hub/轮次追踪/确认通知器/任务供给器全部留下，重连的观看窗口继续收实时事件、预算表继续真实落库；
-        // 锁与终态留给幽灵流自然收尾（防"放锁的幽灵流"并发写记忆），看门狗兜底强制终结。
+        // hub/轮次追踪/通知器/任务供给器留下，重连窗口继续收实时事件、预算表继续落库；锁与终态留给幽灵流自然收尾（防"放锁的幽灵流"并发写记忆），看门狗兜底强制终结。
         final StreamFinale finale = new StreamFinale(turnId, ghostWatchdog,
                 () -> {
                     // 幽灵期刻意什么都不摘：死掉的旧订阅者由 hub 广播失败自清理，joinStream 重连仍能看到幽灵流实时进度
@@ -2340,6 +2339,7 @@ public class HiMateService {
                         long durationMs = (System.nanoTime() - roundStart[0]) / 1_000_000L;
                         var tu = resp.tokenUsage();
                         updateUsageAnchors(sessionId, tu);
+                        addTurnTokens(sessionId, tu);
                         hub.sendProcess("round_stat", SseEvent.roundStat(round,
                                 tu == null || tu.inputTokenCount() == null ? null : tu.inputTokenCount().longValue(),
                                 tu == null || tu.outputTokenCount() == null ? null : tu.outputTokenCount().longValue(),
@@ -2696,6 +2696,14 @@ public class HiMateService {
                 tu.inputTokenCount().longValue());
     }
 
+    /** 本回合累计 token 累加（成本口径，各跳 input+output）：用量缺失跳过。 */
+    private void addTurnTokens(String sessionId, dev.langchain4j.model.output.TokenUsage tu) {
+        if (tu == null || tu.inputTokenCount() == null || tu.outputTokenCount() == null) {
+            return;
+        }
+        roundTracker.addTokens(sessionId, tu.inputTokenCount().longValue() + tu.outputTokenCount().longValue());
+    }
+
     /**
      * 回合用量出口：SSE 下发 + 渠道观察者落地（模型/推理强度/↑↓token/缓存/上下文——封卡 footer 用）。
      * 全程吞异常（用量展示失败不影响回合收尾）。
@@ -2708,9 +2716,16 @@ public class HiMateService {
             // （无工具轮）会停在辅助调用的数字上，占用显示成接近 0
             dev.langchain4j.model.output.TokenUsage finalUsage = resp.tokenUsage();
             updateUsageAnchors(sessionId, finalUsage);
+            addTurnTokens(sessionId, finalUsage);
             java.util.Map<String, Object> usage = usagePayload(ref, resp, registry.contextTokens(sessionId),
                     roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId),
                     registry.contextWindowOf(sessionId));
+            // 本回合累计（成本视角）：各跳 input+output 累加，与 contextTokens（占用视角，最后一跳
+            // input）是两个口径——工具循环几十跳时累计远大于水位，分开显示防误读成超窗
+            long turnTokens = roundTracker.turnTokens(sessionId);
+            if (turnTokens > 0) {
+                usage.put("turnCumulativeTokens", turnTokens);
+            }
             hub.send(SseEvent.usage(usage));
             notifyObserver(sessionId, o -> o.onUsage(usage));
         } catch (Exception ignored) {}

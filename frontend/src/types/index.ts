@@ -89,6 +89,8 @@ export interface UsageInfo {
    * "上下文占用"只能按 contextTokens 算。
    */
   contextTokens?: number
+  /** 本回合累计 token（各跳 input+output 累加，成本视角；与 contextTokens 占用口径分开） */
+  turnCumulativeTokens?: number
   /** 本次回复的 agent 轮数（LLM 调用次数，含最终作答轮；done 前的 usage 事件携带权威终值） */
   rounds?: number
   /** 整条流的总耗时毫秒（首轮请求到完成） */
@@ -387,6 +389,8 @@ export interface SsePayload {
   contextWindow?: number
   /** usage 事件：服务端记忆窗口当前的估算 token（上下文占用按它算） */
   contextTokens?: number
+  /** usage 事件：本回合累计 token（各跳 input+output 累加） */
+  turnCumulativeTokens?: number
   /** usage 事件：本次回复的 agent 轮数（LLM 调用次数，权威终值） */
   rounds?: number
   /** round 事件：agent 循环进入第 N 轮 LLM 调用 */

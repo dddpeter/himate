@@ -339,6 +339,7 @@ export function useSSE() {
             cachedTokens: payload.cachedTokens,
             contextWindow: payload.contextWindow,
             contextTokens: payload.contextTokens,
+            turnCumulativeTokens: payload.turnCumulativeTokens,
             durationMs: typeof payload.durationMs === 'number' ? payload.durationMs : undefined,
           } }
           // 权威终值：仅在有值时覆盖，避免把 round 事件写入的实时轮数抹成 undefined

@@ -6,6 +6,7 @@ import org.springframework.stereotype.Component;
 
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.IntConsumer;
 
 /**
@@ -26,14 +27,14 @@ public class AgentRoundTracker {
 
     private static final Logger log = LoggerFactory.getLogger(AgentRoundTracker.class);
 
-    /** 单个流式请求的轮次状态：计数 + 逐轮发射器。 */
-    private record Track(AtomicInteger rounds, IntConsumer sink) {}
+    /** 单个流式请求的轮次状态：计数 + 逐轮发射器 + 本回合各跳 token 累加。 */
+    private record Track(AtomicInteger rounds, IntConsumer sink, AtomicLong turnTokens) {}
 
     private final ConcurrentHashMap<String, Track> tracks = new ConcurrentHashMap<>();
 
     /** 注册某会话的轮次追踪；sink 收到 1 起始的轮次序号（每轮 LLM 调用前回调一次）。 */
     public void register(String sessionId, IntConsumer sink) {
-        tracks.put(sessionId, new Track(new AtomicInteger(0), sink));
+        tracks.put(sessionId, new Track(new AtomicInteger(0), sink, new AtomicLong(0)));
     }
 
     /** 移除某会话的追踪（收尾调用；幂等）。 */
@@ -45,6 +46,27 @@ public class AgentRoundTracker {
     public int current(String sessionId) {
         Track track = tracks.get(sessionId);
         return track == null ? 0 : track.rounds().get();
+    }
+
+    /**
+     * 累加本回合一跳的真实用量（input+output，模型返回值）：回合内多轮工具循环的累计成本，
+     * 与「当前上下文水位」（最后一跳 input）是两个口径——前者是成本视角，后者是占用视角。
+     * 未注册的 memoryId 静默跳过。
+     */
+    public void addTokens(Object memoryId, long tokens) {
+        if (memoryId == null || tokens <= 0) {
+            return;
+        }
+        Track track = tracks.get(memoryId.toString());
+        if (track != null) {
+            track.turnTokens().addAndGet(tokens);
+        }
+    }
+
+    /** 本回合累计 token（未注册/已移除返回 0）。 */
+    public long turnTokens(String sessionId) {
+        Track track = tracks.get(sessionId);
+        return track == null ? 0 : track.turnTokens().get();
     }
 
     /**

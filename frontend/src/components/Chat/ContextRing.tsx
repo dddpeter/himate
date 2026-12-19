@@ -99,13 +99,20 @@ export default function ContextRing() {
           )}
           {usage.outputTokens != null && <> · 上轮输出 {fmtTokens(usage.outputTokens)}</>}
           {cachedPct != null && <> · 缓存 {cachedPct}%</>}
+          {usage.turnCumulativeTokens != null && usage.turnCumulativeTokens > 0 && (
+            <>
+              <br />
+              <i>本回合累计 {fmtTokens(usage.turnCumulativeTokens)} tokens（各跳 input+output，成本口径，不代表占用）</i>
+            </>
+          )}
           {unknownUsage && (
             <>
               <br />
               <i>服务端未上报窗口占用，本轮累计输入 {usage.inputTokens != null ? fmtTokens(usage.inputTokens) : '--'}（含工具循环的各次调用，不代表占用）</i>
             </>
           )}
-          {usage.contextTokens != null && usage.inputTokens != null && usage.inputTokens !== usage.contextTokens && (
+          {usage.contextTokens != null && usage.inputTokens != null && usage.inputTokens !== usage.contextTokens
+            && usage.turnCumulativeTokens == null && (
             <>
               <br />
               <i>本轮累计输入 {fmtTokens(usage.inputTokens)}（含工具循环的各次调用）</i>
