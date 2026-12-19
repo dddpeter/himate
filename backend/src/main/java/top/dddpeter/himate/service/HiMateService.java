@@ -131,6 +131,8 @@ public class HiMateService {
     private final top.dddpeter.himate.config.AgentTuningSettings tuningSettings;
     /** 会话级对话模式（ask/plan/craft，PLAN-CAPABILITY-UPGRADES 二）。 */
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /** plan 模式计划自动存档（PLAN-PLAN-MODE-AUTOSAVE）。 */
+    private final top.dddpeter.himate.chat.PlanArchiveService planArchive;
     /** 定时任务调度（删除会话时级联清理该会话的任务）。 */
     private final top.dddpeter.himate.cron.CronManager cronManager;
     /** 本地命令/文件写入确认登记处：断线重连补发确认卡的数据源。 */
@@ -166,6 +168,7 @@ public class HiMateService {
                                   top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation,
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
+                                  top.dddpeter.himate.chat.PlanArchiveService planArchive,
                                   top.dddpeter.himate.cron.CronManager cronManager,
                                   top.dddpeter.himate.tools.ShellConfirmService confirmService,
                                   top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder,
@@ -174,6 +177,7 @@ public class HiMateService {
                                   org.springframework.core.env.Environment env) {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
+        this.planArchive = planArchive;
         this.cronManager = cronManager;
         this.confirmService = confirmService;
         this.lessonRecorder = lessonRecorder;
@@ -2282,8 +2286,7 @@ public class HiMateService {
                 .onPartialThinking(thinking -> {
                     producedAny.set(true);
                     renewRuntimeStream(sessionId);
-                    // 原生思考流转发（推理模型的 reasoning 通道，此前被丢弃）；
-                    // 前端与 <think> 内联拆分并列展示
+                    // 原生思考流转发（推理模型 reasoning 通道，此前被丢弃）；前端与 <think> 内联拆分并列展示
                     try {
                         hub.sendProcess("thinking", SseEvent.thinking(thinking.text()));
                     } catch (Exception ignored) {}
@@ -2365,6 +2368,7 @@ public class HiMateService {
                 .onCompleteResponse(resp -> {
                     long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
                     emitUsage(hub, ref, sessionId, resp, totalMs);
+                    archivePlanQuietly(hub, sessionId, resp);
                     // 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：先置 closing 再发 done——done 后插话即拒，前端落回排队
                     markClosingQuietly(rtEntry);
                     try {
@@ -2687,6 +2691,18 @@ public class HiMateService {
                     roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId));
             hub.send(SseEvent.usage(usage));
             notifyObserver(sessionId, o -> o.onUsage(usage));
+        } catch (Exception ignored) {}
+    }
+
+    /** plan 模式计划自动存档（PLAN-PLAN-MODE-AUTOSAVE）：非 plan 档/无标记/无项目返回 null 零噪音；失败不影响收尾。 */
+    private void archivePlanQuietly(StreamHub hub, String sessionId,
+            dev.langchain4j.model.chat.response.ChatResponse resp) {
+        try {
+            String planPath = planArchive.archiveIfPlan(sessionId,
+                    resp.aiMessage() == null ? null : resp.aiMessage().text());
+            if (planPath != null) {
+                hub.send(SseEvent.planSaved(planPath));
+            }
         } catch (Exception ignored) {}
     }
 

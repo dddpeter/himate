@@ -97,8 +97,10 @@ export interface UsageInfo {
 
 /** 上下文自动压缩进度（notice 事件 type=compacting/compacted/compaction_failed） */
 export interface CompactionNotice {
-  /** compacting/compacted/compaction_failed=摘要压缩；degraded=工具输出占位降级；budget_*=轮数预算水位提醒 */
-  type: 'compacting' | 'compacted' | 'compaction_failed' | 'degraded' | 'budget_half' | 'budget_low'
+  /** compacting/compacted/compaction_failed=摘要压缩；degraded=工具输出占位降级；budget_*=轮数预算水位提醒；plan_saved=plan 模式计划已存档 */
+  type: 'compacting' | 'compacted' | 'compaction_failed' | 'degraded' | 'budget_half' | 'budget_low' | 'plan_saved'
+  /** plan_saved：存档文件绝对路径 */
+  planPath?: string
   /** 压缩前的消息条数 / 展示水位（真实用量锚点优先，legacy 估算兜底） */
   messageCount?: number
   estTokens?: number
@@ -375,6 +377,8 @@ export interface SsePayload {
   userFiles?: { name: string; path: string; kind: 'image' | 'doc' }[]
   /** notice(watching)：发起端 assistant 消息 id（观看端复用） */
   assistantId?: string
+  /** plan_saved 事件：plan 模式计划存档文件绝对路径 */
+  path?: string
   /** usage 事件：本轮 token 用量 */
   model?: string
   inputTokens?: number

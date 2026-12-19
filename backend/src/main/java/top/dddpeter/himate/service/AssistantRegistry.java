@@ -631,7 +631,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                         【对话模式：plan（先规划后执行）】
                         本轮不要执行任何写操作（不写文件、不跑本地命令、不生成媒体）。先用只读工具做必要的调研，
                         然后输出一份可执行的方案：Markdown 清单（目标 / 步骤 / 涉及文件或命令 / 风险），以
-                        「—— 计划结束 ——」一行收尾。用户确认后会另起一轮让你按计划执行。""");
+                        「—— 计划结束 ——」一行收尾。计划完成后系统会自动把正文存档到项目 docs/plans/
+                        （文件名带时间戳），用户确认执行时可直接引用该存档路径。""");
             }
             String effort = sessionId == null ? null : effortBySession.get(sessionId);
             if (effort != null) {

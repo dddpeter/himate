@@ -114,6 +114,13 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
       </div>
     )
   }
+  if (notice.type === 'plan_saved') {
+    return (
+      <div className="compaction-banner compaction-banner--done" data-tip="只出计划模式的产物由服务端自动存档到项目 docs/plans/，确认执行时可直接引用该路径">
+        <span className="compaction-banner__icon" aria-hidden><Icon.CheckCircle /></span> 计划已存档：{notice.planPath}
+      </div>
+    )
+  }
   return null
 }
 

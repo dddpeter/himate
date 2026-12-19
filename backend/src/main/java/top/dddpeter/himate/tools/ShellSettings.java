@@ -206,6 +206,11 @@ public class ShellSettings {
         return projectDir != null ? projectDir : defaultCwd();
     }
 
+    /** 会话所属项目的主目录；未归属项目/目录已消失返回 null（与 defaultCwd 的回落语义区别）。 */
+    public Path projectDirOfSession(String sessionId) {
+        return projectDirOf(sessionId);
+    }
+
     /**
      * 替换允许目录列表（整体覆盖）。
      *

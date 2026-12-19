@@ -373,6 +373,13 @@ export function useSSE() {
             useChatStore.getState().markInterjectionsStuck(sid)
           }, 5000)
           break
+        case 'plan_saved':
+          // plan 模式计划存档（PLAN-PLAN-MODE-AUTOSAVE）：服务端落盘后广播路径，
+          // 复用压缩横幅位展示（终态 8s 淡出同款），不落消息体
+          if (typeof payload.path === 'string' && payload.path) {
+            setCompaction(sid, { type: 'plan_saved', planPath: payload.path })
+          }
+          break
         case 'notice':
           if (payload.type === 'watching') {
             watching = true

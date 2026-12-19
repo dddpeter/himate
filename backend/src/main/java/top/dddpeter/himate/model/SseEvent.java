@@ -158,6 +158,14 @@ public final class SseEvent {
         return of("interjection_undelivered", Map.of("texts", texts));
     }
 
+    /**
+     * plan 模式计划存档事件（{@code plan_saved}，PLAN-PLAN-MODE-AUTOSAVE）：「只出计划」回合
+     * 收口后服务端把计划落盘到项目 docs/plans/，载荷带绝对路径，前端 toast 展示。
+     */
+    public static SseEmitter.SseEventBuilder planSaved(String path) {
+        return of("plan_saved", Map.of("path", path));
+    }
+
     public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {
         return of("media", Map.of("type", type, "fileUrl", fileUrl));
     }
