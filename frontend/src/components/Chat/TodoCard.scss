@@ -257,9 +257,15 @@
   white-space: normal;
 }
 
-/* in_progress：左侧主色条 + 呼吸点 + 半粗，扫一眼定位「正在跑哪条」 */
+/* in_progress：淡主色底 + 呼吸点 + 半粗，一眼定位「正在跑哪条」。
+   不用 inset 阴影画左条——那条压在行首、与正文首字重叠，改用整行淡底承载状态，
+   行内位置（状态字形/时间列）保持对齐。 */
 .todo-card__item--in_progress {
-  box-shadow: inset 2px 0 0 var(--color-primary);
+  background: color-mix(in srgb, var(--color-primary) 9%, transparent);
+}
+
+.todo-card__item--in_progress:hover {
+  background: color-mix(in srgb, var(--color-primary) 14%, transparent);
 }
 
 .todo-card__state {
