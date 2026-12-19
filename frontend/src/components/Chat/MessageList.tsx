@@ -336,6 +336,51 @@ export default function MessageList() {
     jumpToBottom()
   }
 
+  /** 静置自动回底（仅进行中的会话）：用户 5s 无任何操作 → 跳底并恢复跟随。
+   *  口径三条，缺一不可：
+   *   ① 会话有活跃流（activeNow）——已结束的会话没人盯着进度，拽回底只是打扰；
+   *   ② 窗口可见（visibilityState=visible）——最小化的窗口不该动视口；
+   *   ③ 真实交互才算「活动」：滚轮/按键/指针按下都重置计时，用户正在翻历史或打字时
+   *      不打断（5s 静置意味着人已经放手，正是回底的时机）。
+   *  跳底只触发一次，之后流式新内容由 stick 跟随接管。 */
+  const IDLE_JUMP_MS = 5000
+  const activeNowRef = useRef(activeNow)
+  activeNowRef.current = activeNow
+  const jumpToBottomRef = useRef(jumpToBottom)
+  jumpToBottomRef.current = jumpToBottom
+  useEffect(() => {
+    const el = bottomRef.current?.parentElement?.parentElement
+    if (!el) return
+    let timer: number | undefined
+    const schedule = () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      timer = window.setTimeout(() => {
+        timer = undefined
+        if (!activeNowRef.current) return
+        if (document.visibilityState !== 'visible') return
+        const box = bottomRef.current?.parentElement?.parentElement
+        if (!box) return
+        const dist = box.scrollHeight - box.scrollTop - box.clientHeight
+        if (dist <= 4) return // 已在底部，不动
+        stickToBottom.current = true
+        setShowBackToBottom(false)
+        jumpToBottomRef.current()
+      }, IDLE_JUMP_MS)
+    }
+    const onActivity = () => schedule()
+    el.addEventListener('wheel', onActivity, { passive: true })
+    window.addEventListener('keydown', onActivity)
+    window.addEventListener('pointerdown', onActivity)
+    schedule()
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+      el.removeEventListener('wheel', onActivity)
+      window.removeEventListener('keydown', onActivity)
+      window.removeEventListener('pointerdown', onActivity)
+    }
+    // activeNow 入依赖：活跃态翻转时重启计时，避免流刚开始就错过回底时机
+  }, [sessionId, messages.length > 0, activeNow])
+
   /** 回到最新进度：滚到最后一个回复过程状态行（最新回合的 turn-process 头，不一定是底部
    *  ——下方还有块尾与正文）。长会话往上翻历史后一键回当前进度；同时恢复跟随 */
   const scrollToLatestTurn = () => {
