@@ -9,8 +9,18 @@
   --sidebar-text-badge: calc(var(--ui-font-size, 12px) * 11 / 12); /* 计数徽标专用档，比分区标题低一档 */
   width: var(--sidebar-w);
   flex-shrink: 0;
-  background: var(--color-sidebar); /* 侧栏独立面色：明度深一档+饱和度更高（暗 bg0.155→侧0.105 / 亮 bg0.93→侧0.86），着色面板感 */
+  /* 侧栏独立面色：主题令牌定基调，这里叠一层自上而下的微渐变做质感——
+     顶部略提亮、向下沉回落到本色，与聊天区的纯平底色拉开层次（渐变全部由令牌派生，10 套主题自适应） */
+  background-color: var(--color-sidebar);
+  background-image: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--color-sidebar) 88%, white) 0%,
+    color-mix(in oklab, var(--color-sidebar) 96%, white) 28%,
+    var(--color-sidebar) 62%
+  );
   border-right: 1px solid var(--color-border);
+  /* 右缘内侧一道细高光：与边框一明一暗夹出面板厚度，避免和聊天区糊成一片 */
+  box-shadow: inset -1px 0 0 color-mix(in oklab, white 5%, transparent);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -165,7 +175,7 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 2px;
 }
 
 .sidebar__flyout-item {
@@ -263,8 +273,8 @@
 .sidebar__flyout-sub {
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  padding: 2px 0 4px 0;
+  gap: 2px;
+  padding: 2px 0 6px 0;
 }
 /* 组行标题偏移 = padding-left 8 + chevron 12 + gap 8 + folder 14 + gap 8 = 50px；子行对齐之 */
 .sidebar__flyout-item--sub .sidebar__flyout-main-btn {
@@ -394,41 +404,40 @@
   }
 }
 
-/* 新会话按钮：quiet 描边形态——透底+主题色细描边+主题色文字（用户指定文字图标统一主题色），
-   着色面板上不与会话卡片抢视觉，主操作身份靠描边与色相表达 */
+/* 新会话按钮：纯文字形态——无底无描边，小一号，靠暖橙文字+图标在一列次级色条目里跳出；
+   不用主题色（主题色留给选中态/图标） */
 .sidebar__new {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
-  margin: 0 var(--space-3) var(--space-3);
-  padding: var(--space-2) var(--space-3);
-  height: 40px;
+  gap: 6px;
+  margin: 0 var(--space-3) 2px;
+  padding: 4px var(--space-2);
+  height: 32px;
   border-radius: var(--radius);
-  border: 1px solid color-mix(in srgb, var(--color-primary) 32%, transparent);
-  background: var(--color-primary-lighter); /* 淡淡的主题色底（6~9% 透明度） */
-  color: var(--color-primary);
-  font-size: var(--sidebar-text-lg);
+  border: none;
+  background: none;
+  color: var(--color-cta);
+  font-size: var(--sidebar-text-sm);
   font-weight: 700;
-  transition: background 0.15s, border-color 0.15s, box-shadow 0.15s;
+  transition: background 0.15s, color 0.15s;
 }
 
-.sidebar__new:hover:not(:disabled) {
-  background: var(--color-primary-light); /* hover 加深一档（12~16%） */
-  border-color: color-mix(in srgb, var(--color-primary) 52%, transparent);
-}
-
-/* coworker 设计稿 SVG（icon-new-session）：注入后覆盖设计稿固定尺寸，随字号缩放 */
+/* coworker 设计稿 SVG（icon-new-session）：注入后覆盖设计稿固定 32px，随按钮字号缩放 */
 .icon-new-session svg {
   width: 1em;
   height: 1em;
   display: block;
 }
 
-/* 草稿会话聊天中（点了新会话还没发出首条消息）：底色加深一档+描边转实 */
+.sidebar__new:hover:not(:disabled) {
+  background: var(--color-hover);
+}
+
+/* 草稿会话聊天中（点了新会话还没发出首条消息）：转正文色+常驻悬停底，表示「正在这里」 */
 .sidebar__new--active,
 .sidebar__new--active:hover:not(:disabled) {
-  background: var(--color-primary-light);
-  border-color: var(--color-primary);
+  color: var(--color-text);
+  background: var(--color-hover);
 }
 
 .sidebar__new:disabled {
@@ -448,7 +457,7 @@
   font-weight: 600;
   letter-spacing: normal;
   color: var(--color-text-secondary);
-  padding: var(--space-2) var(--space-2) var(--space-1);
+  padding: var(--space-2) var(--space-2) 5px;
 }
 
 .sidebar__nav-item {
@@ -622,7 +631,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
   padding: 0 10px 8px;
   overflow-y: auto;
   /* 纵向列表永不横滚：绝对定位尾巴/缩进行这类亚像素溢出不允许挂出水平滚动条 */
@@ -884,6 +893,7 @@
   align-items: center;
   justify-content: space-between;
   padding-right: 2px;
+  margin-top: 6px;
 }
 .sidebar__project-bar .sidebar__nav-title {
   flex: 1;
@@ -928,6 +938,8 @@
   border-radius: 8px;
   text-align: left;
   transition: background 0.15s ease;
+  /* 段间距：标题行与上一段条目拉开，列表 gap 只管行与行 */
+  margin-top: 6px;
 }
 .sidebar__section-bar:hover {
   background: var(--color-hover);
@@ -996,8 +1008,8 @@
 .sidebar__archived-projects {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: var(--space-2);
+  gap: 4px;
+  margin-top: var(--space-3);
 }
 /* 归档分区内的会话行与其他会话行同轨（36px，由 btn padding 承载）；
    行背景保持全宽，缩进只作用于文字 */
@@ -1008,7 +1020,7 @@
 .sidebar__project {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .sidebar__project-head {
   display: flex;
@@ -1149,7 +1161,7 @@
 .sidebar__search-results {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 4px;
 }
 .sidebar__search-summary {
   font-size: var(--sidebar-text-xs);

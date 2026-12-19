@@ -261,7 +261,7 @@ export default function SettingsMemoryTab() {
           </p>
         ) : (
           <textarea
-            className="settings-memory__area"
+            className={`settings-memory__area${file === 'user' ? ' settings-memory__area--user' : ''}`}
             value={editor.draft}
             placeholder={file === 'user' ? '用户画像：称呼、职业/角色、语言与交互偏好…' : '长期记忆：每条一行完整自包含的陈述句…'}
             onChange={(e) => setterOf(file)((prev) => ({ ...prev, draft: e.target.value }))}
@@ -295,9 +295,6 @@ export default function SettingsMemoryTab() {
   return (
     <div className="settings-tab settings-memory">
       <p className="settings-hint">本机记忆在对话中即时注入（每请求读取），此处修改保存后无需重启。</p>
-      {renderEditor('user', '用户画像', '~/.himate/USER.md', user)}
-      {renderEditor('longterm', '长期记忆', '~/.himate/MEMORY.md', longterm)}
-
       <section className="settings-memory__card">
         <div className="settings-memory__head">
           <span className="settings-memory__title">团队共享记忆</span>
@@ -420,6 +417,9 @@ export default function SettingsMemoryTab() {
           </>
         )}
       </section>
+      {renderEditor('user', '用户画像', '~/.himate/USER.md', user)}
+      {renderEditor('longterm', '长期记忆', '~/.himate/MEMORY.md', longterm)}
+
     </div>
   )
 }

@@ -66,7 +66,7 @@
   --color-surface: oklch(0.205 0.03 262);      /* 卡片/输入区 */
   --color-surface-2: oklch(0.18 0.026 262);    /* 次级面/悬浮 */
   --color-hover: oklch(0.25 0.032 262);        /* hover 态 */
-  --color-sidebar: oklch(0.105 0.028 262);     /* 侧边栏独立面色 */
+  --color-sidebar: oklch(0.178 0.036 262);     /* 侧边栏独立面色：暗底比应用底色略亮并加饱和（bg0.155→侧0.178），亮底略暗一档 */
 
   /* ---- 文本（暗底亮字，对比度优先）---- */
   --color-text: oklch(0.95 0.008 260);
@@ -184,7 +184,7 @@
   --color-surface: oklch(0.205 0.025 50);
   --color-surface-2: oklch(0.18 0.02 50);
   --color-hover: oklch(0.25 0.028 50);
-  --color-sidebar: oklch(0.105 0.028 50);
+  --color-sidebar: oklch(0.178 0.036 50);
 
   --color-text: oklch(0.95 0.01 45);
   --color-text-secondary: oklch(0.82 0.015 45);
@@ -249,7 +249,7 @@
   --color-surface: oklch(0.205 0.025 162);
   --color-surface-2: oklch(0.18 0.022 162);
   --color-hover: oklch(0.25 0.026 162);
-  --color-sidebar: oklch(0.105 0.028 162);
+  --color-sidebar: oklch(0.178 0.036 162);
 
   --color-text: oklch(0.95 0.01 162);
   --color-text-secondary: oklch(0.82 0.015 162);
@@ -519,7 +519,7 @@
   --color-surface: oklch(0.205 0.024 350);
   --color-surface-2: oklch(0.18 0.022 350);
   --color-hover: oklch(0.25 0.026 350);
-  --color-sidebar: oklch(0.105 0.028 350);
+  --color-sidebar: oklch(0.178 0.036 350);
 
   --color-text: oklch(0.95 0.012 350);
   --color-text-secondary: oklch(0.82 0.016 350);
@@ -584,7 +584,7 @@
   --color-surface: oklch(0.205 0.026 300);
   --color-surface-2: oklch(0.18 0.024 300);
   --color-hover: oklch(0.25 0.028 300);
-  --color-sidebar: oklch(0.105 0.028 300);
+  --color-sidebar: oklch(0.178 0.036 300);
 
   --color-text: oklch(0.95 0.012 300);
   --color-text-secondary: oklch(0.82 0.016 300);

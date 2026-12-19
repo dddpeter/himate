@@ -14,6 +14,7 @@ import {
 import type { A2aOutboundPeer, A2aPeer, A2aStatus, FeishuChannelStatus } from '../../api/client'
 import feishuLogo from '../../assets/feishu-logo.png'
 import { Icon } from '../Chat/Sidebar'
+import { copyText } from '../../utils/clipboard'
 
 /**
  * 渠道 Tab（PLAN-CHANNEL-GATEWAY P1）：飞书通道开关、凭证、入站白名单、绑定列表。
@@ -31,6 +32,9 @@ export default function SettingsChannelTab() {
   const [peerName, setPeerName] = useState('')
   const [peerRate, setPeerRate] = useState('60')
   const [peerToken, setPeerToken] = useState<string | null>(null)
+  // 复制结果直接反映在按钮文案上：卡片级反馈行只挂在飞书卡底部，这里看不见
+  const [tokenCopyState, setTokenCopyState] = useState<'idle' | 'ok' | 'fail'>('idle')
+  const tokenCopyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [outboundPeers, setOutboundPeers] = useState<A2aOutboundPeer[]>([])
   const [outName, setOutName] = useState('')
   const [outUrl, setOutUrl] = useState('')
@@ -85,9 +89,19 @@ export default function SettingsChannelTab() {
       return
     }
     setPeerToken(r.token ?? null)
+    setTokenCopyState('idle')
     setPeerName('')
     setPeers(await fetchA2aPeers().catch(() => peers))
     setMsg('已生成对端 token')
+  }
+
+  /** 复制新 token：走公共 copyText（Clipboard API 不可用时回退 execCommand），结果打在按钮上 */
+  const doCopyPeerToken = async () => {
+    if (!peerToken) return
+    const ok = await copyText(peerToken)
+    setTokenCopyState(ok ? 'ok' : 'fail')
+    if (tokenCopyTimerRef.current) clearTimeout(tokenCopyTimerRef.current)
+    if (ok) tokenCopyTimerRef.current = setTimeout(() => setTokenCopyState('idle'), 2000)
   }
 
   /** 吊销入站 peer。 */
@@ -382,8 +396,8 @@ export default function SettingsChannelTab() {
           <p className="settings-hint">绑定指向既有会话；解绑后该飞书会话下次发消息会新建 HiMate 会话。</p>
         </div>
       )}
-      {/* A2A 只读面板（PLAN-A2A）：与渠道同组，独立分组；只读展示开关/端点/能力数 */}
-      <div className="settings-memory__card settings-channel__card">
+      {/* A2A（PLAN-A2A）：三张平级卡片——接入概览 / 入站对端凭证 / 出站对端 */}
+      <section className="settings-memory__card">
         <div className="settings-memory__head">
           <span className="settings-memory__title">A2A 协议接入</span>
           <span
@@ -401,176 +415,179 @@ export default function SettingsChannelTab() {
         </div>
         {a2a && (
           <>
-            <ul className="settings-skill__list">
-              <li className="settings-skill__item">
-                <div className="settings-skill__main">
-                  <div className="settings-skill__head">
-                    <span className="settings-memory__meta">协议版本</span>
-                    <code className="settings-shell__cmd">{a2a.protocolVersion}</code>
-                  </div>
-                </div>
-              </li>
-              <li className="settings-skill__item">
-                <div className="settings-skill__main">
-                  <div className="settings-skill__head">
-                    <span className="settings-memory__meta">JSON-RPC 端点</span>
-                    <code className="settings-shell__cmd">{a2a.url}</code>
-                  </div>
-                </div>
-              </li>
-              <li className="settings-skill__item">
-                <div className="settings-skill__main">
-                  <div className="settings-skill__head">
-                    <span className="settings-memory__meta">Agent Card</span>
-                    <code className="settings-shell__cmd">{a2a.agentCardUrl}</code>
-                  </div>
-                </div>
-              </li>
-              <li className="settings-skill__item">
-                <div className="settings-skill__main">
-                  <div className="settings-skill__head">
-                    <span className="settings-memory__meta">已暴露能力</span>
-                    <span className="settings-memory__meta">{a2a.skillCount} 项</span>
-                  </div>
-                </div>
-              </li>
-              <li className="settings-skill__item">
-                <div className="settings-skill__main">
-                  <div className="settings-skill__head">
-                    <span className="settings-memory__meta">累计任务</span>
-                    <span className="settings-memory__meta">{a2a.taskCount} 个</span>
-                  </div>
-                </div>
-              </li>
-            </ul>
-            <p className="settings-hint">
-              外部 A2A 客户端凭对端 token 调 /a2a（JSON-RPC 2.0，协议 v1.0）：message/send 同步等结果、
-              message/stream 走 SSE、tasks/get 轮询、tasks/cancel 取消；危险操作照常走确认卡，
-              客户端经 /api/v1/himate/a2a/tasks/&#123;taskId&#125;/confirm 回传放行。停用只需设环境变量
-              HIMATE_A2A_ENABLED=false 后重启。
-            </p>
+            <dl className="settings-a2a__facts">
+              <div>
+                <dt>协议版本</dt>
+                <dd><code className="settings-shell__cmd">{a2a.protocolVersion}</code></dd>
+              </div>
+              <div>
+                <dt>JSON-RPC 端点</dt>
+                <dd><code className="settings-shell__cmd">{a2a.url}</code></dd>
+              </div>
+              <div>
+                <dt>Agent Card</dt>
+                <dd><code className="settings-shell__cmd">{a2a.agentCardUrl}</code></dd>
+              </div>
+              <div>
+                <dt>已暴露能力</dt>
+                <dd>{a2a.skillCount} 项</dd>
+              </div>
+              <div>
+                <dt>累计任务</dt>
+                <dd>{a2a.taskCount} 个</dd>
+              </div>
+            </dl>
+            <details className="settings-a2a__notes">
+              <summary>接入说明</summary>
+              <p className="settings-hint">
+                外部 A2A 客户端凭对端 token 调 /a2a（JSON-RPC 2.0）：message/send 同步等结果、
+                message/stream 走 SSE、tasks/get 轮询、tasks/cancel 取消；危险操作照常走确认卡，
+                客户端经 /api/v1/himate/a2a/tasks/&#123;taskId&#125;/confirm 回传放行。停用只需设环境变量
+                HIMATE_A2A_ENABLED=false 后重启。
+              </p>
+            </details>
           </>
         )}
-        {/* 入站 peer 凭证（PLAN-A2A-V1 #9）：每个对端独立 token，与本机登录 JWT 解耦 */}
-        <div className="settings-memory__card settings-channel__card">
-          <div className="settings-memory__head">
-            <span className="settings-memory__title">入站对端凭证</span>
-            <span className="settings-memory__meta">{peers.length} 个</span>
-          </div>
-          <p className="settings-hint">
-            每个外部 agent 用自己的 token 调用 /a2a——机器不持本机登录凭证，泄露只影响该对端。
-            token 明文只在生成时显示一次。
-          </p>
-          <div className="settings-memory__row">
+      </section>
+      {/* 入站对端凭证（PLAN-A2A-V1 #9）：每个对端独立 token，与本机登录 JWT 解耦 */}
+      <section className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">入站对端凭证</span>
+          <span className="settings-memory__meta">{peers.length} 个</span>
+        </div>
+        <p className="settings-hint">
+          每个外部 agent 用自己的 token 调用 /a2a，不持本机登录凭证；泄露只影响该对端。
+        </p>
+        <div className="settings-a2a__form">
+          <label className="settings-field">
+            <span>对端名</span>
             <input
-              className="settings-input"
-              placeholder="对端名（如 partner-agent）"
+              placeholder="如 partner-agent"
               value={peerName}
               onChange={(e) => setPeerName(e.target.value)}
             />
+          </label>
+          <label className="settings-field settings-a2a__field--rate">
+            <span>每分钟额度</span>
             <span className="settings-input-wrap">
               <input
                 className="settings-input"
-                placeholder="每分钟额度"
-                aria-label="每分钟额度（次/分钟）"
                 inputMode="numeric"
                 value={peerRate}
                 onChange={(e) => setPeerRate(e.target.value)}
               />
               <span className="settings-input-unit" aria-hidden="true">次/分钟</span>
             </span>
+          </label>
+          <button
+            className="settings-btn settings-btn--primary"
+            disabled={busy || !peerName.trim()}
+            onClick={() => void doCreatePeer()}
+          >
+            生成 token
+          </button>
+        </div>
+        {peerToken && (
+          <div className="settings-a2a__token">
+            <span className="settings-hint">新 token，仅此一次可见</span>
+            <code className="settings-shell__cmd">{peerToken}</code>
             <button
+              type="button"
               className="settings-btn"
-              disabled={busy || !peerName.trim()}
-              onClick={() => void doCreatePeer()}
+              onClick={() => void doCopyPeerToken()}
+              disabled={tokenCopyState === 'ok'}
             >
-              生成 token
+              {tokenCopyState === 'ok' ? '已复制' : tokenCopyState === 'fail' ? '复制失败，请手动选中复制' : '复制'}
             </button>
           </div>
-          {peerToken && (
-            <div className="settings-memory__card">
-              <p className="settings-hint">新 token（仅此一次可见，请立刻复制）：</p>
-              <code className="settings-shell__cmd">{peerToken}</code>
-            </div>
-          )}
-          {peers.length > 0 && (
-            <ul className="settings-skill__list">
-              {peers.map((p) => (
-                <li className="settings-skill__item" key={p.name}>
-                  <div className="settings-skill__main">
-                    <div className="settings-skill__head">
-                      <span className="settings-memory__meta">{p.name}</span>
-                      <span className="settings-memory__meta">
-                        {p.rate_limit_per_min}/分钟 ·{' '}
-                        {p.last_used_at ? '最近使用 ' + new Date(p.last_used_at).toLocaleString() : '未使用'}
-                      </span>
-                    </div>
-                  </div>
-                  <button className="settings-btn" onClick={() => void doDeletePeer(p.name)}>
+        )}
+        {peers.length > 0 ? (
+          <ul className="settings-list">
+            {peers.map((p) => (
+              <li className="settings-item" key={p.name}>
+                <div className="settings-item__main">
+                  <span className="settings-item__title">{p.name}</span>
+                  <span className="settings-item__meta">
+                    {p.rate_limit_per_min} 次/分钟 ·{' '}
+                    {p.last_used_at ? '最近使用 ' + new Date(p.last_used_at).toLocaleString() : '尚未使用'}
+                  </span>
+                </div>
+                <div className="settings-item__actions">
+                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void doDeletePeer(p.name)}>
                     吊销
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="settings-hint settings-a2a__empty">还没有对端凭证，填写对端名后生成。</p>
+        )}
+      </section>
+      {/* 出站对端（PLAN-A2A-V1 #15）：himate 主动调别的 agent */}
+      <section className="settings-memory__card">
+        <div className="settings-memory__head">
+          <span className="settings-memory__title">出站对端</span>
+          <span className="settings-memory__meta">{outboundPeers.length} 个</span>
         </div>
-        {/* 出站对端（PLAN-A2A-V1 #15）：himate 主动调别的 agent */}
-        <div className="settings-memory__card settings-channel__card">
-          <div className="settings-memory__head">
-            <span className="settings-memory__title">出站对端</span>
-            <span className="settings-memory__meta">{outboundPeers.length} 个</span>
-          </div>
-          <p className="settings-hint">
-            配置后模型可调用 a2aDiscover / a2aCall 与对端通信；无对端时这几个工具不会挂载，不耗 token。
-          </p>
-          <div className="settings-memory__row">
+        <p className="settings-hint">
+          配置后模型可调用 a2aDiscover / a2aCall 与对端通信；无对端时这几个工具不会挂载。
+        </p>
+        <div className="settings-a2a__form">
+          <label className="settings-field settings-a2a__field--name">
+            <span>对端名</span>
             <input
-              className="settings-input"
-              placeholder="对端名"
+              placeholder="如 partner-agent"
               value={outName}
               onChange={(e) => setOutName(e.target.value)}
             />
+          </label>
+          <label className="settings-field">
+            <span>端点 URL</span>
             <input
-              className="settings-input"
-              placeholder="端点 URL（如 http://127.0.0.1:9000/a2a）"
+              placeholder="http://127.0.0.1:9000/a2a"
               value={outUrl}
               onChange={(e) => setOutUrl(e.target.value)}
             />
-          </div>
-          <div className="settings-memory__row">
+          </label>
+          <label className="settings-field settings-a2a__field--token">
+            <span>对端 token（可选）</span>
             <input
-              className="settings-input"
-              placeholder="对端 token（可选）"
+              type="password"
+              autoComplete="off"
+              placeholder="对端签发的 token"
               value={outToken}
               onChange={(e) => setOutToken(e.target.value)}
             />
-            <button
-              className="settings-btn"
-              disabled={busy || !outName.trim() || !outUrl.trim()}
-              onClick={() => void doUpsertOutbound()}
-            >
-              保存对端
-            </button>
-          </div>
-          {outboundPeers.length > 0 && (
-            <ul className="settings-skill__list">
-              {outboundPeers.map((p) => (
-                <li className="settings-skill__item" key={p.name}>
-                  <div className="settings-skill__main">
-                    <div className="settings-skill__head">
-                      <span className="settings-memory__meta">{p.name}</span>
-                      <code className="settings-shell__cmd">{p.url}</code>
-                    </div>
-                  </div>
-                  <button className="settings-btn" onClick={() => void doDeleteOutbound(p.name)}>
+          </label>
+          <button
+            className="settings-btn settings-btn--primary"
+            disabled={busy || !outName.trim() || !outUrl.trim()}
+            onClick={() => void doUpsertOutbound()}
+          >
+            保存对端
+          </button>
+        </div>
+        {outboundPeers.length > 0 ? (
+          <ul className="settings-list">
+            {outboundPeers.map((p) => (
+              <li className="settings-item" key={p.name}>
+                <div className="settings-item__main">
+                  <span className="settings-item__title">{p.name}</span>
+                  <span className="settings-item__meta"><code className="settings-shell__cmd">{p.url}</code></span>
+                </div>
+                <div className="settings-item__actions">
+                  <button type="button" className="settings-btn settings-btn--danger" onClick={() => void doDeleteOutbound(p.name)}>
                     删除
                   </button>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="settings-hint settings-a2a__empty">还没有出站对端，填写对端名和端点后保存。</p>
+        )}
+      </section>
     </div>
   )
 }

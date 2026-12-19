@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import SettingsModelTab from './SettingsModelTab'
 import SettingsMemoryTab from './SettingsMemoryTab'
 import SettingsSkillTab from './SettingsSkillTab'
@@ -33,12 +33,21 @@ const TABS = [
 
 type TabKey = (typeof TABS)[number]['key']
 
+const SETTINGS_HASH = '#/settings/'
+
+/** 从 hash 读当前 Tab（#/settings/web → web）；没有或不认识则返回 null */
+function tabFromHash(): TabKey | null {
+  if (!window.location.hash.startsWith(SETTINGS_HASH)) return null
+  const key = window.location.hash.slice(SETTINGS_HASH.length).split(/[/?#]/)[0]
+  return (TABS as readonly { key: string }[]).some((t) => t.key === key) ? (key as TabKey) : null
+}
+
 /** 分类分组：分类栏里按「管什么」归堆，比 12 项平铺好扫 */
 const GROUPS: { title: string; icon: TabIcon; keys: TabKey[] }[] = [
   { title: '常规', icon: 'Sliders', keys: ['interface', 'model', 'memory'] },
-  { title: '能力', icon: 'Plug', keys: ['mcp', 'skill', 'shell', 'hooks'] },
+  { title: '能力', icon: 'GridSquare', keys: ['mcp', 'skill', 'shell', 'hooks'] },
   { title: '连接', icon: 'Share', keys: ['channel', 'cron', 'web', 'media'] },
-  { title: '系统', icon: 'Server', keys: ['runtime'] },
+  { title: '系统', icon: 'Settings', keys: ['runtime'] },
 ]
 
 const META_OF = Object.fromEntries(TABS.map((t) => [t.key, t])) as Record<TabKey, (typeof TABS)[number]>
@@ -50,7 +59,23 @@ export default function SettingsPage({ onToggleSidebar, sidebarToggleLabel }: {
   onToggleSidebar: () => void
   sidebarToggleLabel: string
 }) {
-  const [tab, setTab] = useState<TabKey>('model')
+  const [tab, setTab] = useState<TabKey>(() => tabFromHash() ?? 'model')
+
+  // 刷新/直链/前进后退：hash 里的 Tab 变了就切过去（点 Tab 走 pickTab 写 hash，再回到这里）
+  useEffect(() => {
+    const apply = () => {
+      const key = tabFromHash()
+      if (key) setTab(key)
+    }
+    window.addEventListener('hashchange', apply)
+    return () => window.removeEventListener('hashchange', apply)
+  }, [])
+
+  // 点 Tab 写 hash：带 Tab 的地址刷新后回到原页，浏览器前进/后退能在 Tab 间走
+  const pickTab = useCallback((key: TabKey) => {
+    const target = SETTINGS_HASH + key
+    if (window.location.hash !== target) window.location.hash = target
+  }, [])
 
   return (
     <div className="settings-page">
@@ -85,7 +110,7 @@ export default function SettingsPage({ onToggleSidebar, sidebarToggleLabel }: {
                   type="button"
                   className={`settings-tab-btn ${tab === key ? 'active' : ''}`}
                   aria-current={tab === key ? 'page' : undefined}
-                  onClick={() => setTab(key)}
+                  onClick={() => pickTab(key)}
                 >
                   <TabIcon />
                   <span>{META_OF[key].label}</span>

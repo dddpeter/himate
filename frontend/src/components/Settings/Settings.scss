@@ -67,6 +67,13 @@
   scrollbar-width: thin;
 }
 
+/* 分组内的分类项上下留一档间距（横排模式下 display:contents，间距由 .settings-nav 的 gap 出） */
+.settings-nav__group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
 /* 分组之间用细线分隔：线本身就是分组信息 */
 .settings-nav__group + .settings-nav__group {
   margin: var(--space-3) var(--space-1) 0;
@@ -99,6 +106,7 @@
   font-family: inherit;
   font-size: var(--text-sm);
   text-align: left;
+  margin-left: 15px;
   padding: 0 var(--space-2) 0 6px;
   cursor: pointer;
   border-radius: var(--radius);
@@ -164,7 +172,7 @@
   .settings-nav__group + .settings-nav__group { margin: 0; padding-top: 0; border-top: none; }
   .settings-nav__title { display: none; }
 
-  .settings-tab-btn { width: auto; flex: none; border-radius: var(--radius-full); }
+  .settings-tab-btn { width: auto; flex: none; margin-left: 0; border-radius: var(--radius-full); }
 
   .settings-page__body { padding: 0 var(--space-4) var(--space-5) 0; }
 }
@@ -410,6 +418,45 @@
   border-color: color-mix(in srgb, var(--color-primary) 35%, transparent);
 }
 
+/* ---- 卡片式表单（模型档案 / 提供商编辑）：收进分区卡，字段排等宽三列，
+   说明行、勾选项、操作行独占整行；说明文字仍在标签里（表单结构不动） ---- */
+.settings-card-form {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: start;
+  gap: var(--space-3) var(--space-4);
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius-lg);
+}
+
+.settings-card-form > * { grid-column: 1 / -1; }
+.settings-card-form > label:not(.settings-check) { grid-column: auto; }
+.settings-card-form > label > input,
+.settings-card-form > label > select { width: 100%; min-width: 0; }
+
+/* 勾选项：凹槽行 + 顶对齐，不再是一串原生小方块 */
+.settings-card-form .settings-check {
+  padding: 8px 12px;
+  background: var(--color-bg);
+  border-radius: var(--radius);
+  line-height: 1.5;
+  cursor: pointer;
+}
+
+.settings-card-form .settings-check input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 2px 0 0;
+  accent-color: var(--color-primary);
+}
+
+@container (max-width: 760px) {
+  .settings-card-form { grid-template-columns: minmax(0, 1fr); }
+}
+
 /* 导入向导与高级设置 */
 .settings-list--scroll {
   max-height: 300px;
@@ -516,10 +563,17 @@
 .settings-memory__path { margin: 0; font-size: var(--text-xs); color: var(--color-faint); font-family: var(--font-mono, ui-monospace, monospace); }
 .settings-path { margin: 0; font-size: var(--text-xs); color: var(--color-faint); word-break: break-all; }
 
+/* 用户画像：固定约 10 行（行高 1.6 × 12px ≈ 19px）；长期记忆仍用默认的大高度 */
+.settings-memory__area.settings-memory__area--user {
+  min-height: 212px;
+  max-height: 360px;
+}
+
 .settings-memory__area {
   width: 100%;
-  min-height: 120px;
-  max-height: 260px;
+  /* 记忆正文通常十几行：默认高度给足，少靠拖拽（2026-12-19 用户反馈「输入框可以高一些」） */
+  min-height: 280px;
+  max-height: 560px;
   resize: vertical;
   padding: 8px 10px;
   font-size: var(--text-xs);
@@ -747,6 +801,88 @@
   flex: 1 1 0;
   min-width: 0;
 }
+
+/* ---- A2A 三卡（接入概览 / 入站对端凭证 / 出站对端） ---- */
+
+/* 概览：定义表——左标签右值，行间细线，不再每项一张深色面行 */
+.settings-a2a__facts {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-a2a__facts > div {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  align-items: baseline;
+  gap: var(--space-3);
+  padding: 7px 0;
+  border-bottom: 1px solid var(--color-border-light);
+}
+
+.settings-a2a__facts > div:last-child { border-bottom: none; }
+
+.settings-a2a__facts dt {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.settings-a2a__facts dd {
+  margin: 0;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+/* 接入说明默认折叠：长段协议细节不挤在卡片正文里 */
+.settings-a2a__notes summary {
+  font-size: var(--text-xs);
+  color: var(--color-faint);
+  cursor: pointer;
+  user-select: none;
+}
+
+.settings-a2a__notes summary:hover { color: var(--color-text-secondary); }
+.settings-a2a__notes[open] summary { margin-bottom: var(--space-2); color: var(--color-text-secondary); }
+.settings-a2a__notes .settings-hint { line-height: 1.7; }
+
+/* 表单行：字段带标签、底对齐，主操作按钮靠在行尾 */
+.settings-a2a__form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.settings-a2a__form .settings-field { flex: 1 1 180px; }
+
+.settings-a2a__field--rate { flex: 0 1 180px !important; }
+
+.settings-a2a__field--rate .settings-input-wrap {
+  display: flex;
+  flex: none;
+  width: 100%;
+}
+
+.settings-a2a__field--name { flex: 0 1 200px !important; }
+.settings-a2a__field--token { flex: 1 1 200px !important; }
+
+/* 一次性 token 回执：凹槽条 + 等宽全文 + 复制键 */
+.settings-a2a__token {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding: 8px 12px;
+  background: var(--color-bg);
+  border: 1px solid var(--color-border-light);
+  border-radius: var(--radius);
+}
+
+.settings-a2a__token .settings-shell__cmd { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.settings-a2a__token .settings-btn { flex: none; }
+
+.settings-a2a__empty { color: var(--color-faint); }
 
 /* 结果反馈行：折叠/展开都固定在卡片底部 */
 .settings-channel__feedback { margin: 0; }
@@ -1092,6 +1228,8 @@
 }
 .settings-mcp__chevron--open { transform: rotate(90deg); }
 /* 名称行内的命令/地址：带底色的小 tag（与工具 chip 同配方），占满标签之后的余量，超长单行省略 */
+.settings-mcp__card-toggle .settings-skill__name { flex: none; max-width: 40%; }
+
 .settings-mcp__cmd {
   flex: 0 1 auto;
   min-width: 0;
@@ -1398,6 +1536,13 @@
   margin: 0;
 }
 
+/* 自定义 shell 路径：字段带标签后与右侧按钮底对齐 */
+.settings-shell__dir-input:has(> .settings-field > span) { align-items: flex-end; }
+
+/* 允许的工作目录：单条路径的行收紧，一屏能多看几条 */
+.settings-shell__dirs { gap: 2px; }
+.settings-shell__dirs .settings-skill__item { padding: 6px 12px; }
+
 /* 执行历史：右侧清空按钮 + 底部展开更多 */
 .settings-shell__history-head {
   display: flex;
@@ -1453,7 +1598,8 @@
   min-width: 0;
 }
 
-.settings-runtime__row:first-of-type { border-top: none; }
+.settings-runtime__row:first-of-type,
+.settings-memory__head + .settings-runtime__row { border-top: none; }
 
 .settings-runtime__label {
   flex: none;
@@ -1505,6 +1651,101 @@
   padding: 2px 0;
 }
 .settings-runtime__files code { word-break: break-all; }
+
+/* ---- 运行环境 · Agent 参数：按主题分组，字段排网格，说明放字段下方 ---- */
+.settings-agent__group { display: flex; flex-direction: column; gap: var(--space-2); }
+
+.settings-agent__group-title {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.settings-agent__grid {
+  display: grid;
+  /* 固定三列：各组的控件等宽。auto-fit 会按组内项数变列数，控件长短不一 */
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+}
+
+@container (max-width: 760px) {
+  .settings-agent__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+@container (max-width: 520px) {
+  .settings-agent__grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.settings-agent__field { min-width: 0; }
+
+.settings-agent__name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+.settings-agent__tag {
+  flex: none;
+  font-style: normal;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  padding: 0 6px;
+  border-radius: var(--radius-full);
+  color: var(--color-faint);
+  background: var(--color-surface-2);
+}
+
+.settings-agent__hint {
+  font-size: calc(var(--ui-font-size, 12px) * 11 / 12);
+  line-height: 1.5;
+  /* 淡主题色：与灰色标签区分，随主题变色 */
+  color: color-mix(in oklch, var(--color-primary) 55%, var(--color-muted));
+}
+.settings-agent__field .settings-input-wrap { display: flex; flex: none; width: 100%; }
+
+/* ---- 卡片头右侧的开关：说明 + 开关并排，不再让开关单独占一行 ---- */
+.settings-head-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-3);
+  flex: none;
+}
+
+.settings-head-switch .settings-memory__meta { white-space: nowrap; }
+.settings-memory__head:has(.settings-head-switch) { align-items: center; }
+
+/* ---- 联网 Tab ---- */
+/* 顶部工具条里的开关状态：正文色（settings-memory__meta 是右对齐的小灰字，不适合陈述状态） */
+.settings-status-text,
+.settings-web__status {
+  font-size: var(--text-sm);
+  color: var(--color-text);
+}
+
+.settings-web__actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+/* 输入框与按钮同一行：输入框吃掉余量，按钮固定宽 */
+.settings-web__inline {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
+.settings-web__inline .settings-field { flex: 1; min-width: 0; }
+.settings-web__inline .settings-btn { flex: none; }
+
+/* 开关行文字：与字段同档，说明靠左 */
+.settings-agent__switch-text { min-width: 0; }
+.settings-agent__switch-text > div { font-size: var(--text-sm); font-weight: 500; color: var(--color-text); }
+.settings-agent__switch-text .settings-memory__meta { text-align: left; }
+
 
 @media (max-width: 768px) {
   .settings-runtime__label { width: 72px; }

@@ -132,13 +132,19 @@ export default function SettingsHooksTab() {
           </ul>
           {status.userConfig && <pre className="settings-hooks__raw">{status.userConfig}</pre>}
           {status.projectConfig && <pre className="settings-hooks__raw">{status.projectConfig}</pre>}
-          <p className="settings-hint">
-            5 个事件：SessionStart（会话首回合注入上下文）/ UserPromptSubmit（消息门禁与注入）/
-            PreToolUse（工具调用前拦截：deny 拒绝、ask 弹确认卡）/ PostToolUse（调用后审计，deny 不生效）/
-            Stop（回合结束通知，notify-only）。命令经 stdin 收官方 payload，exit 2 = deny，
-            stdout JSON 的 permissionDecision = allow/deny/ask，additionalContext 注入对话上下文；
-            多 hook 串行执行，决策按 deny &gt; ask &gt; allow 合并。
-          </p>
+          <details className="settings-a2a__notes">
+            <summary>事件与决策规则</summary>
+            <p className="settings-hint">
+              5 个事件：SessionStart（会话首回合注入上下文）/ UserPromptSubmit（消息门禁与注入）/
+              PreToolUse（工具调用前拦截：deny 拒绝、ask 弹确认卡）/ PostToolUse（调用后审计，deny 不生效）/
+              Stop（回合结束通知，notify-only）。命令经 stdin 收官方 payload，exit 2 = deny，
+              stdout JSON 的 permissionDecision = allow/deny/ask，additionalContext 注入对话上下文；
+              多 hook 串行执行，决策按 deny &gt; ask &gt; allow 合并。
+            </p>
+            <p className="settings-hint">
+              rank：deny 拦截 / ask 人工确认 / allow 放行 / none 无决策；Stop 的 continue:false 目前仅记录不改变收尾（notify-only）。
+            </p>
+          </details>
         </div>
       )}
 
@@ -163,15 +169,17 @@ export default function SettingsHooksTab() {
         {(testEvent === 'PreToolUse' || testEvent === 'PostToolUse') && (
           <div className="settings-shell__dir-input">
             <label className="settings-field">
+              <span>工具名</span>
               <input
-                placeholder="工具名，如 executeCommand"
+                placeholder="如 executeCommand"
                 value={testSubject}
                 onChange={(e) => setTestSubject(e.target.value)}
               />
             </label>
             <label className="settings-field">
+              <span>工具入参（JSON）</span>
               <input
-                placeholder='工具入参 JSON，如 {"command":"ls /tmp"}'
+                placeholder='如 {"command":"ls /tmp"}'
                 value={testInput}
                 onChange={(e) => setTestInput(e.target.value)}
               />
@@ -181,8 +189,9 @@ export default function SettingsHooksTab() {
         {testEvent === 'UserPromptSubmit' && (
           <div className="settings-shell__dir-input">
             <label className="settings-field">
+              <span>模拟用户消息</span>
               <input
-                placeholder="模拟用户消息"
+                placeholder="如：帮我把这个文件改名"
                 value={testPrompt}
                 onChange={(e) => setTestPrompt(e.target.value)}
               />
@@ -212,9 +221,6 @@ export default function SettingsHooksTab() {
             )}
           </div>
         )}
-        <p className="settings-hint">
-          rank：deny 拦截 / ask 人工确认 / allow 放行 / none 无决策；Stop 的 continue:false 目前仅记录不改变收尾（notify-only）。
-        </p>
       </div>
 
       {error && <p className="settings-error">{error}</p>}

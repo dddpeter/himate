@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import {
   fetchAgentTuning,
   fetchAutoStartStatus,
@@ -285,6 +285,18 @@ function PathRow({ label, entry, hint }: { label: string; entry: PathEntry; hint
   )
 }
 
+/** 键值行：与 PathRow 同一条标签列，纯文本事实（端口/版本/资源等）用它对齐成表。 */
+function FactRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="settings-runtime__row">
+      <span className="settings-runtime__label">{label}</span>
+      <div className="settings-runtime__value">
+        <span className="settings-runtime__line">{children}</span>
+      </div>
+    </div>
+  )
+}
+
 /**
  * 运行环境 Tab：当前进程的 Java/OS 信息 + 数据库、记忆文件、上传目录、本地命令目录、
  * 日志目录、技能目录、MCP 配置的真实绝对路径，并支持切换日志输出目录与开机自启。
@@ -499,13 +511,13 @@ export default function SettingsRuntimeTab() {
           <span className="settings-memory__title">应用</span>
           <span className="settings-memory__meta">{app.name} v{app.version}</span>
         </div>
-        <p className="settings-runtime__line">
-          端口 {app.port} · 已运行 {formatUptime(app.uptimeSeconds)} · PID {app.pid}
-          {app.profile ? ` · profile ${app.profile}` : ''}
-        </p>
-        <p className="settings-runtime__line">
-          {app.buildTime ? `构建时间 ${app.buildTime}` : '源码运行（未打包，版本为占位值）'}
-        </p>
+        <FactRow label="端口">{app.port}</FactRow>
+        <FactRow label="已运行">{formatUptime(app.uptimeSeconds)}</FactRow>
+        <FactRow label="进程 PID">{app.pid}</FactRow>
+        {app.profile && <FactRow label="profile">{app.profile}</FactRow>}
+        <FactRow label="构建">
+          {app.buildTime ? app.buildTime : '源码运行（未打包，版本为占位值）'}
+        </FactRow>
       </div>
 
       <DependencyHealthCard />
@@ -601,10 +613,10 @@ export default function SettingsRuntimeTab() {
           <span className="settings-memory__title">Java 运行时</span>
           <span className="settings-memory__meta">{java.version}</span>
         </div>
-        <p className="settings-runtime__line">{java.vendor} · {java.vmName}</p>
-        <p className="settings-runtime__line">
+        <FactRow label="虚拟机">{java.vendor} · {java.vmName}</FactRow>
+        <FactRow label="资源">
           {java.availableProcessors} 核 · 堆 {java.usedMemoryMb}MB / {java.maxMemoryMb}MB · 编码 {java.charset || '—'}
-        </p>
+        </FactRow>
         <PathRow label="JAVA_HOME" entry={{ path: java.home, exists: true }} />
         <PathRow label="临时目录" entry={{ path: java.tmpDir, exists: true }} />
       </div>
@@ -614,7 +626,8 @@ export default function SettingsRuntimeTab() {
           <span className="settings-memory__title">系统</span>
           <span className="settings-memory__meta">{os.arch}</span>
         </div>
-        <p className="settings-runtime__line">{os.name} {os.version} · 用户 {os.userName}</p>
+        <FactRow label="版本">{os.name} {os.version}</FactRow>
+        <FactRow label="用户">{os.userName}</FactRow>
         <PathRow label="用户目录" entry={{ path: os.userHome, exists: true }} />
         <PathRow label="工作目录" entry={{ path: os.userDir, exists: true }} />
       </div>
@@ -724,152 +737,185 @@ export default function SettingsRuntimeTab() {
             <span className="settings-memory__title">Agent 参数</span>
             <span className="settings-memory__meta">保存后下一轮对话/研究即生效，无需重启</span>
           </div>
-          {Object.entries(tuning.temperatures).map(([key, t]) => (
-            <label className="settings-field" key={key}>
-              <span>
-                温度 · {TEMP_LABEL[key] ?? key}
-                {t.source === 'db' ? '' : '（出厂默认）'}
-              </span>
-              <input
-                type="number"
-                min={0}
-                max={2}
-                step={0.1}
-                value={tempDraft[key] ?? String(t.value)}
-                onChange={(e) => setTempDraft({ ...tempDraft, [key]: e.target.value })}
-                disabled={tuningBusy}
-              />
-            </label>
-          ))}
-          <label className="settings-field">
-            <span>
-              研究搜索预算（每会话最多搜索次数）
-              {tuning.researchMaxSearchesSource === 'db' ? '' : '（出厂默认）'}
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={50}
-              value={maxSearchesDraft}
-              onChange={(e) => setMaxSearchesDraft(e.target.value)}
-              disabled={tuningBusy}
-            />
-          </label>
-          <label className="settings-field">
-            <span>
-              工具轮数预算 · 聊天链路（模型↔工具往返上限，耗尽后可发「继续」接着做）
-              {tuning.chatRoundTripsSource === 'db' ? '' : '（出厂默认）'}
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={999}
-              value={chatRoundTripsDraft}
-              onChange={(e) => setChatRoundTripsDraft(e.target.value)}
-              disabled={tuningBusy}
-            />
-          </label>
-          <label className="settings-field">
-            <span>
-              工具轮数预算 · 研究链路（多步调研轮数需求更大）
-              {tuning.researchRoundTripsSource === 'db' ? '' : '（出厂默认）'}
-            </span>
-            <input
-              type="number"
-              min={1}
-              max={999}
-              value={researchRoundTripsDraft}
-              onChange={(e) => setResearchRoundTripsDraft(e.target.value)}
-              disabled={tuningBusy}
-            />
-          </label>
-          <label className="settings-field">
-            <span>
-              意图分类模型（无工具单轮小请求，轻量非推理档可省主模型 prefill）
-              {tuning && (tuning.classifyProfileId ?? '') === '' ? '（当前跟随默认档案）' : ''}
-            </span>
-            <select
-              value={classifyProfileDraft}
-              disabled={tuningBusy}
-              onChange={(e) => setClassifyProfileDraft(e.target.value)}
-            >
-              <option value="">跟随默认档案</option>
-              {profileOptions.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                  {p.model ? ` · ${p.model}` : ''}
-                </option>
+          {/* 采样温度 */}
+          <div className="settings-agent__group">
+            <p className="settings-agent__group-title">采样温度</p>
+            <div className="settings-agent__grid">
+              {Object.entries(tuning.temperatures).map(([key, t]) => (
+                <label className="settings-field settings-agent__field" key={key}>
+                  <span className="settings-agent__name">
+                    {TEMP_LABEL[key] ?? key}
+                    {t.source !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+                  </span>
+                  <input
+                    type="number"
+                    min={0}
+                    max={2}
+                    step={0.1}
+                    value={tempDraft[key] ?? String(t.value)}
+                    onChange={(e) => setTempDraft({ ...tempDraft, [key]: e.target.value })}
+                    disabled={tuningBusy}
+                  />
+                </label>
               ))}
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>
-              分类器思考强度（分类只需意图标签，关闭思考可省 1-2 秒）
-            </span>
-            <select
-              value={classifyEffortDraft}
-              disabled={tuningBusy}
-              onChange={(e) => setClassifyEffortDraft(e.target.value)}
-            >
-              <option value="">不设置（走模型默认）</option>
-              <option value="none">关闭思考</option>
-              <option value="minimal">极低</option>
-              <option value="low">低</option>
-              <option value="medium">中</option>
-              <option value="high">高</option>
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>
-              默认推理强度（会话未显式选择时生效；实测 low 比不设省 5-6 倍思考量）
-            </span>
-            <select
-              value={defaultEffortDraft}
-              disabled={tuningBusy}
-              onChange={(e) => setDefaultEffortDraft(e.target.value)}
-            >
-              <option value="">不设置（走上游默认）</option>
-              <option value="none">关闭思考</option>
-              <option value="minimal">极低</option>
-              <option value="low">低</option>
-              <option value="medium">中</option>
-              <option value="high">高</option>
-            </select>
-          </label>
-          <label className="settings-field">
-            <span>
-              采样惩罚 · frequency（重复 token 被惩罚，降低复读概率；OpenAI 兼容协议有效，改后需重启生效）
-              {tuning && (tuning.frequencyPenaltySource ?? '') === 'db' ? '' : '（未设置，走上游默认）'}
-            </span>
-            <input
-              type="number"
-              min={-2}
-              max={2}
-              step={0.1}
-              placeholder="-2.0 ~ 2.0，留空不设置"
-              value={freqPenaltyDraft}
-              onChange={(e) => setFreqPenaltyDraft(e.target.value)}
-              disabled={tuningBusy}
-            />
-          </label>
-          <label className="settings-field">
-            <span>
-              采样惩罚 · presence（已出现 token 整体抑制，与 frequency 互补）
-              {tuning && (tuning.presencePenaltySource ?? '') === 'db' ? '' : '（未设置，走上游默认）'}
-            </span>
-            <input
-              type="number"
-              min={-2}
-              max={2}
-              step={0.1}
-              placeholder="-2.0 ~ 2.0，留空不设置"
-              value={presPenaltyDraft}
-              onChange={(e) => setPresPenaltyDraft(e.target.value)}
-              disabled={tuningBusy}
-            />
-          </label>
+            </div>
+          </div>
+
+          {/* 预算 */}
+          <div className="settings-agent__group">
+            <p className="settings-agent__group-title">预算</p>
+            <div className="settings-agent__grid">
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">
+                  研究搜索预算
+                  {tuning.researchMaxSearchesSource !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+                </span>
+                <span className="settings-input-wrap">
+                  <input
+                    className="settings-input"
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={maxSearchesDraft}
+                    onChange={(e) => setMaxSearchesDraft(e.target.value)}
+                    disabled={tuningBusy}
+                  />
+                  <span className="settings-input-unit" aria-hidden="true">次/会话</span>
+                </span>
+                <span className="settings-hint settings-agent__hint">每会话最多联网搜索次数</span>
+              </label>
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">
+                  聊天工具轮数
+                  {tuning.chatRoundTripsSource !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={chatRoundTripsDraft}
+                  onChange={(e) => setChatRoundTripsDraft(e.target.value)}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-hint settings-agent__hint">模型与工具往返上限，耗尽后可发「继续」接着做</span>
+              </label>
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">
+                  研究工具轮数
+                  {tuning.researchRoundTripsSource !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={999}
+                  value={researchRoundTripsDraft}
+                  onChange={(e) => setResearchRoundTripsDraft(e.target.value)}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-hint settings-agent__hint">多步调研的轮数需求更大</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 意图分类 */}
+          <div className="settings-agent__group">
+            <p className="settings-agent__group-title">意图分类</p>
+            <div className="settings-agent__grid">
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">意图分类模型</span>
+                <select
+                  value={classifyProfileDraft}
+                  disabled={tuningBusy}
+                  onChange={(e) => setClassifyProfileDraft(e.target.value)}
+                >
+                  <option value="">跟随默认档案</option>
+                  {profileOptions.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.model ? ` · ${p.model}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <span className="settings-hint settings-agent__hint">无工具的单轮小请求，用轻量非推理档可省主模型 prefill</span>
+              </label>
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">分类器思考强度</span>
+                <select
+                  value={classifyEffortDraft}
+                  disabled={tuningBusy}
+                  onChange={(e) => setClassifyEffortDraft(e.target.value)}
+                >
+                  <option value="">不设置（走模型默认）</option>
+                  <option value="none">关闭思考</option>
+                  <option value="minimal">极低</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </select>
+                <span className="settings-hint settings-agent__hint">分类只需意图标签，关闭思考可省 1-2 秒</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 推理与采样 */}
+          <div className="settings-agent__group">
+            <p className="settings-agent__group-title">推理与采样</p>
+            <div className="settings-agent__grid">
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">默认推理强度</span>
+                <select
+                  value={defaultEffortDraft}
+                  disabled={tuningBusy}
+                  onChange={(e) => setDefaultEffortDraft(e.target.value)}
+                >
+                  <option value="">不设置（走上游默认）</option>
+                  <option value="none">关闭思考</option>
+                  <option value="minimal">极低</option>
+                  <option value="low">低</option>
+                  <option value="medium">中</option>
+                  <option value="high">高</option>
+                </select>
+                <span className="settings-hint settings-agent__hint">会话未显式选择时生效</span>
+              </label>
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">
+                  采样惩罚 · frequency
+                  {(tuning.frequencyPenaltySource ?? '') !== 'db' && <em className="settings-agent__tag">未设置</em>}
+                </span>
+                <input
+                  type="number"
+                  min={-2}
+                  max={2}
+                  step={0.1}
+                  placeholder="-2.0 ~ 2.0，留空不设置"
+                  value={freqPenaltyDraft}
+                  onChange={(e) => setFreqPenaltyDraft(e.target.value)}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-hint settings-agent__hint">惩罚重复 token，降低复读概率；改后需重启生效</span>
+              </label>
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">
+                  采样惩罚 · presence
+                  {(tuning.presencePenaltySource ?? '') !== 'db' && <em className="settings-agent__tag">未设置</em>}
+                </span>
+                <input
+                  type="number"
+                  min={-2}
+                  max={2}
+                  step={0.1}
+                  placeholder="-2.0 ~ 2.0，留空不设置"
+                  value={presPenaltyDraft}
+                  onChange={(e) => setPresPenaltyDraft(e.target.value)}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-hint settings-agent__hint">抑制已出现过的 token，与 frequency 互补</span>
+              </label>
+            </div>
+          </div>
+
           <div className="settings-shell__switch-row">
-            <div>
+            <div className="settings-agent__switch-text">
               <div>长任务自动续跑</div>
               <span className="settings-memory__meta">
                 预算耗尽后自动补发「继续」接着做（最多 5 段）；关闭时提示手动继续。保存后下次预算耗尽生效

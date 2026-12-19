@@ -198,7 +198,9 @@ export default function ChatWindow() {
       : v === 'stats'
         ? '#/stats'
         : v === 'settings'
-          ? '#/settings'
+          ? window.location.hash.startsWith('#/settings/')
+            ? window.location.hash
+            : '#/settings'
           : st.draft && st.draft.id === st.sessionId
           ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
           : `#/chat/${encodeURIComponent(st.sessionId)}`

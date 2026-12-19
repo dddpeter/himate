@@ -220,12 +220,12 @@ export default function SettingsShellTab() {
               <span className="settings-switch__thumb" />
             </span>
           </button>
-          <span className="settings-memory__meta">
+          <span className="settings-status-text">
             {status === null
               ? '加载中…'
               : status.allowed
-                ? `总闸已开启 · 模式：${MODE_LABEL[status.mode] || status.mode}`
-                : '总闸已关闭（模型不可执行命令）'}
+                ? `本地命令已开启，模式：${MODE_LABEL[status.mode] || status.mode}`
+                : '本地命令已关闭，模型不能执行命令'}
           </span>
         </div>
         <button type="button" className="settings-btn" onClick={() => { void load(); void loadHistory(); void fetchTerminalStatus().then((t) => setTerminalEnabledState(t ? t.enabled : null)) }}>
@@ -249,11 +249,11 @@ export default function SettingsShellTab() {
               <span className="settings-switch__thumb" />
             </span>
           </button>
-          <span className="settings-memory__meta">
+          <span className="settings-status-text">
             {terminalEnabled === null
               ? '加载中…'
               : terminalEnabled
-                ? '内嵌终端已启用 · 顶栏终端按钮可用'
+                ? '内嵌终端已启用，顶栏终端按钮可用'
                 : '内嵌终端已关闭（默认开启，此处手动关闭）'}
           </span>
         </div>
@@ -317,8 +317,9 @@ export default function SettingsShellTab() {
             </div>
             <div className="settings-shell__dir-input">
               <label className="settings-field">
+                <span>自定义路径</span>
                 <input
-                  placeholder="自定义可执行文件路径，例如 C:\Program Files\Git\bin\bash.exe"
+                  placeholder="如 C:\Program Files\Git\bin\bash.exe"
                   value={shellPath}
                   onChange={(e) => setShellPath(e.target.value)}
                   onKeyDown={(e) => {
@@ -352,7 +353,7 @@ export default function SettingsShellTab() {
                 {dirDraft.length} 个{dirsDirty ? ' · 未保存' : ''}
               </span>
             </div>
-            <ul className="settings-skill__list">
+            <ul className="settings-skill__list settings-shell__dirs">
               {dirDraft.map((dir) => (
                 <li key={dir} className="settings-skill__item">
                   <div className="settings-skill__main">

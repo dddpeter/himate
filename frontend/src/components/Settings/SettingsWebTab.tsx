@@ -178,12 +178,12 @@ export default function SettingsWebTab() {
               <span className="settings-switch__thumb" />
             </span>
           </button>
-          <span className="settings-memory__meta">
+          <span className="settings-web__status">
             {status === null
               ? '加载中…'
               : status.fetch.enabled
-                ? `网页抓取已开启 · 每会话最多 ${status.fetch.maxFetches} 次`
-                : '网页抓取已关闭（模型不可抓取网页）'}
+                ? `网页抓取已开启，每会话最多 ${status.fetch.maxFetches} 次`
+                : '网页抓取已关闭，模型不能抓取网页'}
           </span>
         </div>
         <button type="button" className="settings-btn" onClick={() => void load()}>
@@ -203,11 +203,10 @@ export default function SettingsWebTab() {
           <div className="settings-memory__card">
             <div className="settings-memory__head">
               <span className="settings-memory__title">Jina Reader 降级</span>
-              <span className="settings-memory__meta">
-                {status.fetch.jinaEnabled ? '复杂页面经 r.jina.ai 转换' : '关闭：不向第三方发送 URL'}
-              </span>
-            </div>
-            <div className="settings-shell__switch-row">
+              <span className="settings-head-switch">
+                <span className="settings-memory__meta">
+                  {status.fetch.jinaEnabled ? '复杂页面经 r.jina.ai 转换' : '关闭，不向第三方发送 URL'}
+                </span>
               <button
                 type="button"
                 role="switch"
@@ -221,6 +220,7 @@ export default function SettingsWebTab() {
                   <span className="settings-switch__thumb" />
                 </span>
               </button>
+              </span>
             </div>
             <p className="settings-hint">
               直抓拿不到正文（JS 渲染/反爬/PDF）时，把网址发送给 r.jina.ai 由其云端转换成
@@ -262,11 +262,10 @@ export default function SettingsWebTab() {
             <div className="settings-memory__card">
               <div className="settings-memory__head">
                 <span className="settings-memory__title">SearXNG 连接</span>
-                <span className="settings-memory__meta">
-                  {searxng.enabled ? '已启用 · 下一轮搜索生效' : '已停用（改用 Tavily 或恢复启用）'}
-                </span>
-              </div>
-              <div className="settings-shell__switch-row">
+                <span className="settings-head-switch">
+                  <span className="settings-memory__meta">
+                    {searxng.enabled ? '已启用，下一轮搜索生效' : '已停用，改用 Tavily'}
+                  </span>
                 <button
                   type="button"
                   role="switch"
@@ -280,38 +279,48 @@ export default function SettingsWebTab() {
                     <span className="settings-switch__thumb" />
                   </span>
                 </button>
-                <span className="settings-memory__meta">启用 SearXNG 元搜索</span>
+                </span>
               </div>
-              <label className="settings-field">
-                <span>服务地址{searxng.baseUrlSource === 'db' ? '' : '（出厂默认）'}</span>
-                <input
-                  value={sxBaseUrl}
-                  placeholder="http://localhost:18080"
-                  onChange={(e) => setSxBaseUrl(e.target.value)}
-                  disabled={busy}
-                />
-              </label>
-              <label className="settings-field">
-                <span>搜索语言</span>
-                <input
-                  value={sxLanguage}
-                  placeholder="zh-CN"
-                  onChange={(e) => setSxLanguage(e.target.value)}
-                  disabled={busy}
-                />
-              </label>
-              <label className="settings-field">
-                <span>返回结果数（1-50）</span>
-                <input
-                  type="number"
-                  min={1}
-                  max={50}
-                  value={sxMax}
-                  onChange={(e) => setSxMax(e.target.value)}
-                  disabled={busy}
-                />
-              </label>
-              <div className="settings-shell__switch-row">
+              <div className="settings-agent__grid">
+                <label className="settings-field settings-agent__field">
+                  <span className="settings-agent__name">
+                    服务地址
+                    {searxng.baseUrlSource !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+                  </span>
+                  <input
+                    value={sxBaseUrl}
+                    placeholder="http://localhost:18080"
+                    onChange={(e) => setSxBaseUrl(e.target.value)}
+                    disabled={busy}
+                  />
+                  <span className="settings-hint settings-agent__hint">SearXNG 根地址，不带 /search</span>
+                </label>
+                <label className="settings-field settings-agent__field">
+                  <span className="settings-agent__name">搜索语言</span>
+                  <input
+                    value={sxLanguage}
+                    placeholder="zh-CN"
+                    onChange={(e) => setSxLanguage(e.target.value)}
+                    disabled={busy}
+                  />
+                  <span className="settings-hint settings-agent__hint">留空回退 zh-CN</span>
+                </label>
+                <label className="settings-field settings-agent__field">
+                  <span className="settings-agent__name">
+                    返回结果数
+                  </span>
+                  <input
+                    type="number"
+                    min={1}
+                    max={50}
+                    value={sxMax}
+                    onChange={(e) => setSxMax(e.target.value)}
+                    disabled={busy}
+                  />
+                  <span className="settings-hint settings-agent__hint">1–50 条</span>
+                </label>
+              </div>
+              <div className="settings-web__actions">
                 <button
                   type="button"
                   className="settings-btn settings-btn--primary"
@@ -340,9 +349,6 @@ export default function SettingsWebTab() {
               </div>
               {sxMsg && <p className="settings-ok">{sxMsg}</p>}
               {sxError && <p className="settings-error">{sxError}</p>}
-              <p className="settings-hint">
-                地址为 SearXNG 根地址（不带 /search）；留空语言回退 zh-CN。保存后下一轮搜索生效，无需重启。
-              </p>
             </div>
           )}
 
@@ -353,17 +359,18 @@ export default function SettingsWebTab() {
                 {status.search.tavilyConfigured ? '已配置' : '未配置'}
               </span>
             </div>
-            <label className="settings-field">
-              <span>API Key</span>
-              <input
-                type="password"
-                placeholder={status.search.tavilyConfigured ? '已保存（输入新 key 覆盖）' : 'tvly-…'}
-                value={apiKeyDraft}
-                onChange={(e) => setApiKeyDraft(e.target.value)}
-                disabled={busy}
-              />
-            </label>
-            <div className="settings-shell__switch-row">
+            <div className="settings-web__inline">
+              <label className="settings-field">
+                <span>API Key</span>
+                <input
+                  type="password"
+                  autoComplete="off"
+                  placeholder={status.search.tavilyConfigured ? '已保存，输入新 key 覆盖' : 'tvly-…'}
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.target.value)}
+                  disabled={busy}
+                />
+              </label>
               <button type="button" className="settings-btn settings-btn--primary" disabled={busy || !apiKeyDraft.trim()} onClick={() => void saveKey()}>
                 保存
               </button>

@@ -305,7 +305,7 @@ export default function SettingsModelTab() {
         <p className="settings-hint">
           提供商收纳协议、端点与凭证；模型挂靠在提供商下，改提供商凭证即对该提供商全部模型生效。
         </p>
-        <div className="settings-form">
+        <div className="settings-form settings-card-form">
           <label>
             名称（留空按端点自动识别）
             <input value={providerForm.name} onChange={(e) => setProviderForm({ ...providerForm, name: e.target.value })}
@@ -367,7 +367,7 @@ export default function SettingsModelTab() {
     const isHqai = isNewProvider && form.protocol === 'hqai'
     return (
       <div className="settings-tab">
-        <div className="settings-form">
+        <div className="settings-form settings-card-form">
           <label>
             提供商
             <select value={formProviderId} onChange={(e) => {
@@ -443,12 +443,14 @@ export default function SettingsModelTab() {
             <input value={form.model} onChange={(e) => setForm({ ...form, model: e.target.value })} placeholder="deepseek-chat" />
           </label>
           <label>
-            Max Tokens（最大输出；留空用服务端默认）
+            Max Tokens
             <input type="number" value={form.maxTokens ?? ''} onChange={(e) => setForm({ ...form, maxTokens: e.target.value ? Number(e.target.value) : undefined })} placeholder="留空=默认" />
+            <span className="settings-hint settings-agent__hint">最大输出，留空用服务端默认</span>
           </label>
           <label>
-            上下文窗口（tokens；留空则按端点 /models 探测，探测不到显示为估算）
+            上下文窗口
             <input type="number" value={form.contextWindow ?? ''} onChange={(e) => setForm({ ...form, contextWindow: e.target.value ? Number(e.target.value) : undefined })} placeholder="如 128000" />
+            <span className="settings-hint settings-agent__hint">单位 tokens，留空按端点探测，探测不到显示为估算</span>
           </label>
           {error && <p className="settings-error">{error}</p>}
           {testResult && (
