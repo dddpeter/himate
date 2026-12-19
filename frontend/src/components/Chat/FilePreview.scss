@@ -231,11 +231,15 @@
 /* 行号：比正文再小一档、主题主色（压 70% 免抢眼），行号槽带主题底衬。
    行号 span 的内联样式只有 display/minWidth/paddingRight/textAlign/userSelect，
    不含字号与颜色，故这里用类直接接管（无需 lineNumberStyle prop）。
-   不加 margin：底衬要连成一条竖槽，加了间隙就碎成一节节色块。 */
+   左右 padding 一致（各 6px）+ 文字居中：数字在槽内对中，不贴左缘也不偏右。
+   paddingRight/textAlign 库以行内样式给出，类选择器压不住，必须 !important。 */
 .file-preview__text .react-syntax-highlighter-line-number {
   font-size: var(--preview-lineno-font-size);
   color: var(--preview-lineno-color);
   background: var(--color-primary-light);
+  text-align: center !important;
+  padding-left: 6px;
+  padding-right: 6px !important;
 }
 
 /* 大文本降级视图（>64KB 跳过语法高亮）：等宽纯文本，配色随主题文本 token */
