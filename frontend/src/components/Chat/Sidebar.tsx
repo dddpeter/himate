@@ -41,7 +41,7 @@ function agoText(ts: number, now: number = Date.now()): string {
   return '超过 1 年'
 }
 
-/** 会话行尾的收尾间隔：自带 30s 自计时——SessionRow 是 memo，props 不变时不会因时间流逝重渲染 */
+/** 会话行尾的创建至今间隔：自带 30s 自计时——SessionRow 是 memo，props 不变时不会因时间流逝重渲染 */
 function SessionAgo({ ts }: { ts: number }) {
   const [, tick] = useReducer((n: number) => n + 1, 0)
   useEffect(() => {
@@ -63,7 +63,7 @@ function sessionTooltip(s: SessionMeta, projectName?: string): string {
     s.title,
     `${projectName ? `项目：${projectName}` : '未分组'} · ${count} 条消息`,
     lastPreview ? `最近：${lastPreview}` : '',
-    `更新：${relTime(s.updatedAt)}${s.createdAt ? ` · 创建于 ${fmtDateTime(s.createdAt)}` : ''}`,
+    `创建：${relTime(s.createdAt ?? s.updatedAt)}${s.createdAt ? ` · ${fmtDateTime(s.createdAt)}` : ''}`,
   ]
   return lines.filter(Boolean).join('\n')
 }
@@ -552,8 +552,8 @@ const SessionRow = memo(function SessionRow({
           </span>
         </button>
       )}
-      {/* 行尾（原 loading 位）：距上次运行收尾的间隔（访问/改名不再影响此时间）；绝对定位不进标题文字流 */}
-      <SessionAgo ts={s.runEndedAt ?? s.updatedAt} />
+      {/* 行尾（原 loading 位）：会话创建至今的间隔（不再随访问/改名/发消息变化）；绝对定位不进标题文字流 */}
+      <SessionAgo ts={s.createdAt ?? s.updatedAt} />
       {!renamingValue && (
         /* 行尾唯一入口 ⋯：打开根级操作菜单（重命名/移动/压缩/归档+确认态）。
            hover / 菜单打开 / 键盘聚焦时显形，占掉标题尾部 loading 的位置（2026-12-12） */
@@ -662,7 +662,7 @@ const RailSessionRow = memo(function RailSessionRow({
             <span className="sidebar__flyout-title">
               {variant !== 'archived' && <LiveIndicator on={live} done={done} />}
               <span className="sidebar__flyout-title-text">{s.title}</span>
-              {variant !== 'archived' && <SessionAgo ts={s.runEndedAt ?? s.updatedAt} />}
+              {variant !== 'archived' && <SessionAgo ts={s.createdAt ?? s.updatedAt} />}
             </span>
           </span>
         </button>
