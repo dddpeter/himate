@@ -331,6 +331,8 @@ export default function SettingsRuntimeTab() {
   const [presPenaltyDraft, setPresPenaltyDraft] = useState('')
   /** 意图分类模型档案草稿（''=跟随 default 档案）+ 档案清单供下拉 */
   const [classifyProfileDraft, setClassifyProfileDraft] = useState('')
+  /** 图片识别模型档案草稿（''=跟随当前会话模型） */
+  const [visionProfileDraft, setVisionProfileDraft] = useState('')
   const [profileOptions, setProfileOptions] = useState<{ id: string; name: string; model?: string }[]>([])
   /** 默认推理强度草稿（''=不设置，走上游默认） */
   const [defaultEffortDraft, setDefaultEffortDraft] = useState('')
@@ -363,6 +365,7 @@ export default function SettingsRuntimeTab() {
       setFreqPenaltyDraft(t.frequencyPenalty == null ? '' : String(t.frequencyPenalty))
       setPresPenaltyDraft(t.presencePenalty == null ? '' : String(t.presencePenalty))
       setClassifyProfileDraft(t.classifyProfileId ?? '')
+      setVisionProfileDraft(t.visionProfileId ?? '')
       setDefaultEffortDraft(t.defaultReasoningEffort ?? '')
       setClassifyEffortDraft(t.classifyReasoningEffort ?? '')
       setTempDraft((prev) => {
@@ -414,6 +417,7 @@ export default function SettingsRuntimeTab() {
       body.frequencyPenalty = freqPenaltyDraft.trim() === '' ? null : Number(freqPenaltyDraft)
       body.presencePenalty = presPenaltyDraft.trim() === '' ? null : Number(presPenaltyDraft)
       body.classifyProfileId = classifyProfileDraft
+      body.visionProfileId = visionProfileDraft
       body.defaultReasoningEffort = defaultEffortDraft
       body.classifyReasoningEffort = classifyEffortDraft
       const next = await putAgentTuning(body)
@@ -428,6 +432,7 @@ export default function SettingsRuntimeTab() {
       setFreqPenaltyDraft(next.frequencyPenalty == null ? '' : String(next.frequencyPenalty))
       setPresPenaltyDraft(next.presencePenalty == null ? '' : String(next.presencePenalty))
       setClassifyProfileDraft(next.classifyProfileId ?? '')
+      setVisionProfileDraft(next.visionProfileId ?? '')
       setDefaultEffortDraft(next.defaultReasoningEffort ?? '')
       setClassifyEffortDraft(next.classifyReasoningEffort ?? '')
       setTuningMsg('Agent 参数已保存，下一轮对话/研究生效')
@@ -853,6 +858,30 @@ export default function SettingsRuntimeTab() {
                   <option value="high">高</option>
                 </select>
                 <span className="settings-hint settings-agent__hint">分类只需意图标签，关闭思考可省 1-2 秒</span>
+              </label>
+            </div>
+          </div>
+
+          {/* 图片识别 */}
+          <div className="settings-agent__group">
+            <p className="settings-agent__group-title">图片识别</p>
+            <div className="settings-agent__grid">
+              <label className="settings-field settings-agent__field">
+                <span className="settings-agent__name">图片识别模型</span>
+                <select
+                  value={visionProfileDraft}
+                  disabled={tuningBusy}
+                  onChange={(e) => setVisionProfileDraft(e.target.value)}
+                >
+                  <option value="">跟随当前会话模型</option>
+                  {profileOptions.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                      {p.model ? ` · ${p.model}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <span className="settings-hint settings-agent__hint">loadImage 读图用；需支持视觉，当前会话模型不看图时在此指定</span>
               </label>
             </div>
           </div>

@@ -1029,6 +1029,8 @@ export interface AgentTuningDto {
   presencePenaltySource?: string
   /** 意图分类轻量模型档案 id（空=走 default 档案；分类是无工具单轮小请求，主档案 prefill 慢） */
   classifyProfileId: string
+  /** loadImage 读图用的视觉模型档案 id（空=跟随当前会话模型） */
+  visionProfileId: string
   /** 默认推理强度（空=不设置，走上游默认；会话级下拉显式选值优先） */
   defaultReasoningEffort?: string
   /** 意图分类器推理强度（空=不设置；分类只需意图标签，不需要思考链） */
