@@ -16,7 +16,6 @@ import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -628,8 +627,8 @@ public class HiMateService {
      * <p><b>关闭（默认）</b>：图片以 {@code [image:/abs/path]} 路径标签进文本
      * （{@link #appendAttachmentTags}）。图片字节不走文本通道——工具结果仅纯文本，
      * base64 按文本计价必爆窗（2026-12-12 双网关对照探针：同一张 601KB 照片，
-     * agnes 计 62.7 万 token 超窗拒绝）。{@code ImageTools.loadImage} 只做存在性
-     * 校验并诚实告知模型无法查看，引导切换档案。
+     * agnes 计 62.7 万 token 超窗拒绝）。{@code ImageTools.loadImage} 用视觉模型读图、
+     * 只把文字描述回给模型，图片字节不进工具结果。
      *
      * <p><b>开启（visionPassthrough）</b>：图片以 {@code ImageContent} 直注
      * （规范 image_url multipart），vision 计价正常网关按像素收费（书生实测
@@ -831,9 +830,6 @@ public class HiMateService {
         return msg;
     }
 
-    /** 图片单次输入上限（多数视觉模型的硬限制在 20MB 量级）。 */
-    private static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
-
     /**
      * 把本地图片读成 {@code ImageContent}（字节 + MIME）。
      *
@@ -844,36 +840,9 @@ public class HiMateService {
      * （同删除 OutboundBudgetTrimmer 口径：估算不可信，半截 base64 是错误封装）。
      */
     private static dev.langchain4j.data.message.ImageContent imageContentOf(java.nio.file.Path path) {
-        try {
-            long size = java.nio.file.Files.size(path);
-            if (size > MAX_IMAGE_BYTES) {
-                throw new IllegalArgumentException("图片过大（" + (size / 1024 / 1024)
-                        + "MB），请压缩到 20MB 以内再上传");
-            }
-            byte[] bytes = java.nio.file.Files.readAllBytes(path);
-            // MIME 嗅探优先：按 magic bytes 判定真实类型，嗅探不出才回退文件名
-            String mime = top.dddpeter.himate.channel.AttachmentMime.sniff(bytes);
-            if (mime == null || mime.isBlank()) {
-                mime = mimeTypeOf(path.getFileName().toString());
-            }
-            // Image.base64Data + mimeType 构造，OpenAI 兼容网关转成 image_url 的 data URI
-            // 图像域缩放（长边 >2000px 等比缩小 / >5MB 重编码）：大截图原图直发 base64 体积大、
-            // 部分网关按像素上限直接 400；限内的图原样不动
-            top.dddpeter.himate.tools.ImageScale.Scaled scaled =
-                    top.dddpeter.himate.tools.ImageScale.scaleIfNeeded(bytes, mime);
-            dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
-                    .base64Data(Base64.getEncoder().encodeToString(scaled.bytes()))
-                    .mimeType(scaled.mime())
-                    .build();
-            return dev.langchain4j.data.message.ImageContent.from(image);
-        } catch (java.io.IOException e) {
-            throw new IllegalArgumentException("图片读取失败：" + e.getMessage());
-        }
+        return top.dddpeter.himate.tools.ImageScale.imageContentOf(path);
     }
 
-    private static String mimeTypeOf(String name) {
-        return top.dddpeter.himate.tools.FileTypeDetector.imageMimeType(name);
-    }
 
     private ChatResponse handleFileQa(ChatRequest request, String sessionId) {
         // 多文档：attachments 全部解析文本拼接；旧单附件请求（无 attachments）走现有单文档逻辑

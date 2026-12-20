@@ -177,14 +177,15 @@ public interface HiMateAssistant {
      * 入站附件（飞书/前端）统一走后端安全过滤（嗅探+黑名单+25MB+群聊门槛）后落盘，
      * UserMessage 里按类别注入路径标签，模型按需调工具。
      *
-     * <p>注意：loadImage 只在 chatWithImage 链路挂载；parseDocument 工具化后在 CHAT/RESEARCH 链路可用。
+     * <p>注意：loadImage 在 CHAT/RESEARCH/IMAGE 链路均可调用（用视觉模型读图，返回文字描述）。
+     * parseDocument 工具化后在 CHAT/RESEARCH 链路可用。
      * 音频/视频一期无读工具，标签保留但无法分析，诚实告知用户即可。
      */
     String ATTACHMENT_GUIDE = """
             【附件路径标签】用户消息里可能出现这些标签：
             - [image:/abs/path] 图片：该标签只在“图片未直注进消息”时出现，此时你看不到画面，
-              不要调 loadImage（它只做文件存在性校验，永不返回图片内容）；如实告知用户
-              “请在模型档案设置开启图片直注（visionPassthrough）后重发”。
+              调 loadImage(path) 查看画面内容（工具用视觉模型返回文字描述，不返回图片字节），
+              按返回的描述回答，不要凭空猜测画面里有什么。
               不要把路径传给 executeCommand 等其他工具。
             - [file:/abs/path] 普通文件（PDF/Word/CSV/JSON/代码/压缩包等）：
               PDF/Word/PPT 调 parseDocument(path, type) 提取结构化文本；
@@ -219,8 +220,8 @@ public interface HiMateAssistant {
             + "- 消息里直注了图片内容（你能看到画面本身）：直接基于所见描述/回答，\n"
             + "  严禁调用 loadImage——图片已在眼前，调工具无意义且必被拒绝，不要被拒绝文本带偏；\n"
             + "- 消息只有 [image:/abs/path] 标签而无画面（当前档案未开视觉直注）：你看不到图，\n"
-            + "  如实告知用户“请在模型档案设置开启图片直注（visionPassthrough）后重发”，\n"
-            + "  不要反复调 loadImage（它只做存在性校验，不会让你看到画面）；\n"
+            + "  调 loadImage(path) 查看（它会用视觉模型返回画面文字描述），按描述回答，\n"
+            + "  不要凭空猜测画面内容，也不要反复调同一张图；\n"
             + "- 严禁把 [image:/path] 当作文件路径传给其他工具（executeCommand/writeFile 等）；\n"
             + "- 多张直注图逐张描述即可，全部可见，无需任何工具。\n"
             + ATTACHMENT_GUIDE + "\n"

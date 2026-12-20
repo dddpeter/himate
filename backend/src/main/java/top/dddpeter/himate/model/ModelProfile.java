@@ -42,7 +42,7 @@ public class ModelProfile {
 
     /**
      * 图片直注开关（visionPassthrough）：开启时图片以 {@code ImageContent} 直注 UserMessage，
-     * 关闭（默认）时走 {@code [image:/abs/path]} 路径标签（loadImage 只做存在性校验，不返回字节）。
+     * 关闭（默认）时走 {@code [image:/abs/path]} 路径标签（loadImage 用视觉模型读图，只回文字描述）。
      *
      * <p>2026-12-12 双网关对照探针实证：同一张 601KB / 1024×1024 照片，书生网关 vision
      * 计价 1024 token（模型真看图）；agnes 网关按文本计 base64 计 62.7 万 token 超窗拒绝。

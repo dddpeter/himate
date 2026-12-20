@@ -181,6 +181,7 @@ public class RuntimeController {
         m.put("presencePenalty", tuningSettings.presencePenaltyOrNull());
         m.put("presencePenaltySource", tuningSettings.dbSamplingPenaltySet("presence") ? "db" : "default");
         m.put("classifyProfileId", tuningSettings.classifyProfileIdOrDefault());
+        m.put("visionProfileId", tuningSettings.visionProfileIdOrDefault());
         m.put("defaultReasoningEffort", tuningSettings.defaultReasoningEffortOrEmpty());
         m.put("classifyReasoningEffort", tuningSettings.classifyReasoningEffortOrEmpty());
         return m;
@@ -262,6 +263,15 @@ public class RuntimeController {
                 classifyEffort = String.valueOf(body.get("classifyReasoningEffort") == null ? ""
                         : body.get("classifyReasoningEffort")).strip();
             }
+            String visionProfileId = null;
+            boolean hasVisionProfile = body.containsKey("visionProfileId");
+            if (hasVisionProfile) {
+                visionProfileId = String.valueOf(body.get("visionProfileId") == null ? ""
+                        : body.get("visionProfileId")).strip();
+                if (!visionProfileId.isEmpty() && profileCatalog.findById(visionProfileId) == null) {
+                    return Map.of("ok", false, "error", "模型档案不存在：" + visionProfileId);
+                }
+            }
 
             // ===== 阶段二：全量落库 =====
             for (Map.Entry<String, Double> e : tempsToSave) {
@@ -290,6 +300,9 @@ public class RuntimeController {
             }
             if (hasClassifyEffort) {
                 tuningSettings.saveClassifyReasoningEffort(classifyEffort);
+            }
+            if (hasVisionProfile) {
+                tuningSettings.saveVisionProfileId(visionProfileId);
             }
 
             // assistant 构建期参数变化 → 失效缓存（轮数预算 / 采样惩罚 / 分类器档案）

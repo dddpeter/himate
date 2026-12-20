@@ -490,6 +490,16 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 : window;
     }
 
+    /**
+     * 某会话当前生效的模型档案（loadImage 读图模型的回退来源）。
+     *
+     * <p>与 {@link #contextWindowOf} 同源（{@link #resolveSessionProfile}）：会话未绑定档案时
+     * 回退默认档案；指针失效/档案被删同样回退。
+     */
+    public ModelProfile sessionProfileOf(String sessionId) {
+        return resolveSessionProfile(profileIdBySession.get(sessionId), profileCatalog, defaultProfile());
+    }
+
     // ==================== 构建逻辑 ====================
 
     private static String cacheKey(String profileId, Family family, String mode) {

@@ -117,4 +117,40 @@ public final class ImageScale {
     public static Scaled fromFile(Path path, String mime) throws IOException {
         return scaleIfNeeded(Files.readAllBytes(path), mime);
     }
+
+    /** 图片单次输入上限（多数视觉模型的硬限制在 20MB 量级）。 */
+    public static final long MAX_IMAGE_BYTES = 20L * 1024 * 1024;
+
+    /**
+     * 把本地图片读成 {@code ImageContent}（字节 + MIME）：20MB 上限 + magic bytes 嗅探 + 图像域缩放。
+     *
+     * <p>共享口径（HiMateService 直注链路与 loadImage 工具读图同款），避免两条路缩放/上限不一致。
+     *
+     * @param path 本地图片路径
+     * @return 多模态 ImageContent
+     * @throws IllegalArgumentException 超过大小上限或读取失败
+     */
+    public static dev.langchain4j.data.message.ImageContent imageContentOf(Path path) {
+        try {
+            long size = Files.size(path);
+            if (size > MAX_IMAGE_BYTES) {
+                throw new IllegalArgumentException("图片过大（" + (size / 1024 / 1024)
+                        + "MB），请压缩到 20MB 以内再上传");
+            }
+            byte[] bytes = Files.readAllBytes(path);
+            // MIME 嗅探优先：按 magic bytes 判定真实类型，嗅探不出才回退文件名
+            String mime = top.dddpeter.himate.channel.AttachmentMime.sniff(bytes);
+            if (mime == null || mime.isBlank()) {
+                mime = top.dddpeter.himate.tools.FileTypeDetector.imageMimeType(path.getFileName().toString());
+            }
+            Scaled scaled = scaleIfNeeded(bytes, mime);
+            dev.langchain4j.data.image.Image image = dev.langchain4j.data.image.Image.builder()
+                    .base64Data(java.util.Base64.getEncoder().encodeToString(scaled.bytes()))
+                    .mimeType(scaled.mime())
+                    .build();
+            return dev.langchain4j.data.message.ImageContent.from(image);
+        } catch (java.io.IOException e) {
+            throw new IllegalArgumentException("图片读取失败：" + e.getMessage());
+        }
+    }
 }

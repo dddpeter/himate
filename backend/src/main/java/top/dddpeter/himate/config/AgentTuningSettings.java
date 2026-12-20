@@ -25,6 +25,8 @@ public class AgentTuningSettings {
     public static final String KEY_TEMP_CLASSIFY = "agent.profile.temperature.classify";
     /** 意图分类轻量模型档案 id（db 键；空 = 走 default 档案——治 60k prefill 拖慢首 token）。 */
     public static final String KEY_CLASSIFY_PROFILE_ID = "agent.classify.profile-id";
+    /** loadImage 读图用的视觉模型档案 id（db 键；空 = 跟随当前会话模型）。 */
+    public static final String KEY_VISION_PROFILE_ID = "agent.vision.profile-id";
     public static final String KEY_RESEARCH_MAX_SEARCHES = "agent.research.max-searches";
     public static final String KEY_TOOL_CHAT_ROUND_TRIPS = "agent.tool.chat-round-trips";
     public static final String KEY_TOOL_RESEARCH_ROUND_TRIPS = "agent.tool.research-round-trips";
@@ -73,6 +75,7 @@ public class AgentTuningSettings {
                                @Value("${agent.tool.auto-resume:true}") boolean envAutoResume) {
         // 构造器初始化 db 现值（启动时读一次；设置页保存经 saveClassifyProfileId 同步内存）
         this.classifyProfileId = normalizeProfileId(store.getConfig(KEY_CLASSIFY_PROFILE_ID));
+        this.visionProfileId = normalizeProfileId(store.getConfig(KEY_VISION_PROFILE_ID));
         this.store = store;
         this.envTemperatures.put("chat", envChat);
         this.envTemperatures.put("research", envResearch);
@@ -277,6 +280,25 @@ public class AgentTuningSettings {
 
     /** 意图分类器推理强度（db 可配；null/空 = 不设置）。volatile：设置页写、分类器构建时读。 */
     private volatile String classifyReasoningEffort;
+
+    /** loadImage 读图模型档案 id（db 可配；null/空 = 跟随当前会话模型）。volatile：设置页写、工具线程读。 */
+    private volatile String visionProfileId;
+
+    public String visionProfileIdOrDefault() {
+        String v = visionProfileId;
+        return v != null && !v.isBlank() ? v : "";
+    }
+
+    public void saveVisionProfileId(String value) {
+        String v = value == null ? "" : value.strip();
+        if (v.isEmpty()) {
+            persist(KEY_VISION_PROFILE_ID, "");
+            visionProfileId = null;
+            return;
+        }
+        persist(KEY_VISION_PROFILE_ID, v);
+        visionProfileId = v;
+    }
 
     /**
      * 默认推理强度（全局兜底）：会话级未显式选择时用它；空串 = 不设置，走上游默认；
