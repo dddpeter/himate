@@ -56,6 +56,9 @@ public class UserMemoryTools {
     @Tool("向长期记忆追加一条或多条记忆，用于跨会话记住事实、偏好、环境与决策。"
             + "会话归属项目时自动写入项目级记忆（{项目}/.agents/MEMORY.md，项目团队共享、随 git 管理），"
             + "否则写入用户级 ~/.himate/MEMORY.md（个人长期记忆）。"
+            + "写入前先过四问：①未来是否还有同类场景？②届时凭常识或少量探测能否低成本重建？能则不写；"
+            + "③剥离本次特例（排查经过/单次样本/临时值），只留换个对象仍成立的不变量；"
+            + "④能否吞并替换旧条目？写完变长说明在记流水账。"
             + "每条必须是完整自包含的陈述句；不要用它保存闲聊或临时信息。")
     public String saveMemory(@P("要追加的记忆条目，Markdown 列表项或段落") String entry,
                              @ToolMemoryId Object memoryId) {
