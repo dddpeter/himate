@@ -239,8 +239,9 @@ class FeishuCardStreamerTest {
         assertTrue(running.a().contains("⚠ 等待确认：删除文件 build/"));
         s.onToolResult("id1", "removeFile", "ok", 900L);
         FakeCardApi.Call done = api.lastOp("updateCard");
-        assertTrue(done.a().contains("✓ `removeFile`（900ms）"), done.a());
-        assertTrue(done.a().contains("→ ok"), "短结果并入参数行");
+        assertTrue(done.a().contains("✓ `removeFile`"), done.a());
+        assertTrue(done.a().contains("900ms"), "耗时随行");
+        assertFalse(done.a().contains("→ ok"), "结果不上卡");
         assertFalse(done.a().contains("等待确认"), "确认已被处理，提示行清除");
     }
 
@@ -259,7 +260,8 @@ class FeishuCardStreamerTest {
         assertTrue(seal.a().contains("先查一下文件。"), seal.a());
         assertTrue(seal.a().contains("✓ 第 2 轮推理"), "末轮思考封口归档");
         assertTrue(seal.a().contains("整理答案"), seal.a());
-        assertTrue(seal.a().contains("path=Main.java → 3 处匹配"), seal.a());
+        assertTrue(seal.a().contains("path=Main.java"), "参数摘要上卡");
+        assertFalse(seal.a().contains("3 处匹配"), "结果不上卡");
     }
 
     @Test
@@ -271,7 +273,7 @@ class FeishuCardStreamerTest {
         FakeCardApi.Call done = api.lastOp("updateCard");
         assertTrue(done.a().contains("✕"), done.a());
         assertTrue(done.a().contains("'red'"), done.a());
-        assertTrue(done.a().contains("**错误**"), done.a());
+        assertTrue(done.a().contains("执行失败：命令超时"), "错误首行上卡");
     }
 
     @Test
@@ -371,7 +373,7 @@ class FeishuCardStreamerTest {
         assertEquals(0, api.byOp("updateCard").size(), "回调线程只入队，不发网络");
         assertEquals(1, exec.drain(), "三个事件合并成一次刷新");
         FakeCardApi.Call only = api.lastOp("updateCard");
-        assertTrue(only.a().contains("✓ `readFile`（120ms）"), "执行时快照包含排队期间完成的工具: " + only.a());
+        assertTrue(only.a().contains("✓ `readFile`"), "执行时快照包含排队期间完成的工具: " + only.a());
         assertTrue(only.a().contains("⏳ `shell`（运行中）"), only.a());
     }
 

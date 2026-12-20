@@ -18,9 +18,10 @@ import java.util.regex.Pattern;
  * <p>不可破约束：流式期的<b>每张全卡必带 streaming_config</b>（漏带 = 打字机静默死亡，picoclaw 实证）；
  * streamingLost 降级卡换 update_multi 配置；封卡 config streaming_mode=false。
  *
- * <p>过程面板（2026-12-08 用户反馈升级，对齐 picoclaw）：结构化时间线——推理轮（✓/▸ 标题 +
- * 缩进正文）与工具步骤（✓/✕ 标题 + 参数预览 + 结果块）按发生顺序归并，工具结果逐行 inline code
- * 呈现；面板文本超预算按梯降收缩（16K→8K→3K→1K→0），全卡不破 30KB 硬限。
+ * <p>过程面板（2026-12-19 对齐页面 TurnProcess 口径，替代 picoclaw 全量时间线）：思考块与工具
+ * 步骤均为<b>单行摘要</b>——思考只上标题行 + 首行预览（推理正文不上卡），工具只上「名 + 人话摘要 +
+ * 耗时」（结果块不上卡），连续 ≥3 个工具折叠成一行组摘要；面板文本预算相应收窄（2K→1K→500→0），
+ * 全卡不破 30KB 硬限。
  */
 final class FeishuCardJson {
 
@@ -37,29 +38,24 @@ final class FeishuCardJson {
     static final int REFRESH_SNAPSHOT_BUDGET = 12 * 1024;
     /** 刷新/封卡全卡 JSON 本地预检上限（飞书硬限 30KB）。 */
     static final int CARD_JSON_BUDGET = 29_500;
-    /** 推理轮/工具步骤展示条数上限（元素预算：轮≈5、步≈7 个嵌套 tag，合计远低于 200 硬限）。 */
-    static final int MAX_REASONING_ROUNDS = 12;
-    static final int MAX_TOOL_STEPS = 12;
-    /** 面板文本预算（字节）与梯降序列：超限先压最旧推理文本（picoclaw 口径）。 */
-    static final int PANEL_TEXT_BUDGET = 16000;
-    private static final int[] PANEL_BUDGET_LADDER = {PANEL_TEXT_BUDGET, 8000, 3000, 1000, 0};
-    /** 推理文本展示上限（rune）。 */
-    static final int REASONING_MAX_CHARS = 2000;
-    /** 工具结果紧凑行上限（rune）与参数预览行上限。 */
-    static final int COMPACT_RESULT_RUNES = 120;
-    static final int ARGS_LINE_RUNES = 160;
-    /** 工具结果块上限：行数与字符数。 */
-    static final int RESULT_MAX_LINES = 6;
-    static final int RESULT_MAX_CHARS = 600;
+    /** 推理轮/工具步骤展示条数上限（单行摘要后元素极轻，条数放宽）。 */
+    static final int MAX_REASONING_ROUNDS = 20;
+    static final int MAX_TOOL_STEPS = 20;
+    /** 面板文本预算（字节）与梯降序列：单行摘要后时间线很小，2K 即够。 */
+    static final int PANEL_TEXT_BUDGET = 2000;
+    private static final int[] PANEL_BUDGET_LADDER = {PANEL_TEXT_BUDGET, 1000, 500, 0};
+    /** 思考首行预览上限（rune，对齐页面 firstLineOf 的 40 字）。 */
+    static final int THINK_PREVIEW_RUNES = 40;
+    /** 工具行摘要上限（rune，对齐页面 ToolRow 的 80 字预览）。 */
+    static final int TOOL_SUMMARY_RUNES = 80;
+    /** 连续工具折叠组门槛（对齐页面 TOOL_GROUP_MIN）。 */
+    static final int TOOL_GROUP_MIN = 3;
 
     private static final ObjectMapper JSON = new ObjectMapper();
 
     /** markdown 图片引用：URL 部分允许一层括号配平（wiki 风格），禁空白防同行多图粘连（picoclaw B5）。 */
     private static final Pattern IMAGE_REF =
             Pattern.compile("!\\[[^\\]]*\\]\\(((?:[^()\\s]|\\([^()\\s]*\\))+)\\)");
-
-    /** 行内反引号串（inline code 围栏加长判定用）。 */
-    private static final Pattern BACKTICK_RUN = Pattern.compile("`+");
 
     private FeishuCardJson() {
     }
@@ -364,8 +360,9 @@ final class FeishuCardJson {
     // ==================== 面板时间线构建（picoclaw 对齐） ====================
 
     /**
-     * 面板子元素：确认提示 → 折叠提示 → 推理轮/工具步骤按 seq 归并的时间线 → 当前思考轮（▸ 进行中）
-     * → 运行中工具（⏳）→ 等待模型行。超条数上限丢最旧并给折叠提示；文本超预算按梯降收缩。
+     * 面板子元素：确认提示 → 折叠提示 → 推理轮/工具步骤按 seq 归并的时间线（思考=标题行+首行预览，
+     * 工具=单行摘要，连续 ≥{@link #TOOL_GROUP_MIN} 折叠成组）→ 当前思考轮（▸ 进行中）→ 运行中工具（⏳）
+     * → 等待模型行。超条数上限丢最旧并给折叠提示；文本超预算按梯降收缩。
      */
     static List<Object> panelChildren(PanelState state, int textBudget) {
         List<ReasoningRound> rounds = new ArrayList<>(state.rounds());
@@ -410,21 +407,27 @@ final class FeishuCardJson {
         while (ri < rounds.size() || ti < tools.size()) {
             if (ti >= tools.size() || (ri < rounds.size() && rounds.get(ri).seq() <= tools.get(ti).seq())) {
                 ReasoningRound r = rounds.get(ri);
-                children.add(reasoningRoundTitle(ri + 1, r.durationMs(), true));
-                String t = r.text() == null ? "" : r.text().strip();
-                if (!t.isEmpty()) {
-                    children.add(indentedMd(truncateReasoning(t)));
-                }
+                children.add(reasoningRoundTitle(ri + 1, r.durationMs(), true, r.text()));
                 ri++;
             } else {
-                children.addAll(toolStepElements(tools.get(ti)));
-                ti++;
+                // 连续工具段：≥TOOL_GROUP_MIN 折叠成一行组摘要，否则逐条单行
+                int gj = ti;
+                while (gj < tools.size() && (ri >= rounds.size() || tools.get(gj).seq() < rounds.get(ri).seq())) {
+                    gj++;
+                }
+                if (gj - ti >= TOOL_GROUP_MIN) {
+                    children.add(toolGroupSummary(tools.subList(ti, gj)));
+                } else {
+                    for (int k = ti; k < gj; k++) {
+                        children.add(toolStepLine(tools.get(k)));
+                    }
+                }
+                ti = gj;
             }
         }
         String cur = state.curThinking() == null ? "" : state.curThinking().strip();
         if (!cur.isEmpty()) {
-            children.add(reasoningRoundTitle(rounds.size() + 1, 0, false));
-            children.add(indentedMd(truncateReasoning(cur)));
+            children.add(reasoningRoundTitle(rounds.size() + 1, 0, false, cur));
         }
         if (state.runningToolName() != null) {
             children.addAll(runningToolElements(state.runningToolName(), state.runningToolArgs()));
@@ -438,103 +441,124 @@ final class FeishuCardJson {
         return children;
     }
 
-    /** 推理轮标题：完成 ✓ 绿 + 耗时；进行中 ▸ 橙（durationMs≤0 不展示耗时）。 */
-    static Map<String, Object> reasoningRoundTitle(int index, long durationMs, boolean finalized) {
+    /** 推理轮标题行（单行摘要）：完成 ✓ 绿 + 耗时 + 首行预览；进行中 ▸ 橙（无耗时）。 */
+    static Map<String, Object> reasoningRoundTitle(int index, long durationMs, boolean finalized, String text) {
         String color = finalized ? "green" : "orange-300";
         String symbol = finalized ? "✓" : "▸";
-        String text = "第 " + index + " 轮推理";
+        String title = "第 " + index + " 轮推理";
         if (finalized && durationMs > 0) {
-            text += " · " + elapsedLabel(durationMs);
+            title += " · " + elapsedLabel(durationMs);
         }
-        String content = "<font color='" + color + "'>**" + symbol + " " + text + "**</font>";
+        String preview = firstLineOf(text);
+        String content = "<font color='" + color + "'>**" + symbol + " " + title + "**</font>"
+                + (preview.isEmpty() ? "" : " <font color='grey'>" + preview + "</font>");
         return timelineTitle(content, "robot-add_outlined");
     }
 
-    /** 工具步骤元素：标题（✓ 绿 / ✕ 红 + 耗时）+ 参数预览 + 结果（短结果并成紧凑行，长结果逐行 inline code）。 */
-    static List<Object> toolStepElements(ToolStep step) {
-        String color = step.error() ? "red" : "green";
-        String symbol = step.error() ? "✕" : "✓";
-        String title = monoToolName(step.name());
-        if (step.durationMs() != null && step.durationMs() > 0) {
-            title += "（" + elapsedLabel(step.durationMs()) + "）";
+    /** 思考首行预览（对齐页面 firstLineOf）：首个非空行，超 40 字省略。 */
+    static String firstLineOf(String text) {
+        if (text == null) {
+            return "";
         }
-        Map<String, Object> head = timelineTitle(
-                "<font color='" + color + "'>**" + symbol + " " + title + "**</font>", "tool_02");
-
-        String result = step.result() == null ? "" : step.result().strip();
-        boolean compact = !result.isEmpty() && !result.contains("\n")
-                && result.codePointCount(0, result.length()) <= COMPACT_RESULT_RUNES;
-        List<Object> out = new ArrayList<>();
-        out.add(head);
-        if (compact) {
-            String line = compactToolLine(step.args(), result);
-            if (!line.isEmpty()) {
-                out.add(indentedPlain(line));
+        for (String line : text.split("\n")) {
+            String t = line.strip();
+            if (!t.isEmpty()) {
+                return capRunes(t, THINK_PREVIEW_RUNES);
             }
-            return out;
         }
-        String args = argsLine(step.args());
-        if (!args.isEmpty()) {
-            out.add(indentedPlain(args));
-        }
-        if (!result.isEmpty()) {
-            String label = step.error() ? "错误" : "结果";
-            out.add(indentedMd("**" + label + "**\n" + inlineCodeBlock(truncateCodeResult(result))));
-        }
-        return out;
+        return "";
     }
 
-    /** 运行中工具：橙 ⏳ 标题（无耗时）+ 参数预览行。 */
+    /** 工具单行摘要（对齐页面 ToolRow 收起态）：✓/✕ + 等宽名 + 人话摘要 + 耗时。 */
+    static Map<String, Object> toolStepLine(ToolStep step) {
+        String color = step.error() ? "red" : "green";
+        String symbol = step.error() ? "✕" : "✓";
+        String summary = step.error() ? firstLineOf(step.result()) : toolSummary(step.args());
+        String content = "<font color='" + color + "'>**" + symbol + " " + monoToolName(step.name()) + "**</font>"
+                + (summary.isEmpty() ? "" : " <font color='grey'>" + summary + "</font>");
+        if (step.durationMs() != null && step.durationMs() > 0) {
+            content += " <font color='grey'>· " + elapsedLabel(step.durationMs()) + "</font>";
+        }
+        return timelineTitle(content, "tool_02");
+    }
+
+    /** 工具参数人话摘要（对齐页面 summarizeToolCall 口径的简化版）：空白折叠 + rune 截断。 */
+    static String toolSummary(String args) {
+        if (args == null || args.isBlank()) {
+            return "";
+        }
+        return capRunes(args.replaceAll("\\s+", " ").trim(), TOOL_SUMMARY_RUNES);
+    }
+
+    /** 工具折叠组（对齐页面 ToolGroup）：一行「名 ×次数 · … · N 次调用 · 总耗时」。 */
+    static Map<String, Object> toolGroupSummary(List<ToolStep> group) {
+        Map<String, Integer> byName = new LinkedHashMap<>();
+        long totalMs = 0;
+        for (ToolStep t : group) {
+            byName.merge(t.name() == null ? "tool" : t.name(), 1, Integer::sum);
+            if (t.durationMs() != null) {
+                totalMs += t.durationMs();
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        for (Map.Entry<String, Integer> e : byName.entrySet()) {
+            if (!sb.isEmpty()) {
+                sb.append(" · ");
+            }
+            sb.append(e.getKey()).append(e.getValue() > 1 ? " ×" + e.getValue() : "");
+        }
+        String content = "<font color='grey'>🔧 " + sb + " · " + group.size() + " 次调用"
+                + (totalMs > 0 ? " · " + elapsedLabel(totalMs) : "") + "</font>";
+        return timelineTitle(content, "tool_02");
+    }
+
+    /** 运行中工具：橙 ⏳ 单行（名 + 参数摘要）。 */
     static List<Object> runningToolElements(String name, String args) {
         List<Object> out = new ArrayList<>();
-        out.add(timelineTitle("<font color='orange-300'>**⏳ " + monoToolName(name) + "（运行中）**</font>",
-                "tool_02"));
-        String line = argsLine(args);
-        if (!line.isEmpty()) {
-            out.add(indentedPlain(line));
-        }
+        String summary = toolSummary(args);
+        out.add(timelineTitle("<font color='orange-300'>**⏳ " + monoToolName(name) + "（运行中）**</font>"
+                + (summary.isEmpty() ? "" : " <font color='grey'>" + summary + "</font>"), "tool_02"));
         return out;
     }
 
     /**
-     * 面板文本预算（picoclaw 口径）：超限先压最旧推理文本为省略句，仍超则清空推理文本，
-     * 再压工具结果与参数为「…」。入参列表就地改写（调用方传拷贝）。
+    /**
+     * 面板文本预算：单行摘要后时间线本身很小（预览 ≤40 字/轮、摘要 ≤80 字/步），预算按
+     * <b>实际渲染字节</b>计（预览+摘要），超限先把最旧条目的预览/摘要压为「…」，再清空。
+     * 入参列表就地改写（调用方传拷贝）。
      */
     static void applyPanelTextBudget(List<ReasoningRound> rounds, List<ToolStep> tools, int budget) {
-        int total = 0;
-        for (ReasoningRound r : rounds) {
-            total += bytes(r.text());
-        }
-        for (ToolStep t : tools) {
-            total += bytes(t.args()) + bytes(t.result());
-        }
-        if (total <= budget) {
+        if (renderedBytes(rounds, tools) <= budget) {
             return;
         }
-        String stub = "…（内容过长已省略）";
-        for (int i = 0; i < rounds.size() && total > budget; i++) {
+        String stub = "…";
+        for (int i = 0; i < rounds.size() && renderedBytes(rounds, tools) > budget; i++) {
             ReasoningRound r = rounds.get(i);
-            total -= bytes(r.text()) - stub.getBytes(StandardCharsets.UTF_8).length;
             rounds.set(i, new ReasoningRound(stub, r.durationMs(), r.seq()));
         }
-        for (int i = 0; i < rounds.size() && total > budget; i++) {
+        for (int i = 0; i < tools.size() && renderedBytes(rounds, tools) > budget; i++) {
+            ToolStep t = tools.get(i);
+            tools.set(i, new ToolStep(t.name(), stub, t.result(), t.durationMs(), t.error(), t.seq()));
+        }
+        for (int i = 0; i < rounds.size() && renderedBytes(rounds, tools) > budget; i++) {
             ReasoningRound r = rounds.get(i);
-            total -= bytes(r.text());
             rounds.set(i, new ReasoningRound("", r.durationMs(), r.seq()));
-        }
-        for (int i = 0; i < tools.size() && total > budget; i++) {
-            ToolStep t = tools.get(i);
-            total -= bytes(t.result()) - 3;
-            tools.set(i, new ToolStep(t.name(), t.args(), "…", t.durationMs(), t.error(), t.seq()));
-        }
-        for (int i = 0; i < tools.size() && total > budget; i++) {
-            ToolStep t = tools.get(i);
-            total -= bytes(t.args()) - 3;
-            tools.set(i, new ToolStep(t.name(), "…", t.result(), t.durationMs(), t.error(), t.seq()));
         }
     }
 
-    /** 预算梯降构建：16K→8K→3K→1K→0，取首份 ≤29.5KB 的卡 JSON（飞书 30KB 硬限，picoclaw 口径）。 */
+    /** 实际渲染字节：思考只算首行预览，工具只算参数摘要（结果不上卡不计）。 */
+    private static int renderedBytes(List<ReasoningRound> rounds, List<ToolStep> tools) {
+        int total = 0;
+        for (ReasoningRound r : rounds) {
+            total += bytes(firstLineOf(r.text()));
+        }
+        for (ToolStep t : tools) {
+            total += bytes(toolSummary(t.args()));
+        }
+        return total;
+    }
+
+    /** 预算梯降构建：2K→1K→500→0，取首份 ≤29.5KB 的卡 JSON（飞书 30KB 硬限）。 */
     private static String cardWithinSize(java.util.function.IntFunction<String> builder) {
         String fallback = null;
         for (int budget : PANEL_BUDGET_LADDER) {
@@ -553,23 +577,6 @@ final class FeishuCardJson {
     static String monoToolName(String name) {
         String mono = name == null ? "tool" : name.replace("`", "'");
         return "`" + mono + "`";
-    }
-
-    /** 参数预览行：空白折叠 + rune 截断。 */
-    static String argsLine(String args) {
-        if (args == null || args.isBlank()) {
-            return "";
-        }
-        return capRunes(args.replaceAll("\\s+", " ").trim(), ARGS_LINE_RUNES);
-    }
-
-    /** 紧凑工具行：参数预览（≤60 rune）与短结果并成一行 {@code args → result}。 */
-    static String compactToolLine(String args, String result) {
-        String a = args == null ? "" : args.replaceAll("\\s+", " ").trim();
-        if (a.isEmpty()) {
-            return result;
-        }
-        return capRunes(a, 60) + " → " + result;
     }
 
     /**
@@ -593,63 +600,6 @@ final class FeishuCardJson {
             return String.format("%.1fs", ms / 1000.0);
         }
         return ms / 60_000 + "m" + ms / 1000 % 60 + "s";
-    }
-
-    /** 推理正文展示截断：≤2000 rune，超出以「…（已截断，共 N 字）」收尾。 */
-    static String truncateReasoning(String text) {
-        if (text == null) {
-            return "";
-        }
-        int runes = text.codePointCount(0, text.length());
-        if (runes <= REASONING_MAX_CHARS) {
-            return text;
-        }
-        String suffix = "…（已截断，共 " + runes + " 字）";
-        return cutRunes(text, REASONING_MAX_CHARS - suffix.codePointCount(0, suffix.length())) + suffix;
-    }
-
-    /** 工具结果逐行 inline code：行内继承小字号（飞书代码块字号固定且偏大，picoclaw 教训）。 */
-    static String inlineCodeBlock(String result) {
-        String[] lines = result.replace("\r\n", "\n").split("\n", -1);
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < lines.length; i++) {
-            if (i > 0) {
-                sb.append('\n');
-            }
-            String line = lines[i];
-            sb.append(line.isBlank() ? "" : inlineCodeLine(line));
-        }
-        return sb.toString();
-    }
-
-    /** 单行 inline code：围栏反引号串长于行内任何反引号串（markdown 规则）。 */
-    static String inlineCodeLine(String line) {
-        int longest = 0;
-        Matcher m = BACKTICK_RUN.matcher(line);
-        while (m.find()) {
-            longest = Math.max(longest, m.group().length());
-        }
-        String fence = "`".repeat(longest + 1);
-        if (line.startsWith("`") || line.endsWith("`")) {
-            line = " " + line + " ";
-        }
-        return fence + line + fence;
-    }
-
-    /** 工具结果块截断：≤6 行且 ≤600 字符，超出先砍行再砍字并补「…」（rune 安全）。 */
-    static String truncateCodeResult(String result) {
-        String normalized = result.replace("\r\n", "\n").strip();
-        if (normalized.length() <= RESULT_MAX_CHARS
-                && normalized.split("\n", -1).length <= RESULT_MAX_LINES) {
-            return normalized;
-        }
-        String[] lines = normalized.split("\n", -1);
-        String out = String.join("\n", lines.length > RESULT_MAX_LINES
-                ? List.of(lines).subList(0, RESULT_MAX_LINES) : List.of(lines));
-        if (out.length() > RESULT_MAX_CHARS) {
-            out = cutRunes(out, RESULT_MAX_CHARS);
-        }
-        return out + "\n…";
     }
 
     private static int bytes(String s) {
