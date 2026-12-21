@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import SettingsModelTab from './SettingsModelTab'
+import SettingsAgentTab from './SettingsAgentTab'
 import SettingsMemoryTab from './SettingsMemoryTab'
 import SettingsSkillTab from './SettingsSkillTab'
 import SettingsMcpTab from './SettingsMcpTab'
@@ -19,6 +20,7 @@ type TabIcon = keyof typeof Icon
 const TABS = [
   { key: 'interface', label: '界面', icon: 'DockPanel' },
   { key: 'model', label: '模型', icon: 'Box' },
+  { key: 'agent', label: 'Agent', icon: 'Bot' },
   { key: 'memory', label: '记忆', icon: 'BookOpen' },
   { key: 'mcp', label: 'MCP', icon: 'Plug' },
   { key: 'skill', label: 'Skill', icon: 'Sparkles' },
@@ -44,7 +46,7 @@ function tabFromHash(): TabKey | null {
 
 /** 分类分组：分类栏里按「管什么」归堆，比 12 项平铺好扫 */
 const GROUPS: { title: string; icon: TabIcon; keys: TabKey[] }[] = [
-  { title: '常规', icon: 'Sliders', keys: ['interface', 'model', 'memory'] },
+  { title: '常规', icon: 'Sliders', keys: ['interface', 'model', 'agent', 'memory'] },
   { title: '能力', icon: 'GridSquare', keys: ['mcp', 'skill', 'shell', 'hooks'] },
   { title: '连接', icon: 'Share', keys: ['channel', 'cron', 'web', 'media'] },
   { title: '系统', icon: 'Settings', keys: ['runtime'] },
@@ -126,6 +128,7 @@ export default function SettingsPage({ onToggleSidebar, sidebarToggleLabel }: {
           {/* 保持挂载、hidden 切换：切 Tab 不丢未保存的编辑内容 */}
           <div hidden={tab !== 'interface'}><SettingsInterfaceTab /></div>
           <div hidden={tab !== 'model'}><SettingsModelTab /></div>
+          <div hidden={tab !== 'agent'}><SettingsAgentTab /></div>
           <div hidden={tab !== 'memory'}><SettingsMemoryTab /></div>
           <div hidden={tab !== 'skill'}><SettingsSkillTab /></div>
           <div hidden={tab !== 'mcp'}><SettingsMcpTab /></div>
