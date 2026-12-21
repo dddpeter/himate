@@ -152,10 +152,16 @@ public final class SseEvent {
     /**
      * 插话未送达事件（{@code interjection_undelivered}）：流正常收尾时，若有插话
      * 在最终作答轮注入（没有下一轮可携带，从未到达模型），摘队列时挑出来下发。
-     * 载荷 {@code {texts:[...]}}；前端把对应气泡标记「未送达」并把文本转正式消息补发。
+     * 载荷 {@code {items:[{id,text},...]}}（票据制：id 与 interjected 事件同源，前端按 id 对账）；
+     * 前端把对应气泡标记「未送达」并把文本转正式消息补发。
      */
-    public static SseEmitter.SseEventBuilder interjectionUndelivered(java.util.List<String> texts) {
-        return of("interjection_undelivered", Map.of("texts", texts));
+    public static SseEmitter.SseEventBuilder interjectionUndelivered(
+            java.util.List<top.dddpeter.himate.service.AssistantRegistry.UndeliveredInterjection> items) {
+        var payload = new java.util.ArrayList<java.util.Map<String, Object>>();
+        for (var it : items) {
+            payload.add(java.util.Map.of("id", it.id(), "text", it.text()));
+        }
+        return of("interjection_undelivered", Map.of("items", payload));
     }
 
     /**
@@ -194,12 +200,13 @@ public final class SseEvent {
 
     /**
      * 插话上屏广播（{@code interjected}）：interject 受理成功即经 hub 发到所有订阅端——
-     * 插话气泡不再只写在插话端本地（多端同会话画面分叉治根）。载荷 {@code {round,text}}：
-     * text 为用户原文（不带上模型前缀，展示口径与插话端本地一致），round 为当前所在轮，
-     * 观看端据此走与插话端一致的 consumed 判定。
+     * 插话气泡不再只写在插话端本地（多端同会话画面分叉治根）。载荷 {@code {id,round,text}}：
+     * id 为插话票据（前端气泡按它对账，同文本多条不再误配），text 为用户原文（不带上模型
+     * 前缀，展示口径与插话端本地一致），round 为当前所在轮，观看端据此走与插话端一致的
+     * consumed 判定。
      */
-    public static SseEmitter.SseEventBuilder interjected(int round, String text) {
-        return of("interjected", Map.of("round", round, "text", text));
+    public static SseEmitter.SseEventBuilder interjected(String id, int round, String text) {
+        return of("interjected", Map.of("id", id, "round", round, "text", text));
     }
 
     public static SseEmitter.SseEventBuilder done(String sessionId) {

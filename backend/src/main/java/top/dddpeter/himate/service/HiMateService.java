@@ -1345,7 +1345,10 @@ public class HiMateService {
              // 插话队列上限：防多端无上限积压拖垮出站请求长度（plan §1 症状 1）
              return java.util.Map.of("ok", false, "error", "TOO_MANY");
          }
-         if (!registry.injectInterjection(sid, interjectionText(text))) {
+         // 票据制（2026-12-19）：插话受理即生成票据 id，随 interjected / interjection_undelivered
+         // 两个事件下发，前端气泡按 id 对账——同文本多条插话不再按文本误配
+         String ticketId = AssistantRegistry.newTicketId();
+         if (!registry.injectInterjection(sid, ticketId, interjectionText(text))) {
              // 插话闸门已关：流收尾序进入摘队列阶段（准入与摘队列之间竞态窗口的迟到插话）。
              // 送不到模型、也无 undelivered 事件可发——与无活跃流同语义，前端回退补发链路
              return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
@@ -1355,16 +1358,16 @@ public class HiMateService {
          if (hub != null) {
              try {
                  // 插话上屏广播：经 hub 发到所有订阅端（含观看窗口），插话气泡不再只写在插话端本地
-                 hub.send(SseEvent.interjected(round, text));
+                 hub.send(SseEvent.interjected(ticketId, round, text));
              } catch (Exception ignored) {}
-             return java.util.Map.of("ok", true, "round", round);
+             return java.util.Map.of("ok", true, "round", round, "id", ticketId);
          }
          // 媒体回合（R6.2）：无 hub、无轮次消费（媒体 LLM 调用走分类器，不带插话
          // transformer）——受理即挂队列，收尾统一经 undelivered 转正式消息补发
          //（插话语义对齐 chat 流：不打断生成、不打进生成 prompt、收尾自动转正）。
          // 渠道观察者同步上「已插话」标记行（旧卡面板可见，与 chat 流口径一致）
          notifyObserverInterjection(sid, text);
-         return java.util.Map.of("ok", true, "round", 0);
+         return java.util.Map.of("ok", true, "round", 0, "id", ticketId);
      }
 
      /** 插话注入模型的统一前缀（injectInterjection 携带）。 */
@@ -2163,6 +2166,58 @@ public class HiMateService {
         }
     }
 
+    /**
+     * 流式完成收口（onCompleteResponse 抽出，streamToken 控制行数）。
+     * 输出截断收口（PLAN-OUTPUT-TRUNCATED-RESUME）：finishReason=LENGTH 且正文非空——
+     * 回复被 maxTokens 硬截，文本已落记忆但回合到此为止。同 BUDGET_EXHAUSTED 口径：
+     * 进度全在，保留插话队列 + autoResumeExtras 下发，前端自动补发「继续当前任务」续写
+     * （l 层只判废 LENGTH+工具调用，LENGTH+纯文本此前无人接管）。首段截断才续，续跑段
+     * 再截断不再自动续——防「maxTokens 恰好贴着任务体量」时无限接力烧钱。
+     */
+    private void finishComplete(StreamHub hub, ProfileRef ref, String sessionId,
+            dev.langchain4j.model.chat.response.ChatResponse resp, long streamStart, String turnId,
+            Integer autoResumeSegment, java.util.concurrent.atomic.AtomicBoolean keepInterjections,
+            RuntimeEntry rtEntry, Runnable self) {
+        long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
+        emitUsage(hub, ref, sessionId, resp, totalMs);
+        archivePlanQuietly(hub, sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
+        var truncatedMsg = resp.aiMessage();
+        boolean outputTruncated = truncatedMsg != null
+                && truncatedMsg.text() != null && !truncatedMsg.text().isBlank()
+                && resp.finishReason() == dev.langchain4j.model.output.FinishReason.LENGTH;
+        if (outputTruncated && autoResumeSegment == null) {
+            keepInterjections.set(true);
+            String msg = "本条回复触及模型输出上限（maxTokens）被截断。已生成内容已保留，"
+                    + "发送「继续」会接着写完剩余部分。";
+            log.warn("输出被 token 截断（finishReason=LENGTH），走自动续跑: sessionId={} turnId={}",
+                    sessionId, turnId);
+            hub.send(SseEvent.error(msg, "OUTPUT_TRUNCATED", null, autoResumeExtras(turnId)));
+            notifyObserverFinal(sessionId, null, "OUTPUT_TRUNCATED", msg);
+            self.run();
+            return;
+        }
+        if (outputTruncated) {
+            // 续跑段再次截断：不再自动接力，截断文本照常展示，提示用户手动处理
+            String msg = "续写内容再次触及输出上限被截断。可发「继续」人工接力，"
+                    + "或调大模型档案的 maxTokens。";
+            log.warn("续跑段输出再次截断，不自动接力: sessionId={} turnId={}", sessionId, turnId);
+            markClosingQuietly(rtEntry);
+            try {
+                hub.send(SseEvent.error(msg, "OUTPUT_TRUNCATED", null));
+            } catch (Exception ignored) {}
+            notifyObserverFinal(sessionId, null, "OUTPUT_TRUNCATED", msg);
+            self.run();
+            return;
+        }
+        // 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：先置 closing 再发 done——done 后插话即拒，前端落回排队
+        markClosingQuietly(rtEntry);
+        try {
+            hub.send(SseEvent.done(sessionId));
+        } catch (Exception ignored) {}
+        notifyObserverFinal(sessionId, null, null, null);
+        self.run();
+    }
+
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
                              ProfileRef ref, String userMessage, String family, Integer autoResumeSegment) {
         resetInterjectionStateForTurn(sessionId, userMessage);
@@ -2344,18 +2399,9 @@ public class HiMateService {
                         emitSceneEvent(hub, toolExecution.result());
                     } catch (Exception ignored) {}
                 })
-                .onCompleteResponse(resp -> {
-                    long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
-                    emitUsage(hub, ref, sessionId, resp, totalMs);
-                    archivePlanQuietly(hub, sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
-                    // 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：先置 closing 再发 done——done 后插话即拒，前端落回排队
-                    markClosingQuietly(rtEntry);
-                    try {
-                        hub.send(SseEvent.done(sessionId));
-                    } catch (Exception ignored) {}
-                    notifyObserverFinal(sessionId, null, null, null);
-                    self.run();
-                })
+                .onCompleteResponse(resp ->
+                        finishComplete(hub, ref, sessionId, resp, streamStart, turnId,
+                                autoResumeSegment, keepInterjections, rtEntry, self))
                 .onError(err -> {
                     // 收尾期标记前置（终态 error 发出前）：此后插话一律 NO_ACTIVE_STREAM 落回排队；预算耗尽保留队列供续跑注入不受影响
                     markClosingQuietly(rtEntry);

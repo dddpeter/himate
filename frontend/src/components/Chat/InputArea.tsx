@@ -10,7 +10,7 @@ import ContextRing from './ContextRing'
 import { QUICK_ACTIONS, Icon } from './Sidebar'
 import { TemplatePickerButton } from './PromptTemplates'
 import { useTemplates, usePromptTemplateStore } from '../../stores/promptTemplateStore'
-import type { SkillItem } from '../../types'
+import type { InterjectionTicket, SkillItem } from '../../types'
 import './InputArea.scss';
 
 /** 整理输入：去空行、行内连续空白折叠为单空格、去行首尾空白（全角空格一并折叠）。 */
@@ -374,11 +374,16 @@ export default function InputArea() {
       const res = await interjectSession(sessionId, message)
       if (res.ok) {
         const msgId = uid()
-        // 幂等：interjected 广播（含本窗口回环）可能已上过同文本插话气泡——本地已有则不再加
+        // 幂等（票据制）：interjected 广播（含本窗口回环）可能已上过同票据插话气泡——
+        // 本地已有该票据或同文本（旧后端无票据）则不再加
         const local = useChatStore.getState().messages
-        if (!local.some((m) => m.interjected && m.content === message)) {
-          addMessage({ id: msgId, role: 'user', content: message, type: 'text', interjected: true, interjectedRound: res.round })
-          useChatStore.getState().markInterjected(sessionId, msgId, res.round)
+        const dup = res.id
+          ? local.some((m) => m.interjected && m.interjectionId === res.id)
+          : local.some((m) => m.interjected && m.content === message)
+        if (!dup) {
+          addMessage({ id: msgId, role: 'user', content: message, type: 'text',
+            interjected: true, interjectedRound: res.round, interjectionId: res.id })
+          useChatStore.getState().markInterjected(sessionId, msgId, res.round, res.id)
         }
         touchSession(message)
         setText('')
@@ -507,16 +512,17 @@ export default function InputArea() {
     const undeliveredHandler = (e: Event) => {
       // 插话补发（未送达通道）：最终作答轮注入的插话模型从未看到（后端
       // interjection_undelivered 事件确认），气泡已标「未送达」，这里转正式消息重发。
-      // 逐条串行 await——上一条流结束后再发下一条，避免中途 busy 又落回插话路径
-      const { sessionId: sid, texts } = (e as CustomEvent<{ sessionId: string; texts: string[] }>).detail
-      if (sid !== sessionId || !texts?.length) return
+      // 逐条串行 await——上一条流结束后再发下一条，避免中途 busy 又落回插话路径。
+      // 票据制：载荷 {items:[{id,text}]}，摘气泡按 id（同文本多条只摘该条）
+      const { sessionId: sid, items } = (e as CustomEvent<{ sessionId: string; items: InterjectionTicket[] }>).detail
+      if (sid !== sessionId || !items?.length) return
       void (async () => {
-        for (const t of texts) {
+        for (const it of items) {
           if (currentBusyRef.current) return // 用户已抢先发起新回复：不自动插队，未送达气泡可手动重发
           // 重发前摘原插话气泡：重发走正式消息（新 id），原插话气泡不删会残留成
           // 「插话 + 正式消息」同文本双份并落盘，刷新后仍在（插话重复显示修复配套）
-          useChatStore.getState().dropInterjected(sid, t)
-          await sendRef.current(t)
+          useChatStore.getState().dropInterjected(sid, it.text, it.id)
+          await sendRef.current(it.text)
         }
       })()
     }

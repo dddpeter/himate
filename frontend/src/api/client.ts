@@ -180,6 +180,8 @@ export async function cancelSessionStream(sessionId: string): Promise<void> {
 export interface InterjectResult {
   ok: boolean
   round?: number
+  /** 插话票据 id（服务端受理时生成）：气泡与 consumed / undelivered 事件按它对账 */
+  id?: string
   error?: string
 }
 

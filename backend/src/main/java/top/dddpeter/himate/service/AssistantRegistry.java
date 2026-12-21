@@ -838,7 +838,11 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
      * 流收尾据此区分「模型已看到」与「最终作答轮注入、没有下一轮、从未到达模型」的插话。
      */
     /** source=false 用户插话（未送达时前端补发）；source=system 系统引导（预留来源，未消费时静默丢弃）。 */
-    private record InterjectionEntry(String text, java.util.concurrent.atomic.AtomicBoolean consumed, boolean system) {}
+    public record InterjectionEntry(String id, String text,
+                                    java.util.concurrent.atomic.AtomicBoolean consumed, boolean system) {}
+
+    /** 未送达插话：票据 id + 原文——前端按 id 对账，同文本多条插话不再误配。 */
+    public record UndeliveredInterjection(String id, String text) {}
 
     /** 每会话待注入的插话队列（流收尾清理；transformer 每轮追加到出站请求尾部）。 */
     private final ConcurrentHashMap<String, java.util.Deque<InterjectionEntry>> pendingInterjections =
@@ -857,13 +861,27 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
      * 调用方按 NO_ACTIVE_STREAM 处理，走补发链路。
      */
     public boolean injectInterjection(String sessionId, String text) {
+        return injectInterjection(sessionId, newTicketId(), text);
+    }
+
+    /**
+     * 带票据 id 挂一条用户插话（票据制）：id 由调用方（HiMateService.interject）生成并
+     * 随 {@code interjected} 事件下发，前端气泡按 id 对账——同文本多条插话不再误配。
+     * 闸门语义同 {@link #injectInterjection(String, String)}。
+     */
+    public boolean injectInterjection(String sessionId, String id, String text) {
         var gate = interjectionGates.get(sessionId);
         if (gate != null && !gate.get()) {
             return false;
         }
         pendingInterjections.computeIfAbsent(sessionId, k -> new java.util.concurrent.ConcurrentLinkedDeque<>())
-                .add(new InterjectionEntry(text, new java.util.concurrent.atomic.AtomicBoolean(false), false));
+                .add(new InterjectionEntry(id, text, new java.util.concurrent.atomic.AtomicBoolean(false), false));
         return true;
+    }
+
+    /** 插话票据 id（全局唯一，前端气泡按它对账）。 */
+    public static String newTicketId() {
+        return "ij-" + java.util.UUID.randomUUID();
     }
 
     /** 某会话当前待注入插话条数（TOO_MANY 上限判定用；无队列=0）。 */
@@ -906,16 +924,16 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
      * 最终作答轮注入的插话没有下一轮可携带，随队列清理会静默蒸发——这里挑出来交给
      * 调用方经 {@code interjection_undelivered} 事件下发，前端把气泡标记未送达并自动补发。
      */
-    public java.util.List<String> drainUnconsumedInterjections(String sessionId) {
+    public java.util.List<UndeliveredInterjection> drainUnconsumedInterjections(String sessionId) {
         var deque = pendingInterjections.remove(sessionId);
         if (deque == null) {
             return java.util.List.of();
         }
-        var unconsumed = new java.util.ArrayList<String>();
+        var unconsumed = new java.util.ArrayList<UndeliveredInterjection>();
         for (InterjectionEntry e : deque) {
             // system 引导类来源无下一轮时静默丢弃：不是用户输入，不走未送达补发
             if (!e.consumed().get() && !e.system()) {
-                unconsumed.add(e.text());
+                unconsumed.add(new UndeliveredInterjection(e.id(), e.text()));
             }
         }
         return java.util.List.copyOf(unconsumed);

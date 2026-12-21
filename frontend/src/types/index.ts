@@ -142,6 +142,12 @@ export interface TurnSegment {
   name?: string
 }
 
+/** 插话票据（interjection_undelivered 事件载荷项）：id 与 interjected 事件同源，前端按 id 对账 */
+export interface InterjectionTicket {
+  id?: string
+  text: string
+}
+
 /** 聊天消息 */
 export interface Message {
   id: string
@@ -190,6 +196,8 @@ export interface Message {
   progress?: ToolProgress
   /** 生成中插话的用户消息（不打断注入下一轮；气泡带「已插话」→「已注入」标记） */
   interjected?: boolean
+  /** 插话票据 id（服务端 interject 受理时生成）：consumed / undelivered 一律按它对账，同文本多条不误配 */
+  interjectionId?: string
   /** 插话发出时服务端所在轮（round 事件到达该轮后标记为「已注入 · 第 N 轮」） */
   interjectedRound?: number
   /** 该插话是否已被模型看到（round 事件到达 interjectedRound 后置位） */
@@ -370,6 +378,8 @@ export interface SsePayload {
   detail?: string
   /** interjection_undelivered 事件：从未到达模型的插话文本（前端标记气泡并自动补发） */
   texts?: unknown[]
+  /** interjection_undelivered 事件（票据制）：[{id,text}]，id 与 interjected 事件同源 */
+  items?: unknown[]
   /** interjected 事件：插话用户原文（观看端上屏气泡用，与插话端本地展示同口径） */
   text?: string
   /** notice(watching)：发起端用户消息 id 与内容（观看端复用） */
@@ -407,9 +417,9 @@ export interface SsePayload {
   /** progress 事件：工具轮数预算进度（-1 = 不生效） */
   roundsUsed?: number
   roundsMax?: number
-  /** error(BUDGET_EXHAUSTED)：该会话开启了长任务自动续跑（前端据此自动补发「继续」） */
+  /** error(BUDGET_EXHAUSTED/UPSTREAM_TRANSIENT/CONTEXT_OVERFLOW/OUTPUT_TRUNCATED)：该会话开启了长任务自动续跑（前端据此自动补发「继续」） */
   autoResume?: boolean
-  /** error(BUDGET_EXHAUSTED)：任务链目标（截 200 字；自动续跑发「继续当前任务：<goal>」而非裸「继续」） */
+  /** error(BUDGET_EXHAUSTED 等)：任务链目标（截 200 字；自动续跑发「继续当前任务：<goal>」而非裸「继续」） */
   resumeGoal?: string
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number

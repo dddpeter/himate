@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ChatRequest, CompactionNotice, ConfirmRequest, LessonCandidate, Message, TodoBatch, ToolCall, TurnSegment } from '../types'
+import type { ChatRequest, CompactionNotice, ConfirmRequest, InterjectionTicket, LessonCandidate, Message, TodoBatch, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   archiveProject as archiveProjectApi,
@@ -275,7 +275,7 @@ interface ChatState {
   /** 每会话自动续跑已用段数（内存态，刷新即清——保守重新计数） */
   autoResumeCounts: Record<string, number>
   /** 每会话最近一次插话的 (messageId, round)，round 事件到达后消费标记 */
-  lastInterjection: Record<string, { messageId: string; round: number }>
+  lastInterjection: Record<string, { messageId: string; round: number; ticketId?: string }>
   /** plan 执行卡「稍后」忽略记录（sessionId → 已忽略的助手消息 id）：换回合自动失效（内存态） */
   planDismissed: Record<string, string>
   /** 忽略当前 plan 执行确认卡（PlanExecPanel「稍后」按钮） */
@@ -286,16 +286,16 @@ interface ChatState {
   bumpAutoResume: (sessionId: string) => number
   resetAutoResume: (sessionId: string) => void
   /** 插话追踪：发出时记 (messageId, round)；round 事件到达该轮后把消息标记为已注入 */
-  markInterjected: (sessionId: string, messageId: string, round?: number) => void
-  /** 插话上屏广播（interjected 事件）：观看端补插话气泡；插话端本地已有同文本气泡则幂等跳过 */
-  addInterjectedMessage: (sessionId: string, text: string, round: number) => void
+  markInterjected: (sessionId: string, messageId: string, round?: number, ticketId?: string) => void
+  /** 插话上屏广播（interjected 事件）：观看端补插话气泡；插话端本地已有同票据气泡则幂等跳过 */
+  addInterjectedMessage: (sessionId: string, text: string, round: number, ticketId?: string) => void
   /** 插话挂起自愈（KNOWN-ISSUE-INTERJECT-TAIL-RACE 兜底）：流已结束但气泡 5s 内既无 consumed 也无 undelivered → 标未送达 */
   markInterjectionsStuck: (sessionId: string) => void
   consumeInterjection: (sessionId: string, round: number) => void
   /** 插话未送达（interjection_undelivered 事件）：把匹配的气泡标记「未送达」供补发与展示 */
-  markInterjectionsUndelivered: (sessionId: string, texts: string[]) => void
+  markInterjectionsUndelivered: (sessionId: string, items: InterjectionTicket[]) => void
   /** 插话补发重发成功后摘除原插话气泡：防「插话 + 补发正式消息」同文本双份固化落盘（刷新后仍可见） */
-  dropInterjected: (sessionId: string, text: string) => void
+  dropInterjected: (sessionId: string, text: string, ticketId?: string) => void
   /** 项目清单（活跃项目，会话分组），loadProjects 拉取 */
   projects: ProjectDto[]
   /** 已归档项目摘要（仅 id/name/会话数）：侧栏归档分组只露条目，不露会话 */
@@ -529,6 +529,7 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
     if (better.errorDetail == null && other.errorDetail != null) patch.errorDetail = other.errorDetail
     if (better.progress == null && other.progress != null) patch.progress = other.progress
     if (better.interjected == null && other.interjected != null) patch.interjected = other.interjected
+    if (better.interjectionId == null && other.interjectionId != null) patch.interjectionId = other.interjectionId
     if (better.interjectedRound == null && other.interjectedRound != null) patch.interjectedRound = other.interjectedRound
     if (better.interjectedConsumed == null && other.interjectedConsumed != null) patch.interjectedConsumed = other.interjectedConsumed
     if (better.interjectionUndelivered == null && other.interjectionUndelivered != null) patch.interjectionUndelivered = other.interjectionUndelivered
@@ -556,6 +557,7 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       errorDetail: better.errorDetail ?? other.errorDetail,
       progress: better.progress ?? other.progress,
       interjected: better.interjected ?? other.interjected,
+      interjectionId: better.interjectionId ?? other.interjectionId,
       interjectedRound: better.interjectedRound ?? other.interjectedRound,
       interjectedConsumed: better.interjectedConsumed ?? other.interjectedConsumed,
       interjectionUndelivered: better.interjectionUndelivered ?? other.interjectionUndelivered,
@@ -1208,29 +1210,33 @@ export const useChatStore = create<ChatState>((set, get) => {
       set({ autoResumeCounts: next })
     },
 
-    markInterjected: (sessionId, messageId, round) => {
-      set({ lastInterjection: { ...get().lastInterjection, [sessionId]: { messageId, round: round ?? 0 } } })
+    markInterjected: (sessionId, messageId, round, ticketId) => {
+      set({ lastInterjection: { ...get().lastInterjection,
+        [sessionId]: { messageId, round: round ?? 0, ticketId } } })
     },
 
-    addInterjectedMessage: (sessionId, text, round) => {
+    addInterjectedMessage: (sessionId, text, round, ticketId) => {
       const sid = sessionId
       const content = typeof text === 'string' && text.trim() ? text.trim() : ''
       if (!content) return
       const hit = get().lastInterjection[sid]
       const source = get().sessionId === sid ? get().messages
         : (get().messagesBySession[sid] ?? loadMessages(sid))
-      // 幂等（去重口径与插话端 send 路径一致）：同文本插话气泡已上屏则跳过，不重复上屏。
+      // 幂等（票据制）：同票据气泡已上屏则跳过；无票据（旧后端）退回同文本判定。
       // 此前该检查只在 lastInterjection 命中时生效——刷新后 lastInterjection 复位为空，
       // 重连/跨窗口的 interjected 广播会无条件再加一条同文本气泡，而本地乐观气泡与
       // 服务端副本（persistAndSync 全量推送）各存一份，刷新后同一条插话显示两次。
-      if (source.some((m) => (hit && m.id === hit.messageId) || (m.interjected && m.content === content))) {
+      if (source.some((m) => (hit && m.id === hit.messageId)
+        || (ticketId && m.interjectionId === ticketId)
+        || (!ticketId && m.interjected && m.content === content))) {
         return
       }
       // 观看端上屏：当前窗口作为广播端接入活跃流，其余窗口的插话也要出现在本窗口
       const msgId = uid()
       get().addMessage({ id: msgId, role: 'user', content, type: 'text',
-        interjected: true, interjectedRound: round }, sid)
-      set({ lastInterjection: { ...get().lastInterjection, [sid]: { messageId: msgId, round } } })
+        interjected: true, interjectedRound: round, interjectionId: ticketId }, sid)
+      set({ lastInterjection: { ...get().lastInterjection,
+        [sid]: { messageId: msgId, round, ticketId } } })
     },
 
     markInterjectionsStuck: (sessionId) => {
@@ -1254,11 +1260,12 @@ export const useChatStore = create<ChatState>((set, get) => {
           set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
         }
         persistAndSync(sid, next)
-        // 挂起插话转未送达后走同款自动补发通道
-        const texts = next.filter((m) => m.role === 'user' && m.interjected && m.interjectionUndelivered)
-          .map((m) => m.content)
-        if (texts.length) {
-          window.dispatchEvent(new CustomEvent('interjection-undelivered', { detail: { sessionId: sid, texts } }))
+        // 挂起插话转未送达后走同款自动补发通道（票据制载荷：气泡内存态无服务端
+        // 票据 id，带 text 走文本匹配兜底；InputArea 按 {items:[{id?,text}]} 解构）
+        const items = next.filter((m) => m.role === 'user' && m.interjected && m.interjectionUndelivered)
+          .map((m) => ({ id: m.interjectionId, text: m.content }))
+        if (items.length) {
+          window.dispatchEvent(new CustomEvent('interjection-undelivered', { detail: { sessionId: sid, items } }))
         }
       }
     },
@@ -1271,15 +1278,18 @@ export const useChatStore = create<ChatState>((set, get) => {
       get().updateMessage(hit.messageId, { interjectedConsumed: true }, sessionId)
     },
 
-    markInterjectionsUndelivered: (sessionId, texts) => {
-      if (!sessionId || !texts?.length) return
+    markInterjectionsUndelivered: (sessionId, items) => {
+      if (!sessionId || !items?.length) return
       const sid = sessionId
       const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
       let changed = false
       const next = source.map((m) => {
-        // 未被模型看到的插话（round 事件从未到达该轮）：标「未送达」，文案由 MessageItem 渲染
-        if (m.role === 'user' && m.interjected && !m.interjectedConsumed && !m.interjectionUndelivered
-            && texts.includes(m.content)) {
+        // 未被模型看到的插话（round 事件从未到达该轮）：标「未送达」，文案由 MessageItem 渲染。
+        // 票据制：按 id 对账（同文本多条插话各归各的）；无票据的旧后端退回文本匹配
+        const hit = items.some((it) => (it.id
+          ? m.interjectionId === it.id
+          : m.content === it.text))
+        if (m.role === 'user' && m.interjected && !m.interjectedConsumed && !m.interjectionUndelivered && hit) {
           changed = true
           return { ...m, interjectionUndelivered: true }
         }
@@ -1295,10 +1305,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
     },
 
-    dropInterjected: (sessionId, text) => {
+    dropInterjected: (sessionId, text, ticketId) => {
       const sid = sessionId
       const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
-      const next = source.filter((m) => !(m.role === 'user' && m.interjected && m.content === text))
+      // 票据制：有票据按 id 摘（同文本多条只摘该条）；无票据退回文本匹配
+      const next = source.filter((m) => !(m.role === 'user' && m.interjected
+        && (ticketId ? m.interjectionId === ticketId : m.content === text)))
       if (next.length === source.length) return
       if (get().sessionId === sid) {
         set({ messages: next })
@@ -1335,7 +1347,9 @@ export const useChatStore = create<ChatState>((set, get) => {
         error: msg.error,
         // 插话/自动续跑标记：不进字面量就会在 store 层静默丢失（「已插话」徽章曾死于此）
         interjected: msg.interjected,
+        interjectionId: msg.interjectionId,
         interjectedRound: msg.interjectedRound,
+        interjectedConsumed: msg.interjectedConsumed,
         interjectionUndelivered: msg.interjectionUndelivered,
         autoResumeSegment: msg.autoResumeSegment,
         stopped: msg.stopped,

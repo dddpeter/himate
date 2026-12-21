@@ -499,12 +499,34 @@ class AssistantRegistryTest {
         registry.injectInterjection("s-drain", "模型应该看到我");
         registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
                 .chat("hi", "s-drain");
-        // 条目 B：只注入，从未出站（模拟最终作答轮注入后流即收尾）
-        registry.injectInterjection("s-drain", "模型从未看到我");
+        // 条目 B：带票据注入，从未出站（模拟最终作答轮注入后流即收尾）
+        registry.injectInterjection("s-drain", "ij-ticket-b", "模型从未看到我");
 
         var unconsumed = registry.drainUnconsumedInterjections("s-drain");
-        assertEquals(List.of("模型从未看到我"), unconsumed, "drain 只返回从未到达模型的插话");
+        assertEquals(1, unconsumed.size(), "drain 只返回从未到达模型的插话");
+        assertEquals("ij-ticket-b", unconsumed.get(0).id(), "未送达插话携带受理时的票据 id");
+        assertEquals("模型从未看到我", unconsumed.get(0).text(), "未送达插话携带用户原文");
         assertTrue(registry.drainUnconsumedInterjections("s-drain").isEmpty(), "drain 后队列清空（幂等）");
+    }
+
+    /**
+     * 票据制（PLAN-INTERJECT-TICKET）：同文本两条插话各持独立票据，drain 各归各返回——
+     * 前端按 id 对账后，未送达标记与补发摘气泡不再按文本误伤另一条。
+     */
+    @Test
+    void drainReturnsEachTicketForSameTextInterjections() {
+        AssistantRegistry registry = newRegistry();
+
+        // 带票据重载（id, text）：同文本两条插话各持独立票据
+        assertTrue(registry.injectInterjection("s-same", "ij-a", "补一句"), "第一条受理");
+        assertTrue(registry.injectInterjection("s-same", "ij-b", "补一句"), "第二条受理");
+
+        var unconsumed = registry.drainUnconsumedInterjections("s-same");
+        assertEquals(2, unconsumed.size(), "同文本两条未消费插话各自返回");
+        assertEquals(java.util.Set.of("ij-a", "ij-b"),
+                unconsumed.stream().map(AssistantRegistry.UndeliveredInterjection::id)
+                        .collect(java.util.stream.Collectors.toSet()),
+                "票据 id 一一对应，不按文本合并");
     }
 
     /**

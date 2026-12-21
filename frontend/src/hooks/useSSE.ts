@@ -2,7 +2,7 @@ import { useCallback, useRef } from 'react'
 import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
 import { cancelSessionStream, getClientId } from '../api/client'
 import { splitThink } from '../utils/splitThink'
-import type { ChatRequest, Message, SsePayload, TodoBatch } from '../types'
+import type { ChatRequest, InterjectionTicket, Message, SsePayload, TodoBatch } from '../types'
 
 /** 从 /files/xxx.ext 提取文件名（供 PPT 卡片展示与下载名）。 */
 function extractFileName(url: string): string | undefined {
@@ -319,8 +319,9 @@ export function useSSE() {
           // 发到所有订阅端——观看端同步上屏插话气泡（不再画面分叉），插话端本地已上过则幂等跳过
           const round = typeof payload.round === 'number' ? payload.round : 0
           const text = typeof payload.text === 'string' ? payload.text : ''
+          const ticketId = typeof payload.id === 'string' && payload.id ? payload.id : undefined
           if (text) {
-            useChatStore.getState().addInterjectedMessage(sid, text, round)
+            useChatStore.getState().addInterjectedMessage(sid, text, round, ticketId)
           }
           break
         }
@@ -426,14 +427,24 @@ export function useSSE() {
           break
         case 'interjection_undelivered': {
           // 插话未送达（最终作答轮注入，没有下一轮、模型从未看到）：气泡标「未送达」，
-          // 再交 InputArea 补发通道把文本转正式消息自动重发（延 800ms 等本条流 busy 落定）
-          const texts = Array.isArray(payload.texts)
-            ? payload.texts.filter((t): t is string => typeof t === 'string' && t.length > 0)
+          // 再交 InputArea 补发通道把文本转正式消息自动重发（延 800ms 等本条流 busy 落定）。
+          // 票据制载荷 {items:[{id,text}]}；旧后端 {texts:[...]} 兼容（id 缺省退回文本匹配）
+          const rawItems = Array.isArray(payload.items) ? payload.items : []
+          const items: InterjectionTicket[] = rawItems
+            .filter((it: unknown): it is { id?: string; text?: string } => !!it && typeof it === 'object')
+            .map((it) => ({ id: typeof it.id === 'string' && it.id ? it.id : undefined,
+              text: typeof it.text === 'string' ? it.text : '' }))
+            .filter((it) => it.text.length > 0)
+          const legacyTexts = Array.isArray(payload.texts)
+            ? payload.texts.filter((t: unknown): t is string => typeof t === 'string' && t.length > 0)
             : []
-          if (texts.length) {
-            useChatStore.getState().markInterjectionsUndelivered(sid, texts)
+          const tickets: InterjectionTicket[] = items.length
+            ? items : legacyTexts.map((text: string) => ({ text }))
+          if (tickets.length) {
+            useChatStore.getState().markInterjectionsUndelivered(sid, tickets)
             setTimeout(() => {
-              window.dispatchEvent(new CustomEvent('interjection-undelivered', { detail: { sessionId: sid, texts } }))
+              window.dispatchEvent(new CustomEvent('interjection-undelivered',
+                { detail: { sessionId: sid, items: tickets } }))
             }, 800)
           }
           break
@@ -457,6 +468,8 @@ export function useSSE() {
           // 自动补发「继续当前任务：<resumeGoal>」，记忆里进度全在（超限检查在循环顶部），
           // 等效分段执行。UPSTREAM_TRANSIENT（超时/断连等瞬态故障）同链路，但上限压到 3 段：
           // 提供方抖动值得试几次，提供方真挂掉时续 20 段只是烧钱刷历史（2026-12-12 续跑风暴）。
+          // OUTPUT_TRUNCATED（回复触及 maxTokens 被截断）：同 BUDGET_EXHAUSTED 档 20 段——
+          // 后端已按「首段才自动续」分流，续跑段再截断不会再发带 autoResume 的载荷。
           // 只有「拥有这条流的窗口」才续跑：观看端/旁观端也收得到同一个 error 广播，若各自
           // 重发就变成 N 份并发续跑。watching 由 notice(watching) 置位，是本地最可靠的归属判据。
           // CONTEXT_OVERFLOW（上下文超窗口）：后端已置强制压缩信号，续跑请求进来时先折叠
@@ -464,7 +477,7 @@ export function useSSE() {
           const resumeCap = payload.code === 'UPSTREAM_TRANSIENT' ? 3 : 20
           if (!watching
               && (payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
-              || payload.code === 'CONTEXT_OVERFLOW')
+              || payload.code === 'CONTEXT_OVERFLOW' || payload.code === 'OUTPUT_TRUNCATED')
               && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
             // 分段上限（计数持久化，刷新页面不清零）：预算耗尽 20 段（×单段预算 200 轮=
