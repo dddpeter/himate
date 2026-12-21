@@ -5,6 +5,7 @@ import { formatToolDuration, summarizeToolCall, toolDisplayName } from '../../ut
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
 import BarsSpinner from './BarsSpinner'
+import MarkdownContent from './MarkdownContent'
 import NarrationIcon from './NarrationIcon'
 import { Icon } from './Sidebar'
 import './TurnProcess.scss';
@@ -440,10 +441,12 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
 
 /** 解说行：模型在工具调用之间的中文旁白（如「先读一下 X 确认字段」）。
  *  不折叠、不做省略号截断——它就是一句进度说明，藏起来就失去「边做边说」的意义；
- *  异常长文本靠 pre-wrap + word-break 换行完整展示。memo：流式追加其他段时已落定的解说行跳过重渲染。 */
+ *  旁白常夹 markdown（行内代码、加粗、列表、围栏块），走共享 MarkdownContent 管线渲染，
+ *  与气泡正文同一套排版（remark-gfm + 代码块高亮 + 本地路径链接化），不再当纯文本塞 span。
+ *  memo：流式追加其他段时已落定的解说行跳过重渲染。 */
 const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
   // 压缩连续换行（\n{2,} → 单个换行）：模型旁白常夹空行分段，过程区一行行堆叠太空；
-  // 单个换行保留（多句解说换行仍可读）
+  // 单个换行保留（多句解说换行仍可读）。markdown 语义不受影响（空行在段落内本就被折叠）。
   const text = (seg.text ?? '').replace(/\n{2,}/g, '\n').trim()
   if (!text) return null
   return (
@@ -451,7 +454,9 @@ const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
       <span className="turn-process__narration-icon" aria-hidden>
         <NarrationIcon />
       </span>
-      <span className="turn-process__narration-text">{text}</span>
+      <div className="turn-process__narration-text">
+        <MarkdownContent text={text} className="message-text" />
+      </div>
     </div>
   )
 })

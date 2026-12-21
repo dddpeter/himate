@@ -330,8 +330,68 @@
 
 .turn-process__narration-text {
   min-width: 0;
-  white-space: pre-wrap;
   word-break: break-word;
+}
+
+/* 旁白走 MarkdownContent（className="message-text"）后，排版规则来自 MessageItem.scss 的
+ * .message-text 段——那套规则按气泡正文密度写的（p 6px 外边距、h1 1.41em、table 10px），
+ * 在过程区（字号已缩到 0.9×、旁白又 1.08em）会撑得比工具行还高。这里就地压一档：
+ * 块级间距收紧、标题降级到旁白字号附近、代码块/表格不抢层级。 */
+.turn-process__narration-text .message-text {
+  font-weight: inherit;
+  line-height: inherit;
+  /* 旁白容器是 flex 子项，宽度要能撑满剩余空间，否则 markdown 块级元素按内容收缩 */
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.turn-process__narration-text .message-text > :first-child {
+  margin-top: 0;
+}
+
+.turn-process__narration-text .message-text > :last-child {
+  margin-bottom: 0;
+}
+
+.turn-process__narration-text .message-text p {
+  margin: 4px 0;
+}
+
+.turn-process__narration-text .message-text h1,
+.turn-process__narration-text .message-text h2,
+.turn-process__narration-text .message-text h3,
+.turn-process__narration-text .message-text h4 {
+  margin: 8px 0 4px;
+  font-size: 1em;
+  line-height: 1.4;
+}
+
+.turn-process__narration-text .message-text ul,
+.turn-process__narration-text .message-text ol {
+  margin: 4px 0;
+  padding-left: 20px;
+}
+
+.turn-process__narration-text .message-text li {
+  margin: 2px 0;
+}
+
+.turn-process__narration-text .message-text blockquote {
+  margin: 4px 0;
+  padding: 2px 10px;
+}
+
+.turn-process__narration-text .message-text table {
+  margin: 6px 0;
+}
+
+.turn-process__narration-text .message-text pre {
+  margin: 6px 0;
+  padding: 8px 10px;
+}
+
+.turn-process__narration-text .message-text hr {
+  margin: 8px 0;
 }
 
 /* 技能段：静态行（无折叠） */
