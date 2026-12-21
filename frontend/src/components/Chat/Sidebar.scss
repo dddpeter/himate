@@ -9,18 +9,30 @@
   --sidebar-text-badge: calc(var(--ui-font-size, 12px) * 11 / 12); /* 计数徽标专用档，比分区标题低一档 */
   width: var(--sidebar-w);
   flex-shrink: 0;
-  /* 侧栏独立面色：主题令牌定基调，这里叠一层自上而下的微渐变做质感——
-     顶部略提亮、向下沉回落到本色，与聊天区的纯平底色拉开层次（渐变全部由令牌派生，10 套主题自适应） */
+  /* 侧栏渐变毛玻璃：主题令牌定基调，叠一层自上而下的微渐变 + 主题色柔光做玻璃质感。
+     注意：侧栏与 .chat-main 是 flex 兄弟、背后只有 body 的 --color-bg 纯色，
+     backdrop-filter 无对象可模糊，故玻璃感由「渐变 + 半透明 + 内发光」自带，
+     不依赖 backdrop 透出。渐变/底色全部由令牌派生，10 套主题自适应。 */
   background-color: var(--color-sidebar);
-  background-image: linear-gradient(
-    180deg,
-    color-mix(in oklab, var(--color-sidebar) 88%, white) 0%,
-    color-mix(in oklab, var(--color-sidebar) 96%, white) 28%,
-    var(--color-sidebar) 62%
-  );
+  background-image:
+    /* 主题色柔光：左上角一抹主色，向右下淡出，玻璃的「反光感」来源 */
+    radial-gradient(
+      120% 80% at 0% 0%,
+      color-mix(in oklab, var(--color-primary) 16%, transparent) 0%,
+      transparent 62%
+    ),
+    /* 自上而下的明暗渐变：顶部提亮、向下沉回本色 */
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-sidebar) 84%, white) 0%,
+      color-mix(in oklab, var(--color-sidebar) 94%, white) 30%,
+      var(--color-sidebar) 68%
+    );
   border-right: 1px solid var(--color-border);
-  /* 右缘内侧一道细高光：与边框一明一暗夹出面板厚度，避免和聊天区糊成一片 */
-  box-shadow: inset -1px 0 0 color-mix(in oklab, white 5%, transparent);
+  /* 右缘内侧细高光 + 顶部内发光：与边框一明一暗夹出面板厚度，玻璃质感 */
+  box-shadow:
+    inset -1px 0 0 color-mix(in oklab, white 5%, transparent),
+    inset 0 1px 0 color-mix(in oklab, white 10%, transparent);
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -674,7 +686,7 @@
   background: none;
   border: none;
   /* 左缘统一对齐「行」轨道 36px：10(容器) + 26(缩进)，与项目组头 folder icon 同缘 */
-  padding: 8px 9px 8px var(--space-2);
+  padding: var(--space-2);
   text-align: left;
   font-size: var(--sidebar-text-sm);
   color: inherit;

@@ -14,7 +14,26 @@
   flex-direction: column;
   min-width: 0; /* 防止 flex 子项撑爆 */
   height: 100%;
-  background: var(--color-bg);
+  /* 聊天区真毛玻璃：底色半透明（--color-bg 混 72%），让 body 的 --bg-aurora 极光光斑
+     透上来，再叠 backdrop-filter 模糊出玻璃质感。此前底色是实色 --color-bg，
+     把极光完全盖住，所以看不到透明效果——根因是「背后无内容可透」，不是 CSS 没写对。 */
+  background-color: color-mix(in oklab, var(--color-bg) 72%, transparent);
+  -webkit-backdrop-filter: blur(18px) saturate(140%);
+  backdrop-filter: blur(18px) saturate(140%);
+  background-image:
+    /* 主题色柔光：右上角一抹主色，向左下淡出 */
+    radial-gradient(
+      110% 70% at 100% 0%,
+      color-mix(in oklab, var(--color-primary) 10%, transparent) 0%,
+      transparent 58%
+    ),
+    /* 自上而下的明暗渐变：顶部略提亮、向下沉回本色 */
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--color-bg) 94%, white) 0%,
+      var(--color-bg) 42%
+    );
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 6%, transparent);
 }
 
 /* ===== 顶栏：平面化（平色+细线） ===== */
@@ -28,8 +47,11 @@
   gap: var(--space-3);
   height: 60px;
   padding: 0 var(--space-5) 0 var(--space-2); /* 左间隙 8px：汉堡键近贴边 */
-  background: var(--color-surface);
+  /* 顶栏玻璃质感：与侧栏/聊天区同一套语言——半透明 surface + 顶部内发光，
+     让聊天区右上角的主题色柔光能透上来（顶栏非 sticky，仅一层薄玻璃） */
+  background: color-mix(in oklab, var(--color-surface) 86%, transparent);
   border-bottom: 1px solid var(--color-border);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, white 8%, transparent);
   flex-shrink: 0;
 }
 

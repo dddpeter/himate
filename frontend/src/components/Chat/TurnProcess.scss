@@ -4,12 +4,20 @@
    纯比例不设下限：设置最小 12px 时算出 10.8px 仍可用——比例关系优先，
    可读性由用户的字号设置自己兜底（评审 12px 线约束的是静态 token，不约束比例值）。 */
 .turn-process {
-  background: var(--color-surface-2, rgba(128, 128, 128, 0.06));
+  /* 底色：淡淡的主题色（--color-primary-lighter = 9% 主题色）混入 surface-2 兜底。
+     用 surface-2（暗 0.18）而非 surface（0.205）：气泡已提亮到 surface+6% white，
+     过程区要低一档才能与气泡分出层级（气泡亮、过程区沉），同时仍比聊天区底(0.155)高。
+     令牌本身是 alpha 色，混实色后不透底，10 套主题自动跟随各自主色 */
+  background: color-mix(in oklab, var(--color-primary-lighter), var(--color-surface-2));
   /* 亮色主题虚线外框用 strong 档（0.18 太淡），暗色同普通边框观感不变 */
   border: 1px dashed var(--color-border-strong, var(--color-border));
   border-radius: 8px;
   overflow: hidden;
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
+  /* 浮起：与消息气泡同一套语言但弱一档——过程区是次要信息，不该和正文气泡抢层级。
+     用 --shadow-card（10 套主题各有定义，亮色 0.05 / 暗色 0.25），不用 --shadow-sm
+     （后者只在 :root 定义 0.3，亮色主题未覆盖，亮底会压出一圈黑影） */
+  box-shadow: var(--shadow-card);
 }
 
 /* 状态行（纯展示，2026-12-18 去整体折叠）：dot + 状态文本 + chips + 当前事项预览 */
@@ -52,13 +60,13 @@
   font-style: normal;
   padding: 1px 8px;
   border-radius: 999px;
-  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
   color: var(--color-primary);
   white-space: nowrap;
 }
 
 .turn-process__chip--hit {
-  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
   color: var(--color-warning);
 }
 
@@ -76,15 +84,14 @@
 }
 
 /* ===== 块流：思考/工具/技能交替平铺的容器（替代旧二层缩进 body） ===== */
-/* 独立底色：原为透明（继承外框 surface-2），状态行与块流糊在一起分不出区域。
-   底色由 --color-text 混入 --color-bg 派生：亮色自动压深（沉入），暗色自动提亮
-   （内容区凸出），两端都有一层可辨差异，且随主题色相自动跟随，无需新增令牌。 */
+/* 独立底色：状态行与块流要分出区域。外层是「淡主题色 + surface」，
+    flow 在外层基础上再沉一档（混 surface-2 保持不透明），内嵌层次清晰。 */
 .turn-process__flow {
   display: flex;
   flex-direction: column;
   padding: 4px 8px 8px;
   gap: 3px;
-  background: color-mix(in srgb, var(--color-text) 5%, var(--color-bg));
+  background: color-mix(in srgb, var(--color-surface-2) 62%, color-mix(in oklab, var(--color-primary-lighter), var(--color-surface-2)));
 }
 
 /* （flow 内占位已撤：九宫格占位改在气泡内承载，避免双 spinner，2026-12-11） */
@@ -104,7 +111,7 @@
 /* ===== 思考块（独立块状设计）：主色左边条 + 淡底，与工具行（虚线行）视觉区分 ===== */
 
 .turn-process__think {
-  background: color-mix(in srgb, var(--color-primary) 5%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
   border-radius: 6px;
 }
 
@@ -163,12 +170,13 @@
   font-family: var(--font-mono);
   font-size: inherit;
   font-weight: 500;
-  color: var(--color-text);
+  /* 摘要走主题主色（师兄口径）：与行名/行图标/行头同一色系 */
+  color: var(--color-primary);
 }
 
 .turn-process__group-meta {
   font-size: inherit;
-  color: var(--color-faint);
+  color: var(--color-muted);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -186,8 +194,8 @@
 
 .turn-process__row-icon {
   display: inline-flex;
-  /* 从 text 派生而非主题色：随六套主题自动适配，且保证对 surface 底可读 */
-  color: color-mix(in srgb, var(--color-text) 75%, var(--color-muted));
+  /* 走主题主色（师兄口径）：与行名/行头同一色系，10 套主题自动跟随各自主色 */
+  color: var(--color-primary);
   flex-shrink: 0;
 }
 
@@ -198,10 +206,8 @@
   height: 0.92em;
 }
 
-/* 工具行的 wrench 跟随行色（主色）：图标与文字同色，不再单独弱化 */
-.turn-process__row-icon--tool {
-  color: inherit;
-}
+/* 工具行的 wrench：不再单独设色——原 color:inherit 会覆盖 .turn-process__row-icon 的
+   颜色（同权重、--tool 在后）。删掉后统一走 .turn-process__row-icon 的主色。 */
 
 .turn-process__row-label {
   white-space: nowrap;
@@ -211,9 +217,8 @@
   font-family: var(--font-mono);
   font-size: inherit;
   font-weight: 600;
-  /* 稍浅一档（2026-12-18 师兄口径）：从 text 派生 75% 透明度混合而非直接用 muted——
-   * 任意主题自动适配，比纯 text 柔和但保持对 surface 底可读 */
-  color: color-mix(in srgb, var(--color-text) 75%, transparent);
+  /* 行名走主题主色（师兄口径）：与行图标/行头同一色系，工具名在过程区里更醒目 */
+  color: var(--color-primary);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -223,7 +228,9 @@
   font-family: var(--font-mono);
 }
 
-/* 行内预览（工具人话摘要 / 思考字数）：占满剩余宽度，超长省略 */
+/* 行内预览（工具人话摘要 / 思考字数）：占满剩余宽度，超长省略。
+   用 --color-muted 而非 --color-faint：faint 暗色 0.56 压在过程区底(surface-2 0.18)上
+   对比度仅 ≈3.3:1（低于 AA 4.5:1），预览文字看不清；muted 0.68 → ≈5.4:1 达标 */
 .turn-process__row-preview {
   flex: 1 1 auto;
   min-width: 0;
@@ -231,7 +238,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: inherit;
-  color: var(--color-faint);
+  color: var(--color-muted);
 }
 
 .turn-process__eye {
@@ -247,7 +254,7 @@
 
 .turn-process__row-duration {
   font-size: inherit;
-  color: var(--color-faint);
+  color: var(--color-muted);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -261,13 +268,13 @@
 }
 
 .turn-process__row-status--running {
-  background: color-mix(in srgb, var(--color-warning) 12%, transparent);
+  background: color-mix(in srgb, var(--color-warning) 12%, var(--color-surface));
   color: var(--color-warning);
   animation: breathe-scale 1.2s ease-in-out infinite;
 }
 
 .turn-process__row-status--error {
-  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  background: color-mix(in srgb, var(--color-error) 12%, var(--color-surface));
   color: var(--color-error);
   font-weight: 500;
 }
@@ -371,12 +378,12 @@
 }
 
 .turn-process__io--in {
-  background: color-mix(in srgb, var(--color-primary) 5%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
   color: var(--color-text);
 }
 
 .turn-process__io--out {
-  background: rgba(128, 128, 128, 0.08);
+  background: color-mix(in srgb, var(--color-text) 6%, var(--color-surface));
   color: var(--color-muted);
 }
 
@@ -393,9 +400,8 @@
   color: var(--color-primary);
 }
 
-.turn-process__io-toggle--in {
-  color: var(--color-faint);
-}
+/* .turn-process__io-toggle--in 原与 base 同值（muted），冗余规则已删——
+   输入态无需单独设色，走 base 即可。 */
 
 /* ===== edit 类工具红绿 diff（原 tool-trace__diff 迁入） ===== */
 
@@ -416,7 +422,7 @@
 
 .turn-process__diff-no {
   font-size: inherit;
-  color: var(--color-faint);
+  color: var(--color-muted);
   padding: 2px 0;
 }
 
@@ -427,12 +433,12 @@
 }
 
 .turn-process__diff-line--del {
-  background: color-mix(in srgb, var(--color-error) 12%, transparent);
+  background: color-mix(in srgb, var(--color-error) 12%, var(--color-surface));
   color: var(--color-error);
 }
 
 .turn-process__diff-line--add {
-  background: color-mix(in srgb, var(--color-success) 12%, transparent);
+  background: color-mix(in srgb, var(--color-success) 12%, var(--color-surface));
   color: var(--color-success);
 }
 
