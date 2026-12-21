@@ -406,6 +406,11 @@ fn spawn_sidecar(java: &PathBuf, jar: &PathBuf, port: u16) -> Result<Child, Stri
     // CDS 应用归档随 jar 分发（构建期训练生成 himate.jsa），存在则提前注入（置于 -jar 前，
     // 先于 desktop.env 的 JAVA_ARGS，用户同名参数可覆盖）
     let mut extra_args = extra_args;
+    // 减少启动期 /tmp 写入（hsperfdata），对 jlink 精简运行时零风险小收益；
+    // 用户在 desktop.env 的 JAVA_ARGS 里已显式指定同名参数时不重复注入
+    if !extra_args.iter().any(|a| a.starts_with("-XX:+PerfDisableSharedMem")) {
+        extra_args.push("-XX:+PerfDisableSharedMem".into());
+    }
     if let Some(jsa) = locate_cds_archive(jar) {
         log_line(&format!("[desktop] 启用 CDS 归档: {}", jsa.display()));
         extra_args.push("-XX:SharedArchiveFile".into());
