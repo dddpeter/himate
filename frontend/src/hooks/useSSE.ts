@@ -800,5 +800,5 @@ export function useSSE() {
   )
 
   streamChatRef.current = streamChat
-  return { streamChat, watchSession, abort }
+  return { streamChat, watchSession, abort, enqueueQueued }
 }

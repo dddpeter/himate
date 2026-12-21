@@ -77,7 +77,7 @@ export default function InputArea() {
       setSessionChatMode: s.setSessionChatMode,
     })),
   )
-  const { streamChat, watchSession, abort } = useSSE()
+  const { streamChat, watchSession, abort, enqueueQueued } = useSSE()
   // 当前会话是否在生成（切到别的会话时输入区不应被后台会话锁住）
   const currentBusy = isProcessing && !!busySessions[sessionId]
   // 身份判定（PLAN-UNIFIED-RUNTIME-STATE R6.3）：登记表活跃流带 ownerId——非 owner 即观看端
@@ -476,14 +476,19 @@ export default function InputArea() {
   sendRef.current = send
   const streamChatRef = useRef(streamChat)
   streamChatRef.current = streamChat
+  const enqueueQueuedRef = useRef(enqueueQueued)
+  enqueueQueuedRef.current = enqueueQueued
   const currentBusyRef = useRef(currentBusy)
   currentBusyRef.current = currentBusy
   useEffect(() => {
     const handler = (e: Event) => {
-      if (currentBusyRef.current) return
       const prompt = (e as CustomEvent<string>).detail
       setText(prompt)
       textareaRef.current?.focus()
+      // busy 降级：只填输入框不发送，发送权留给用户——按发送即走正常发送路径，
+      // busy 时自动转插话（send 内置语义）。裸「继续」类消息不宜自动入队/插话：
+      // 有打进无关回合的风险（时间线图事故：裸「继续」致任务目标漂移）
+      if (currentBusyRef.current) return
       void sendRef.current(prompt)
     }
     const autoResumeHandler = (e: Event) => {
@@ -518,10 +523,14 @@ export default function InputArea() {
       if (sid !== sessionId || !items?.length) return
       void (async () => {
         for (const it of items) {
-          if (currentBusyRef.current) return // 用户已抢先发起新回复：不自动插队，未送达气泡可手动重发
           // 重发前摘原插话气泡：重发走正式消息（新 id），原插话气泡不删会残留成
           // 「插话 + 正式消息」同文本双份并落盘，刷新后仍在（插话重复显示修复配套）
           useChatStore.getState().dropInterjected(sid, it.text, it.id)
+          if (currentBusyRef.current) {
+            // busy 时不再跳过：入发件箱排队（对齐 hermes 的 FIFO），流收尾后自动出箱发出
+            enqueueQueuedRef.current(sid, { message: it.text, sessionId: sid })
+            continue
+          }
           await sendRef.current(it.text)
         }
       })()
@@ -532,7 +541,18 @@ export default function InputArea() {
       // （闭包里 currentChatMode 可能仍是 'plan'，见 send 内注释）；sessionId 读 store 最新值，
       // 本注册块依赖为空数组、闭包变量停在首渲染，不可直接比 sessionId。
       const sid = (e as CustomEvent<{ sessionId: string }>).detail.sessionId
-      if (sid !== useChatStore.getState().sessionId || currentBusyRef.current) return
+      if (sid !== useChatStore.getState().sessionId) return
+      if (currentBusyRef.current) {
+        // busy：入发件箱排队（FIFO），流收尾后自动出箱发出。chatMode 带上——出箱时
+        // send 闭包里的 currentChatMode 可能仍是 'plan'（闭包时序窗），覆写 'craft'
+        // 才能真正解锁工具门
+        enqueueQueuedRef.current(sid, {
+          message: '请按照上一份计划开始执行（已切换到自由执行模式）。',
+          sessionId: sid,
+          chatMode: 'craft',
+        })
+        return
+      }
       void sendRef.current('请按照上一份计划开始执行（已切换到自由执行模式）。', { chatModeOverride: 'craft' })
     }
     window.addEventListener('quick-send', handler)
