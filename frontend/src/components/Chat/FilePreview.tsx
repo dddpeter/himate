@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import SyntaxHighlighter from 'react-syntax-highlighter'
+import SyntaxHighlighter from '../../utils/highlighter'
 import { atelierForestDark, atelierForestLight } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
 import { openFilePreview, usePreviewStore } from '../../stores/previewStore'

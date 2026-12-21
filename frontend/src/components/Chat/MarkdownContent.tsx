@@ -1,7 +1,7 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
-import SyntaxHighlighter from 'react-syntax-highlighter'
+import SyntaxHighlighter from '../../utils/highlighter'
 import { atelierForestLight, vs2015 } from 'react-syntax-highlighter/dist/esm/styles/hljs'
 import { copyText } from '../../utils/clipboard'
 import { useThemeStore, resolveTheme } from '../../stores/themeStore'
