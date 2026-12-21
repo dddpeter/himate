@@ -29,14 +29,13 @@ const PORT_PROBE_ATTEMPTS: u16 = 10;
 fn main() {
     // WebKitGTK 创建 webview 时读这些开关；必须早于 .build() 创建窗口。
     // main 开头单线程，set_var 无竞争；内置后 desktop 文件里的 env 前缀可删。
-    // 硬件加速：FORCE_COMPOSITING_MODE 强制走 GPU 合成。与 DISABLE_COMPOSITING_MODE
-    // 互斥（同设行为未定义），开加速即移除后者。DISABLE_DMABUF_RENDERER 保留：
-    // 仅绕开 DMABUF 渲染路径走旧 EGL 合成（新 mesa/NVIDIA 黑屏兜底），不关加速；
-    // 若实测无渲染异常，可移除它启用完整 DMABUF GPU 路径。
+    // 硬件加速：FORCE_COMPOSITING_MODE 强制走 GPU 合成（与 DISABLE_COMPOSITING_MODE
+    // 互斥，同设行为未定义）。DMABUF 渲染器已启用（2026-12-21 AMD 独显实测无黑屏）：
+    // 此前 DISABLE_DMABUF_RENDERER=1 会绕开零拷贝路径，回退 CPU 拷贝 + GL 上传，
+    // 表现为 GPU busy 常态 0% 而 WebKitWebProcess CPU 常驻 26%。
     #[cfg(target_os = "linux")]
     {
         std::env::set_var("WEBKIT_FORCE_COMPOSITING_MODE", "1");
-        std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
     // 开机自启项带 --minimized：静默启动驻留托盘（后端就绪后不 show，见 launch_backend）
     let minimized = std::env::args().any(|a| a == "--minimized");
