@@ -692,6 +692,7 @@ class FeishuCardStreamer implements StreamCardObserver {
                 return "<font color='orange-300'>⚠ 死循环已熔断终止 · 发『继续』接着做</font>";
             case "BUDGET_EXHAUSTED":
             case "UPSTREAM_TRANSIENT":
+            case "OUTPUT_TRUNCATED":
                 return "<font color='orange-300'>⚠ 进度已保留 · 发『继续』接着做</font>";
             default:
                 String msg = errorMessage == null ? "" : errorMessage.replaceAll("\\s+", " ").trim();
