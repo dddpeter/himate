@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Message, ToolCall, TurnSegment } from '../../types'
-import { formatToolDuration, summarizeToolCall } from '../../utils/toolSummary'
+import { formatToolDuration, summarizeToolCall, toolDisplayName } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
 import BarsSpinner from './BarsSpinner'
@@ -376,7 +376,7 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
             <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z" />
           </svg>
         </span>
-        <code className="turn-process__row-name">{seg.name ?? tc.name}</code>
+        <code className="turn-process__row-name">{toolDisplayName(seg.name ?? tc.name)}</code>
         <span className="turn-process__row-preview" data-tip={summarizeToolCall(tc.name, tc.input, 200)}>
           {summarizeToolCall(tc.name, tc.input, 80)}
         </span>

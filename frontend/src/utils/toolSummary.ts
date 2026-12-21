@@ -37,6 +37,20 @@ const VERBS: Record<string, string> = {
   resendCouponSms: '重发验证码',
 }
 
+/** 工具名 → 行内显示名（TurnProcess 行首的等宽标签）。
+ *  只收「原名太长」的：executeCommand 这类长标识在窄行里挤占摘要空间，
+ *  缩短为 exec 后与 command 参数摘要并列更清爽。未列出的用原名。 */
+const DISPLAY_NAMES: Record<string, string> = {
+  executeCommand: 'exec',
+  executeCommandBackground: 'exec-bg',
+  checkJob: 'job',
+}
+
+/** 取工具的行内显示名（未映射的返回原名） */
+export function toolDisplayName(name: string): string {
+  return DISPLAY_NAMES[name] ?? name
+}
+
 /** 各工具的关键参数键（按优先级取第一个非空值） */
 const KEY_KEYS: Record<string, string[]> = {
   webSearch: ['query', 'searchTerms', 'keyword'],
