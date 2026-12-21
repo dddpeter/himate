@@ -685,8 +685,9 @@
   min-width: 0;
   background: none;
   border: none;
-  /* 左缘统一对齐「行」轨道 36px：10(容器) + 26(缩进)，与项目组头 folder icon 同缘 */
-  padding: var(--space-2);
+  /* 左缘统一对齐「行」轨道 36px：10(容器) + 26(缩进)，与项目组头 folder icon 同缘。
+     左内边距在 space-2(8px) 基础上再收 2px → 6px，标题更贴左缘 */
+  padding: var(--space-2) var(--space-2) var(--space-2) calc(var(--space-2) - 4px);
   text-align: left;
   font-size: var(--sidebar-text-sm);
   color: inherit;
@@ -704,8 +705,8 @@
 .sidebar__session-rename {
   flex: 1;
   min-width: 0;
-  /* 与标题按钮同缩进（36px），编辑态文字不跳位 */
-  padding: 7px 9px 7px 26px;
+  /* 与标题按钮同缩进（左 6px），编辑态文字不跳位 */
+  padding: 7px 9px 7px calc(var(--space-2) - 2px);
   font-size: var(--sidebar-text-sm);
   font-family: inherit;
   color: var(--color-text);
@@ -730,6 +731,8 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  /* 左外边距 4px：与行首图标/状态位留一道呼吸缝，标题不贴边 */
+  margin-left: 4px;
   /* 字号与上级分区标题（--text-xs）保持一致，避免层级错位 */
   font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
