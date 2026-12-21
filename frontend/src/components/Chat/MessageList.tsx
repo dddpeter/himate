@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useShallow } from 'zustand/react/shallow'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import type { CompactionNotice } from '../../types'
 import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
@@ -141,7 +142,26 @@ const COLLAPSE_PAGE = 20
 const NEAR_BOTTOM_PX = 64
 
 export default function MessageList() {
-  const { messages, streamingSessions, sessionId, sessionEnterTick, requestRetry, compactions, planNotices, activeStreams, dismissedStreams, lessonCandidates, refreshLessonCandidates, removeLessonCandidate } = useChatStore()
+  // 逐字段 selector（InputArea 先例）：MessageList 原全量订阅 useChatStore()，
+  // 后台会话的流式 delta 每帧都让列表整体重渲染（消息本体有 memo 挡住，但列表层
+  // reconciliation/slice/横幅计算每帧照跑，切会话的点击响应被挤得发卡）。
+  // 后台 delta 只写 messagesBySession 不动 messages：data 字段各自订阅引用，
+  // 后台流对本列表不可见；actions 引用稳定，shallow 合并一条。
+  const messages = useChatStore((s) => s.messages)
+  const streamingSessions = useChatStore((s) => s.streamingSessions)
+  const sessionId = useChatStore((s) => s.sessionId)
+  const sessionEnterTick = useChatStore((s) => s.sessionEnterTick)
+  const compactions = useChatStore((s) => s.compactions)
+  const planNotices = useChatStore((s) => s.planNotices)
+  const activeStreams = useChatStore((s) => s.activeStreams)
+  const dismissedStreams = useChatStore((s) => s.dismissedStreams)
+  const lessonCandidates = useChatStore((s) => s.lessonCandidates)
+  const { requestRetry, refreshLessonCandidates, removeLessonCandidate } = useChatStore(
+      useShallow((s) => ({
+        requestRetry: s.requestRetry,
+        refreshLessonCandidates: s.refreshLessonCandidates,
+        removeLessonCandidate: s.removeLessonCandidate,
+      })))
   const currentStreaming = !!streamingSessions[sessionId]
   // 压缩横幅只认「进行中/终态未过期」的通知；终态由 ChatWindow 既有定时器清理
   const compactionNotice = compactions[sessionId]

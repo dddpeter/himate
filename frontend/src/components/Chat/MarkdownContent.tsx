@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { memo, useEffect, useMemo, useRef, useState } from 'react'
 import ReactMarkdown from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import SyntaxHighlighter from 'react-syntax-highlighter'
@@ -338,8 +338,11 @@ export function useMarkdownComponents() {
   }), [])
 }
 
-/** 共享 Markdown 渲染：className 由调用方给（气泡用 message-text，预览用 file-preview__md）。 */
-export default function MarkdownContent({
+/** 共享 Markdown 渲染：className 由调用方给（气泡用 message-text，预览用 file-preview__md）。
+ *  memo（2026-12-21 切会话卡顿修复）：text 引用不变时跳过 react-markdown+hljs 全量重解析——
+ *  切会话冷加载后 20 条消息的 memo 全失效、每条重跑 markdown 解析是首屏大卡的次因；
+ *  流式期间其他消息 text 引用不变，memo 同时挡住连带重渲染。 */
+const MarkdownContent = memo(function MarkdownContent({
   text,
   className = 'message-text',
 }: {
@@ -359,4 +362,6 @@ export default function MarkdownContent({
       </ReactMarkdown>
     </div>
   )
-}
+})
+
+export default MarkdownContent
