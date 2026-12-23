@@ -349,4 +349,22 @@ class AgentTurnStoreTest {
         assertEquals(t2, store.latestTerminalTurnId("s-mutex"), "新回合终态后最近终态回合更新");
         assertTrue(store.claimAutoResume(t2), "新回合的续跑权独立");
     }
+
+    @Test
+    void 续跑阻塞落库可查() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-blocker", "长任务");
+        store.finishTurn(turnId, AgentTurnStore.FAILED, "BUDGET_EXHAUSTED");
+
+        store.markResumeBlocker(turnId, "段数达上限 20，停手交人工");
+        var turn = store.byId(turnId);
+        assertNotNull(turn, "回合可查到");
+        assertEquals("段数达上限 20，停手交人工", turn.resumeBlocker());
+
+        // 空入参幂等：不抛、不改已有值
+        store.markResumeBlocker(turnId, "  ");
+        assertEquals("段数达上限 20，停手交人工", store.byId(turnId).resumeBlocker(),
+                "空白原因不覆盖已有 blocker");
+        store.markResumeBlocker(null, "x");
+    }
 }

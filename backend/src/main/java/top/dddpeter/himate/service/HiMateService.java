@@ -2909,6 +2909,8 @@ public class HiMateService {
         int next = nextResumeSegment(segment);
         if (next > BACKEND_RESUME_MAX_SEGMENTS) {
             log.warn("后端续跑达段数上限（{}），停手交人工: sessionId={}", BACKEND_RESUME_MAX_SEGMENTS, sessionId);
+            turnStore.markResumeBlocker(turnId,
+                    "段数达上限 " + BACKEND_RESUME_MAX_SEGMENTS + "，停手交人工");
             return;
         }
         String goal = resumeGoalOf(turnId);
@@ -2918,6 +2920,7 @@ public class HiMateService {
             try {
                 if (stoppedTurns.containsKey(sessionId)) {
                     log.info("用户已叫停，后端续跑作废: sessionId={}", sessionId);
+                    turnStore.markResumeBlocker(turnId, "用户已叫停，续跑作废");
                     return;
                 }
                 if (!turnStore.claimAutoResume(turnId)) {

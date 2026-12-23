@@ -190,6 +190,8 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN family TEXT");
         // 续跑抢占标志（PLAN-SUBAGENT-MVP P2-1）：前后端续跑互斥，旧库补列幂等
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN auto_resume_claimed INTEGER DEFAULT 0");
+        // 续跑阻塞原因（PLAN-SUBAGENT-MVP P2-1）：段数撞顶等人工介入场景的落库痕迹，旧库补列幂等
+        addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN resume_blocker TEXT");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
