@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
-import type { UsageInfo } from '../../types'
 import './ContextRing.scss';
 
 /** 环形图半径与周长（SVG viewBox 20x20，r=8） */
@@ -23,22 +22,25 @@ export function fmtTokens(n: number): string {
  * 悬停显示明细（向上弹出，工具栏位于屏幕底部）；流式期间跟随最新消息实时更新（usage 在 done 前到达，无需等流结束）。
  */
 export default function ContextRing() {
-  const messages = useChatStore((s) => s.messages)
+  // 末条带 usage 的消息在 selector 内派生：订阅面从 messages 整数组收窄为 usage 对象
+  // 引用——流式期间 messages 每 delta 新引用会让本组件每帧重渲染（输入框工具栏整体
+  // reconcile），而 usage 在整个流式回合里引用稳定，仅 usage 事件到达时渲染一次。
+  // 遍历取「最近一条带 usage 的消息」（本会话最近一轮的真实用量）：纯派生、不落 ref，
+  // 切会话/清空/删除消息后自然回落到「无 usage」空态，不残留上一会话的占用数字
+  // （旧 lastUsageRef 跨会话残留事故，2026-12-15）
+  const usage = useChatStore((s) => {
+    for (let i = s.messages.length - 1; i >= 0; i--) {
+      const u = s.messages[i]?.usage
+      if (u) return u
+    }
+    return null
+  })
   // 本会话 busy（响应式订阅）：任一层计数 >0 即生成中。不再读全局 busySessions 总表，
   // 也不再 getState() 非响应式读 streamingSessions——旧写法把别的会话的生成当本会话
   // 呼吸动画，且跨标签页流式更新不触发重渲染（2026-12-15 排查实证）
   const busy = useChatStore((s) => (s.busySessions[s.sessionId] ?? 0) > 0
     || (s.streamingSessions[s.sessionId] ?? 0) > 0)
   const [hover, setHover] = useState(false)
-
-  // 取最近一条带 usage 的 assistant 消息（本会话最近一轮的真实用量）。
-  // 纯派生、不落 ref：切会话/清空/删除消息后自然回落到「无 usage」空态，
-  // 不会残留上一个会话的占用数字（旧 lastUsageRef 跨会话残留事故，2026-12-15）
-  let usage: UsageInfo | null = null
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const u = messages[i]?.usage
-    if (u) { usage = u; break }
-  }
 
   // 服务端恒下发窗口（缺档走压缩兜底 256K，PLAN-CONTEXT-RING-OVER-100）；常量只兜老后端
   const estimated = !usage?.contextWindow

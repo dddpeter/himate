@@ -341,7 +341,13 @@ export function useMarkdownComponents() {
 /** 共享 Markdown 渲染：className 由调用方给（气泡用 message-text，预览用 file-preview__md）。
  *  memo（2026-12-21 切会话卡顿修复）：text 引用不变时跳过 react-markdown+hljs 全量重解析——
  *  切会话冷加载后 20 条消息的 memo 全失效、每条重跑 markdown 解析是首屏大卡的次因；
- *  流式期间其他消息 text 引用不变，memo 同时挡住连带重渲染。 */
+ *  流式期间其他消息 text 引用不变，memo 同时挡住连带重渲染。
+ *  流式节流（2026-12-22）：流式期间 text 每 delta 变一次（SSE 每 100-30ms 一帧），
+ *  react-markdown 全量重解析整段文本+重建组件树，长回复越到后面每帧开销越大——
+ *  桌面端 WebKitGTK 比 Chromium 慢，体感卡顿。非流式场景（切会话/历史加载）text
+ *  只提交一次，此节流不生效、不影响最终态渲染速度。 */
+const STREAM_RENDER_INTERVAL_MS = 120
+
 const MarkdownContent = memo(function MarkdownContent({
   text,
   className = 'message-text',
@@ -350,6 +356,38 @@ const MarkdownContent = memo(function MarkdownContent({
   className?: string
 }) {
   const components = useMarkdownComponents()
+  const [renderText, setRenderText] = useState(text)
+  // 最新 text 的引用锚（timeout 回调里读，不进 deps——text 变化不重排 timer）
+  const pendingRef = useRef(text)
+  pendingRef.current = text
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  // 上次实际渲染时刻（节流窗口基准；初始 0 使首个 delta 走立即渲染分支）
+  const lastRenderAtRef = useRef(0)
+
+  useEffect(() => {
+    if (text === renderText) return
+    // 与上一帧间隔 < 节流窗口 → 挂延后渲染的定时器；首帧（距上次渲染 > 窗口）立即渲染
+    const sinceRender = Date.now() - lastRenderAtRef.current
+    if (sinceRender < STREAM_RENDER_INTERVAL_MS) {
+      // 定时器已排程：只更新锚值，到点渲染 pendingRef.current（自然合并窗口内的多次 delta）
+      if (timerRef.current !== undefined) return
+      timerRef.current = setTimeout(() => {
+        timerRef.current = undefined
+        setRenderText(pendingRef.current)
+        lastRenderAtRef.current = Date.now()
+      }, STREAM_RENDER_INTERVAL_MS - sinceRender)
+      return
+    }
+    // 首帧立即渲染：流式首字到达不用等节流窗口，观感与原来一致
+    lastRenderAtRef.current = Date.now()
+    setRenderText(text)
+  }, [text, renderText])
+
+  // 卸载时清理挂起的定时器；防抖窗口里的 text 是渲染中间态，丢弃即可
+  useEffect(() => () => {
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current)
+  }, [])
+
   return (
     <div className={className}>
       <ReactMarkdown
@@ -358,7 +396,7 @@ const MarkdownContent = memo(function MarkdownContent({
         urlTransform={(url) => url}
         components={components}
       >
-        {text}
+        {renderText}
       </ReactMarkdown>
     </div>
   )

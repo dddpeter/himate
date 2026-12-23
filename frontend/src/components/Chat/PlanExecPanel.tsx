@@ -14,7 +14,26 @@ const PLAN_END_MARKER = '计划结束'
  */
 export default function PlanExecPanel() {
   const sessionId = useChatStore((s) => s.sessionId)
-  const messages = useChatStore((s) => s.messages)
+  // 末条 assistant 消息在 selector 内派生：订阅面从 messages 整数组收窄为稳定标量——
+  // 原 [...messages].reverse().find 每 delta 拷贝整个数组 O(n)，且 messages 每 delta 新引用
+  // 让本组件每帧重渲染（plan 会话流式时输入框上方每帧 reconcile）。selector 每次状态
+  // 变化都会跑（便宜），但返回值是原始类型（id / boolean），Object.is 稳定 → 仅回合收尾
+  // （新 assistant 消息）时才真正渲染。两个 selector 分开：合并成一个会返回对象字面量，
+  // 新引用每帧不等，优化被抵消。
+  const planAssistantId = useChatStore((s) => {
+    for (let i = s.messages.length - 1; i >= 0; i--) {
+      const m = s.messages[i]
+      if (m.role === 'assistant') return m.id
+    }
+    return null
+  })
+  const planEnded = useChatStore((s) => {
+    for (let i = s.messages.length - 1; i >= 0; i--) {
+      const m = s.messages[i]
+      if (m.role === 'assistant') return !!m.content?.includes(PLAN_END_MARKER)
+    }
+    return false
+  })
   const chatMode = useChatStore((s) => s.sessionChatModes[sessionId] || 'craft')
   const isProcessing = useChatStore((s) => s.isProcessing)
   const busy = useChatStore((s) => !!s.busySessions[sessionId])
@@ -22,9 +41,7 @@ export default function PlanExecPanel() {
   const dismissPlan = useChatStore((s) => s.dismissPlan)
   const setSessionChatMode = useChatStore((s) => s.setSessionChatMode)
 
-  const lastAssistant = [...messages].reverse().find((m) => m.role === 'assistant')
-  const planEnded = !!lastAssistant?.content?.includes(PLAN_END_MARKER)
-  const dismissed = planDismissed != null && planDismissed === lastAssistant?.id
+  const dismissed = planDismissed != null && planDismissed === planAssistantId
   const show = chatMode === 'plan'
     && !isProcessing
     && !busy
@@ -38,7 +55,7 @@ export default function PlanExecPanel() {
   }
 
   const onDismiss = () => {
-    if (lastAssistant) dismissPlan(sessionId, lastAssistant.id)
+    if (planAssistantId) dismissPlan(sessionId, planAssistantId)
   }
 
   if (!show) return null
