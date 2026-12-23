@@ -88,6 +88,10 @@ export function useSSE() {
     onWatching?: (payload: SsePayload) => void,
     isAborted?: () => boolean,
     onBusyStopped?: () => void,
+    /** 续跑被后端兜底接管（AUTO_RESUME_CLAIMED）：只撤空占位气泡，绝不入发件箱重发——
+     *  重发会再撞同一回合的抢占、再失败、再入箱（去重按 clientUserMessageId 判，续跑请求
+     *  每次新 uid 挡不住），最终 60s 超时弹一张假的「排队超时」错误卡 */
+    onAutoResumeClaimed?: () => void,
     /** 主流标记：streamChat 传 true——流结束感知 abort（done/abort 竞态窗）时标 stopped 保留
      *  气泡；观看流（watchSession）不传，维持原行为（关窗撤除本地影子气泡） */
     markStoppedOnCancel?: boolean,
@@ -504,7 +508,7 @@ export function useSSE() {
           // AUTO_RESUME_CLAIMED（PLAN-SUBAGENT-MVP P2-1 阶段 B）：后端兜底续跑已抢到该回合的
           // 续跑权，本次前端续跑作废——不是错误，不污染气泡，只结束本次流。
           if (payload.code === 'AUTO_RESUME_CLAIMED') {
-            onBusyStopped?.()
+            onAutoResumeClaimed?.()
             break
           }
           updateMessage(ids.assistantId, {
@@ -825,6 +829,11 @@ export function useSSE() {
             // busy 路径（PLAN-SESSION-BUSY-QUEUE 2.1b）：撞余热锁转可见排队——删占位
             // 气泡 + 入发件箱挂「排队中」徽章 + 快速探测，不再盲重试闪屏
             enqueueBusyMessage(sid, req, assistantId)
+          },
+          () => {
+            // 续跑被后端兜底接管：本次请求作废，撤掉空占位气泡（无正文无错误，留着是
+            // 一个永远「生成中」的空气泡）；真正的续跑由后端跑，进度经 StreamHub 广播回来
+            dropMessage(assistantId, sid)
           }, true)
         if (watching) {
           // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。转可见排队
