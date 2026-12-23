@@ -58,7 +58,7 @@ function fmtDateTime(ts: number): string {
 
 /** 会话行 tooltip（\n 分行，原生 title 多行显示）：标题 / 归属+条数 / 最近消息预览 / 更新+创建时间 */
 function sessionTooltip(s: SessionMeta, projectName?: string): string {
-  const { count, lastPreview } = getSessionMessageStats(s.id, s.updatedAt)
+  const { count, lastPreview } = getSessionMessageStats(s.id)
   const lines = [
     s.title,
     `${projectName ? `项目：${projectName}` : '未分组'} · ${count} 条消息`,

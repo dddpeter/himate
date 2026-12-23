@@ -1753,23 +1753,17 @@ export { uid }
 
 // ==================== 会话消息统计（侧栏 tooltip 用） ====================
 
-/** 统计缓存：key = `${id}:${updatedAt}`——每轮对话 touchSession 会 bump updatedAt，tooltip 自然刷新；
- *  流式中间态不刷新计数（下一次发消息时对齐），避免侧栏高频重渲染时反复解析 localStorage。 */
-const statsCache = new Map<string, { count: number; lastPreview: string }>()
-
-/** 某会话的消息条数与最后一条内容预览（优先内存缓存，其次 localStorage 裸读，不触发迁移写） */
-export function getSessionMessageStats(id: string, updatedAt: number): { count: number; lastPreview: string } {
-  const key = `${id}:${updatedAt}`
-  const hit = statsCache.get(key)
-  if (hit) return hit
-  const cached = useChatStore.getState().messagesBySession[id]
-  const msgs = cached ?? lsGet<Message[]>(MSGS_KEY_PREFIX + id, [])
+/** 某会话的消息条数与最后一条内容预览：内存优先（当前会话 messages / 后台缓存
+ *  messagesBySession），未命中才 localStorage 裸读。不按 updatedAt 缓存——点击会话会 bump
+ *  updatedAt 使旧 key 失效，且目标会话刚被 switchSession 从 messagesBySession 摘走，
+ *  会退化成整份 JSON.parse，正是点击激活卡顿的来源。 */
+export function getSessionMessageStats(id: string): { count: number; lastPreview: string } {
+  const st = useChatStore.getState()
+  const inMem = id === st.sessionId ? st.messages : st.messagesBySession[id]
+  const msgs = inMem ?? lsGet<Message[]>(MSGS_KEY_PREFIX + id, [])
   const last = msgs[msgs.length - 1]
-  const stats = {
+  return {
     count: msgs.length,
     lastPreview: (last?.content ?? '').replace(/\s+/g, ' ').trim().slice(0, 40),
   }
-  if (statsCache.size > 200) statsCache.clear() // 粗粒径防泄漏：tooltip 数据不值得精细淘汰
-  statsCache.set(key, stats)
-  return stats
 }
