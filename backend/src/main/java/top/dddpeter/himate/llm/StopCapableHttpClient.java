@@ -62,11 +62,56 @@ public class StopCapableHttpClient implements HttpClient {
     private ServerSentEventListener wrap(ServerSentEventListener listener) {
         String sessionId = cancellation.consumeArmed();
         if (sessionId == null) {
-            return listener;
+            // 未归属链路不登记取消，但仍要捕获归因头——否则这类调用的 trace_id 恒为 null
+            return new AttributionListener(listener);
         }
         LlmStreamCancellation.InFlight flight = new LlmStreamCancellation.InFlight();
         cancellation.register(sessionId, flight);
         return new SessionTrackingListener(sessionId, listener, flight);
+    }
+
+    /** 无归属链路的归因捕获：只把响应头搬到事件/终态回调线程，不做取消登记。 */
+    private static final class AttributionListener implements ServerSentEventListener {
+
+        private final ServerSentEventListener delegate;
+        private volatile String[] capturedHeaders;
+        private boolean attributionPublished;
+
+        AttributionListener(ServerSentEventListener delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public void onOpen(SuccessfulHttpResponse response) {
+            capturedHeaders = LlmResponseHeaders.extract(response.headers());
+            delegate.onOpen(response);
+        }
+
+        @Override
+        public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+            publishOnce();
+            delegate.onEvent(event, context);
+        }
+
+        @Override
+        public void onClose() {
+            publishOnce();
+            delegate.onClose();
+        }
+
+        @Override
+        public void onError(Throwable error) {
+            publishOnce();
+            delegate.onError(error);
+        }
+
+        private void publishOnce() {
+            if (attributionPublished) {
+                return;
+            }
+            attributionPublished = true;
+            LlmResponseHeaders.publish(capturedHeaders);
+        }
     }
 
     /** 会话归属监听器：首帧捕获解析句柄；叫停后的终态翻译为 UserStoppedException。 */
@@ -79,6 +124,10 @@ public class StopCapableHttpClient implements HttpClient {
         private final AtomicBoolean settled = new AtomicBoolean(false);
         /** 句柄是否已捕获（解析线程单线程回调，普通字段即可）。 */
         private boolean handleBound;
+        /** 归因响应头（onOpen 线程写入，首个事件/终态回调线程读取并发布）。 */
+        private volatile String[] capturedHeaders;
+        /** 归因对是否已发布（避免重复发布）。 */
+        private boolean attributionPublished;
 
         SessionTrackingListener(String sessionId, ServerSentEventListener delegate,
                                 LlmStreamCancellation.InFlight flight) {
@@ -89,13 +138,15 @@ public class StopCapableHttpClient implements HttpClient {
 
         @Override
         public void onOpen(SuccessfulHttpResponse response) {
-            // P1-2 归因：首帧响应头里的 trace-id / request-id 交给同线程的调用日志落库
-            LlmResponseHeaders.capture(response.headers());
+            // P1-2 归因：onOpen 跑在 sendAsync 完成线程上，与 SSE 事件回调线程（listener 所在线程）
+            // 不同——先存实例字段，等首个事件/终态回调（与 ChatModelListener 同链同线程）再发布
+            capturedHeaders = LlmResponseHeaders.extract(response.headers());
             delegate.onOpen(response);
         }
 
         @Override
         public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
+            publishOnce();
             if (context != null && context.parsingHandle() != null && !handleBound) {
                 handleBound = true;
                 flight.bind(context.parsingHandle());
@@ -111,6 +162,7 @@ public class StopCapableHttpClient implements HttpClient {
 
         @Override
         public void onClose() {
+            publishOnce();
             if (!settled.compareAndSet(false, true)) {
                 return;
             }
@@ -125,11 +177,21 @@ public class StopCapableHttpClient implements HttpClient {
 
         @Override
         public void onError(Throwable error) {
+            publishOnce();
             if (!settled.compareAndSet(false, true)) {
                 return;
             }
             cancellation.deregister(sessionId, flight);
             delegate.onError(flight.isCancelledByUser() ? new UserStoppedException() : error);
+        }
+
+        /** 归因对一次性发布到当前线程（与 ChatModelListener 回调同链同线程）。 */
+        private void publishOnce() {
+            if (attributionPublished) {
+                return;
+            }
+            attributionPublished = true;
+            LlmResponseHeaders.publish(capturedHeaders);
         }
     }
 }

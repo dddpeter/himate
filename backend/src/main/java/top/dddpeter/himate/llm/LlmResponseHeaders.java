@@ -25,13 +25,27 @@ public final class LlmResponseHeaders {
 
     /** HTTP 层入口：从响应头提取归因对（大小写不敏感）。 */
     public static void capture(Map<String, List<String>> headers) {
+        publish(extract(headers));
+    }
+
+    /** 提取归因对（不落 ThreadLocal；供流式路径先存实例字段、回调线程再发布）。 */
+    public static String[] extract(Map<String, List<String>> headers) {
         if (headers == null || headers.isEmpty()) {
-            return;
+            return null;
         }
         String trace = first(headers, TRACE_HEADERS);
         String request = first(headers, REQUEST_HEADERS);
-        if (trace != null || request != null) {
-            CURRENT.set(new String[]{trace, request});
+        return trace != null || request != null ? new String[]{trace, request} : null;
+    }
+
+    /**
+     * 发布归因对到当前线程（流式路径用）：onOpen 跑在 sendAsync 完成线程上，与 SSE 事件
+     * 回调线程（也是 ChatModelListener 回调线程）不同——onOpen 只能先存实例字段，
+     * 首个事件/终态回调时在本线程发布，onResponse/onError 同链同步执行读得到。
+     */
+    public static void publish(String[] pair) {
+        if (pair != null) {
+            CURRENT.set(pair);
         }
     }
 
