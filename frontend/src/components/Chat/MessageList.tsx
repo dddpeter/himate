@@ -128,8 +128,7 @@ export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
 /** 消息列表，含空状态提示与自动滚动（新消息/流式输出时跟随底部）。
  *  进入会话（切 sessionId 或同会话重复点击）无条件瞬时跳到底部——不依赖「消息数变化」顺带触发（两个
  *  会话条数相同时不会触发，从会话列表进来就停在顶部）；回合开始（本会话由非活跃→
- *  活跃）同样无条件瞬时跳底并恢复跟随——折叠窗口全量展开时视口上方内容暴增，不在
- *  绘制前跳回，对话就会看起来「往顶部滚了一段」。用户上滑离底（>64px）即暂停跟随
+ *  活跃）同样无条件瞬时跳底并恢复跟随。用户上滑离底（>64px）即暂停跟随
  *  ——流式思考很长时可以安心往回看；点「回到底部」浮标或手动滚回底部附近（≤64px）
  *  自动恢复跟随。静置自动回底（45c08f1）保留：进行中的会话 5s 无滚轮/按键/指针操作
  *  即跳底恢复跟随——用户切回进行中的会话不动手，多半是想看最新进度，不拽回底反而像卡死
@@ -182,8 +181,8 @@ export default function MessageList() {
   const lastJumpScrollRef = useRef(0)
   /** 浮标显隐：仅 stick=false 时展示（订阅 boolean，变化才重渲染） */
   const [showBackToBottom, setShowBackToBottom] = useState(false)
-  /** 已展开的较早消息条数（渐进加载）：非活动会话默认只渲染最近 COLLAPSE_PAGE 条，
-   *  上滑到顶再放一页。切走即重置（key=sessionId，见下方 effect） */
+  /** 额外展开的较早消息条数（渐进加载）：所有会话默认只渲染最近 COLLAPSE_PAGE 条，
+   *  上滑到顶再放一页。切走即重置（见下方渲染期重置块） */
   const [expandedCount, setExpandedCount] = useState(0)
   /** 加载更早消息前记录的「内容高度 - 滚动位置」，用于加载后补偿，避免视口跳跃 */
   const loadAnchorRef = useRef(0)
@@ -204,21 +203,28 @@ export default function MessageList() {
   // adjust-state-when-props-change 模式）：提交的 DOM 直接就是新会话的折叠窗口，
   // 切会话跳底不会先量到旧展开高度，也不需要「重置 effect + 补跳」两段式
   const [renderedSessionId, setRenderedSessionId] = useState(sessionId)
+  // 进入会话时冻结的「上方隐藏条数」基线（2026-12-23）：hiddenCount 由它与
+  // expandedCount 推导，不随 messages.length 增长；换会话时与 expandedCount 一同重置
+  const [enterHidden, setEnterHidden] = useState(() => Math.max(0, messages.length - COLLAPSE_PAGE))
   if (renderedSessionId !== sessionId) {
     setRenderedSessionId(sessionId)
     setExpandedCount(0)
+    setEnterHidden(Math.max(0, messages.length - COLLAPSE_PAGE))
     // 切会话清残留：上一会话的补偿锚点不带走——锚点错会推歪新会话的滚动补偿
     loadAnchorRef.current = 0
   }
 
-  // 折叠窗口（仅「非活动会话」启用）：当前会话正在生成/有活跃流时不折叠——加载更多
-  // 会被自动跟随打断，且流式本来就要跟随底部。其余会话默认只渲染最近 COLLAPSE_PAGE 条，
-  // 上滑到顶再放一页（用户口径 2026-12-09：默认 20 条 + 渐进加载）
+  // 折叠窗口（所有会话统一，2026-12-23）：进入会话只挂最近 COLLAPSE_PAGE 条，上滑到顶
+  // 再放一页（用户口径 2026-12-09：默认 20 条 + 渐进加载）。此前运行中会话不折叠
+  // （hiddenCount 强制 0），点进正在流式的长会话要在点击那一帧同步挂载全部历史（每条
+  // 都过 react-markdown 解析，content-visibility 只省 layout/paint 省不掉 JS），点击
+  // 响应被挂载挤死；流结束后回到折叠还造成二次全量挂载。
   const activeNow = currentStreaming || visibleActiveStreams({ activeStreams, dismissedStreams })
     .some((s) => s.sessionId === sessionId)
-  const hiddenCount = activeNow
-    ? 0
-    : Math.max(0, messages.length - COLLAPSE_PAGE - expandedCount)
+  // 基线冻结于进入会话那一刻（enterHidden），流式追加的消息全部可见（用户上滑阅读时
+  // 在读消息不会被新 delta 顶走）；对非活动会话等价于旧公式（len 不变）；min 钳制防
+  // 消息减少后基线超过实际条数
+  const hiddenCount = Math.max(0, Math.min(enterHidden, messages.length - 1) - expandedCount)
   const visibleMessages = hiddenCount > 0 ? messages.slice(hiddenCount) : messages
 
   /** 程序化滚动一律瞬时跳底（scrollTop 直设，无动画）：瞬时滚动只触发一次 scroll
@@ -264,10 +270,10 @@ export default function MessageList() {
   /** 进入会话与回合开始的跳底（useLayoutEffect：绘制前执行，用户看不到中间态）。
    *  进会话：无条件瞬时跳底并恢复跟随——旧逻辑靠「消息条数变化」顺带滚动，两个会话
    *  条数相同时不触发，从会话列表进来就停在顶部；已停止与正在运行的会话都走这里。
-   *  回合开始（本会话由非活跃→活跃）：折叠窗口全量展开，视口上方内容暴增而 scrollTop
-   *  不变 = 视口相对上移，对话看起来「往顶部滚了一段」——必须在展开的同一帧绘制前
-   *  跳回底部。判定用复合活跃态（streamingSessions ∪ activeStreams）：后端轮询的
-   *  activeStreams 可能先于本窗口的 streamingSessions 翻真，只看后者会展开不跳。 */
+   *  回合开始（本会话由非活跃→活跃）：新回合首条消息随本帧提交，无条件跳底恢复跟随，
+   *  免得依赖消息数变化 effect 晚一帧闪动。判定用复合活跃态（streamingSessions ∪
+   *  activeStreams）：后端轮询的 activeStreams 可能先于本窗口的 streamingSessions
+   *  翻真，只看后者会漏掉回合开始的跳底。 */
   const prevActiveRef = useRef(activeNow)
   const enteredSessionRef = useRef<string | null>(null)
   /** 同会话重复点击的进入信号：比对 tick 变化而非 `> 0`——后者在首次 bump 后恒真，
