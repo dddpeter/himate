@@ -879,19 +879,10 @@ a:hover {
   background: color-mix(in srgb, var(--color-primary) 32%, transparent);
 }
 
-/* 主题切换过渡（themeStore.applyTheme(…, true) 挂 .theme-switching，320ms 后摘除）：
-   明暗互换时颜色平滑渐变防闪屏；!important 仅在这 320ms 内覆盖组件自有 transition */
-.theme-switching *,
-.theme-switching *::before,
-.theme-switching *::after {
-  transition:
-    background-color 300ms ease,
-    border-color 300ms ease,
-    color 300ms ease,
-    fill 300ms ease,
-    stroke 300ms ease,
-    box-shadow 300ms ease !important;
-}
+/* 主题切换不做过渡动画：明暗互换是整页色系翻转，任何局部 transition 都会
+   暴露「某些属性没跟上」（background-image 渐变无法可靠插值、backdrop-filter
+   合成层缓存随背景失效），表现为文字与背景不同步。全硬切反而干净利落。
+   组件的 hover/focus 等自有 transition 不受影响。 */
 
 /* 滚动条美化（色随主题 token） */
 ::-webkit-scrollbar {

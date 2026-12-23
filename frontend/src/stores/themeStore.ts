@@ -42,17 +42,12 @@ export function resolveTheme(pref: ThemePref, systemDark: boolean): ResolvedThem
   return systemDark ? 'dark-klein' : 'light-klein'
 }
 
-/** 把主题写到 <html data-theme>（非颜色 token 只在 :root，覆盖块只管颜色） */
-let switchTimer: number | undefined
-export function applyTheme(theme: ResolvedTheme, animate = false) {
-  const root = document.documentElement
-  if (animate) {
-    // 切换瞬间挂过渡类：颜色在 300ms 内平滑渐变，避免明暗剧变闪屏；320ms 后摘除
-    root.classList.add('theme-switching')
-    if (switchTimer !== undefined) window.clearTimeout(switchTimer)
-    switchTimer = window.setTimeout(() => root.classList.remove('theme-switching'), 320)
-  }
-  root.dataset.theme = theme
+/** 把主题写到 <html data-theme>（非颜色 token 只在 :root，覆盖块只管颜色）。
+ *  明暗互换一律硬切：整页色系翻转时任何局部过渡都会暴露「某些属性没跟上」
+ *  （background-image 渐变无法可靠插值、backdrop-filter 合成层缓存失效），
+ *  表现为文字与背景不同步。全硬切反而干净，故不做过渡动画。 */
+export function applyTheme(theme: ResolvedTheme) {
+  document.documentElement.dataset.theme = theme
 }
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')
@@ -75,7 +70,7 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
     themeDirtyBeforeHydration = true
     lsSet(THEME_KEY, pref)
     set({ themePref: pref })
-    applyTheme(resolveTheme(pref, get().systemDark), true)
+    applyTheme(resolveTheme(pref, get().systemDark))
     // 服务端真源同步写（失败静默）：localStorage 可能随端口漂移整库丢失
     void putConfig(THEME_SERVER_KEY, pref)
   },
@@ -93,7 +88,7 @@ export async function hydrateTheme(): Promise<void> {
   if (!serverPref || serverPref === useThemeStore.getState().themePref) return
   lsSet(THEME_KEY, serverPref)
   useThemeStore.setState({ themePref: serverPref })
-  applyTheme(resolveTheme(serverPref, useThemeStore.getState().systemDark), true)
+  applyTheme(resolveTheme(serverPref, useThemeStore.getState().systemDark))
 }
 
 /** 应用初始主题（main.tsx render 前调用，防闪烁）；并挂系统深浅色监听实现实时跟随 */
@@ -104,7 +99,7 @@ export function initTheme() {
   media.addEventListener('change', (e) => {
     useThemeStore.setState({ systemDark: e.matches })
     const pref = useThemeStore.getState().themePref
-    if (pref === 'system') applyTheme(e.matches ? 'dark-klein' : 'light-klein', true)
+    if (pref === 'system') applyTheme(e.matches ? 'dark-klein' : 'light-klein')
   })
 }
 
