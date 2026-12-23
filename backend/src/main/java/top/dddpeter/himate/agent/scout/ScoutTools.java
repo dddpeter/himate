@@ -31,7 +31,8 @@ public class ScoutTools {
             + "返回 ≤2000 字符的结构化摘要。适合把「大量阅读检索」从主对话剥离："
             + "如多方案对比、大范围代码勘察、多链接调研。子智能体只有读类工具"
             + "（readFile/listDir/grep/webFetch），不能改文件或执行命令；"
-            + "多次调用可并行侦察不同主题。")
+            + "多次调用可并行侦察不同主题。task 中的文件/目录路径一律写绝对路径"
+            + "（子智能体没有项目工作目录，相对路径会解析到错误位置）。")
     public String spawnReadonlyAgent(
             @P(value = "侦察任务描述：要查什么、在哪查、期望得到什么结论", name = "task", required = true) String task,
             @P(value = "侦察用的模型档案 id，留空跟随默认档案（可用便宜模型做侦察）",
