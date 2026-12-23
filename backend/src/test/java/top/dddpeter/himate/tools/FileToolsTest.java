@@ -862,6 +862,19 @@ class FileToolsTest {
     }
 
     @Test
+    void 批量替换乱序编辑时按文件位置落盘() throws Exception {
+        // edits 顺序与文件出现顺序相反：必须按文件位置倒序替换，否则后面的坐标被前面的替换作废
+        Path f = file("unordered.txt", "aaa\nbbb\nccc\n");
+        tools.readFile(f.toString(), null, null, "s");
+        String out = tools.editFileBatch(f.toString(),
+                "[{\"old_text\": \"ccc\", \"new_text\": \"C\"},"
+                        + "{\"old_text\": \"aaa\", \"new_text\": \"A\"}]",
+                "s");
+        assertTrue(out.contains("2 处替换"), out);
+        assertEquals("A\nbbb\nC\n", Files.readString(f));
+    }
+
+    @Test
     void BOM文件编辑后BOM保留且匹配成功() throws Exception {
         Path f = file("bom.md", BOM + "# 标题\n正文。\n");
         tools.readFile(f.toString(), null, null, "s");

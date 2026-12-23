@@ -321,4 +321,50 @@ class AgentTurnStoreTest {
         store.finishTurn(t2, AgentTurnStore.COMPLETED, null);
         assertTrue(store.latestInterrupted("s-banner", 60_000).isEmpty(), "新回合终态后旧中断同样不再显示");
     }
+
+    @Test
+    void 续跑抢占先到先得且只能抢一次() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-claim", "预算耗尽的任务");
+        assertTrue(store.finishTurn(turnId, AgentTurnStore.FAILED, "BUDGET_EXHAUSTED"));
+
+        assertTrue(store.claimAutoResume(turnId), "第一次抢占成功");
+        assertFalse(store.claimAutoResume(turnId), "重复抢占失败（前端已先手时后端作废）");
+        assertFalse(store.claimAutoResume("t-nosuchturn"), "未知回合抢不到");
+        assertFalse(store.claimAutoResume(null), "空 turnId 抢不到");
+    }
+
+    @Test
+    void 最近终态回合查询与抢占互斥() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-mutex", "任务 A");
+        store.finishTurn(t1, AgentTurnStore.FAILED, "BUDGET_EXHAUSTED");
+
+        assertEquals(t1, store.latestTerminalTurnId("s-mutex"), "最近终态回合可查到");
+        assertTrue(store.claimAutoResume(t1), "前端先到先得");
+        assertFalse(store.claimAutoResume(t1), "后端兜底到期抢不到即作废");
+
+        String t2 = store.startTurn("s-mutex", "继续当前任务：任务 A", 1, "chat");
+        store.finishTurn(t2, AgentTurnStore.COMPLETED, null);
+        assertEquals(t2, store.latestTerminalTurnId("s-mutex"), "新回合终态后最近终态回合更新");
+        assertTrue(store.claimAutoResume(t2), "新回合的续跑权独立");
+    }
+
+    @Test
+    void 续跑阻塞落库可查() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-blocker", "长任务");
+        store.finishTurn(turnId, AgentTurnStore.FAILED, "BUDGET_EXHAUSTED");
+
+        store.markResumeBlocker(turnId, "段数达上限 20，停手交人工");
+        var turn = store.byId(turnId);
+        assertNotNull(turn, "回合可查到");
+        assertEquals("段数达上限 20，停手交人工", turn.resumeBlocker());
+
+        // 空入参幂等：不抛、不改已有值
+        store.markResumeBlocker(turnId, "  ");
+        assertEquals("段数达上限 20，停手交人工", store.byId(turnId).resumeBlocker(),
+                "空白原因不覆盖已有 blocker");
+        store.markResumeBlocker(null, "x");
+    }
 }

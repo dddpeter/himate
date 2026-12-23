@@ -88,6 +88,10 @@ export function useSSE() {
     onWatching?: (payload: SsePayload) => void,
     isAborted?: () => boolean,
     onBusyStopped?: () => void,
+    /** 续跑被后端兜底接管（AUTO_RESUME_CLAIMED）：只撤空占位气泡，绝不入发件箱重发——
+     *  重发会再撞同一回合的抢占、再失败、再入箱（去重按 clientUserMessageId 判，续跑请求
+     *  每次新 uid 挡不住），最终 60s 超时弹一张假的「排队超时」错误卡 */
+    onAutoResumeClaimed?: () => void,
     /** 主流标记：streamChat 传 true——流结束感知 abort（done/abort 竞态窗）时标 stopped 保留
      *  气泡；观看流（watchSession）不传，维持原行为（关窗撤除本地影子气泡） */
     markStoppedOnCancel?: boolean,
@@ -501,6 +505,12 @@ export function useSSE() {
             onBusyStopped?.()
             break
           }
+          // AUTO_RESUME_CLAIMED（PLAN-SUBAGENT-MVP P2-1 阶段 B）：后端兜底续跑已抢到该回合的
+          // 续跑权，本次前端续跑作废——不是错误，不污染气泡，只结束本次流。
+          if (payload.code === 'AUTO_RESUME_CLAIMED') {
+            onAutoResumeClaimed?.()
+            break
+          }
           updateMessage(ids.assistantId, {
             isStreaming: false,
             error: payload.message ?? '未知错误',
@@ -530,13 +540,15 @@ export function useSSE() {
             // 4000 轮，实质不设限仍留兜底）；瞬态失败 3 段。超限不再续跑，留错误卡给用户手动重试
             if (seg <= resumeCap) {
               const goal = typeof payload.resumeGoal === 'string' ? payload.resumeGoal : undefined
+              // 回合锚：续跑请求原样回传，服务端据此精确抢占同一回合的续跑权（PLAN-SUBAGENT-MVP P2-1 阶段 B）
+              const turnId = typeof payload.resumeTurnId === 'string' ? payload.resumeTurnId : undefined
               // 评审 A1：按段数指数退避（1s/2s/4s…封顶 30s）——上游持续 5xx 时固定 800ms
               // 会在数秒内连发 20 段失败风暴；评审 A2：事件带 sid，续跑必须落回原会话
               // （长任务正是用户切走会话的高发场景，无 sid 会错投进当前浏览的会话）
               if (!goal) return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
               const delayMs = Math.min(30_000, 1000 * 2 ** (seg - 1))
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt } }))
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt, turnId } }))
               }, delayMs)
             }
           }
@@ -817,6 +829,11 @@ export function useSSE() {
             // busy 路径（PLAN-SESSION-BUSY-QUEUE 2.1b）：撞余热锁转可见排队——删占位
             // 气泡 + 入发件箱挂「排队中」徽章 + 快速探测，不再盲重试闪屏
             enqueueBusyMessage(sid, req, assistantId)
+          },
+          () => {
+            // 续跑被后端兜底接管：本次请求作废，撤掉空占位气泡（无正文无错误，留着是
+            // 一个永远「生成中」的空气泡）；真正的续跑由后端跑，进度经 StreamHub 广播回来
+            dropMessage(assistantId, sid)
           }, true)
         if (watching) {
           // 观看模式：本次消息没有真正发出（服务端锁被上一条流占用）。转可见排队

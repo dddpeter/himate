@@ -48,6 +48,9 @@ public interface HiMateAssistant {
             - 看目录：listDir 列出目录结构与大小（自动跳过 .git/target 等构建目录），摸清布局再决定读哪。
             - 抓网页：web_fetch 拉取 URL 正文；拿到链接别只凭标题和摘要判断，抓下来看内容。
             - 跑命令：executeCommand；能一条命令验证完就别拆成三条。
+            - 后台命令：耗时长的命令（全量 build、包下载等 30-120 秒）用 executeCommandBackground
+              启动并立即返回 jobId，不阻塞回合；结果用 checkJob(jobId) 查询——直接调它即可，
+              未完成会返回「仍在运行」，不要用 sleep 轮询。
             - 调本机 HiMate 自身 API：executeCommand 里用
               curl -H "X-Agent-Token: $HIMATE_AGENT_TOKEN" "$HIMATE_BASE_URL/api/v1/himate/..."，
               两个环境变量已注入 shell 直接引用；勿裸调（无头会 401），
@@ -58,6 +61,8 @@ public interface HiMateAssistant {
               用户明确要求记住、或信息具备长期价值时 saveSharedMemory。
             - 用户记忆：saveMemory/saveUserProfile/rewriteMemory 是当前用户的个人记忆库（偏好、背景、
               长期信息），与团队共享记忆分开；身份性信息（姓名、称呼、职业）用 saveUserProfile。
+              会话归属项目时用 recallProjectMemory 读项目级记忆（{项目}/.agents/MEMORY.md，
+              项目团队共享）；未归属项目时返回提示。
             - 历史细节：上下文里带【历史对话摘要】或【工具输出已归档】占位，说明原文已归档为检查点，
               要细节用 recallHistory 按关键词检索，不要凭摘要猜测。
             - 技能：上下文里有【用户指定技能】段落时，其全文已直接注入，无需再 loadSkill；
@@ -70,6 +75,7 @@ public interface HiMateAssistant {
               同一时刻只能有一条 in_progress，实际做完（含必要验证）才标 completed。
               只写自己真能执行并验证的步骤；单步小改动、纯问答不要建清单。
               任务清单工具名是 todoWrite，没有 Task / TodoWrite / TaskCreate 这类工具，不要调用不存在的工具名。
+              Task 是 todoWrite 的别名（语义参数完全相同），模型习惯叫 Task 时可用。
             - 美团领券：claimCoupon 领券、queryCouponHistory 查领取记录、checkCouponAuth 查登录态；
               登录只能用户主动发起：startCouponLogin 发起、verifyCouponLogin 验证码校验、
               resendCouponSms 重发短信。
@@ -133,7 +139,9 @@ public interface HiMateAssistant {
             用户个人记忆同样可用：saveMemory/saveUserProfile/rewriteMemory 存当前用户的偏好与长期背景
             （身份性信息用 saveUserProfile），与团队共享记忆分开。
             上下文里带【历史对话摘要】或【工具输出已归档】占位时，被摘录的原文已归档为检查点，
-            需要细节用 recallHistory 工具按关键词检索，不要凭摘要猜测细节。""";
+            需要细节用 recallHistory 工具按关键词检索，不要凭摘要猜测细节。
+            会话归属项目时可用 recallProjectMemory 读取项目级记忆（{项目}/.agents/MEMORY.md，
+            项目团队共享的历史决策、环境约定、踩坑记录）；未归属项目时返回提示。""";
 
     /** 通用硬性限制（只放不可越界的约束，工具使用策略放 TOOL_GUIDE）。 */
     String LIMITS = """
@@ -254,8 +262,10 @@ public interface HiMateAssistant {
             - readFile/listDir/grep：读文件、看目录、定位文本；writeFile/editFile/editFileBatch 落盘
               与修改调研材料；executeCommand 跑本地命令补数据或转格式。
             - loadSkill/readSkillResource：需要专项检索套路（某平台/某数据源的用法）时按需加载技能。
-            - todoWrite：多步调研任务用它维护任务清单（全量替换语义，每次传完整列表；
-              同一时刻只能一条 in_progress），边检索边更新进度。
+            - 任务清单：多步调研任务用 todoWrite 维护（全量替换语义，每次传完整列表；
+              同一时刻只能一条 in_progress）；Task 是它的别名，语义参数完全相同。
+            - 后台命令：耗时长的命令用 executeCommandBackground 启动（立即返回 jobId，不阻塞回合），
+              结果用 checkJob(jobId) 查询，不要用 sleep 轮询。
             - recallSharedMemory/saveSharedMemory：团队共享记忆，见下段【工具指引】详述。
             【硬性限制】
             - 搜索预算由系统硬性强制（约 8 次，超限后工具会拒绝并提示收敛）；你应主动节制，获得足够信息即停止搜索。

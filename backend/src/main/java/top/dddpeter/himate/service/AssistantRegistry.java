@@ -134,6 +134,13 @@ public class AssistantRegistry {
     /** 条件注册判定（有启用的出站对端才挂工具，省 token）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.a2a.A2aClient a2aClient;
+    /**
+     * Scout 委派工具（PLAN-SUBAGENT-MVP）：字段注入——AssistantRegistry→ScoutTools→ScoutService
+     * 构成环，ScoutService 侧的 AssistantRegistry 参数以 {@code @Lazy} 打断（构造器已 30 参，
+     * 加参会破坏全部测试构造点，故不动）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.agent.scout.ScoutTools scoutTools;
     private final top.dddpeter.himate.cron.CronTools cronTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
@@ -147,6 +154,11 @@ public class AssistantRegistry {
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
     /** 在途 LLM 流取消表（真停止·物理掐断）：roundCounting 每轮武装会话归属。 */
     private final top.dddpeter.himate.llm.LlmStreamCancellation llmCancellation;
+
+    /** scout 记忆（独立于主会话）：只读侦察子智能体用，记忆 id 前缀 scout-，落盘目录天然隔离。 */
+    private final ConcurrentHashMap<String, AutoCompactingChatMemory> scoutMemoryStore = new ConcurrentHashMap<>();
+    /** scout 记忆最近访问时刻（TTL 清理用）。 */
+    private final ConcurrentHashMap<String, Long> scoutMemoryLastAccess = new ConcurrentHashMap<>();
 
     /** assistant 缓存：key = profileId|family|mode。 */
     private final ConcurrentHashMap<String, Object> cache = new ConcurrentHashMap<>();
@@ -565,7 +577,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
                 HallucinatedToolRecovery.registerKnownNames(chatToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             }
@@ -574,7 +587,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 Set<String> researchToolNames = builtinToolNames(researchTools);
                 HallucinatedToolRecovery.registerKnownNames(researchToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -595,7 +609,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             Set<String> researchToolNames = builtinToolNames(researchTools);
             HallucinatedToolRecovery.registerKnownNames(researchToolNames);
             builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -607,7 +622,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
             HallucinatedToolRecovery.registerKnownNames(chatToolNames);
             builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
         }
@@ -1005,6 +1021,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(couponTools);
                 tools.add(cronTools);
                 addA2aTools(tools);
+                addScoutTools(tools);
             }
             case RESEARCH -> {
                 addSearchToolWithBudget(tools);
@@ -1039,6 +1056,13 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
     private void addA2aTools(List<Object> tools) {
         if (a2aTools != null && a2aClient != null && a2aClient.hasEnabledPeers()) {
             tools.add(a2aTools);
+        }
+    }
+
+    /** Scout 委派工具条件注册（PLAN-SUBAGENT-MVP）：bean 缺失（测试环境）时跳过。 */
+    private void addScoutTools(List<Object> tools) {
+        if (scoutTools != null) {
+            tools.add(scoutTools);
         }
     }
 
@@ -1137,6 +1161,50 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         });
     }
 
+    /**
+     * scout 记忆窗口（独立于主会话）：只读侦察子智能体专用，记忆 id 前缀 scout-，
+     * 与主会话记忆分表存放（FileChatMemoryStore 按 id 分目录）——子 agent 的中间过程
+     * 不进主上下文，也不落 messages 表。
+     */
+    public AutoCompactingChatMemory scoutMemoryFor(String id, String profileId) {
+        scoutMemoryLastAccess.put(id, System.currentTimeMillis());
+        return scoutMemoryStore.computeIfAbsent(id, k -> {
+            AutoCompactingChatMemory memory = new AutoCompactingChatMemory(
+                    k,
+                    ref -> new AutoCompactingChatMemory.ModelProfileRef(
+                            resolveSessionProfile(profileId, profileCatalog, defaultProfile()),
+                            modelFactory::chatModelOf, modelFactory::streamingChatModelOf),
+                    compactThresholdTokens,
+                    memoryCheckpointStore,
+                    event -> { /* scout 无 SSE 监听 */ });
+            memory.bindStore(fileChatMemoryStore);
+            return memory;
+        });
+    }
+
+    /**
+     * 丢弃 scout 记忆窗口（PLAN-SUBAGENT-MVP P0-2）：scout 是一次性侦察，产物已落盘、
+     * 摘要已回主 agent，记忆窗口没有复用价值——不删的话每次派生都留一个
+     * {@code memory/scout-<uuid>.json}，磁盘只增不减。
+     */
+    public void discardScoutMemory(String scoutId) {
+        if (scoutId == null) {
+            return;
+        }
+        scoutMemoryStore.remove(scoutId);
+        scoutMemoryLastAccess.remove(scoutId);
+        try {
+            fileChatMemoryStore.deleteMessages(scoutId);
+        } catch (Exception e) {
+            log.warn("scout 记忆文件清理失败: scoutId={} {}", scoutId, e.getMessage());
+        }
+    }
+
+    /** 默认档案（可能为 null=无凭证，调用方需回退）。 */
+    public ModelProfile defaultProfileOrNull() {
+        return defaultProfile();
+    }
+
     /** 清理超过 TTL 未访问的会话记忆窗口，防止内存泄漏。 */
     private void cleanupExpiredMemory() {
         long now = System.currentTimeMillis();
@@ -1149,6 +1217,16 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 memoryStore.remove(entry.getKey());
                 profileIdBySession.remove(entry.getKey());
                 it.remove();
+                removed++;
+            }
+        }
+        // scout 记忆同样按 TTL 清（一次性侦察，不常驻）
+        var sit = scoutMemoryLastAccess.entrySet().iterator();
+        while (sit.hasNext()) {
+            var entry = sit.next();
+            if (now - entry.getValue() > ttlMs) {
+                scoutMemoryStore.remove(entry.getKey());
+                sit.remove();
                 removed++;
             }
         }

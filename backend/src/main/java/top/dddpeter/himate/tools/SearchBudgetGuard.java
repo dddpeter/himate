@@ -28,6 +28,9 @@ public class SearchBudgetGuard implements ToolExecutor {
     private final ToolExecutor delegate;
     private final int maxSearches;
     private final Map<String, AtomicInteger> counters = new ConcurrentHashMap<>();
+    /** 计数器保留时长：过期条目在下次计数时顺手清掉，长期运行进程不无限增长。 */
+    private static final long COUNTER_TTL_MS = 6 * 60 * 60 * 1000L;
+    private final Map<String, Long> touchedAt = new ConcurrentHashMap<>();
 
     public SearchBudgetGuard(ToolExecutor delegate, int maxSearches) {
         this.delegate = delegate;
@@ -41,6 +44,11 @@ public class SearchBudgetGuard implements ToolExecutor {
             return delegate.execute(request, memoryId);
         }
         String key = memoryId == null ? "_global" : memoryId.toString();
+        long now = System.currentTimeMillis();
+        // 顺手清理过期计数（6 小时前的会话预算不再占内存）
+        touchedAt.entrySet().removeIf(e -> now - e.getValue() > COUNTER_TTL_MS);
+        counters.keySet().retainAll(touchedAt.keySet());
+        touchedAt.put(key, now);
         int used = counters.computeIfAbsent(key, k -> new AtomicInteger()).incrementAndGet();
         if (used > maxSearches) {
             log.warn("搜索预算耗尽: sessionId={} used={} max={}", key, used, maxSearches);
@@ -57,5 +65,6 @@ public class SearchBudgetGuard implements ToolExecutor {
     /** 会话结束后清理计数。 */
     public void clearSession(String sessionId) {
         counters.remove(sessionId);
+        touchedAt.remove(sessionId);
     }
 }

@@ -59,7 +59,7 @@ public class LlmUsageStatsStore {
                                 boolean thinkingEnabled, String reasoningEffort, long durationMs,
                                 Long inputTokens, Long outputTokens, Long cachedTokens,
                                 Long reasoningTokens, Long totalTokens, boolean success, String error,
-                                 String sessionId, String turnId) {
+                                 String sessionId, String turnId, String traceId, String requestId) {
     }
 
     /**
@@ -71,13 +71,13 @@ public class LlmUsageStatsStore {
                     INSERT INTO llm_call_stats (ts, profile_id, provider, protocol, model, thinking_enabled,
                                                 reasoning_effort, duration_ms, input_tokens, output_tokens,
                                                 cached_tokens, reasoning_tokens, total_tokens, success, error,
-                                                session_id, turn_id)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                                                session_id, turn_id, trace_id, request_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                     System.currentTimeMillis(), r.profileId(), r.provider(), r.protocol(), r.model(),
                     r.thinkingEnabled() ? 1 : 0, r.reasoningEffort(), Math.max(0, r.durationMs()),
                     r.inputTokens(), r.outputTokens(), r.cachedTokens(), r.reasoningTokens(),
                     r.totalTokens(), r.success() ? 1 : 0, clamp(r.error()),
-                    r.sessionId(), r.turnId());
+                    r.sessionId(), r.turnId(), r.traceId(), r.requestId());
             maybePrune("llm_call_stats");
         } catch (Exception e) {
             log.warn("LLM 用量落库失败（不影响调用）: {}", e.getMessage());

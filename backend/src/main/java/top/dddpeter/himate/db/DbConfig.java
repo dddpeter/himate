@@ -188,6 +188,10 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN task_goal TEXT");
         // 链路家族列（PLAN-TURN-RESUME）：断点续跑按存档家族直派，旧库补列幂等
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN family TEXT");
+        // 续跑抢占标志（PLAN-SUBAGENT-MVP P2-1）：前后端续跑互斥，旧库补列幂等
+        addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN auto_resume_claimed INTEGER DEFAULT 0");
+        // 续跑阻塞原因（PLAN-SUBAGENT-MVP P2-1）：段数撞顶等人工介入场景的落库痕迹，旧库补列幂等
+        addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN resume_blocker TEXT");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -287,6 +291,8 @@ public class DbConfig {
         // 先建索引会在缺列的旧表上直接炸（no such column: session_id）。
         addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN session_id TEXT");
         addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN turn_id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN trace_id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN request_id TEXT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_ts ON llm_call_stats(ts)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_model ON llm_call_stats(model)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_session ON llm_call_stats(session_id)");

@@ -340,6 +340,9 @@ export interface ChatRequest {
   _enqueuedAt?: number
   /** 断点续跑的回合 id（中断横幅「从断点继续」时透传；后端校验后按存档家族直派，绕过意图重分类） */
   resumeTurnId?: string
+  /** 自动续跑的回合锚（error 载荷下发 resumeTurnId，续跑请求原样回传；后端据此精确抢占续跑权，
+   *  与断点续跑的 resumeTurnId 语义不同） */
+  autoResumeTurnId?: string
   /** 对话模式（ask=只答不干 / plan=只出计划 / craft=自由执行；空=沿用会话粘滞值，显式传入即写回粘滞） */
   chatMode?: string
 }
@@ -421,6 +424,8 @@ export interface SsePayload {
   autoResume?: boolean
   /** error(BUDGET_EXHAUSTED 等)：任务链目标（截 200 字；自动续跑发「继续当前任务：<goal>」而非裸「继续」） */
   resumeGoal?: string
+  /** error(BUDGET_EXHAUSTED 等)：被中断回合的 id（前端续跑时原样回传，服务端据此精确抢占续跑权） */
+  resumeTurnId?: string
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number
   keptCount?: number

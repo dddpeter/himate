@@ -74,7 +74,8 @@ public class AgentTurnStore {
     /** 一个回合的完整状态（JSON 列已解析；解析失败降级为空清单）。 */
     public record AgentTurn(String id, String sessionId, String status, int rounds, String userMessage,
                             String taskGoal, String family, List<PendingTool> pendingTools,
-                            List<Approval> approvals, String error, long createdAt, long updatedAt) {
+                            List<Approval> approvals, String error, long createdAt, long updatedAt,
+                            String resumeBlocker) {
 
         public boolean isActive() {
             return RUNNING.equals(status) || AWAITING_APPROVAL.equals(status);
@@ -308,7 +309,99 @@ public class AgentTurnStore {
         }
     }
 
+    /**
+     * 时效窗内最近一个终态回合的 id（PLAN-SUBAGENT-MVP P2-1 阶段 B：前端续跑准入时据此
+     * 代用户抢占上一回合的续跑权）。无/出错返回 null。
+     */
+    public String latestTerminalTurnId(String sessionId) {
+        try {
+            checkId(sessionId, "非法的 sessionId");
+            var rows = jdbc.queryForList("""
+                    SELECT id FROM agent_turns
+                    WHERE session_id = ? AND status IN (?, ?, ?) AND updated_at >= ?
+                    ORDER BY updated_at DESC LIMIT 1""",
+                    sessionId, COMPLETED, FAILED, INTERRUPTED,
+                    System.currentTimeMillis() - GOAL_INHERIT_WINDOW_MS);
+            return rows.isEmpty() ? null : (String) rows.get(0).get("id");
+        } catch (Exception e) {
+            log.warn("最近终态回合查询失败: sessionId={} {}", sessionId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 回合是否属于该会话（PLAN-SUBAGENT-MVP P2-1 阶段 B：前端回传的 resumeTurnId 需校验归属，
+     * 防跨会话抢别人的续跑权）。查不到返回 false。
+     */
+    public boolean turnBelongsToSession(String sessionId, String turnId) {
+        if (sessionId == null || turnId == null || turnId.isBlank()) {
+            return false;
+        }
+        try {
+            checkId(sessionId, "非法的 sessionId");
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(1) FROM agent_turns WHERE id = ? AND session_id = ?",
+                    Integer.class, turnId, sessionId);
+            return n != null && n > 0;
+        } catch (Exception e) {
+            log.warn("回合归属校验失败: sessionId={} turnId={} {}", sessionId, turnId, e.getMessage());
+            return false;
+        }
+    }
+
     // ==================== 查询 ====================
+
+    /**
+     * 续跑抢占（PLAN-SUBAGENT-MVP P2-1）：对已收口的回合行原子置位 auto_resume_claimed，
+     * 影响行数 1 = 抢到（本方负责续跑），0 = 对方已抢（前端与后端先到先得，防双倍消耗）。
+     * 落盘失败按「没抢到」处理（fail-closed：宁可少续一次也不双跑）。
+     */
+    public boolean claimAutoResume(String turnId) {
+        if (turnId == null) {
+            return false;
+        }
+        try {
+            return jdbc.update("""
+                    UPDATE agent_turns SET auto_resume_claimed = 1
+                    WHERE id = ? AND auto_resume_claimed = 0""",
+                    turnId) == 1;
+        } catch (Exception e) {
+            log.warn("续跑抢占落盘失败（按未抢到处理）: turnId={} {}", turnId, e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 记续跑阻塞（PLAN-SUBAGENT-MVP P2-1 三硬规则）：段数撞顶等需人工介入的场景，
+     * 落库留痕——只写日志的话进程重启后无人知道这个会话续跑撞顶过。
+     * 落盘失败只告警，不影响续跑主流程（此处已是终态，不再续跑）。
+     */
+    public void markResumeBlocker(String turnId, String reason) {
+        if (turnId == null || reason == null || reason.isBlank()) {
+            return;
+        }
+        try {
+            jdbc.update("""
+                    UPDATE agent_turns SET resume_blocker = ?, updated_at = ? WHERE id = ?""",
+                    clamp(reason, MAX_ERROR), System.currentTimeMillis(), turnId);
+        } catch (Exception e) {
+            log.warn("续跑阻塞落盘失败: turnId={} {}", turnId, e.getMessage());
+        }
+    }
+
+    /** 按回合 id 查完整状态；未知/出错返回 null。 */
+    public AgentTurn byId(String turnId) {
+        if (turnId == null) {
+            return null;
+        }
+        try {
+            var rows = jdbc.queryForList("SELECT " + SELECT_COLUMNS + " FROM agent_turns WHERE id = ?", turnId);
+            return rows.isEmpty() ? null : fromRow(rows.get(0));
+        } catch (Exception e) {
+            log.warn("回合查询失败: turnId={} {}", turnId, e.getMessage());
+            return null;
+        }
+    }
 
     /** 会话的活跃回合（最多一个——会话锁保证串行）；无/出错返回 null。 */
     public AgentTurn findActiveBySession(String sessionId) {
@@ -316,7 +409,7 @@ public class AgentTurnStore {
             checkId(sessionId, "非法的 sessionId");
             var rows = jdbc.queryForList("""
                     SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
-                           approvals_json, error, created_at, updated_at
+                           approvals_json, error, created_at, updated_at, resume_blocker
                     FROM agent_turns WHERE session_id = ? AND status IN (?, ?)
                     ORDER BY created_at DESC LIMIT 1""",
                     sessionId, RUNNING, AWAITING_APPROVAL);
@@ -395,7 +488,7 @@ public class AgentTurnStore {
             checkId(turnId, "非法的 turnId");
             var rows = jdbc.queryForList("""
                     SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
-                           approvals_json, error, created_at, updated_at
+                           approvals_json, error, created_at, updated_at, resume_blocker
                     FROM agent_turns
                     WHERE session_id = ? AND id = ? AND status = ? AND updated_at >= ?""",
                     sessionId, turnId, INTERRUPTED, System.currentTimeMillis() - Math.max(0, withinMillis));
@@ -420,7 +513,7 @@ public class AgentTurnStore {
         try {
             var rows = jdbc.queryForList("""
                     SELECT id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json,
-                           approvals_json, error, created_at, updated_at
+                           approvals_json, error, created_at, updated_at, resume_blocker
                     FROM agent_turns WHERE status IN (?, ?) AND updated_at <= ?""",
                     RUNNING, AWAITING_APPROVAL, cutoff);
             active = rows.stream().map(this::fromRow).toList();
@@ -455,7 +548,7 @@ public class AgentTurnStore {
 
     private static final String SELECT_COLUMNS =
             "id, session_id, status, rounds, user_message, task_goal, family, pending_tools_json, approvals_json,"
-            + " error, created_at, updated_at";
+            + " error, created_at, updated_at, resume_blocker";
 
     private AgentTurn fromRow(java.util.Map<String, Object> row) {
         List<PendingTool> pending = new ArrayList<>();
@@ -498,7 +591,8 @@ public class AgentTurnStore {
                 List.copyOf(approvals),
                 (String) row.get("error"),
                 asLong(row.get("created_at")),
-                asLong(row.get("updated_at")));
+                asLong(row.get("updated_at")),
+                (String) row.get("resume_blocker"));
     }
 
     private List<PendingTool> readPending(String turnId) {

@@ -29,6 +29,10 @@ public class GuardedSearchTool {
     private final java.util.function.Supplier<String> sessionIdSupplier;
     private final java.util.Map<String, java.util.concurrent.atomic.AtomicInteger> counters =
             new java.util.concurrent.ConcurrentHashMap<>();
+    /** 计数器保留时长：过期条目在下次计数时顺手清掉，长期运行进程不无限增长。 */
+    private static final long COUNTER_TTL_MS = 6 * 60 * 60 * 1000L;
+    private final java.util.Map<String, Long> touchedAt =
+            new java.util.concurrent.ConcurrentHashMap<>();
 
     public GuardedSearchTool(WebSearchTool delegate, int maxSearches,
                              java.util.function.Supplier<String> sessionIdSupplier) {
@@ -52,6 +56,11 @@ public class GuardedSearchTool {
         // @ToolMemoryId 由 langchain4j 注入（不计入工具 spec），流式/同步链路均可靠
         String sessionId = memoryId != null ? memoryId.toString() : sessionIdSupplier.get();
         if (sessionId != null) {
+            long now = System.currentTimeMillis();
+            // 顺手清理过期计数（6 小时前的会话预算不再占内存）
+            touchedAt.entrySet().removeIf(e -> now - e.getValue() > COUNTER_TTL_MS);
+            counters.keySet().retainAll(touchedAt.keySet());
+            touchedAt.put(sessionId, now);
             int used = counters.computeIfAbsent(sessionId, k -> new java.util.concurrent.atomic.AtomicInteger())
                     .incrementAndGet();
             int maxSearches = maxSearchesSupplier.getAsInt();
@@ -66,6 +75,7 @@ public class GuardedSearchTool {
     /** 会话结束后清理计数。 */
     public void clearSession(String sessionId) {
         counters.remove(sessionId);
+        touchedAt.remove(sessionId);
     }
 
     /** 某会话已用搜索次数（预算进度展示用；未调用过返回 0）。 */

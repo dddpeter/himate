@@ -361,7 +361,7 @@ export default function InputArea() {
     textareaRef.current?.focus()
   }
 
-  const send = async (override?: string, opts?: { autoResumeSegment?: number; resumeTurnId?: string; chatModeOverride?: string }) => {
+  const send = async (override?: string, opts?: { autoResumeSegment?: number; resumeTurnId?: string; autoResumeTurnId?: string; chatModeOverride?: string }) => {
     const message = (override ?? text).trim()
     if (!message && !attachments.length) return
 
@@ -469,6 +469,7 @@ export default function InputArea() {
       skills,
       autoResumeSegment: opts?.autoResumeSegment,
       resumeTurnId: opts?.resumeTurnId,
+      autoResumeTurnId: opts?.autoResumeTurnId,
       // craft 必须显式发送：后端会话粘滞值可能残留 plan/ask（上一轮收紧），craft 不带
       // 则 applyChatMode 空转、粘滞永不清除，工具门继续拦（模式切换失效 bug）
       // chatModeOverride：plan-exec 自动执行链路用——切模式 store 写入与闭包重建存在时序窗，
@@ -513,7 +514,7 @@ export default function InputArea() {
       // 与手动发送区分展示。resumeGoal 来自 BUDGET_EXHAUSTED 载荷——续跑消息直接带上
       // 原始目标（进 ChatMemory，模型立刻看得见），不再发裸「继续」让模型从海量
       // 工具输出里自己猜任务（时间线图事故：裸「继续」→ turn2 把绘图目标漂移成文档摘要）
-      const { seg, goal, sid, errAt } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string; errAt?: number }>).detail
+      const { seg, goal, sid, errAt, turnId } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string; errAt?: number; turnId?: string }>).detail
       const message = goal ? `继续当前任务：${goal}` : '继续'
       // 停止校验：errAt 之后点过停止 → 定时器触发的续跑作废（点了停止还被重新拉起的根因）；
       // 手动重试（quick-send）不带 errAt，不受影响。dismissedStreams[_sid] 是停止时刻毫秒戳
@@ -527,10 +528,10 @@ export default function InputArea() {
       // 会话的 send()，用户气泡与请求都路由回原会话
       if (sid && sid !== useChatStore.getState().sessionId) {
         useChatStore.getState().addMessage({ id: uid(), role: 'user', content: message, type: 'text' }, sid)
-        void streamChatRef.current({ message, autoResumeSegment: seg, sessionId: sid }, sid)
+        void streamChatRef.current({ message, autoResumeSegment: seg, autoResumeTurnId: turnId, sessionId: sid }, sid)
         return
       }
-      void sendRef.current(message, { autoResumeSegment: seg })
+      void sendRef.current(message, { autoResumeSegment: seg, autoResumeTurnId: turnId })
     }
     const resumeTurnHandler = (e: Event) => {
       // 断点续跑（中断横幅「从断点继续」）：透传回合 id，后端校验后按存档家族直派

@@ -423,13 +423,18 @@ public class HiMateService {
      *
      * <p>会话级显式选「默认强度」时前端传空串，等同于没选，落到全局默认；
      * 全局默认也为空时返回 null——出口不带 reasoning_effort 参数，走上游自己的默认。
+     *
+     * <p>模型感知归一（P2-2）：模型名含 deepseek 时按官方口径处理——none 档 OpenAI 格式
+     * 不支持（关思考需 extra_body 的 thinking 参数，langchain4j 不透传），降级为不发送
+     * 走模型默认；其余档位 DeepSeek 官方自行归一（minimal→low、medium→high），透传即可。
      */
-    private String resolveEffort(String requested) {
-        String explicit = top.dddpeter.himate.llm.ReasoningEffort.sanitize(requested);
-        if (explicit != null) {
-            return explicit;
+    private String resolveEffort(String requested, top.dddpeter.himate.model.ModelProfile profile) {
+        String effort = top.dddpeter.himate.llm.ReasoningEffort.sanitize(requested);
+        if (effort == null) {
+            effort = top.dddpeter.himate.llm.ReasoningEffort.sanitize(tuningSettings.defaultReasoningEffortOrEmpty());
         }
-        return top.dddpeter.himate.llm.ReasoningEffort.sanitize(tuningSettings.defaultReasoningEffortOrEmpty());
+        return top.dddpeter.himate.llm.ReasoningEffort.forModel(effort,
+                profile == null ? null : profile.getModel());
     }
 
     /** 只读档（ask/plan）下生图请求的统一降级回复。 */
@@ -456,7 +461,7 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
-        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort(), resolveProfile(request).profile()));
         registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
         applyChatMode(request, sessionId);
         // 教训观察（PLAN-LESSON-PIPELINE 阶段 1）：入口用户纠正启发（零 LLM 只记不判，误报交确认卡过滤）
@@ -1247,13 +1252,39 @@ public class HiMateService {
         // 若用户在置位后、拿锁前再次叫停新流，cancelStream 会重新置位更晚时刻，不受影响
         stoppedTurns.remove(sessionId);
         stopSignals.clearIfFresh(sessionId, System.currentTimeMillis());
+        // 前端续跑抢占门禁（PLAN-SUBAGENT-MVP P2-1 阶段 B）：前端带 autoResumeSegment 进来时
+        // 代它抢占上一回合的续跑权——抢不到说明后端兜底已排（前端离线期间），本次作罢；
+        // 抢到则后端定时器到期抢不到自动作废。先到先得，不靠 3s 延迟窗口。
+        if (autoResumeGateApplies(INTERNAL_AUTO_RESUME.get(), request.getAutoResumeSegment())) {
+            // 优先用前端回传的精确回合锚；缺失时回退「最近终态回合」定位（兼容旧前端）
+            String prevTurnId = request.getAutoResumeTurnId() != null && !request.getAutoResumeTurnId().isBlank()
+                    ? request.getAutoResumeTurnId()
+                    : turnStore.latestTerminalTurnId(sessionId);
+            // 回合锚必须属于本会话——防跨会话抢别人的续跑权
+            if (prevTurnId != null && !turnStore.turnBelongsToSession(sessionId, prevTurnId)) {
+                prevTurnId = null;
+            }
+            if (prevTurnId != null && !turnStore.claimAutoResume(prevTurnId)) {
+                log.info("前端续跑被后端兜底抢先，本次作罢: sessionId={} prevTurnId={}", sessionId, prevTurnId);
+                unlockSession(sessionId);
+                AssistantRegistry.CURRENT_SESSION_ID.remove();
+                try {
+                    emitter.send(SseEvent.error("该回合已由后台自动续跑接管，无需重复发送。", "AUTO_RESUME_CLAIMED",
+                            null, Map.of("autoResume", false)));
+                    emitter.send(SseEvent.done(sessionId));
+                    emitter.complete();
+                } catch (Exception ignored) {}
+                notifyObserverFinal(sessionId, null, "AUTO_RESUME_CLAIMED", "该回合已由后台自动续跑接管。");
+                return;
+            }
+        }
         // 停止探针：压缩同步跑在本回合线程上（add 内联），叫停时压缩据此让路；流收尾/同步路径解除。
         // 必须在 doChatStream（可能卡在压缩）之前挂上——收尾器登记前的窗口正是看门狗盲区
         registry.setStopCheck(sessionId, () -> stopSignals.isStopped(sessionId));
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
         // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
-        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort(), resolveProfile(request).profile()));
         var forcedSkills = sanitizeSkills(request.getSkills());
         registry.bindForcedSkills(sessionId, forcedSkills);
         applyChatMode(request, sessionId);
@@ -1301,6 +1332,20 @@ public class HiMateService {
             return "NOT_OWNER";
         }
         return null;
+    }
+
+    /**
+     * 内部续跑标记（ThreadLocal）：后端兜底派发的续跑已持有上一回合的抢占权，再走门禁会被自己拒。
+     * 只由服务端设置，前端请求无法伪造（不进 ChatRequest 字段）。
+     */
+    private static final ThreadLocal<Boolean> INTERNAL_AUTO_RESUME = ThreadLocal.withInitial(() -> Boolean.FALSE);
+
+    /**
+     * 前端续跑抢占门禁是否生效（PLAN-SUBAGENT-MVP P2-1 阶段 B）：仅「外部请求且带续跑段号」
+     * 需要门禁——后端自己的续跑已持权，走门禁会被自己拒；非续跑请求（段号为空/0）不涉及互斥。
+     */
+    static boolean autoResumeGateApplies(boolean internalResume, Integer autoResumeSegment) {
+        return !internalResume && autoResumeSegment != null && autoResumeSegment > 0;
     }
 
     /**
@@ -2202,6 +2247,7 @@ public class HiMateService {
                     sessionId, turnId);
             hub.send(SseEvent.error(msg, "OUTPUT_TRUNCATED", null, autoResumeExtras(turnId)));
             notifyObserverFinal(sessionId, null, "OUTPUT_TRUNCATED", msg);
+            scheduleBackendAutoResume(sessionId, turnId, "chat", autoResumeSegment);
             self.run();
             return;
         }
@@ -2481,6 +2527,7 @@ public class HiMateService {
                             extras.put("roundsMax", tuningSettings.roundTripsFor(family));
                             hub.send(SseEvent.error(msg, "BUDGET_EXHAUSTED", raw, extras));
                             notifyObserverFinal(sessionId, null, "BUDGET_EXHAUSTED", msg);
+                            scheduleBackendAutoResume(sessionId, turnId, family, autoResumeSegment);
                         } else if (!userStopped) {
                             if (isTransientStreamError(err)) {
                                 // 零产出（首包前就失败）不给续跑：模型不可达/档案配错，重试只会
@@ -2832,7 +2879,7 @@ public class HiMateService {
         return goal;
     }
 
-    /** 自动续跑载荷（autoResume + resumeGoal）：预算耗尽与瞬态失败共用。 */
+    /** 自动续跑载荷（autoResume + resumeGoal + resumeTurnId）：预算耗尽与瞬态失败共用。 */
     private java.util.Map<String, Object> autoResumeExtras(String turnId) {
         java.util.Map<String, Object> extras = new java.util.LinkedHashMap<>();
         extras.put("autoResume", tuningSettings.autoResumeEnabled());
@@ -2840,7 +2887,140 @@ public class HiMateService {
         if (resumeGoal != null) {
             extras.put("resumeGoal", resumeGoal);
         }
+        // 精确回合锚（PLAN-SUBAGENT-MVP P2-1 阶段 B）：前端续跑请求回传此 id，服务端据此精确
+        // 抢占同一回合的续跑权——不靠「最近终态回合」猜（猜错会让两个回合各被抢一次，双跑）。
+        if (turnId != null) {
+            extras.put("resumeTurnId", turnId);
+        }
         return extras;
+    }
+
+    /** 后端续跑延迟：给前端在线时的自动补发留出先手窗口（前端先到先得，后端兜底）。 */
+    static final long BACKEND_RESUME_DELAY_MS = 3_000;
+
+    /** 后端续跑段数上限（与前端白名单同档，防无限接力）。 */
+    static final int BACKEND_RESUME_MAX_SEGMENTS = 20;
+
+    /**
+     * 后端自动续跑（PLAN-SUBAGENT-MVP P2-1 阶段 A）：前端不在线（窗口关闭/进程重启）时由后端
+     * 补发「继续当前任务」。三硬规则：用户叫停绝不自动重启；段数达上限记 blocker 不续；
+     * 前后端靠 agent_turns.auto_resume_claimed 原子互斥（先到先得，不能靠前端约定）。
+     * 延迟 {@value #BACKEND_RESUME_DELAY_MS}ms 再抢——前端在线时通常已先手，后端抢不到即作废。
+     */
+    private void scheduleBackendAutoResume(String sessionId, String turnId, String family, Integer segment) {
+        if (!tuningSettings.autoResumeEnabled()) {
+            return;
+        }
+        int next = nextResumeSegment(segment);
+        if (next > BACKEND_RESUME_MAX_SEGMENTS) {
+            log.warn("后端续跑达段数上限（{}），停手交人工: sessionId={}", BACKEND_RESUME_MAX_SEGMENTS, sessionId);
+            turnStore.markResumeBlocker(turnId,
+                    "段数达上限 " + BACKEND_RESUME_MAX_SEGMENTS + "，停手交人工");
+            return;
+        }
+        String goal = resumeGoalOf(turnId);
+        String message = resumeMessageOf(goal);
+        java.util.concurrent.ScheduledExecutorService exec = backendResumeExecutor();
+        exec.schedule(() -> {
+            try {
+                if (stoppedTurns.containsKey(sessionId)) {
+                    log.info("用户已叫停，后端续跑作废: sessionId={}", sessionId);
+                    turnStore.markResumeBlocker(turnId, "用户已叫停，续跑作废");
+                    return;
+                }
+                if (!turnStore.claimAutoResume(turnId)) {
+                    log.info("续跑已被前端抢占，后端作废: sessionId={} turnId={}", sessionId, turnId);
+                    return;
+                }
+                ChatRequest req = new ChatRequest();
+                req.setSessionId(sessionId);
+                req.setMessage(message);
+                req.setAutoResumeSegment(next);
+                req.setForceSimpleChat(true);
+                log.info("后端自动续跑第 {} 段: sessionId={}", next, sessionId);
+                INTERNAL_AUTO_RESUME.set(Boolean.TRUE);
+                try {
+                    chatStreamObserved(req, new StreamCardObserver() {
+                    @Override
+                    public void onToken(String token) {
+                    }
+
+                    @Override
+                    public void onThinking(String text) {
+                    }
+
+                    @Override
+                    public void onBeforeTool() {
+                    }
+
+                    @Override
+                    public void onToolCall(String id, String name, String args, int round) {
+                    }
+
+                    @Override
+                    public void onToolResult(String id, String name, String output, Long durationMs) {
+                    }
+
+                    @Override
+                    public void onRound(int round) {
+                    }
+
+                    @Override
+                    public void onUsage(java.util.Map<String, Object> usage) {
+                    }
+
+                    @Override
+                    public void onConfirmRequired(String confirmId, String description, String kind) {
+                    }
+
+                    @Override
+                    public void onFinal(String fullText, String code, String msg) {
+                        if (code != null) {
+                            log.warn("后端续跑第 {} 段收口异常 code={}: {}", next, code, msg);
+                        }
+                    }
+                }, "backend-resume");
+                } finally {
+                    INTERNAL_AUTO_RESUME.remove();
+                }
+            } catch (Exception e) {
+                log.warn("后端续跑第 {} 段派发失败: sessionId={} {}", next, sessionId, e.getMessage());
+            }
+        }, BACKEND_RESUME_DELAY_MS, java.util.concurrent.TimeUnit.MILLISECONDS);
+    }
+
+    /** 续跑段号推进（纯函数，供单测）：null/0 视为首段。 */
+    static int nextResumeSegment(Integer current) {
+        return (current == null ? 0 : current) + 1;
+    }
+
+    /** 续跑消息构造（纯函数，供单测）：有目标带目标，无目标退化为「继续」。 */
+    static String resumeMessageOf(String goal) {
+        if (goal == null || goal.isBlank()) {
+            return "继续";
+        }
+        return "继续当前任务：" + goal;
+    }
+
+    /** 后端续跑定时器（守护线程；懒建，进程级单例）。 */
+    private volatile java.util.concurrent.ScheduledExecutorService backendResumeExecutor;
+
+    private java.util.concurrent.ScheduledExecutorService backendResumeExecutor() {
+        java.util.concurrent.ScheduledExecutorService exec = backendResumeExecutor;
+        if (exec == null) {
+            synchronized (this) {
+                exec = backendResumeExecutor;
+                if (exec == null) {
+                    exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+                        Thread t = new Thread(r, "backend-auto-resume");
+                        t.setDaemon(true);
+                        return t;
+                    });
+                    backendResumeExecutor = exec;
+                }
+            }
+        }
+        return exec;
     }
 
     /**
