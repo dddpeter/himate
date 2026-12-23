@@ -82,11 +82,14 @@ export default function InputArea() {
   const currentBusy = isProcessing && !!busySessions[sessionId]
   // 身份判定（PLAN-UNIFIED-RUNTIME-STATE R6.3）：登记表活跃流带 ownerId——非 owner 即观看端
   // （另一窗口/浏览器生成中）。busy 且非观看端 = 本端就是发起端（owner），发送走插话。
-  // 本端刚发起时 activeStreams 3s 轮询尚未返回，busySessions 已置位 → 该窗口按 owner 处理
+  // 本端刚发起时 activeStreams 3s 轮询尚未返回，busySessions 已置位 → 该窗口按 owner 处理。
+  // closing 条目仍参与身份判定（2026-12-23 修复）：收尾期 done 已发、登记表未出表，
+  // 另一端的流在这一窗口里仍是「别人的流」——观看提示必须继续显示，只是 owner 端
+  // 不再按插话语义处理（收尾期插话送不到模型，后端返 CLOSING 入箱）
   const activeStream = visibleActiveStreams({ activeStreams, dismissedStreams })
-    .find((s) => s.sessionId === sessionId && !s.closing)
+    .find((s) => s.sessionId === sessionId)
   const isViewer = !!activeStream?.ownerId && activeStream.ownerId !== getClientId()
-  const ownerBusy = currentBusy || (!isViewer && !!activeStream)
+  const ownerBusy = currentBusy || (!isViewer && !!activeStream && !activeStream.closing)
   // 有待确认操作时锁输入（coworker ask-user 同款：先拍板再继续，拒绝/允许即解锁）
   const confirmPending = (sessionConfirms[sessionId]?.length ?? 0) > 0
   // 会话级模型/强度选择：切换只影响当前会话
@@ -190,11 +193,16 @@ export default function InputArea() {
   // 跨浏览器自动接入：当前会话正在其他窗口/浏览器流式输出时，自动接入实时观看。
   // 以 startedAt 去重（同一轮只接入一次；流结束后清除，下一轮可再次接入）。
   // 用户已叫停的会话不再自动接入——停止后 3 秒轮询会把后端余热旧流重新接回来，
-  // 表现为「点了停止还在往外蹦字」；新起的流 startedAt 晚于叫停时刻，不受影响
+  // 表现为「点了停止还在往外蹦字」；新起的流 startedAt 晚于叫停时刻，不受影响。
+  // 只看本会话是否在跑（2026-12-23 修复）：isProcessing 是「任意会话有 busySessions」的
+  // 全局布尔——别的会话（含后台会话）在生成时曾把本会话的 auto-join 一并拦掉，
+  // 两窗口各跑一条流时观看端不接入、画面分叉。closing 条目不接入：done 已发，
+  // join 拿到的 hub 已收尾，只回 done 不重放内容
   const watchedRef = useRef<Map<string, number>>(new Map())
   useEffect(() => {
-    if (isProcessing) return
-    const target = activeStreams.find((s) => s.sessionId === sessionId)
+    if (busySessions[sessionId]) return
+    const target = visibleActiveStreams({ activeStreams, dismissedStreams })
+      .find((s) => s.sessionId === sessionId && !s.closing)
     if (!target) {
       watchedRef.current.delete(sessionId)
       return
@@ -202,10 +210,10 @@ export default function InputArea() {
     const dismissedAt = dismissedStreams[sessionId]
     if (dismissedAt !== undefined && dismissedAt >= target.startedAt) return
     // 仅当本窗口未在该会话上跑流/观看时才自动接入
-    if (watchedRef.current.get(sessionId) === target.startedAt || busySessions[sessionId]) return
+    if (watchedRef.current.get(sessionId) === target.startedAt) return
     watchedRef.current.set(sessionId, target.startedAt)
     void watchSession(sessionId)
-  }, [activeStreams, dismissedStreams, sessionId, isProcessing, busySessions, watchSession])
+  }, [activeStreams, dismissedStreams, sessionId, busySessions, watchSession])
 
   // 输入框随内容自动长高（上限 160px，超出滚动），清空后回落。
   // 动画时序：height:auto 量取 scrollHeight 的那次同步重算会让「auto」成为过渡起点

@@ -1095,14 +1095,15 @@ export const useChatStore = create<ChatState>((set, get) => {
       const prev = get().activeStreams
       // 引用级短路：列表内容没变时不再 set——3 秒一次的无变化通知会让订阅组件
       // （ChatWindow busy 判定、侧栏动效）整轮重渲染，是空闲 CPU 的周期源之一
-      // 比较项含 ownerId/kind（R6.3）：身份与回合类型决定 owner/观看端渲染，
-      // 漏比会让「本端视角切换」不刷新
+      // 比较项含 ownerId/kind/closing（R6.3）：身份与回合类型决定 owner/观看端渲染，
+      // 漏比会让「本端视角切换」不刷新；closing 翻转决定 ownerBusy 是否走插话语义
       if (prev.length === streams.length
         && prev.every((s, i) => s.sessionId === streams[i]?.sessionId
           && s.startedAt === streams[i]?.startedAt
           && s.stopped === streams[i]?.stopped
           && s.ownerId === streams[i]?.ownerId
           && s.kind === streams[i]?.kind
+          && s.closing === streams[i]?.closing
           && s.userMessage === streams[i]?.userMessage)) return
       set({ activeStreams: streams })
     },

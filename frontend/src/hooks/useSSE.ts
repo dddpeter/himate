@@ -1,5 +1,5 @@
 import { useCallback, useRef } from 'react'
-import { flushMessagePushes, useChatStore, uid } from '../stores/chatStore'
+import { flushMessagePushes, useChatStore, uid, visibleActiveStreams } from '../stores/chatStore'
 import { cancelSessionStream, getClientId } from '../api/client'
 import { splitThink } from '../utils/splitThink'
 import type { ChatRequest, InterjectionTicket, Message, SsePayload, TodoBatch } from '../types'
@@ -743,10 +743,13 @@ export function useSSE() {
       // 判定只看 ownerId（R6.3）：自己（或复制标签页继承了 clientId 的 owner 分身）直发；
       // 其余一律排队——早期版本用 !abortRefs.has(sid) 排除本端流，但观看端 auto-join 的
       // watch 控制器同样占着 abortRefs，会把观看看成 owner 直发（steer 分支还会
-      // cancelSessionStream 误杀发起端的流）
-      const active = useChatStore
-        .getState()
-        .activeStreams.find((s) => s.sessionId === sid)
+      // cancelSessionStream 误杀发起端的流）。
+      // 过滤 dismissed 流（2026-12-23 修复）：此前读裸 activeStreams——本端点过停止后
+      // 被叫停的旧流仍被当成「别人在跑」，发送误入箱排队；closing 条目同理不拦
+      // （done 已发，撞锁走 SESSION_BUSY 自动排队即可，无需提前入箱）
+      const { activeStreams, dismissedStreams } = useChatStore.getState()
+      const active = visibleActiveStreams({ activeStreams, dismissedStreams })
+        .find((s) => s.sessionId === sid && !s.closing)
       if (active && active.ownerId && active.ownerId !== getClientId()) {
         // viewer 撞锁转可见排队（2.1c）：入箱 + 徽章 + 快速探测统一走 enqueueQueued
         // （_enqueuedAt 与 clientUserMessageId 归一化都在 helper 内，出箱守卫据此判定）

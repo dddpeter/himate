@@ -397,7 +397,7 @@ export default function ChatWindow() {
             // 避免会话刚打开的一瞬闪个空徽章
             const n = presenceCounts[sessionId]
             if (!n) return null
-            const tip = `${n} 个窗口连线此会话（含本窗口；关闭的窗口约 15s 内掉线）`
+            const tip = `${n} 个窗口正在看此会话（含本窗口；切到其他会话或关闭的窗口约 15s 内不再计入）`
             return (
               <span className="chat-header__presence" data-tip={tip}>
                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
