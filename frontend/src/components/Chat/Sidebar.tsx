@@ -1,9 +1,9 @@
-import { useCallback, useEffect, memo, useReducer, useRef, useState } from 'react'
+import { useCallback, useEffect, memo, useReducer, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
 import { useUiStore } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
-import { sortSessionsByRecency } from '../../utils/sessionOrder'
+import { sortSessionsByCreated } from '../../utils/sessionOrder'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.scss';
@@ -1030,17 +1030,17 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     })
   }
 
-  // 会话按项目分组（已归档的不进常规分区）；各区一律按 updatedAt 倒序展示，
-  // 但正在运行的会话恒排分区最前（点开别的会话会 bump updatedAt 上浮，
-  // 上浮不得越过正在跑的那条，否则跑完还得翻回去找）。
-  // 不能依赖 sessions 自身有序：store 里 touchSession / switchSession / renameSession 只 bump
-  // updatedAt 不重排数组，syncServerSessions 排序也只覆盖它那一条写入路径。
-  const sortedSessions = sortSessionsByRecency(sessions, liveSessionIds)
+  // 会话按项目分组（已归档的不进常规分区）；各区一律按创建日期倒序展示——
+  // 排序键稳定，点开/发消息/流式更新都不动顺序，列表不再因交互跳动。
+  // 不能依赖 sessions 自身有序：store 各写入路径只 bump updatedAt 不重排数组
+  // （syncServerSessions 排序也只覆盖它那一条写入路径）。
+  // useMemo 按 sessions 引用缓存：流式 delta、hover、菜单开关等无关重渲染不重排。
+  const sortedSessions = useMemo(() => sortSessionsByCreated(sessions), [sessions])
   // 单遍分桶（js-combine-iterations）：归档/置顶/未归档一次循环分流，不反复 filter 全表
   const visibleSessions: SessionMeta[] = []
   const archivedSessions: SessionMeta[] = []
   for (const s of sortedSessions) (s.archived ? archivedSessions : visibleSessions).push(s)
-  /** 置顶分区：只在置顶区出现一次（从原分组移出），顺序同源（running 优先 + updatedAt 倒序） */
+  /** 置顶分区：只在置顶区出现一次（从原分组移出），顺序同源（创建日期倒序） */
   const pinnedSessions = visibleSessions.filter((s) => s.pinned)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []

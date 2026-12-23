@@ -1646,9 +1646,10 @@ export const useChatStore = create<ChatState>((set, get) => {
       const cache = leavingDraft ? messagesBySession : { ...messagesBySession, [sessionId]: messages }
       const target = cache[id] ?? loadMessages(id)
       const { [id]: _dropped, ...rest } = cache
-      set({ sessionId: id, messages: target, messagesBySession: rest, draft: leavingDraft ? null : draft })
+      // 合并为一次 set：原分两次（先切会话再 bump updatedAt）每次点击多触发一轮订阅通知。
+      // updatedAt 仍算访问活跃（跨浏览器定位 / 统计缓存 key 用），但已不参与侧栏排序。
       const list = sessions.map((s) => (s.id === id ? { ...s, updatedAt: Date.now() } : s))
-      set({ sessions: list })
+      set({ sessionId: id, messages: target, messagesBySession: rest, draft: leavingDraft ? null : draft, sessions: list })
       lsSet(SESSIONS_KEY, { list, activeId: id })
       // 跨浏览器历史同步：合并服务端副本
       void hydrateFromServer(id)

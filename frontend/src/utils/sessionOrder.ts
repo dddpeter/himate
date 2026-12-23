@@ -1,20 +1,16 @@
 /**
  * 侧栏会话排序（纯函数，便于自检）。
  *
- * 规则：正在运行（live）的会话恒排本分区最前，其余按 updatedAt 倒序。
- * 点开任意会话会 bump updatedAt 使其上浮到首位，但上浮不得越过正在运行的会话——
- * 否则用户点一下别的会话，正在跑的那条就被挤到分区中部，跑完还得翻回去找。
+ * 规则只有一条：按创建日期倒序（最新创建在前）。
+ * 排序键稳定——点开/发消息/流式更新都不动顺序，列表不再因交互跳动；
+ * 调用方 useMemo 按 sessions 引用缓存即可，不必每次渲染重排。
  */
 export interface SortableSession {
   id: string
+  createdAt?: number
   updatedAt: number
 }
 
-export function sortSessionsByRecency<T extends SortableSession>(sessions: T[], liveIds: Set<string>): T[] {
-  return [...sessions].sort((a, b) => {
-    const aLive = liveIds.has(a.id)
-    const bLive = liveIds.has(b.id)
-    if (aLive !== bLive) return aLive ? -1 : 1
-    return b.updatedAt - a.updatedAt
-  })
+export function sortSessionsByCreated<T extends SortableSession>(sessions: T[]): T[] {
+  return [...sessions].sort((a, b) => (b.createdAt ?? b.updatedAt) - (a.createdAt ?? a.updatedAt))
 }
