@@ -4,6 +4,7 @@ import dev.langchain4j.service.AiServices;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.config.ModelFactory;
@@ -52,9 +53,10 @@ import java.util.concurrent.atomic.AtomicInteger;
  *       不做 dsh 式 wait_agent 收件箱。</li>
  * </ul>
  *
- * <p>依赖方向：ScoutService → AssistantRegistry（构造注入）；AssistantRegistry → ScoutTools
- * （字段注入，构造器已 30 参不宜再加参）。字段注入在 AssistantRegistry 实例化之后执行，
- * 不构成循环依赖。
+ * <p>依赖方向：ScoutService → AssistantRegistry（构造注入，{@code @Lazy} 延迟解析）；
+ * AssistantRegistry → ScoutTools（字段注入）。两侧构成环，靠 @Lazy 打断：
+ * AssistantRegistry 实例化时 ScoutTools 尚未就绪，scout 首次实际使用 AssistantRegistry
+ * 时才会真正解析出实例。
  */
 @Component
 public class ScoutService {
@@ -132,7 +134,7 @@ public class ScoutService {
     public ScoutService(ModelFactory modelFactory,
                         ModelProfileCatalog profileCatalog,
                         AgentTuningSettings tuningSettings,
-                        AssistantRegistry assistantRegistry,
+                        @Lazy AssistantRegistry assistantRegistry,
                         FileTools fileTools,
                         ObjectProvider<WebFetchTools> webFetchToolsProvider) {
         this.modelFactory = modelFactory;

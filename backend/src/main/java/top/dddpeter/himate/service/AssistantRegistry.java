@@ -135,8 +135,9 @@ public class AssistantRegistry {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.a2a.A2aClient a2aClient;
     /**
-     * Scout 委派工具（PLAN-SUBAGENT-MVP）：字段注入——ScoutTools→ScoutService→AssistantRegistry
-     * 构不成环（ScoutService 侧也走字段注入），但构造器已 30 参，加参会破坏全部测试构造点。
+     * Scout 委派工具（PLAN-SUBAGENT-MVP）：字段注入——AssistantRegistry→ScoutTools→ScoutService
+     * 构成环，ScoutService 侧的 AssistantRegistry 参数以 {@code @Lazy} 打断（构造器已 30 参，
+     * 加参会破坏全部测试构造点，故不动）。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.agent.scout.ScoutTools scoutTools;
