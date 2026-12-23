@@ -501,6 +501,12 @@ export function useSSE() {
             onBusyStopped?.()
             break
           }
+          // AUTO_RESUME_CLAIMED（PLAN-SUBAGENT-MVP P2-1 阶段 B）：后端兜底续跑已抢到该回合的
+          // 续跑权，本次前端续跑作废——不是错误，不污染气泡，只结束本次流。
+          if (payload.code === 'AUTO_RESUME_CLAIMED') {
+            onBusyStopped?.()
+            break
+          }
           updateMessage(ids.assistantId, {
             isStreaming: false,
             error: payload.message ?? '未知错误',
@@ -530,13 +536,15 @@ export function useSSE() {
             // 4000 轮，实质不设限仍留兜底）；瞬态失败 3 段。超限不再续跑，留错误卡给用户手动重试
             if (seg <= resumeCap) {
               const goal = typeof payload.resumeGoal === 'string' ? payload.resumeGoal : undefined
+              // 回合锚：续跑请求原样回传，服务端据此精确抢占同一回合的续跑权（PLAN-SUBAGENT-MVP P2-1 阶段 B）
+              const turnId = typeof payload.resumeTurnId === 'string' ? payload.resumeTurnId : undefined
               // 评审 A1：按段数指数退避（1s/2s/4s…封顶 30s）——上游持续 5xx 时固定 800ms
               // 会在数秒内连发 20 段失败风暴；评审 A2：事件带 sid，续跑必须落回原会话
               // （长任务正是用户切走会话的高发场景，无 sid 会错投进当前浏览的会话）
               if (!goal) return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
               const delayMs = Math.min(30_000, 1000 * 2 ** (seg - 1))
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt } }))
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt, turnId } }))
               }, delayMs)
             }
           }

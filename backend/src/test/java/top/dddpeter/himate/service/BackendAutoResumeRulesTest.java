@@ -34,4 +34,16 @@ class BackendAutoResumeRulesTest {
         assertEquals("继续", HiMateService.resumeMessageOf(null));
         assertEquals("继续", HiMateService.resumeMessageOf("   "));
     }
+
+    @Test
+    void 门禁只拦外部续跑请求() {
+        // 前端续跑请求：需要门禁（与后端兜底互斥）
+        assertTrue(HiMateService.autoResumeGateApplies(false, 1));
+        assertTrue(HiMateService.autoResumeGateApplies(false, 20));
+        // 后端自己的续跑：已持权，不得被门禁自拒
+        assertEquals(false, HiMateService.autoResumeGateApplies(true, 1));
+        // 非续跑请求：不涉及互斥
+        assertEquals(false, HiMateService.autoResumeGateApplies(false, null));
+        assertEquals(false, HiMateService.autoResumeGateApplies(false, 0));
+    }
 }

@@ -333,4 +333,20 @@ class AgentTurnStoreTest {
         assertFalse(store.claimAutoResume("t-nosuchturn"), "未知回合抢不到");
         assertFalse(store.claimAutoResume(null), "空 turnId 抢不到");
     }
+
+    @Test
+    void 最近终态回合查询与抢占互斥() {
+        AgentTurnStore store = newStore();
+        String t1 = store.startTurn("s-mutex", "任务 A");
+        store.finishTurn(t1, AgentTurnStore.FAILED, "BUDGET_EXHAUSTED");
+
+        assertEquals(t1, store.latestTerminalTurnId("s-mutex"), "最近终态回合可查到");
+        assertTrue(store.claimAutoResume(t1), "前端先到先得");
+        assertFalse(store.claimAutoResume(t1), "后端兜底到期抢不到即作废");
+
+        String t2 = store.startTurn("s-mutex", "继续当前任务：任务 A", 1, "chat");
+        store.finishTurn(t2, AgentTurnStore.COMPLETED, null);
+        assertEquals(t2, store.latestTerminalTurnId("s-mutex"), "新回合终态后最近终态回合更新");
+        assertTrue(store.claimAutoResume(t2), "新回合的续跑权独立");
+    }
 }

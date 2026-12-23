@@ -308,6 +308,46 @@ public class AgentTurnStore {
         }
     }
 
+    /**
+     * 时效窗内最近一个终态回合的 id（PLAN-SUBAGENT-MVP P2-1 阶段 B：前端续跑准入时据此
+     * 代用户抢占上一回合的续跑权）。无/出错返回 null。
+     */
+    public String latestTerminalTurnId(String sessionId) {
+        try {
+            checkId(sessionId, "非法的 sessionId");
+            var rows = jdbc.queryForList("""
+                    SELECT id FROM agent_turns
+                    WHERE session_id = ? AND status IN (?, ?, ?) AND updated_at >= ?
+                    ORDER BY updated_at DESC LIMIT 1""",
+                    sessionId, COMPLETED, FAILED, INTERRUPTED,
+                    System.currentTimeMillis() - GOAL_INHERIT_WINDOW_MS);
+            return rows.isEmpty() ? null : (String) rows.get(0).get("id");
+        } catch (Exception e) {
+            log.warn("最近终态回合查询失败: sessionId={} {}", sessionId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 回合是否属于该会话（PLAN-SUBAGENT-MVP P2-1 阶段 B：前端回传的 resumeTurnId 需校验归属，
+     * 防跨会话抢别人的续跑权）。查不到返回 false。
+     */
+    public boolean turnBelongsToSession(String sessionId, String turnId) {
+        if (sessionId == null || turnId == null || turnId.isBlank()) {
+            return false;
+        }
+        try {
+            checkId(sessionId, "非法的 sessionId");
+            Integer n = jdbc.queryForObject(
+                    "SELECT COUNT(1) FROM agent_turns WHERE id = ? AND session_id = ?",
+                    Integer.class, turnId, sessionId);
+            return n != null && n > 0;
+        } catch (Exception e) {
+            log.warn("回合归属校验失败: sessionId={} turnId={} {}", sessionId, turnId, e.getMessage());
+            return false;
+        }
+    }
+
     // ==================== 查询 ====================
 
     /**

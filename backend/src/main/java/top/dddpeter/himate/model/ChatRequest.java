@@ -62,6 +62,13 @@ public class ChatRequest {
     private Integer autoResumeSegment;
 
     /**
+     * 自动续跑的回合锚（可选；后端在 error 载荷里下发 resumeTurnId，前端续跑时原样回传）。
+     * 服务端据此精确抢占该回合的续跑权（PLAN-SUBAGENT-MVP P2-1 阶段 B）——不猜「最近终态回合」。
+     * 与 resumeTurnId（断点续跑）语义不同：前者是「预算耗尽后的自动续跑」，不触发存档直派。
+     */
+    private String autoResumeTurnId;
+
+    /**
      * 断点续跑的回合 id（可选；中断横幅「从断点继续」时透传）。
      * 服务端校验该回合为本会话时间窗内的 INTERRUPTED 回合后，取其任务链目标拼
      * 「继续当前任务：…」消息、按存档 family（chat/research）直派主链路——
