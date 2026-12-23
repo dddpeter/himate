@@ -2188,7 +2188,7 @@ public class HiMateService {
             Integer autoResumeSegment, java.util.concurrent.atomic.AtomicBoolean keepInterjections,
             RuntimeEntry rtEntry, Runnable self) {
         long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
-        emitUsage(hub, ref, sessionId, resp, totalMs);
+        emitUsage(hub, ref, sessionId, resp, totalMs, roundTracker.current(sessionId));
         archivePlanQuietly(hub, sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
         var truncatedMsg = resp.aiMessage();
         boolean outputTruncated = truncatedMsg != null
@@ -2724,10 +2724,55 @@ public class HiMateService {
 
     /** 本回合累计 token 累加（成本口径，各跳 input+output）：用量缺失跳过。 */
     private void addTurnTokens(String sessionId, dev.langchain4j.model.output.TokenUsage tu) {
-        if (tu == null || tu.inputTokenCount() == null || tu.outputTokenCount() == null) {
-            return;
+        long total = tokenTotal(tu);
+        if (total > 0) {
+            roundTracker.addTokens(sessionId, total);
         }
-        roundTracker.addTokens(sessionId, tu.inputTokenCount().longValue() + tu.outputTokenCount().longValue());
+    }
+
+    /** 用量的 input+output 总量（成本口径）；任一缺失返回 0 表示「未知不累加」。 */
+    private static long tokenTotal(dev.langchain4j.model.output.TokenUsage tu) {
+        if (tu == null || tu.inputTokenCount() == null || tu.outputTokenCount() == null) {
+            return 0L;
+        }
+        return tu.inputTokenCount().longValue() + tu.outputTokenCount().longValue();
+    }
+
+    /**
+     * 终答用量落地。有工具轮时终答 tokenUsage 是本回合各跳累加（LangChain4j 多轮聚合；35 跳回合
+     * 实测 = 2.6M，末跳真实 input 仅 130K）：①不能当「最后一跳」写进展示锚——占用会显示成累计量
+     * 必然超窗，展示锚保持 onIntermediateResponse 已写入的末跳值；②不能再整额累加成本——前 N-1 跳
+     * 已累计，整额再加会翻倍（实测 35 跳回合 5.16M ≈ 真实 2.64M×2），只补终答这一跳的差额。
+     */
+    private void applyFinalUsage(String sessionId, dev.langchain4j.model.output.TokenUsage finalUsage, int rounds) {
+        if (finalUsageRefreshesAnchor(rounds)) {
+            updateUsageAnchors(sessionId, finalUsage);
+        }
+        long delta = finalUsageDelta(finalUsage, rounds, roundTracker.turnTokens(sessionId));
+        if (delta > 0) {
+            roundTracker.addTokens(sessionId, delta);
+        }
+    }
+
+    /**
+     * 终答用量是否可刷新展示锚：仅单跳回合可以。多跳回合的终答 tokenUsage 是本回合各跳累加，
+     * 当「最后一跳」写入会把占用显示成累计量必然超窗（实测 35 跳回合 2.6M vs 末跳 130K）；
+     * 展示锚保持 onIntermediateResponse 已按跳写入的真实末跳值。
+     */
+    static boolean finalUsageRefreshesAnchor(int rounds) {
+        return rounds <= 1;
+    }
+
+    /**
+     * 终答应补进回合累计的成本量：单跳回合补全额；多跳回合只补「终答累加 − 已累加」的差额
+     * （网关不回用量或已累加≥终答时为 0，宁少勿多——成本低估可接受，翻倍不可接受）。
+     */
+    static long finalUsageDelta(dev.langchain4j.model.output.TokenUsage finalUsage, int rounds, long already) {
+        long total = tokenTotal(finalUsage);
+        if (total <= 0) {
+            return 0L;
+        }
+        return rounds <= 1 ? total : Math.max(0L, total - already);
     }
 
     /**
@@ -2735,16 +2780,14 @@ public class HiMateService {
      * 全程吞异常（用量展示失败不影响回合收尾）。
      */
     private void emitUsage(StreamHub hub, ProfileRef ref, String sessionId,
-            dev.langchain4j.model.chat.response.ChatResponse resp, long totalMs) {
+            dev.langchain4j.model.chat.response.ChatResponse resp, long totalMs, int rounds) {
         try {
             // 终答到达即以它的真实用量刷新锚点：锚点是会话共用的一格，意图分类/标题等辅助小调用
             // 跑在会话线程上会写入几百 token 的小用量，而主对话只在工具轮更新——纯聊天回合
             // （无工具轮）会停在辅助调用的数字上，占用显示成接近 0
-            dev.langchain4j.model.output.TokenUsage finalUsage = resp.tokenUsage();
-            updateUsageAnchors(sessionId, finalUsage);
-            addTurnTokens(sessionId, finalUsage);
+            applyFinalUsage(sessionId, resp.tokenUsage(), rounds);
             java.util.Map<String, Object> usage = usagePayload(ref, resp, registry.contextTokens(sessionId),
-                    roundTracker.current(sessionId), totalMs, registry.effortOf(sessionId),
+                    rounds, totalMs, registry.effortOf(sessionId),
                     registry.contextWindowOf(sessionId));
             // 本回合累计（成本视角）：各跳 input+output 累加，与 contextTokens（占用视角，最后一跳
             // input）是两个口径——工具循环几十跳时累计远大于水位，分开显示防误读成超窗
