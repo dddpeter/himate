@@ -116,6 +116,7 @@ public class LlmCallLogListener implements ChatModelListener {
             }
             String effort = effortOf(context.attributes());
             boolean thinkingOn = thinkingOn(effort);
+            String[] attr = attributionOf();
             Long in = usage == null || usage.inputTokenCount() == null
                     ? null : usage.inputTokenCount().longValue();
             Long out = usage == null || usage.outputTokenCount() == null
@@ -140,7 +141,8 @@ public class LlmCallLogListener implements ChatModelListener {
                     profileId, providerName, protocol, model, thinkingOn, effort, costMs,
                     in, out, cached, reasoning, total, true, null,
                     stringAttr(context.attributes(), ATTR_SESSION_ID),
-                    stringAttr(context.attributes(), ATTR_TURN_ID)));
+                    stringAttr(context.attributes(), ATTR_TURN_ID),
+                    attr[0], attr[1]));
             CALL_LOG.info("LLM 调用: profile={} protocol={} model={} 消息={} 耗时={}ms tokens(in/out/total)={}/{}/{}",
                     profileId, protocol, model,
                     messageCount == null ? -1 : messageCount,
@@ -161,11 +163,13 @@ public class LlmCallLogListener implements ChatModelListener {
             String effort = effortOf(context.attributes());
             String error = "[" + StreamErrorClassifier.classify(context.error()).name() + "] "
                     + context.error();
+            String[] attr = attributionOf();
             record(new LlmUsageStatsStore.LlmCallRecord(
                     profileId, providerName, protocol, model, thinkingOn(effort), effort, costMs,
                     null, null, null, null, null, false, error,
                     stringAttr(context.attributes(), ATTR_SESSION_ID),
-                    stringAttr(context.attributes(), ATTR_TURN_ID)));
+                    stringAttr(context.attributes(), ATTR_TURN_ID),
+                    attr[0], attr[1]));
             CALL_LOG.warn("LLM 调用失败: profile={} protocol={} model={} 耗时={}ms error={}",
                     profileId, protocol, model, costMs, error);
         } catch (Exception e) {
@@ -174,6 +178,12 @@ public class LlmCallLogListener implements ChatModelListener {
     }
 
     // ==================== 内部 ====================
+
+    /** P1-2 归因：HTTP 层截获的响应头，同线程读走即清（实例按档案共享，不能存字段）。 */
+    private String[] attributionOf() {
+        String[] v = LlmResponseHeaders.take();
+        return v == null ? new String[]{null, null} : v;
+    }
 
     private void record(LlmUsageStatsStore.LlmCallRecord sample) {
         if (statsStore == null) {

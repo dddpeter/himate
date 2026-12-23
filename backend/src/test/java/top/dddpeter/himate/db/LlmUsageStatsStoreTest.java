@@ -93,10 +93,10 @@ class LlmUsageStatsStoreTest {
         LlmUsageStatsStore store = newStore();
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p1", "智谱", "openai", "glm-5", true, "high", 1500L,
-                1000L, 500L, 700L, 300L, 1500L, true, null, "s1", "t1"));
+                1000L, 500L, 700L, 300L, 1500L, true, null, "s1", "t1", null, null));
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p1", "智谱", "openai", "glm-5", false, "none", 800L,
-                200L, 50L, null, null, 250L, false, "连接超时", "s1", null));
+                200L, 50L, null, null, 250L, false, "连接超时", "s1", null, null, null));
 
         Map<String, Object> m = store.llmMetrics(0L);
         assertEquals(2, asLong(m.get("calls")));
@@ -136,10 +136,10 @@ class LlmUsageStatsStoreTest {
         LlmUsageStatsStore store = newStore();
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p1", "智谱", "openai", "glm-5", true, "low", 100L,
-                100L, 10L, null, null, 110L, true, null, null, null));
+                100L, 10L, null, null, 110L, true, null, null, null, null, null));
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p2", "Anthropic", "anthropic", "claude", false, null, 200L,
-                500L, 20L, 300L, null, 520L, true, null, null, null));
+                500L, 20L, 300L, null, 520L, true, null, null, null, null, null));
 
         List<Map<String, Object>> trend = store.llmTrendByDay(0L);
         assertEquals(1, trend.size(), "同一天聚合为一行");
@@ -187,7 +187,7 @@ class LlmUsageStatsStoreTest {
         store.recordToolCall("s1", "shell", null, 10L, false, longError);
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p1", null, "openai", "m", false, "none", 10L,
-                null, null, null, null, null, false, longError, "s-err", null));
+                null, null, null, null, null, false, longError, "s-err", null, null, null));
 
         Map<String, Object> row = store.toolCalls(0L, 1, 0).get(0);
         String err = (String) row.get("error");
@@ -222,10 +222,10 @@ class LlmUsageStatsStoreTest {
         // 2 行时 rank=ceil(1.9)=2 → 第 2 小 = 800
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p1", "智谱", "openai", "glm-5", false, "none", 500L,
-                null, null, null, null, null, true, null, "s-p95", null));
+                null, null, null, null, null, true, null, "s-p95", null, null, null));
         store.recordLlmCall(new LlmUsageStatsStore.LlmCallRecord(
                 "p1", "智谱", "openai", "glm-5", false, "none", 800L,
-                null, null, null, null, null, true, null, "s-p95", null));
+                null, null, null, null, null, true, null, "s-p95", null, null, null));
         assertEquals(800L, store.llmP95Ms(0L));
 
         // 未来窗口无数据

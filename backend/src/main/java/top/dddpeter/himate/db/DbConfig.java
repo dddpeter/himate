@@ -287,6 +287,8 @@ public class DbConfig {
         // 先建索引会在缺列的旧表上直接炸（no such column: session_id）。
         addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN session_id TEXT");
         addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN turn_id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN trace_id TEXT");
+        addColumnIfMissing(jdbc, "ALTER TABLE llm_call_stats ADD COLUMN request_id TEXT");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_ts ON llm_call_stats(ts)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_model ON llm_call_stats(model)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_llm_stats_session ON llm_call_stats(session_id)");

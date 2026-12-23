@@ -42,7 +42,9 @@ public class StopCapableHttpClient implements HttpClient {
     public SuccessfulHttpResponse execute(HttpRequest request) {
         // 同步路径同样消费武装标记：防池化线程上残留的归属串到后续无关调用
         cancellation.consumeArmed();
-        return delegate.execute(request);
+        SuccessfulHttpResponse resp = delegate.execute(request);
+        LlmResponseHeaders.capture(resp.headers());
+        return resp;
     }
 
     @Override
@@ -83,6 +85,13 @@ public class StopCapableHttpClient implements HttpClient {
             this.sessionId = sessionId;
             this.delegate = delegate;
             this.flight = flight;
+        }
+
+        @Override
+        public void onOpen(SuccessfulHttpResponse response) {
+            // P1-2 归因：首帧响应头里的 trace-id / request-id 交给同线程的调用日志落库
+            LlmResponseHeaders.capture(response.headers());
+            delegate.onOpen(response);
         }
 
         @Override
