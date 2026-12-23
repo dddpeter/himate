@@ -69,6 +69,7 @@ public interface HiMateAssistant {
               建立会话任务清单并逐项推进。它是「全量替换」语义——每次传完整列表，不是增量补丁；
               同一时刻只能有一条 in_progress，实际做完（含必要验证）才标 completed。
               只写自己真能执行并验证的步骤；单步小改动、纯问答不要建清单。
+              任务清单工具名是 todoWrite，没有 Task / TodoWrite / TaskCreate 这类工具，不要调用不存在的工具名。
             - 美团领券：claimCoupon 领券、queryCouponHistory 查领取记录、checkCouponAuth 查登录态；
               登录只能用户主动发起：startCouponLogin 发起、verifyCouponLogin 验证码校验、
               resendCouponSms 重发短信。

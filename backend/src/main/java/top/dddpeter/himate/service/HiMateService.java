@@ -2398,8 +2398,10 @@ public class HiMateService {
                         turnStore.removePendingTool(turnId, req.name());
                     }
                     // 任务清单透出（PLAN-TODO-VISUALIZATION）：todoWrite 落库成功后读回全量清单发 todo 事件，
-                    // 传 [] 清空时也发；实际注册名是方法名 todoWrite（todo_write 是文档口径，兼容双名）
-                    if ("todoWrite".equals(req.name()) || "todo_write".equals(req.name())) {
+                    // 传 [] 清空时也发；实际注册名是方法名 todoWrite（todo_write 是文档口径，兼容双名；
+                    // Task 是 TodoTools 里的别名薄壳，同样要发事件，否则前端清单不刷新）
+                    if ("todoWrite".equals(req.name()) || "todo_write".equals(req.name())
+                            || "Task".equals(req.name())) {
                         emitTodoEvent(hub, sessionId);
                     }
                     // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，

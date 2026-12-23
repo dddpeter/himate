@@ -85,6 +85,21 @@ public class TodoTools {
         return render(items);
     }
 
+    /**
+     * 工具名别名兜底：模型偶尔会幻觉出一个叫 {@code Task} 的工具（Claude Code / zcode 语境下的
+     * 习惯叫法），直接转调 {@link #todoWrite}，避免整轮中断。zcode 的 TASK_OUTPUT_ALIASES 同思路。
+     *
+     * <p>只做转发，不复制任何校验逻辑——语义与回执和 todoWrite 完全一致。
+     */
+    @Tool(name = "Task", value = "todoWrite 的别名（兼容模型对「任务工具」的习惯叫法），"
+            + "语义与参数完全同 todoWrite：传入完整任务清单 JSON 数组，全量替换当前会话清单。")
+    public String taskAlias(
+            @P(value = "完整的任务清单 JSON 数组字符串，格式同 todoWrite 的 todos 参数",
+                name = "todos", required = true) String todosJson,
+            @ToolMemoryId Object memoryId) {
+        return todoWrite(todosJson, memoryId);
+    }
+
     // ==================== 读回与注入（PLAN-DURABLE-IMPROVEMENTS P0-1） ====================
 
     /**

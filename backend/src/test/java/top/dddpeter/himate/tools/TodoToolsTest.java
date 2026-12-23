@@ -150,6 +150,30 @@ class TodoToolsTest {
         }
     }
 
+    /** Task 是 todoWrite 的别名薄壳：转发后落库与回执必须与 todoWrite 完全一致。 */
+    @Test
+    void Task别名转发到todoWrite() throws Exception {
+        java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("todo-alias-test");
+        try {
+            var ds = new org.springframework.jdbc.datasource.SimpleDriverDataSource(
+                    new org.sqlite.JDBC(), "jdbc:sqlite:" + tempDir.resolve("t.db"));
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+            top.dddpeter.himate.db.DbConfig.initSchema(jdbc);
+            var store = new TodoStore(jdbc, new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+            TodoTools tools = new TodoTools(store, json);
+
+            String receipt = tools.taskAlias("[{\"content\":\"别名任务\",\"status\":\"in_progress\"}]", "s1");
+            assertTrue(receipt.contains("别名任务"), "回执含清单内容：" + receipt);
+
+            List<TodoStore.TodoItem> back = tools.currentTodos("s1");
+            assertEquals(1, back.size(), "别名写入同样落库");
+            assertEquals("别名任务", back.get(0).content());
+            assertEquals("in_progress", back.get(0).status());
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
     private static void deleteRecursively(java.nio.file.Path dir) throws Exception {
         try (var walk = java.nio.file.Files.walk(dir)) {
             walk.sorted(java.util.Comparator.reverseOrder()).forEach(p -> {
