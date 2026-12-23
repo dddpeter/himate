@@ -43,7 +43,10 @@ public class HiMateController {
     private final top.dddpeter.himate.memory.MemoryCheckpointStore memoryCheckpointStore;
     /** 会话元数据 + 键值配置（SQLite）。 */
     private final top.dddpeter.himate.db.SessionMetaStore sessionMetaStore;
-    /** 流式响应专用线程池（有界），避免高并发下 OOM。 */
+    /** 流式响应专用线程池（有界），避免高并发下 OOM。池满时 CallerRunsPolicy 让 Tomcat 线程自己跑整轮流式，
+     *  该线程在流式期间被占住——单用户触发不到，多端同时开流才会碰到，故打 warn 留观测（限频 60s）。 */
+    private final java.util.concurrent.atomic.AtomicLong ssePoolFullWarnAt =
+            new java.util.concurrent.atomic.AtomicLong();
     private final ExecutorService sseExecutor = new ThreadPoolExecutor(
             4, 32, 60L, TimeUnit.SECONDS,
             new LinkedBlockingQueue<>(64),
@@ -53,7 +56,20 @@ public class HiMateController {
                 return t;
             },
             new ThreadPoolExecutor.CallerRunsPolicy()
-    );
+    ) {
+        @Override
+        protected void beforeExecute(Thread t, Runnable r) {
+            if (getActiveCount() >= getMaximumPoolSize()) {
+                long now = System.currentTimeMillis();
+                long last = ssePoolFullWarnAt.get();
+                if (now - last > 60_000L && ssePoolFullWarnAt.compareAndSet(last, now)) {
+                    log.warn("SSE 线程池满，新请求将由 Tomcat 线程同步执行（流式期间占住该线程）: active={} queued={}",
+                            getActiveCount(), getQueue().size());
+                }
+            }
+            super.beforeExecute(t, r);
+        }
+    };
 
     private final HiMateService service;
     private final FileStorageService fileStorageService;

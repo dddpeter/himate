@@ -144,4 +144,40 @@ class SessionMessageStoreTest {
         assertFalse((Boolean) saved.get("stopped") == null, "payload 结构完整");
         assertEquals(om.readValue(first, Map.class).get("content"), saved.get("content"), "清洗幂等");
     }
+
+    @Test
+    void 超大工具输出落库前截断_小输出原样保留() throws Exception {
+        Db db = newDb();
+        ObjectMapper om = new ObjectMapper();
+        String big = "x".repeat(SessionMessageStore.MAX_PAYLOAD_CHARS + 10_000);
+        Map<String, Object> ai = message("m1", "assistant", "正文");
+        ai.put("toolCalls", List.of(
+                Map.of("id", "t1", "name", "web_fetch", "output", big),
+                Map.of("id", "t2", "name", "grep", "output", "短输出")));
+        newStore(db).save("s-1", List.of(ai));
+
+        Map<?, ?> saved = om.readValue(db.jdbc().queryForObject(
+                "SELECT payload FROM messages WHERE session_id = ? AND id = ?", String.class, "s-1", "m1"), Map.class);
+        List<?> toolCalls = (List<?>) saved.get("toolCalls");
+        String capped = (String) ((Map<?, ?>) toolCalls.get(0)).get("output");
+        assertTrue(capped.length() < big.length() / 2, "超大输出被截断");
+        assertTrue(capped.startsWith("x".repeat(100)) && capped.endsWith("x".repeat(100)), "首尾各保留一段");
+        assertTrue(capped.contains("已截断，原始 " + big.length() + " 字符"), "带原始长度标记");
+        assertEquals("短输出", ((Map<?, ?>) toolCalls.get(1)).get("output"), "小输出不受影响");
+        assertEquals("正文", saved.get("content"), "正文不受影响");
+    }
+
+    @Test
+    void 工具输出总量未超限_整条消息原样落库() throws Exception {
+        Db db = newDb();
+        ObjectMapper om = new ObjectMapper();
+        Map<String, Object> ai = message("m1", "assistant", "正文");
+        ai.put("toolCalls", List.of(Map.of("id", "t1", "name", "grep", "output", "y".repeat(50_000))));
+        newStore(db).save("s-1", List.of(ai));
+
+        Map<?, ?> saved = om.readValue(db.jdbc().queryForObject(
+                "SELECT payload FROM messages WHERE session_id = ? AND id = ?", String.class, "s-1", "m1"), Map.class);
+        assertEquals(50_000, ((String) ((Map<?, ?>) ((List<?>) saved.get("toolCalls")).get(0)).get("output")).length(),
+                "总量未超 400K 阈值不截断");
+    }
 }

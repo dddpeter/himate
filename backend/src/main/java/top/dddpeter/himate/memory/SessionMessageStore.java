@@ -51,6 +51,11 @@ public class SessionMessageStore {
         return storagePaths.root().resolve("sessions");
     }
 
+    /** 单条消息 payload 落库上限（字符）：超过则截断 toolCalls[].output（首尾各保留一半）。前端 pushView 已做同口径截断，此处兜底其他客户端/渠道。 */
+    static final int MAX_PAYLOAD_CHARS = 400_000;
+    /** 截断时 toolCalls[].output 首尾各保留的字符数。 */
+    static final int TOOL_OUTPUT_KEEP = 20_000;
+
     /** 全量保存某会话的消息列表（事务内先清后插，幂等覆盖）。会话行不存在则拒绝（防已删会话的消息经合并推送"复活"）。 */
     public void save(String sessionId, List<Object> messages) {
         if (!SessionMetaStore.SAFE_ID.matcher(sessionId).matches()) {
@@ -65,7 +70,7 @@ public class SessionMessageStore {
             jdbc.update("DELETE FROM messages WHERE session_id = ?", sessionId);
             for (Object message : messages) {
                 try {
-                    String payload = objectMapper.writeValueAsString(message);
+                    String payload = objectMapper.writeValueAsString(capToolOutputs(message));
                     long ts = extractTimestamp(message);
                     jdbc.update("INSERT OR REPLACE INTO messages (session_id, id, payload, timestamp)"
                         + " VALUES (?, ?, ?, ?)",
@@ -77,6 +82,46 @@ public class SessionMessageStore {
         });
         // 副本已入库，清理旧 JSON 文件
         deleteLegacyFile(sessionId);
+    }
+
+    /**
+     * 落库前对超大消息截断 toolCalls[].output：单条 payload 超 {@link #MAX_PAYLOAD_CHARS} 才触发，
+     * 每条 output 首尾各保留 {@link #TOOL_OUTPUT_KEEP} 字符并插入截断标记。完整原文在模型侧记忆/检查点，
+     * 落库副本只服务跨端展示，不承担回溯（2026-12-23 性能审计 P0：单条 3.95MB 中 97% 是工具输出）。
+     */
+    private Object capToolOutputs(Object message) {
+        if (!(message instanceof Map<?, ?> map)) {
+            return message;
+        }
+        Object raw = map.get("toolCalls");
+        if (!(raw instanceof List<?> toolCalls) || toolCalls.isEmpty()) {
+            return message;
+        }
+        long total = 0;
+        for (Object tc : toolCalls) {
+            if (tc instanceof Map<?, ?> m && m.get("output") instanceof String s) {
+                total += s.length();
+            }
+        }
+        if (total <= MAX_PAYLOAD_CHARS) {
+            return message;
+        }
+        List<Object> capped = new ArrayList<>(toolCalls.size());
+        for (Object tc : toolCalls) {
+            if (tc instanceof Map<?, ?> m && m.get("output") instanceof String s && s.length() > TOOL_OUTPUT_KEEP * 2) {
+                Map<Object, Object> copy = new java.util.LinkedHashMap<>(m);
+                copy.put("output", s.substring(0, TOOL_OUTPUT_KEEP)
+                    + "\n\n…[已截断，原始 " + s.length() + " 字符，完整内容在模型侧记忆/检查点]…\n\n"
+                    + s.substring(s.length() - TOOL_OUTPUT_KEEP));
+                capped.add(copy);
+            } else {
+                capped.add(tc);
+            }
+        }
+        Map<Object, Object> copy = new java.util.LinkedHashMap<>(map);
+        copy.put("toolCalls", capped);
+        log.info("消息副本工具输出超限已截断: toolCalls={} outputChars={}", toolCalls.size(), total);
+        return copy;
     }
 
     /** 读取某会话的消息列表（按消息时间排序）；库中无记录时尝试迁移旧 JSON 文件。 */

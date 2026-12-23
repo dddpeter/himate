@@ -1,0 +1,235 @@
+@charset "UTF-8";
+.message-list {
+  /* 头像列宽与间距：与 MessageItem 的 .message-item 保持同源（左侧内容缩进 = 头像 + 间距），
+     右侧同样让出这一列宽度，气泡左右留白才完全一致 */
+  --avatar-size: 36px;
+  --avatar-gap: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 24px;
+  padding: var(--space-3) var(--space-5) var(--space-2);
+  /* 右侧额外让出一个头像列（头像 + 间距），与左侧缩进对称 */
+  padding-right: calc(var(--space-5) + var(--avatar-size) + var(--avatar-gap));
+}
+
+@media (max-width: 768px) {
+  .message-list {
+    --avatar-size: 26px;
+    --avatar-gap: 8px;
+    margin: 0 10px;
+  }
+}
+.message-list--empty {
+  /* 父容器 .chat-body 不是 flex，flex:1 拉伸失效导致垂直居中从未生效；改用 height 撑满 */
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+}
+
+/* 上下文压缩进度横幅：消息流顶部，三态（进行中/失败/完成）。进行中带呼吸点，失败琥珀高亮 */
+.compaction-banner {
+  margin: 8px 24px 0;
+  padding: 8px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
+  color: var(--color-text-secondary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.compaction-banner--running {
+  border-color: var(--color-primary, #5865f2);
+}
+
+.compaction-banner__dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-primary, #5865f2);
+  animation: compactionPulse 1.2s ease-in-out infinite;
+  flex-shrink: 0;
+}
+
+@keyframes compactionPulse {
+  0%, 100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+.compaction-banner--failed {
+  border-color: var(--color-warning);
+  /* 混入实色 surface 底：半透明叠在聊天区柔光上会透底，卡片显得脏 */
+  background: color-mix(in srgb, var(--color-warning) 10%, var(--color-surface));
+  color: var(--color-warning);
+}
+
+.compaction-banner--done {
+  border-color: var(--color-success);
+  background: color-mix(in srgb, var(--color-success) 8%, var(--color-surface));
+  color: var(--color-text-secondary);
+}
+
+.compaction-banner__icon {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  color: #3fb950;
+}
+
+/* 右下浮标组（sticky 兜底父容器滚动不裁剪——尾子节点 sticky 吸在滚动视口下缘内侧）：
+   back-turn 回到最新进度 / back-bottom 回到底部，DOM 顺序上前者在前，bottom 错开堆叠 */
+.message-list__back-bottom,
+.message-list__back-turn {
+  position: sticky;
+  z-index: 10; /* 高于消息气泡内的 positioned 元素（代码块工具条/TodoCard 等），否则吸底浮标被内容盖住 */
+  align-self: flex-end;
+  margin-right: 8px;
+  width: 34px;
+  height: 34px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--color-border);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.message-list__back-turn {
+  bottom: 54px;
+  margin-bottom: 6px;
+}
+
+.message-list__back-bottom {
+  bottom: 12px;
+}
+
+.message-list__back-turn:hover,
+.message-list__back-bottom:hover {
+  color: var(--color-text);
+  border-color: var(--color-primary);
+}
+
+/* sticky 浮标里的 chevron：图标本体已朝下，语义就是「回到底部」，不做翻转 */
+/* 空状态 */
+.empty-hint {
+  text-align: center;
+  padding: var(--space-6) var(--space-5);
+  color: var(--color-muted);
+}
+
+.empty-hint__logo {
+  display: inline-flex;
+  margin-bottom: var(--space-5);
+}
+
+.empty-hint__logo svg {
+  width: 56px;
+  height: 56px;
+}
+
+.empty-hint h2 {
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--color-text);
+  margin-bottom: var(--space-2);
+  letter-spacing: -0.02em;
+}
+
+/* 空状态标题渐变文字 */
+@supports (-webkit-background-clip: text) {
+  .empty-hint h2 {
+    background: var(--grad-accent);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+  }
+}
+.empty-hint p {
+  font-size: var(--text-base);
+  margin-bottom: var(--space-5);
+  line-height: 1.6;
+}
+
+/* 草稿归属选择器：新会话发送首条消息前选项目/无项目 */
+.draft-owner {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}
+
+.draft-owner__select {
+  appearance: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-text);
+  font-size: var(--text-xs);
+  padding: 3px 8px;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+
+.draft-owner__select:hover,
+.draft-owner__select:focus-visible {
+  border-color: var(--color-primary);
+  outline: none;
+}
+
+.draft-owner__hint {
+  color: var(--color-muted);
+}
+
+.draft-owner__error {
+  color: var(--color-danger, #d1242f);
+}
+
+.empty-hint__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  justify-content: center;
+}
+
+.empty-hint__tags span {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-sm);
+  color: var(--color-text-secondary);
+}
+
+.empty-hint__tags span svg {
+  color: var(--color-primary);
+}
+
+/* 折叠提示：非活动会话默认只渲染最近 20 条，上滑到顶逐页加载更早消息 */
+.message-list__earlier {
+  margin: 8px auto 12px;
+  padding: 6px 14px;
+  border-radius: var(--radius-full);
+  background: var(--color-surface-2);
+  border: 1px solid var(--color-border-light);
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  text-align: center;
+  user-select: none;
+}
+
+/*# sourceMappingURL=MessageList.tmp.css.map */

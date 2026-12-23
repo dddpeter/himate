@@ -452,9 +452,31 @@ function flushPersists() {
 }
 
 /** 服务端副本推送视图：剥掉流式态视图字段——落库即终态，残留 isStreaming 会在
- *  下次合并时把秒级计时器/呼吸动画挂在历史消息上（空闲 CPU 燃烧源，2026-12-09） */
+ *  下次合并时把秒级计时器/呼吸动画挂在历史消息上（空闲 CPU 燃烧源，2026-12-09）。
+ *  同时截断超大工具输出（首尾各 20KB + 标记）：完整原文在模型侧记忆/检查点里，
+ *  落库副本只服务跨端展示与「复制最近输出」，不承担回溯（2026-12-23 性能审计 P0）。 */
+const TOOL_OUTPUT_KEEP = 20_000
 function pushView(msgs: Message[]): Message[] {
-  return msgs.map((m) => (m.isStreaming && !m.error ? { ...m, isStreaming: false } : m))
+  return msgs.map((m) => {
+    let out = m.isStreaming && !m.error ? { ...m, isStreaming: false } : m
+    if (out.toolCalls?.some((t) => (t.output?.length ?? 0) > TOOL_OUTPUT_KEEP * 2)) {
+      out = {
+        ...out,
+        toolCalls: out.toolCalls.map((t) =>
+          (t.output?.length ?? 0) > TOOL_OUTPUT_KEEP * 2
+            ? { ...t, output: truncateToolOutput(t.output!) }
+            : t,
+        ),
+      }
+    }
+    return out
+  })
+}
+
+function truncateToolOutput(s: string): string {
+  const total = s.length
+  const marker = `\n\n…[已截断，原始 ${total} 字符，完整内容在模型侧记忆/检查点]…\n\n`
+  return s.slice(0, TOOL_OUTPUT_KEEP) + marker + s.slice(total - TOOL_OUTPUT_KEEP)
 }
 
 /** 本地落盘（800ms 合并）+ 调度服务端副本推送（600ms 合并，跨浏览器同步）。 */
