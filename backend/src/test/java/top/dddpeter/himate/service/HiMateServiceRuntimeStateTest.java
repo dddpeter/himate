@@ -137,17 +137,19 @@ class HiMateServiceRuntimeStateTest {
     }
 
     @Test
-    void 收尾期条目插话NO_ACTIVE_STREAM() {
-        // 2026-12-15 收尾期降级排队：done/error 终态已发出（detach 开工 markClosing），
-        // 登记表出表放锁之前的窗口内——插话既送不到模型（无下一轮）、undelivered 也已
-        // 摘发完毕，受理只会让气泡黑洞挂起。拒绝 → 前端回退普通发送 → 撞锁 SESSION_BUSY 自动排队
+    void 收尾期条目插话CLOSING() {
+        // 收尾期降级排队（PLAN-STOP-INTERJECT-QUEUE-UX B2）：done/error 终态已发出
+        // （detach 开工 markClosing），登记表出表放锁之前的窗口内——插话既送不到模型
+        // （无下一轮）、undelivered 也已摘发完毕，受理只会让气泡黑洞挂起。单独返回
+        // CLOSING（与无活跃流的 NO_ACTIVE_STREAM 区分），前端据此直接入箱带原气泡 id，
+        // 不再落回普通发送撞锁（那条路径会删占位气泡再补一条，闪屏根因）
         AssistantRegistry registry = newRegistry();
         HiMateService svc = newService(registry);
         registry.openInterjectionGate("s-closing"); // 闸门未关（detach 未走到关闸），正是竞态窗口形态
         HiMateService.RuntimeEntry entry = svc.beginRuntimeStreamForTest("s-closing", "device-A", "chat");
         entry.markClosing();
         Map<String, Object> res = svc.interject("s-closing", "补充指示", "device-A");
-        assertEquals("NO_ACTIVE_STREAM", res.get("error"), "收尾期条目（closing）不接受插话——降级排队语义");
+        assertEquals("CLOSING", res.get("error"), "收尾期条目（closing）不接受插话——返回 CLOSING 让前端直接入箱");
         assertEquals(0, registry.pendingInterjectionCount("s-closing"), "插话不得入队（黑洞预防）");
     }
 

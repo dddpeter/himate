@@ -817,7 +817,8 @@
   white-space: nowrap;
 }
 
-/* 观看端排队气泡徽标（PLAN-MULTI-CLIENT-SESSION R3）：橙黄警示，流收尾自动发出后消失 */
+/* 观看端排队气泡徽标（PLAN-MULTI-CLIENT-SESSION R3）：橙黄警示，流收尾自动发出后消失。
+   transition（PLAN-STOP-INTERJECT-QUEUE-UX C）：出箱时徽章摘除走淡出而非瞬删，避免列表跳动 */
 .message-item__queued {
   font-size: 1em;
   color: var(--color-warning, #d97706);
@@ -825,6 +826,7 @@
   border-radius: 6px;
   padding: 1px 6px;
   white-space: nowrap;
+  transition: opacity .15s ease;
 }
 
 /* 插话已被模型看到：转正为成功色弱样式 */

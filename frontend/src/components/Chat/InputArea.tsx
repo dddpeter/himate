@@ -389,10 +389,19 @@ export default function InputArea() {
         setText('')
         return
       }
-      if (res.error !== 'NO_ACTIVE_STREAM') {
-        setSteerNotice('插话发送失败（' + (res.error ?? '请求错误') + '），消息未发出；请重试或等当前回复结束后再发送。')
+      if (res.error === 'NO_ACTIVE_STREAM' || res.error === 'CLOSING') {
+        // 收尾期/无活跃流（PLAN-STOP-INTERJECT-QUEUE-UX A2/B2）：不落回普通发送撞锁
+        // （那会走「删占位气泡再补一条」的闪屏路径），直接入箱带原用户气泡 id，
+        // 徽章就地变化
+        const queuedMsgId = uid()
+        addMessage({ id: queuedMsgId, role: 'user', content: message, type: 'text', queued: true })
+        enqueueQueued(sessionId, { message, sessionId, clientUserMessageId: queuedMsgId })
+        touchSession(message)
+        setText('')
         return
       }
+      setSteerNotice('插话发送失败（' + (res.error ?? '请求错误') + '），消息未发出；请重试或等当前回复结束后再发送。')
+      return
     }
 
     // 用户消息 id 随请求上报：观看端复用同一 id，多窗口合并去重

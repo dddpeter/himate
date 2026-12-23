@@ -673,11 +673,16 @@ export function useSSE() {
     setTimeout(probe, 1_000)
   }
 
-  /** busy 路径（2.1b）：占位气泡删除（流已关闭无人喂事件，留着是永久假动画，接受
-   *  一次性跳动）后转可见排队 */
+  /** busy 路径（2.1b）：占位 assistant 气泡就地转排队态（不删——删了又补是闪屏根因），
+   *  用户气泡已在屏上，出箱时复用同 id 续写 */
   const enqueueBusyMessage = (sid: string, req: ChatRequest, assistantId: string) => {
-    dropMessage(assistantId, sid)
-    enqueueQueued(sid, req)
+    // 占位 assistant 气泡就地标 queued：撞锁时它刚创建、无内容，用户看到的是「我的消息
+    // 发出去了，对方正在排队」而非「消息消失又出现」。assistantId 存进箱内条目，
+    // 出箱时 streamChat 复用同 id 续写（clientAssistantId 分支）
+    if (assistantId) {
+      updateMessage(assistantId, { queued: true }, sid)
+    }
+    enqueueQueued(sid, { ...req, clientAssistantId: assistantId })
   }
 
   const streamChat = useCallback(
@@ -708,15 +713,22 @@ export function useSSE() {
       }
       // assistant 消息 id 生成后随请求上报（供观看端复用）；type 必须带：气泡渲染分支按 type 判定，
       // 缺 type 时气泡壳渲染但内容分支全跳过——出现「空白气泡」（2026-12-11）
-      const assistantId = uid()
-      addMessage({
-        id: assistantId,
-        role: 'assistant',
-        type: 'text',
-        content: '',
-        isStreaming: true,
-        toolCalls: [],
-      }, sid)
+      // 出箱复用（PLAN-STOP-INTERJECT-QUEUE-UX A2）：排队期间占位气泡已在屏上（撞锁时就地
+      // 标 queued 而非删除），出箱时复用同 id 续写，列表不删不补
+      const assistantId = req.clientAssistantId ?? uid()
+      if (!req.clientAssistantId) {
+        addMessage({
+          id: assistantId,
+          role: 'assistant',
+          type: 'text',
+          content: '',
+          isStreaming: true,
+          toolCalls: [],
+        }, sid)
+      } else {
+        // 复用已上屏的占位气泡：清 queued 徽章、拉回流式态
+        updateMessage(assistantId, { queued: false, isStreaming: true }, sid)
+      }
       setProcessing(true, sid)
       setSessionStreaming(sid, true)
 

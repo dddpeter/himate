@@ -275,7 +275,10 @@ interface ChatState {
   /** 每会话自动续跑已用段数（内存态，刷新即清——保守重新计数） */
   autoResumeCounts: Record<string, number>
   /** 每会话最近一次插话的 (messageId, round)，round 事件到达后消费标记 */
-  lastInterjection: Record<string, { messageId: string; round: number; ticketId?: string }>
+  /** 挂起插话票据表（PLAN-STOP-INTERJECT-QUEUE-UX A3 票据制）：每会话一条列表，
+   *  多条插话各自带发出轮次与票据 id；round 事件到达时按发出轮 ≤ 当前轮逐条标记
+   *  consumed 并出队——旧的单条结构下第 2 条插话会顶掉第 1 条，先发的永不标记 */
+  lastInterjection: Record<string, { messageId: string; round: number; ticketId?: string }[]>
   /** plan 执行卡「稍后」忽略记录（sessionId → 已忽略的助手消息 id）：换回合自动失效（内存态） */
   planDismissed: Record<string, string>
   /** 忽略当前 plan 执行确认卡（PlanExecPanel「稍后」按钮） */
@@ -1183,7 +1186,12 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       next[sessionId] = now
       lsSet(DISMISSED_KEY, next)
-      set({ dismissedStreams: next })
+      // 同步摘掉 activeStreams 里该会话的条目（PLAN-STOP-INTERJECT-QUEUE-UX A1）：
+      // 此前只记时间戳，3s 轮询回带的余热条目要靠 startedAt 毫秒比对过滤——客户端与
+      // 服务端时钟不一致时失效，表现为「点了停止还冒幽灵气泡」。停止即出表，
+      // 轮询回带的新条目（新回合）startedAt 更晚，不受影响
+      const streams = get().activeStreams.filter((a) => a.sessionId !== sessionId)
+      set({ dismissedStreams: next, activeStreams: streams })
     },
 
     dismissPlan: (sessionId, messageId) => {
@@ -1210,20 +1218,21 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     markInterjected: (sessionId, messageId, round, ticketId) => {
       set({ lastInterjection: { ...get().lastInterjection,
-        [sessionId]: { messageId, round: round ?? 0, ticketId } } })
+        [sessionId]: [...(get().lastInterjection[sessionId] ?? []),
+          { messageId, round: round ?? 0, ticketId }] } })
     },
 
     addInterjectedMessage: (sessionId, text, round, ticketId) => {
       const sid = sessionId
       const content = typeof text === 'string' && text.trim() ? text.trim() : ''
       if (!content) return
-      const hit = get().lastInterjection[sid]
+      const tickets = get().lastInterjection[sid]
       const source = messagesOf(sid)
       // 幂等（票据制）：同票据气泡已上屏则跳过；无票据（旧后端）退回同文本判定。
-      // 此前该检查只在 lastInterjection 命中时生效——刷新后 lastInterjection 复位为空，
+      // 此前该检查只在挂起表命中时生效——刷新后挂起表复位为空，
       // 重连/跨窗口的 interjected 广播会无条件再加一条同文本气泡，而本地乐观气泡与
       // 服务端副本（persistAndSync 全量推送）各存一份，刷新后同一条插话显示两次。
-      if (source.some((m) => (hit && m.id === hit.messageId)
+      if (source.some((m) => (tickets?.some((t) => t.messageId === m.id))
         || (ticketId && m.interjectionId === ticketId)
         || (!ticketId && m.interjected && m.content === content))) {
         return
@@ -1233,7 +1242,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       get().addMessage({ id: msgId, role: 'user', content, type: 'text',
         interjected: true, interjectedRound: round, interjectionId: ticketId }, sid)
       set({ lastInterjection: { ...get().lastInterjection,
-        [sid]: { messageId: msgId, round, ticketId } } })
+        [sid]: [...(get().lastInterjection[sid] ?? []),
+          { messageId: msgId, round, ticketId }] } })
     },
 
     markInterjectionsStuck: (sessionId) => {
@@ -1268,11 +1278,18 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     consumeInterjection: (sessionId, round) => {
-      const hit = get().lastInterjection[sessionId]
-      if (!hit || round < hit.round) return
-      set({ lastInterjection: { ...get().lastInterjection, [sessionId]: { ...hit, round } } })
-      // 标记消息为已注入（走 updateMessage 既有通道，含跨窗口同步）
-      get().updateMessage(hit.messageId, { interjectedConsumed: true }, sessionId)
+      // 票据制（PLAN-STOP-INTERJECT-QUEUE-UX A3）：挂起表按发出轮升序（入队即追加），
+      // round 事件到达时把发出轮 ≤ 当前轮的条目逐个标记 consumed 并出队——旧单条结构下
+      // 第二条插话会顶掉第一条，先发的插话气泡永远等不到 consumed 标记
+      const list = get().lastInterjection[sessionId]
+      if (!list?.length) return
+      const due = list.filter((it) => round >= it.round)
+      if (!due.length) return
+      const remaining = list.filter((it) => round < it.round)
+      set({ lastInterjection: { ...get().lastInterjection, [sessionId]: remaining } })
+      due.forEach((it) => {
+        get().updateMessage(it.messageId, { interjectedConsumed: true }, sessionId)
+      })
     },
 
     markInterjectionsUndelivered: (sessionId, items) => {

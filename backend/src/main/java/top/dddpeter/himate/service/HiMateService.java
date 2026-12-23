@@ -1328,12 +1328,17 @@ public class HiMateService {
          // 与 chat 流不一致。登记表覆盖两类回合，插话影响的是 agent 出站上下文，
          // 媒体回合同样生效（收尾统一下发 undelivered 转补发）。
          RuntimeEntry running = runtimeStreams.get(sid);
-         if (running == null || running.userStopped() || running.isClosing()) {
-             // 无活跃回合 / 已叫停余热流（幽灵流不该再被牵引）/ 收尾期条目（done 已发出、
-            // detach 与出表放锁之间的窗口）——前端回退普通发送，撞锁走 SESSION_BUSY 自动排队。
-             // 撞余热锁走 blockedByStopped 自动排队；收尾期窗口内插话送不到模型（无下一轮）、
-            // undelivered 已摘发完毕，受理只会让气泡黑洞挂起——收尾期一律降级排队（2026-12-15）
+         if (running == null || running.userStopped()) {
+             // 无活跃回合 / 已叫停余热流（幽灵流不该再被牵引）——前端回退普通发送，
+             // 撞锁走 SESSION_BUSY 自动排队，撞余热锁走 blockedByStopped 自动排队
              return java.util.Map.of("ok", false, "error", "NO_ACTIVE_STREAM");
+         }
+         if (running.isClosing()) {
+             // 收尾期条目（done 已发出、detach 与出表放锁之间的窗口）：插话送不到模型
+             // （无下一轮）、undelivered 已摘发完毕，受理只会让气泡黑洞挂起——单独返回
+             // CLOSING（PLAN-STOP-INTERJECT-QUEUE-UX B2），前端据此直接入箱带原气泡 id，
+             // 不再落回普通发送撞锁（那条路径会删占位气泡再补一条，闪屏根因）
+             return java.util.Map.of("ok", false, "error", "CLOSING");
          }
          // owner 收口（PLAN-MULTI-CLIENT-SESSION R1）：只有发起端（或未声明身份的无头端）可插话；
          // 观看端插话被拒 NOT_OWNER，前端提示等待。双方都有头且不一致才拒——兼容旧无头端。
@@ -2018,6 +2023,10 @@ public class HiMateService {
         if (rtStopped != null) {
             rtStopped.stoppedAtStamp();
         }
+        // 停止即出表（PLAN-STOP-INTERJECT-QUEUE-UX B1）：前端 3s 轮询立刻看不到该会话条目，
+        // 从源头消除「点停止后余热条目被轮询接回、冒幽灵气泡」。锁与 stoppedTurns 标记保留——
+        // 窗口内撞锁重发仍走 blockedByStopped 排队，收尾器 release 时按所有权校验放锁
+        runtimeStreams.remove(sessionId);
         hub.completeAll();
         // 渠道观察者立即收口（尾流 token 因 done 守卫不再上卡）；本地窗口的取消不涉及观察者
         notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
