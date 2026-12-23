@@ -1181,6 +1181,24 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         });
     }
 
+    /**
+     * 丢弃 scout 记忆窗口（PLAN-SUBAGENT-MVP P0-2）：scout 是一次性侦察，产物已落盘、
+     * 摘要已回主 agent，记忆窗口没有复用价值——不删的话每次派生都留一个
+     * {@code memory/scout-<uuid>.json}，磁盘只增不减。
+     */
+    public void discardScoutMemory(String scoutId) {
+        if (scoutId == null) {
+            return;
+        }
+        scoutMemoryStore.remove(scoutId);
+        scoutMemoryLastAccess.remove(scoutId);
+        try {
+            fileChatMemoryStore.deleteMessages(scoutId);
+        } catch (Exception e) {
+            log.warn("scout 记忆文件清理失败: scoutId={} {}", scoutId, e.getMessage());
+        }
+    }
+
     /** 默认档案（可能为 null=无凭证，调用方需回退）。 */
     public ModelProfile defaultProfileOrNull() {
         return defaultProfile();

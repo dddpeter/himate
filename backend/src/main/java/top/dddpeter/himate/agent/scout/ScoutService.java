@@ -208,6 +208,11 @@ public class ScoutService {
         return scoutId == null ? null : finished.get(scoutId);
     }
 
+    /** 测试入口：直接走 finish 收口（不碰真实模型），验证记忆清理等副作用。 */
+    void finishForTest(String scoutId) {
+        finish(new ScoutRun(scoutId, "task", "done", "ok", 0, null, null));
+    }
+
     /** 摘要截断：超 2000 字符首尾各留一半。 */
     static String truncateSummary(String summary) {
         if (summary == null) {
@@ -223,12 +228,29 @@ public class ScoutService {
     }
 
     private ScoutRun finish(ScoutRun run) {
-        finished.put(run.scoutId(), run);
-        if (finished.size() > MAX_FINISHED) {
-            finished.keySet().stream().limit(finished.size() - MAX_FINISHED).forEach(finished::remove);
+        if (run.scoutId() != null) {
+            finished.put(run.scoutId(), run);
+            if (finished.size() > MAX_FINISHED) {
+                finished.keySet().stream().limit(finished.size() - MAX_FINISHED).forEach(finished::remove);
+            }
         }
+        // 一次性侦察：产物已落盘、摘要已回主 agent，记忆窗口无复用价值——
+        // 不删则每次派生都留一个 memory/scout-<uuid>.json，磁盘只增不减
+        discardMemory(run.scoutId());
         log.info("scout 完成: id={} status={} duration={}ms", run.scoutId(), run.status(), run.durationMs());
         return run;
+    }
+
+    /** 清理 scout 记忆（内存窗口 + 磁盘文件）；失败不影响 scout 结果。 */
+    private void discardMemory(String scoutId) {
+        if (scoutId == null) {
+            return;
+        }
+        try {
+            assistantRegistry.discardScoutMemory(scoutId);
+        } catch (Exception e) {
+            log.warn("scout 记忆清理失败: scoutId={} {}", scoutId, e.getMessage());
+        }
     }
 
     /**

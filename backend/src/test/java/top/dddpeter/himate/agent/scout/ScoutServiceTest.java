@@ -49,8 +49,31 @@ class ScoutServiceTest {
         assertEquals(0, service.runningCount());
     }
 
+    /** finish 收口必须清记忆（一次性侦察，产物已落盘，记忆窗口无复用价值）。 */
+    @Test
+    void 完成后清理scout记忆() {
+        var registry = org.mockito.Mockito.mock(top.dddpeter.himate.service.AssistantRegistry.class);
+        ScoutService service = newScoutService(registry);
+        service.finishForTest("scout-abc");
+        org.mockito.Mockito.verify(registry).discardScoutMemory("scout-abc");
+    }
+
+    /** scoutId 为 null（rejected 路径）不触发清理。 */
+    @Test
+    void 无scoutId不清理() {
+        var registry = org.mockito.Mockito.mock(top.dddpeter.himate.service.AssistantRegistry.class);
+        ScoutService service = newScoutService(registry);
+        service.finishForTest(null);
+        org.mockito.Mockito.verify(registry, org.mockito.Mockito.never())
+                .discardScoutMemory(org.mockito.Mockito.anyString());
+    }
+
     /** 构造带 mock 依赖的 ScoutService（只测并发闸与截断，不碰真实模型）。 */
     private static ScoutService newScoutService() {
+        return newScoutService(org.mockito.Mockito.mock(top.dddpeter.himate.service.AssistantRegistry.class));
+    }
+
+    private static ScoutService newScoutService(top.dddpeter.himate.service.AssistantRegistry registry) {
         @SuppressWarnings("unchecked")
         org.springframework.beans.factory.ObjectProvider<top.dddpeter.himate.web.WebFetchTools> provider =
                 org.mockito.Mockito.mock(org.springframework.beans.factory.ObjectProvider.class);
@@ -58,7 +81,7 @@ class ScoutServiceTest {
                 org.mockito.Mockito.mock(top.dddpeter.himate.config.ModelFactory.class),
                 org.mockito.Mockito.mock(top.dddpeter.himate.service.ModelProfileCatalog.class),
                 org.mockito.Mockito.mock(top.dddpeter.himate.config.AgentTuningSettings.class),
-                org.mockito.Mockito.mock(top.dddpeter.himate.service.AssistantRegistry.class),
+                registry,
                 org.mockito.Mockito.mock(top.dddpeter.himate.tools.FileTools.class),
                 provider);
     }
