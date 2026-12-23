@@ -6,11 +6,22 @@
   cursor: default;
 }
 
+/* SVG 环：inline 元素默认带基线间隙（descender 空间），会把它整体往下推，
+   与文字的行盒中心错开。改 block + flex-shrink:0：消除基线间隙、不被压缩变形，
+   环的几何中心才真正落在 flex 交叉轴中线上 */
+.ctx-ring > svg {
+  display: block;
+  flex-shrink: 0;
+}
+
 /* 用量文字（<已使用>/<窗口总量>）：颜色由内联 style 按占用程度着色（绿 → 黄 → 红） */
 .ctx-ring__label {
   font-size: var(--text-xs);
   font-weight: 500;
-  line-height: 1;
+  /* line-height: 1 时行盒高度 = 字号，但字形墨迹居中于行盒偏下的位置，
+     与 SVG 环（几何居中）在 align-items:center 下对不齐——视觉上文字偏下。
+     改用 1.4 撑出行盒，让行盒中心与字形视觉中心重合，与环同轴 */
+  line-height: 1.4;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
   transition: color 0.3s ease;

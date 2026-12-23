@@ -21,11 +21,13 @@
   -webkit-backdrop-filter: blur(18px) saturate(140%);
   backdrop-filter: blur(18px) saturate(140%);
   background-image:
-    /* 主题色柔光：右上角一抹主色，向左下淡出 */
+    /* 主题色柔光：右下角一抹主色，向左上淡出。浓度 10%→18%、衰减 58%→72%：
+       原值在深色底上几乎不可见（10% 主色叠在 72% 不透明的 bg 上，实际色差 <2%） */
     radial-gradient(
-      110% 70% at 100% 0%,
-      color-mix(in oklab, var(--color-primary) 10%, transparent) 0%,
-      transparent 58%
+      120% 80% at 100% 100%,
+      color-mix(in oklab, var(--color-primary) 18%, transparent) 0%,
+      color-mix(in oklab, var(--color-primary) 6%, transparent) 38%,
+      transparent 72%
     ),
     /* 自上而下的明暗渐变：顶部略提亮、向下沉回本色 */
     linear-gradient(

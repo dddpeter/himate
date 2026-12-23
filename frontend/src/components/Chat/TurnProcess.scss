@@ -14,10 +14,17 @@
   border-radius: 8px;
   overflow: hidden;
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
-  /* 浮起：与消息气泡同一套语言但弱一档——过程区是次要信息，不该和正文气泡抢层级。
-     用 --shadow-card（10 套主题各有定义，亮色 0.05 / 暗色 0.25），不用 --shadow-sm
-     （后者只在 :root 定义 0.3，亮色主题未覆盖，亮底会压出一圈黑影） */
-  box-shadow: var(--shadow-card);
+  /* 浮起（2026-12-22 加强）：原单层 --shadow-card（0 2px 12px，亮色仅 0.05）几乎不可见。
+     改三层叠加，与输入框/气泡同一套语言，但整体弱一档——过程区是次要信息，不抢正文层级：
+     ① 顶部内高光——虚线框内侧一道亮边，卡片「立」起来
+     ② 近距实影——4px 贴边，给个明确的底
+     ③ 远距柔影——18px 扩散，从聊天区柔光上托离
+     用 --shadow-scrim（10 套主题统一定义 0.45）而非 --shadow-card 的亮色 0.05，
+     否则亮色主题下阴影等于没有 */
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, white 6%, transparent),
+    0 2px 4px -1px color-mix(in oklab, var(--shadow-scrim) 55%, transparent),
+    0 8px 18px -8px color-mix(in oklab, var(--shadow-scrim) 70%, transparent);
 }
 
 /* 状态行（纯展示，2026-12-18 去整体折叠）：dot + 状态文本 + chips + 当前事项预览 */

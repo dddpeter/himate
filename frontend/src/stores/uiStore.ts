@@ -23,17 +23,6 @@ function readSidebarMode(): SidebarMode {
   }
 }
 
-/** 内嵌终端面板开关持久化键：'1' 开 / 缺失或其它关（拍板 Q2=默认关） */
-const TERMINAL_OPEN_KEY = 'himate.terminal.open'
-
-function readTerminalOpen(): boolean {
-  try {
-    return localStorage.getItem(TERMINAL_OPEN_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
 /** 聊天字号持久化键；合法档位 12–20px，越界/缺失回退 13.5（历史默认值） */
 const CHAT_FONT_SIZE_KEY = 'himate.chat.font-size'
 
@@ -113,7 +102,7 @@ interface UiState {
   composerEdit: { text: string; nonce: number; replace?: boolean } | null
   requestComposerEdit: (text: string, replace?: boolean) => void
   clearComposerEdit: () => void
-  /** 内嵌终端面板开关（持久化；后端总闸默认关，见 TerminalSettings） */
+  /** 内嵌终端面板开关（不持久化，启动恒为收起；后端总闸默认关，见 TerminalSettings） */
   terminalOpen: boolean
   setTerminalOpen: (open: boolean) => void
   /** 内嵌终端标签 id 列表（内存态不持久化——PTY 不能跨刷新存活）；上限 8 对齐后端 MAX_SESSIONS */
@@ -151,9 +140,10 @@ export const useUiStore = create<UiState>((set) => ({
   composerEdit: null,
   requestComposerEdit: (text, replace) => set({ composerEdit: { text, nonce: Date.now(), replace: !!replace } }),
   clearComposerEdit: () => set({ composerEdit: null }),
-  terminalOpen: readTerminalOpen(),
+  // 终端面板开关不持久化：每次启动恒为收起（用户明确要求，2026-12-22）。
+  // 旧实现读 localStorage，上次开着退出会让下次启动自动展开，与「默认不展开」相悖。
+  terminalOpen: false,
   setTerminalOpen: (open) => {
-    try { localStorage.setItem(TERMINAL_OPEN_KEY, open ? '1' : '0') } catch { /* ignore */ }
     if (!open) {
       // 关面板即结束全部会话（PTY 随卸载死亡）——标签同步清零，
       // 否则重开面板时旧标签 id 会逐个重连出僵尸 shell（评审自审）
@@ -181,7 +171,6 @@ export const useUiStore = create<UiState>((set) => ({
     const rest = terminalTabs.filter((t) => t !== id)
     if (rest.length === 0) {
       // 最后一个标签被关：连带收起面板（与旧单终端「关闭即结束」语义一致）
-      try { localStorage.setItem(TERMINAL_OPEN_KEY, '0') } catch { /* ignore */ }
       set({ terminalTabs: [], terminalActiveId: null, terminalOpen: false })
       return
     }

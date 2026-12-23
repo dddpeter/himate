@@ -188,10 +188,18 @@
   padding: 9px 14px;
   max-width: 78%;
   align-self: flex-start;
-  /* 浮起：卡片投影 + 顶部内高光（与侧栏/顶栏同一套玻璃语言），气泡从柔光底上浮出来 */
+  /* 浮起（2026-12-22 加强）：原 --shadow-card 单层（亮色仅 0.05）几乎不可见。
+     改四层叠加，比过程区强一档——气泡是正文主体，层级要高：
+     ① 顶部内高光——亮面在上，边缘「立」起来
+     ② 近距实影——贴边 5px，给个明确的底
+     ③ 中距影——20px，主投影
+     ④ 远距柔影——32px，从聊天区柔光上托离；用 triad-a 色相做微光，呼应边框
+     用 --shadow-scrim（10 套主题统一定义 0.45）而非 --shadow-card 的亮色 0.05 */
   box-shadow:
-    var(--shadow-card),
-    inset 0 1px 0 color-mix(in oklab, white 8%, transparent);
+    inset 0 1px 0 color-mix(in oklab, white 9%, transparent),
+    0 2px 5px -1px color-mix(in oklab, var(--shadow-scrim) 60%, transparent),
+    0 8px 20px -8px color-mix(in oklab, var(--shadow-scrim) 80%, transparent),
+    0 14px 32px -16px color-mix(in oklab, var(--color-triad-a) 26%, transparent);
 }
 
 .message-item--user .message-text {
@@ -207,10 +215,13 @@
   border-radius: 12px;
   padding: 9px 14px;
   white-space: normal;
-  /* 浮起：与用户气泡同一套投影 + 顶部内高光 */
+  /* 浮起（2026-12-22 加强）：与用户气泡同一套四层投影，
+     远距柔影换成 triad-b 色相——两方气泡各自带自己的主题色微光，「同族不同色」 */
   box-shadow:
-    var(--shadow-card),
-    inset 0 1px 0 color-mix(in oklab, white 8%, transparent);
+    inset 0 1px 0 color-mix(in oklab, white 9%, transparent),
+    0 2px 5px -1px color-mix(in oklab, var(--shadow-scrim) 60%, transparent),
+    0 8px 20px -8px color-mix(in oklab, var(--shadow-scrim) 80%, transparent),
+    0 14px 32px -16px color-mix(in oklab, var(--color-triad-b) 26%, transparent);
 }
 
 .message-bubble {
