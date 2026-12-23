@@ -321,4 +321,16 @@ class AgentTurnStoreTest {
         store.finishTurn(t2, AgentTurnStore.COMPLETED, null);
         assertTrue(store.latestInterrupted("s-banner", 60_000).isEmpty(), "新回合终态后旧中断同样不再显示");
     }
+
+    @Test
+    void 续跑抢占先到先得且只能抢一次() {
+        AgentTurnStore store = newStore();
+        String turnId = store.startTurn("s-claim", "预算耗尽的任务");
+        assertTrue(store.finishTurn(turnId, AgentTurnStore.FAILED, "BUDGET_EXHAUSTED"));
+
+        assertTrue(store.claimAutoResume(turnId), "第一次抢占成功");
+        assertFalse(store.claimAutoResume(turnId), "重复抢占失败（前端已先手时后端作废）");
+        assertFalse(store.claimAutoResume("t-nosuchturn"), "未知回合抢不到");
+        assertFalse(store.claimAutoResume(null), "空 turnId 抢不到");
+    }
 }

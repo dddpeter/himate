@@ -310,6 +310,26 @@ public class AgentTurnStore {
 
     // ==================== 查询 ====================
 
+    /**
+     * 续跑抢占（PLAN-SUBAGENT-MVP P2-1）：对已收口的回合行原子置位 auto_resume_claimed，
+     * 影响行数 1 = 抢到（本方负责续跑），0 = 对方已抢（前端与后端先到先得，防双倍消耗）。
+     * 落盘失败按「没抢到」处理（fail-closed：宁可少续一次也不双跑）。
+     */
+    public boolean claimAutoResume(String turnId) {
+        if (turnId == null) {
+            return false;
+        }
+        try {
+            return jdbc.update("""
+                    UPDATE agent_turns SET auto_resume_claimed = 1
+                    WHERE id = ? AND auto_resume_claimed = 0""",
+                    turnId) == 1;
+        } catch (Exception e) {
+            log.warn("续跑抢占落盘失败（按未抢到处理）: turnId={} {}", turnId, e.getMessage());
+            return false;
+        }
+    }
+
     /** 会话的活跃回合（最多一个——会话锁保证串行）；无/出错返回 null。 */
     public AgentTurn findActiveBySession(String sessionId) {
         try {

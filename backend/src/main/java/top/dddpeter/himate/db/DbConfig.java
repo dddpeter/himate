@@ -188,6 +188,8 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN task_goal TEXT");
         // 链路家族列（PLAN-TURN-RESUME）：断点续跑按存档家族直派，旧库补列幂等
         addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN family TEXT");
+        // 续跑抢占标志（PLAN-SUBAGENT-MVP P2-1）：前后端续跑互斥，旧库补列幂等
+        addColumnIfMissing(jdbc, "ALTER TABLE agent_turns ADD COLUMN auto_resume_claimed INTEGER DEFAULT 0");
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS coupon_records (
                     id          INTEGER PRIMARY KEY AUTOINCREMENT,
