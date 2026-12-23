@@ -26,7 +26,7 @@
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
-  width: 220px;
+  width: 240px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   border-radius: 12px;
@@ -86,4 +86,80 @@
   border-radius: 5px;
   padding: 1px 5px;
   flex-shrink: 0;
+}
+
+/* ---- 自定义强调色 ---- */
+
+.theme-picker__accent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--color-border-light);
+}
+
+.theme-picker__accent-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+  cursor: pointer;
+}
+
+.theme-picker__accent-title {
+  font-size: var(--text-sm);
+  color: var(--color-text);
+  flex-shrink: 0;
+}
+
+.theme-picker__accent-hex {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  font-family: var(--font-mono);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 原生取色器：抹掉 input 默认外观，只留一块可点的色块 */
+.theme-picker__accent-input {
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  margin-left: auto;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: transparent;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+}
+.theme-picker__accent-input::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.theme-picker__accent-input::-webkit-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+.theme-picker__accent-input::-moz-color-swatch {
+  border: none;
+  border-radius: 5px;
+}
+
+.theme-picker__accent-reset {
+  flex-shrink: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-muted);
+  font-size: var(--text-xs);
+  padding: 2px 4px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s;
+}
+.theme-picker__accent-reset:hover {
+  color: var(--color-primary);
+  background: var(--color-primary-lighter);
 }

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useThemeStore, resolveTheme, type ThemePref } from '../../stores/themeStore'
+import { getTheme, themeHue } from '../../theme'
 import './ThemePicker.scss';
 
 /** 各主题的 accent 预览色（swatch 用，静态值——它展示的就是目标主题自己的主色） */
@@ -35,11 +36,17 @@ export default function ThemePicker() {
   const themePref = useThemeStore((s) => s.themePref)
   const systemDark = useThemeStore((s) => s.systemDark)
   const setThemePref = useThemeStore((s) => s.setThemePref)
+  const accent = useThemeStore((s) => s.accent)
+  const setAccent = useThemeStore((s) => s.setAccent)
   const [open, setOpen] = useState(false)
   const boxRef = useRef<HTMLDivElement>(null)
 
   const resolved = resolveTheme(themePref, systemDark)
   const lightMode = resolved.startsWith('light')
+  const baseTheme = getTheme(resolved)
+  // 取色器初始值：有自定义用自定义，否则用当前主题的 accent 种子
+  const seedHex = accent ?? baseTheme?.colors.primary ?? '#4d7cff'
+  const hue = baseTheme ? themeHue(baseTheme) : 0
 
   // 点击外部关闭
   useEffect(() => {
@@ -56,6 +63,11 @@ export default function ThemePicker() {
   const pick = (pref: ThemePref) => {
     setThemePref(pref)
     setOpen(false)
+  }
+
+  /** 取色器回调：input type=color 只给 #rrggbb，直接交给 store 做 OKLCH 重染 */
+  const onAccentChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setAccent(e.target.value)
   }
 
   return (
@@ -111,6 +123,33 @@ export default function ThemePicker() {
               )}
             </button>
           ))}
+
+          {/* 自定义强调色：取色器 + 色相读数 + 恢复默认 */}
+          <div className="theme-picker__accent">
+            <label className="theme-picker__accent-label">
+              <span className="theme-picker__accent-title">强调色</span>
+              <span className="theme-picker__accent-hex">
+                {accent ? accent.toUpperCase() : `主题默认 · ${hue}°`}
+              </span>
+              <input
+                type="color"
+                className="theme-picker__accent-input"
+                value={seedHex}
+                onChange={onAccentChange}
+                aria-label="自定义强调色"
+              />
+            </label>
+            {accent && (
+              <button
+                type="button"
+                className="theme-picker__accent-reset"
+                onClick={() => setAccent(null)}
+                title="恢复主题自带强调色"
+              >
+                恢复默认
+              </button>
+            )}
+          </div>
         </div>
       )}
     </div>
