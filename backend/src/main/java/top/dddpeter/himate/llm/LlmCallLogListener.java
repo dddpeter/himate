@@ -159,7 +159,8 @@ public class LlmCallLogListener implements ChatModelListener {
             long costMs = costMs(context.attributes());
             String model = context.chatRequest().modelName();
             String effort = effortOf(context.attributes());
-            String error = String.valueOf(context.error());
+            String error = "[" + StreamErrorClassifier.classify(context.error()).name() + "] "
+                    + context.error();
             record(new LlmUsageStatsStore.LlmCallRecord(
                     profileId, providerName, protocol, model, thinkingOn(effort), effort, costMs,
                     null, null, null, null, null, false, error,
