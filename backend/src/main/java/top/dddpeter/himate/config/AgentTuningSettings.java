@@ -92,6 +92,9 @@ public class AgentTuningSettings {
         this.researchMaxSearches = parseInt(store.getConfig(KEY_RESEARCH_MAX_SEARCHES), 1, 50);
         this.chatRoundTrips = parseInt(store.getConfig(KEY_TOOL_CHAT_ROUND_TRIPS), 1, 999);
         this.researchRoundTrips = parseInt(store.getConfig(KEY_TOOL_RESEARCH_ROUND_TRIPS), 1, 999);
+        this.scoutRoundTrips = parseInt(store.getConfig(KEY_TOOL_SCOUT_ROUND_TRIPS), 1, 999);
+        this.scoutMaxConcurrent = parseInt(store.getConfig(KEY_SCOUT_MAX_CONCURRENT), 1, 16);
+        this.scoutTimeoutSeconds = parseInt(store.getConfig(KEY_SCOUT_TIMEOUT_SECONDS), 10, 3600);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
@@ -197,6 +200,9 @@ public class AgentTuningSettings {
      * 才对缓存的 assistant 生效；温度/搜索预算类是请求期读取，无此要求。
      */
     public int roundTripsFor(String family) {
+        if ("scout".equalsIgnoreCase(family)) {
+            return roundTripsForScout();
+        }
         if ("research".equalsIgnoreCase(family)) {
             Integer v = researchRoundTrips;
             return v != null ? v : envResearchRoundTrips;
@@ -217,6 +223,35 @@ public class AgentTuningSettings {
 
     public boolean dbAutoResumeSet() {
         return autoResume != null;
+    }
+
+    // ==================== Scout 子智能体（PLAN-SUBAGENT-MVP） ====================
+
+    /** scout 工具轮数预算（db 键；空 = 用默认 40）。 */
+    public static final String KEY_TOOL_SCOUT_ROUND_TRIPS = "agent.tool.scout-round-trips";
+    /** scout 并发上限（db 键；空 = 用默认 4）。 */
+    public static final String KEY_SCOUT_MAX_CONCURRENT = "agent.scout.max-concurrent";
+    /** scout 单路超时秒（db 键；空 = 用默认 180）。 */
+    public static final String KEY_SCOUT_TIMEOUT_SECONDS = "agent.scout.timeout-seconds";
+
+    private volatile Integer scoutRoundTrips;
+    private volatile Integer scoutMaxConcurrent;
+    private volatile Integer scoutTimeoutSeconds;
+
+    /** scout 工具轮数预算：独立于主链路（侦察任务窄而深，40 轮足够）。 */
+    public int roundTripsForScout() {
+        Integer v = scoutRoundTrips;
+        return v != null ? v : 40;
+    }
+
+    public int scoutMaxConcurrentOrDefault() {
+        Integer v = scoutMaxConcurrent;
+        return v != null ? Math.max(1, v) : 4;
+    }
+
+    public int scoutTimeoutSecondsOrDefault() {
+        Integer v = scoutTimeoutSeconds;
+        return v != null ? Math.max(10, v) : 180;
     }
 
     // ==================== 采样惩罚（frequency/presence penalty，pi/agentscope 同款采样预防） ====================
