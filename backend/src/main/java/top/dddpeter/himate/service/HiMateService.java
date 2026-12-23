@@ -423,13 +423,18 @@ public class HiMateService {
      *
      * <p>会话级显式选「默认强度」时前端传空串，等同于没选，落到全局默认；
      * 全局默认也为空时返回 null——出口不带 reasoning_effort 参数，走上游自己的默认。
+     *
+     * <p>模型感知归一（P2-2）：模型名含 deepseek 时按官方口径处理——none 档 OpenAI 格式
+     * 不支持（关思考需 extra_body 的 thinking 参数，langchain4j 不透传），降级为不发送
+     * 走模型默认；其余档位 DeepSeek 官方自行归一（minimal→low、medium→high），透传即可。
      */
-    private String resolveEffort(String requested) {
-        String explicit = top.dddpeter.himate.llm.ReasoningEffort.sanitize(requested);
-        if (explicit != null) {
-            return explicit;
+    private String resolveEffort(String requested, top.dddpeter.himate.model.ModelProfile profile) {
+        String effort = top.dddpeter.himate.llm.ReasoningEffort.sanitize(requested);
+        if (effort == null) {
+            effort = top.dddpeter.himate.llm.ReasoningEffort.sanitize(tuningSettings.defaultReasoningEffortOrEmpty());
         }
-        return top.dddpeter.himate.llm.ReasoningEffort.sanitize(tuningSettings.defaultReasoningEffortOrEmpty());
+        return top.dddpeter.himate.llm.ReasoningEffort.forModel(effort,
+                profile == null ? null : profile.getModel());
     }
 
     /** 只读档（ask/plan）下生图请求的统一降级回复。 */
@@ -456,7 +461,7 @@ public class HiMateService {
             AssistantRegistry.CURRENT_SESSION_ID.remove();
             return ChatResponse.error("该会话正在处理上一个请求，请稍候再发送。", sessionId);
         }
-        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort(), resolveProfile(request).profile()));
         registry.bindForcedSkills(sessionId, sanitizeSkills(request.getSkills()));
         applyChatMode(request, sessionId);
         // 教训观察（PLAN-LESSON-PIPELINE 阶段 1）：入口用户纠正启发（零 LLM 只记不判，误报交确认卡过滤）
@@ -1279,7 +1284,7 @@ public class HiMateService {
         boolean lockDelegatedToStream = false;
         // 推理强度/指定技能走会话键表（线程无关）：流式第 2+ 轮请求构建在 HTTP 回调线程上，
         // ThreadLocal 在那里不可见（曾导致多轮对话强度与技能注入静默失效）；流收尾器解除绑定
-        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort()));
+        registry.bindEffort(sessionId, resolveEffort(request.getReasoningEffort(), resolveProfile(request).profile()));
         var forcedSkills = sanitizeSkills(request.getSkills());
         registry.bindForcedSkills(sessionId, forcedSkills);
         applyChatMode(request, sessionId);
