@@ -121,8 +121,29 @@ public class ToolRepetitionGuard implements ToolExecutor {
             return ToolExecutionResult.builder().isError(true).resultText(blockReason).build();
         }
         ToolExecutionResult result = delegate.executeWithContext(request, context);
-        recordResult(session, signature, now, result.resultText());
-        return result;
+        int identical = recordResult(session, signature, now, result.resultText());
+        return adviseIfRepeating(result, request, identical);
+    }
+
+    /**
+     * 建议式提醒（拦截前的缓冲带）：同签名第 {@link #MAX_IDENTICAL_CALLS} 次拿到相同结果时
+     * 本次照常放行，只在结果尾部附一段提醒——下一次同参调用就会被拦截。弱模型可能无视，
+     * 所以只是缓冲不是防线；防线仍是拦截与熔断。
+     */
+    private ToolExecutionResult adviseIfRepeating(ToolExecutionResult result, ToolExecutionRequest request,
+                                                  int identical) {
+        if (identical != MAX_IDENTICAL_CALLS) {
+            return result;
+        }
+        return ToolExecutionResult.builder()
+                .isError(result.isError())
+                .resultText(result.resultText() + "\n\n" + repeatAdvice(request.name()))
+                .build();
+    }
+
+    static String repeatAdvice(String toolName) {
+        return "【重复调用提醒】工具「" + toolName + "」以相同参数连续调用且结果相同。"
+                + "请先分析上一次结果：任务未完成就换方法或换参数，不要原样重发；再次原样重发将被拦截。";
     }
 
     @Override
@@ -138,8 +159,8 @@ public class ToolRepetitionGuard implements ToolExecutor {
             return blockReason;
         }
         String result = delegate.execute(request, memoryId);
-        recordResult(session, signature, now, result);
-        return result;
+        int identical = recordResult(session, signature, now, result);
+        return identical == MAX_IDENTICAL_CALLS ? result + "\n\n" + repeatAdvice(request.name()) : result;
     }
 
     /**
@@ -255,18 +276,20 @@ public class ToolRepetitionGuard implements ToolExecutor {
         return blockGuidance(request.name(), count);
     }
 
-    /** 真实执行后记结果指纹：与上次同签名结果实质相同 → 连击 +1；结果不同（换思路/修复生效）→ 重置 1。 */
-    private void recordResult(String session, String signature, long now, String resultText) {
+    /** 真实执行后记结果指纹：与上次同签名结果实质相同 → 连击 +1；结果不同（换思路/修复生效）→ 重置 1。返回连击数。 */
+    private int recordResult(String session, String signature, long now, String resultText) {
         String hash = fingerprint(resultText);
         Map<String, Streak> sigs = sigsOf(session);
         synchronized (sigs) {
             Streak p = sigs.get(signature);
             if (p == null) {
                 sigs.put(signature, new Streak(1, now, 1, hash));
-                return;
+                return 1;
             }
             boolean same = hash.equals(p.lastResultHash());
-            sigs.put(signature, new Streak(p.count(), now, same ? p.identicalStreak() + 1 : 1, hash));
+            int identical = same ? p.identicalStreak() + 1 : 1;
+            sigs.put(signature, new Streak(p.count(), now, identical, hash));
+            return identical;
         }
     }
 

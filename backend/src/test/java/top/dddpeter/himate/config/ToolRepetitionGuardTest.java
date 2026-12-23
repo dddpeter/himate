@@ -81,6 +81,53 @@ class ToolRepetitionGuardTest {
     }
 
     @Test
+    void 第二次同结果放行但附建议式提醒() {
+        AtomicInteger executions = new AtomicInteger();
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), executions));
+        ToolExecutionRequest request = req("readFile", "{\"path\":\"a.md\"}");
+        String sess = "sess-adv";
+
+        ToolExecutionResult r1 = guard.executeWithContext(request, context(sess));
+        ToolExecutionResult r2 = guard.executeWithContext(request, context(sess));
+
+        assertAll(
+                () -> assertFalse(r1.resultText().contains("重复调用提醒"), "首次调用不打扰"),
+                () -> assertFalse(r2.isError(), "提醒不是错误，照常放行"),
+                () -> assertTrue(r2.resultText().startsWith("ok"), "原结果保留在前"),
+                () -> assertTrue(r2.resultText().contains("重复调用提醒"), "第二次同结果附提醒"),
+                () -> assertEquals(2, executions.get()));
+
+        // execute() 旧路径同口径
+        ToolRepetitionGuard guard2 = new ToolRepetitionGuard(new CountingDelegate(
+                ToolExecutionResult.builder().resultText("ok").build(), new AtomicInteger()));
+        guard2.execute(request, sess);
+        assertTrue(guard2.execute(request, sess).contains("重复调用提醒"));
+    }
+
+    @Test
+    void 结果不同时不附提醒() {
+        AtomicInteger n = new AtomicInteger();
+        ToolExecutor varying = new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest req, Object mem) {
+                return "run-" + n.incrementAndGet();
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest req, InvocationContext ctx) {
+                return ToolExecutionResult.builder().resultText("run-" + n.incrementAndGet()).build();
+            }
+        };
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(varying);
+        ToolExecutionRequest request = req("executeCommand", "{\"command\":\"mvn test\"}");
+        for (int i = 0; i < 4; i++) {
+            assertFalse(guard.executeWithContext(request, context("sess-vary")).resultText()
+                    .contains("重复调用提醒"), "编辑-测试循环结果每次不同，不该提醒");
+        }
+    }
+
+    @Test
     void 引导给足后升级终止回合() {
         AtomicInteger executions = new AtomicInteger();
         ToolRepetitionGuard guard = new ToolRepetitionGuard(new CountingDelegate(
@@ -243,7 +290,8 @@ class ToolRepetitionGuardTest {
 
         assertAll(
                 () -> assertEquals("ok", r1),
-                () -> assertEquals("ok", r2),
+                () -> assertTrue(r2.startsWith("ok") && r2.contains("重复调用提醒"),
+                        "第二次同结果放行但附建议式提醒"),
                 () -> assertTrue(r3.contains("重复调用熔断"), "旧路径同样拦截"),
                 () -> assertEquals(2, executions.get()));
     }
