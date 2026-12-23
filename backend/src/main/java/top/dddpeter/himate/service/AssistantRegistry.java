@@ -576,7 +576,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
                 HallucinatedToolRecovery.registerKnownNames(chatToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             }
@@ -585,7 +586,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 Set<String> researchToolNames = builtinToolNames(researchTools);
                 HallucinatedToolRecovery.registerKnownNames(researchToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -606,7 +608,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             Set<String> researchToolNames = builtinToolNames(researchTools);
             HallucinatedToolRecovery.registerKnownNames(researchToolNames);
             builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -618,7 +621,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
             HallucinatedToolRecovery.registerKnownNames(chatToolNames);
             builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService))
+                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
         }

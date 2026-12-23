@@ -95,6 +95,7 @@ public class AgentTuningSettings {
         this.scoutRoundTrips = parseInt(store.getConfig(KEY_TOOL_SCOUT_ROUND_TRIPS), 1, 999);
         this.scoutMaxConcurrent = parseInt(store.getConfig(KEY_SCOUT_MAX_CONCURRENT), 1, 16);
         this.scoutTimeoutSeconds = parseInt(store.getConfig(KEY_SCOUT_TIMEOUT_SECONDS), 10, 3600);
+        this.toolTimeoutMs = parseInt(store.getConfig(KEY_TOOL_TIMEOUT_MS), 1000, 3_600_000);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
@@ -237,6 +238,7 @@ public class AgentTuningSettings {
     private volatile Integer scoutRoundTrips;
     private volatile Integer scoutMaxConcurrent;
     private volatile Integer scoutTimeoutSeconds;
+    private volatile Integer toolTimeoutMs;
 
     /** scout 工具轮数预算：独立于主链路（侦察任务窄而深，40 轮足够）。 */
     public int roundTripsForScout() {
@@ -252,6 +254,14 @@ public class AgentTuningSettings {
     public int scoutTimeoutSecondsOrDefault() {
         Integer v = scoutTimeoutSeconds;
         return v != null ? Math.max(10, v) : 180;
+    }
+
+    /** 工具级超时毫秒（db 键 agent.tool.timeout-ms；空 = 默认 120000）。 */
+    public static final String KEY_TOOL_TIMEOUT_MS = "agent.tool.timeout-ms";
+
+    public int toolTimeoutMsOrDefault() {
+        Integer v = toolTimeoutMs;
+        return v != null ? Math.max(1000, v) : 120_000;
     }
 
     // ==================== 采样惩罚（frequency/presence penalty，pi/agentscope 同款采样预防） ====================

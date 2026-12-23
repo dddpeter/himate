@@ -64,6 +64,9 @@ public class McpFirstToolProvider implements ToolProvider {
     /** hook 编排（PLAN-HOOKS）：null 时 hook 层零包装（无配置/测试）。 */
     private final HookService hookService;
 
+    /** 工具级超时毫秒（P1-3）：≤0 表示不设超时。 */
+    private final long toolTimeoutMs;
+
     /** schema 遥测限频：memoryId → 上次汇总时间戳（毫秒）。 */
     private final java.util.concurrent.ConcurrentHashMap<Object, Long> lastSchemaLogAt =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -93,10 +96,17 @@ public class McpFirstToolProvider implements ToolProvider {
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
             Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
             LessonObservationRecorder lessonRecorder, HookService hookService) {
+        this(manager, builtinToolObjects, protectedBuiltinNames, usageStatsStore, lessonRecorder, hookService, 0);
+    }
+
+    public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
+            Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
+            LessonObservationRecorder lessonRecorder, HookService hookService, long toolTimeoutMs) {
         this.manager = manager;
         this.protectedBuiltinNames = Set.copyOf(protectedBuiltinNames);
         this.usageStatsStore = usageStatsStore;
         this.lessonRecorder = lessonRecorder;
+        this.toolTimeoutMs = toolTimeoutMs;
         this.hookService = hookService;
         this.builtinTools = builtinToolObjects.stream()
                 .map(ToolService::findTools)
@@ -122,7 +132,8 @@ public class McpFirstToolProvider implements ToolProvider {
                             .toolExecutor(HookToolExecutor.over(hookService,
                                     LessonObservationRecorder.observe(lessonRecorder,
                                             new ToolRepetitionGuard(
-                                                    new McpToolGuard(tool.name(), tool.toolExecutor())))))
+                                                    new McpToolGuard(tool.name(),
+                                                            timed(tool.name(), tool.toolExecutor()))))))
                             .build());
                 }
             }
@@ -228,8 +239,13 @@ public class McpFirstToolProvider implements ToolProvider {
      */
     private ToolExecutor wrapBuiltin(AiServiceTool builtin) {
         ToolExecutor inner = new ToolCallStatsExecutor(builtin.name(), null,
-                builtin.toolExecutor(), usageStatsStore);
+                timed(builtin.name(), builtin.toolExecutor()), usageStatsStore);
         return HookToolExecutor.over(hookService,
                 LessonObservationRecorder.observe(lessonRecorder, new ToolRepetitionGuard(inner)));
+    }
+
+    /** P1-3 工具级超时：最内层包一层，超时改写成带换路指引的结构化错误（统计/熔断仍可见）。 */
+    private ToolExecutor timed(String name, ToolExecutor raw) {
+        return new ToolTimeoutExecutor(name, raw, toolTimeoutMs);
     }
 }

@@ -1,0 +1,70 @@
+package top.dddpeter.himate.config;
+
+import dev.langchain4j.agent.tool.ToolExecutionRequest;
+import dev.langchain4j.invocation.InvocationContext;
+import dev.langchain4j.service.tool.ToolExecutionResult;
+import dev.langchain4j.service.tool.ToolExecutor;
+import org.junit.jupiter.api.Test;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ToolTimeoutExecutorTest {
+
+    private static ToolExecutionRequest req() {
+        return ToolExecutionRequest.builder().id("1").name("t").arguments("{}").build();
+    }
+
+    /** 永远挂起直到被中断的执行器。 */
+    private static ToolExecutor hung() {
+        return new ToolExecutor() {
+            @Override
+            public String execute(ToolExecutionRequest r, Object m) {
+                return executeWithContext(r, null).resultText();
+            }
+
+            @Override
+            public ToolExecutionResult executeWithContext(ToolExecutionRequest r, InvocationContext c) {
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return ToolExecutionResult.builder().resultText("late").build();
+            }
+        };
+    }
+
+    @Test
+    void fastCallPassesThrough() {
+        ToolExecutor t = new ToolTimeoutExecutor("t", (r, m) -> "ok", 1000);
+        assertEquals("ok", t.execute(req(), "m"));
+    }
+
+    @Test
+    void hungCallReturnsTimeoutMarker() {
+        ToolExecutor t = new ToolTimeoutExecutor("t", hung(), 100);
+        long start = System.currentTimeMillis();
+        String out = t.execute(req(), "m");
+        assertTrue(out.contains(ToolTimeoutExecutor.TIMEOUT_MARKER));
+        assertTrue(System.currentTimeMillis() - start < 2000);
+    }
+
+    @Test
+    void exceptionPropagates() {
+        ToolExecutor boom = (r, m) -> {
+            throw new IllegalStateException("x");
+        };
+        ToolExecutor t = new ToolTimeoutExecutor("t", boom, 1000);
+        assertThrows(IllegalStateException.class, () -> t.execute(req(), "m"));
+    }
+
+    @Test
+    void timeoutResultIsError() {
+        ToolExecutor t = new ToolTimeoutExecutor("t", hung(), 100);
+        ToolExecutionResult res = t.executeWithContext(req(), null);
+        assertTrue(res.isError());
+        assertTrue(res.resultText().contains(ToolTimeoutExecutor.TIMEOUT_MARKER));
+    }
+}
