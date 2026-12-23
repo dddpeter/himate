@@ -1,6 +1,10 @@
 package top.dddpeter.himate.agent.scout;
 
 import dev.langchain4j.service.AiServices;
+import dev.langchain4j.service.tool.AiServiceTool;
+import dev.langchain4j.service.tool.ToolProvider;
+import dev.langchain4j.service.tool.ToolProviderResult;
+import dev.langchain4j.service.tool.ToolService;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -45,8 +49,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>设计约束（对齐 plan）：
  * <ul>
  *   <li>子 agent 用独立 AiServices 实例 + 独立记忆 id（前缀 scout-，FileChatMemoryStore 天然按 id 分目录）；</li>
- *   <li>工具面只有只读：FileTools（readFile/listDir/grep）+ WebFetchTools——复用主 bean，
- *       白名单/停止检查/输出预算天然一致，不新增安全面；</li>
+ *   <li>工具面只有只读：FileTools 的 readFile/listDir/grep + WebFetchTools——复用主 bean，
+ *       但按方法名白名单过滤（{@link #READONLY_FILE_TOOLS}），写类工具在 schema 层就不存在，
+ *       不靠 system prompt 软约束；白名单/停止检查/输出预算天然一致，不新增安全面；</li>
  *   <li>不落 messages 表（不写 SessionMessageStore）、不碰会话锁（tryLockSession 只护主会话）、
  *       不占主回合轮数（独立 maxToolCallingRoundTrips = scout 档）；</li>
  *   <li>同步阻塞式 join：spawn 调用方（主 agent 工具循环）等结果——MVP 简化，
@@ -73,6 +78,12 @@ public class ScoutService {
     static final int MAX_FINISHED = 100;
     /** 产物目录：默认 ~/.himate/scout，可用环境变量 HIMATE_SCOUT_DIR 覆盖。 */
     static final String ARTIFACT_DIR_ENV = "HIMATE_SCOUT_DIR";
+    /**
+     * scout 可见的 FileTools 方法白名单（@Tool 方法名 = 运行时工具名）。
+     * FileTools bean 同时含 writeFile/editFile/editFileBatch，整 bean 注入会把写能力暴露给子 agent，
+     * 违背 plan §2.1「不给 write_file/edit_file/executeCommand」契约——这里在 schema 层过滤掉。
+     */
+    static final java.util.Set<String> READONLY_FILE_TOOLS = java.util.Set.of("readFile", "listDir", "grep");
 
     private final ModelFactory modelFactory;
     private final ModelProfileCatalog profileCatalog;
@@ -266,14 +277,25 @@ public class ScoutService {
                 .chatModel(modelFactory.chatModelOf(profile != null ? profile : defaultProfile()))
                 .chatMemoryProvider(id -> assistantRegistry.scoutMemoryFor(id.toString(), profileId));
         List<Object> tools = new ArrayList<>();
-        tools.add(fileTools);
         WebFetchTools webFetch = webFetchToolsProvider.getIfAvailable();
         if (webFetch != null) {
             tools.add(webFetch);
         }
+        // FileTools 走白名单 ToolProvider 而非整 bean 注入：写类工具在 schema 层就不出现
+        List<AiServiceTool> readonlyFiles = readonlyFileTools();
+        ToolProvider readonlyFileProvider = request -> ToolProviderResult.builder()
+                .addAll(readonlyFiles).build();
         builder.tools(tools.toArray())
+                .toolProvider(readonlyFileProvider)
                 .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("scout"));
         return builder.build();
+    }
+
+    /** 从 FileTools bean 解析出只读方法（按 {@link #READONLY_FILE_TOOLS} 过滤）。 */
+    List<AiServiceTool> readonlyFileTools() {
+        return ToolService.findTools(fileTools).stream()
+                .filter(t -> READONLY_FILE_TOOLS.contains(t.name()))
+                .toList();
     }
 
     private ModelProfile defaultProfile() {

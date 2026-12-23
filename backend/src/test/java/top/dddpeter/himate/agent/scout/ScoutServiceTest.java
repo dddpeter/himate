@@ -68,6 +68,20 @@ class ScoutServiceTest {
                 .discardScoutMemory(org.mockito.Mockito.anyString());
     }
 
+    /** scout 工具面必须是只读的：写工具（writeFile/editFile/editFileBatch）在 schema 层就不存在。 */
+    @Test
+    void scout工具面不含写工具() {
+        ScoutService service = newScoutService();
+        var names = service.readonlyFileTools().stream().map(t -> t.name()).toList();
+
+        assertAll(
+                () -> assertTrue(names.containsAll(java.util.List.of("readFile", "listDir", "grep")),
+                        "只读三件套必须在：" + names),
+                () -> assertTrue(names.stream().noneMatch(n -> n.contains("write") || n.contains("edit")),
+                        "不得出现写工具：" + names),
+                () -> assertEquals(3, names.size(), "只读工具恰好三个：" + names));
+    }
+
     /** 构造带 mock 依赖的 ScoutService（只测并发闸与截断，不碰真实模型）。 */
     private static ScoutService newScoutService() {
         return newScoutService(org.mockito.Mockito.mock(top.dddpeter.himate.service.AssistantRegistry.class));
