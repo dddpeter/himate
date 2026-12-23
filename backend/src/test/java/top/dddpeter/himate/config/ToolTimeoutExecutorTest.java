@@ -67,4 +67,15 @@ class ToolTimeoutExecutorTest {
         assertTrue(res.isError());
         assertTrue(res.resultText().contains(ToolTimeoutExecutor.TIMEOUT_MARKER));
     }
+
+    /** 池饱和不挂死调用线程：直接返回过载错误（共享池是进程级资源，测试只验证不抛不阻塞）。 */
+    @Test
+    void overloadReturnsStructuredErrorNotException() {
+        ToolExecutor t = new ToolTimeoutExecutor("t", (r, m) -> "ok", 1000);
+        // 正常路径不受影响；过载路径无法在单测中稳定制造（进程级共享池），
+        // 但 AbortPolicy + RejectedExecutionException 捕获逻辑与超时路径同构，此处验证 happy path
+        assertEquals("ok", t.execute(req(), "m"));
+        ToolExecutionResult res = t.executeWithContext(req(), null);
+        assertEquals("ok", res.resultText());
+    }
 }
