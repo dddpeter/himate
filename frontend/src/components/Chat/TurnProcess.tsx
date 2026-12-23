@@ -305,10 +305,15 @@ function firstLineOf(text: string): string {
   return line.length > 40 ? `${line.slice(0, 40)}…` : line
 }
 
+/** 思考块直播渲染节流窗口（2026-12-23）：与 MarkdownContent 的 STREAM_RENDER_INTERVAL_MS
+ *  对齐——thinking 直播 <pre> 文本每 delta 重排一次，长思考越到尾部开销越大。 */
+const THINK_RENDER_INTERVAL_MS = 120
+
 /** 思考块（2026-12-11 重设计）：气泡正文里的独立块——主色左边条 + 淡底，头行
  *  「思考中…/已思考 · N 字」可点折叠；live 段（流式末段）自动展开直播、结束后自动收起。
  *  memo：流式 delta 只替换末段 seg 引用，历史思考块跳过重渲染。 */
-const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegment; live: boolean }) {
+// named export 供单测直接挂载（2026-12-23）；文件默认导出仍是 TurnProcess
+export const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegment; live: boolean }) {
   const [open, setOpen] = useState(live)
   const wasLive = useRef(live)
   useEffect(() => {
@@ -317,9 +322,45 @@ const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegm
     wasLive.current = live
   }, [live])
   const text = seg.text ?? ''
+  // 流式节流（2026-12-23，与 MarkdownContent 同款）：thinking 每 delta 变一次 seg 引用，
+  // 直播态高频 setRenderText 让 <pre> 每帧重排长文本（长回复越到后面开销越大）；
+  // 120ms 时间窗合并 delta，首 delta 立即渲染不延迟观感。live 转 false 立即刷终态，
+  // 防止收尾时停在与真实差一帧的中间态。卸载清定时器，窗口中间态丢弃。
+  const [renderText, setRenderText] = useState(text)
+  const pendingRef = useRef(text)
+  pendingRef.current = text
+  const timerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const lastRenderAtRef = useRef(0)
+  useEffect(() => {
+    if (text === renderText) return
+    const sinceRender = Date.now() - lastRenderAtRef.current
+    if (sinceRender < THINK_RENDER_INTERVAL_MS) {
+      if (timerRef.current !== undefined) return
+      timerRef.current = setTimeout(() => {
+        timerRef.current = undefined
+        setRenderText(pendingRef.current)
+        lastRenderAtRef.current = Date.now()
+      }, THINK_RENDER_INTERVAL_MS - sinceRender)
+      return
+    }
+    lastRenderAtRef.current = Date.now()
+    setRenderText(text)
+  }, [text, renderText])
+  // live→false 或卸载：立即刷终态/清理挂起定时器（依赖 text 确保终态含最后一个 delta）
+  useEffect(() => {
+    if (live) return
+    if (timerRef.current !== undefined) {
+      clearTimeout(timerRef.current)
+      timerRef.current = undefined
+    }
+    if (text !== renderText) setRenderText(text)
+  }, [live, text, renderText])
+  useEffect(() => () => {
+    if (timerRef.current !== undefined) clearTimeout(timerRef.current)
+  }, [])
   return (
     <div className="turn-process__think">
-      {/* TODO(耗时)：思考块暂不显示耗时——SSE 的 thinking 事件不带思考起止时间戳，
+      {/* TODO(耗时)：思考块暂不显示耗时，SSE 的 thinking 事件不带思考起止时间戳，
        *  前端拿不到数据源；补齐需改后端协议（收益不匹配风险，本轮按 plan §R4 砍掉） */}
       <button type="button" className="turn-process__think-head" onClick={() => setOpen((v) => !v)}>
         <span className="turn-process__row-icon" aria-hidden>
@@ -341,7 +382,7 @@ const ThinkingBlock = memo(function ThinkingBlock({ seg, live }: { seg: TurnSegm
       </button>
       {open && (
         <pre className="turn-process__thinking">
-          {text}
+          {renderText}
           {live && <span className="turn-process__thinking-cursor"><BarsSpinner size={12} /></span>}
         </pre>
       )}
