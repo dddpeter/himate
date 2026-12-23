@@ -378,6 +378,13 @@ interface ChatState {
   /** 回复时间线尾插一段（tool/skill/text 段；useSSE 事件到达时写入）。
    *  text 段不单独落盘：紧随其后的 tool 段持久化会带上它，流结束的 updateMessage 再兜底一次。 */
   appendTimelineSegment: (messageId: string, seg: TurnSegment, targetSessionId?: string) => void
+  /** 时间线 text 段按 id 原地更新（不存在则尾插）——旁白直播段用：首个 tool_call 之后
+   *  的文本增量逐 delta 直播进过程区，气泡正文由渲染层 stripNarration 按时间线剥掉。
+   *  不落盘（同 appendTimelineSegment 的 text 段口径）。 */
+  upsertTimelineText: (messageId: string, seg: TurnSegment, targetSessionId?: string) => void
+  /** 按 id 摘掉一个时间线段：旁白直播段在流收尾时移除（此时该段实为最终回答正文，
+   *  留在气泡渲染即可）。不单独落盘——所有调用点紧随 updateMessage 持久化。 */
+  removeTimelineSegment: (messageId: string, segId: string, targetSessionId?: string) => void
   /** 回复时间线追加思考增量：末段是 thinking 就追加文本，否则新起一段（两条思考通道共用） */
   appendTimelineThinking: (messageId: string, delta: string, targetSessionId?: string) => void
   /** 合并写入消息的已加载技能名（去重；skill 事件与 loadSkill 工具调用时写入） */
@@ -1471,6 +1478,45 @@ export const useChatStore = create<ChatState>((set, get) => {
       // 解说段由紧随的 tool 段持久化带上（+ 流结束 updateMessage 兜底），
       // 省掉每轮工具调用前多出的一次同步落盘；其余段照旧即时持久化
       if (seg.kind !== 'text') persistAndSync(sid, next)
+    },
+
+    upsertTimelineText: (messageId, seg, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = messagesOf(sid)
+      const next = source.map((m) => {
+        if (m.id !== messageId) return m
+        const tl = m.timeline ?? []
+        const idx = tl.findIndex((s) => s.id === seg.id)
+        const timeline = idx >= 0
+          ? tl.map((s, i) => (i === idx ? { ...s, text: seg.text } : s))
+          : [...tl, seg]
+        return { ...m, timeline }
+      })
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      // text 段不单独落盘（同 appendTimelineSegment 口径）：确认段由紧随的 tool 段带上，
+      // 直播段在流收尾被 remove 后由 updateMessage 兜底；中途崩溃只丢直播观感不丢正文
+    },
+
+    removeTimelineSegment: (messageId, segId, targetSessionId) => {
+      const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = messagesOf(sid)
+      const next = source.map((m) =>
+        m.id === messageId
+          ? { ...m, timeline: (m.timeline ?? []).filter((s) => s.id !== segId) }
+          : m,
+      )
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      // 不落盘：调用点（流收尾/中止）紧随 updateMessage 持久化最终状态
     },
 
     appendTimelineThinking: (messageId, delta, targetSessionId) => {

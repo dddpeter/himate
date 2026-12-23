@@ -41,6 +41,8 @@ export function useSSE() {
     updateToolCall,
     appendTimelineSegment,
     appendTimelineThinking,
+    upsertTimelineText,
+    removeTimelineSegment,
     mergeSkillsLoaded,
     setProcessing,
     setSessionStreaming,
@@ -102,6 +104,14 @@ export function useSSE() {
     // 切成一个 text 段——这段正文正是模型在两次工具之间的解说词，天然按工具边界分块。
     // 最终回答留在正文气泡（没有后续 tool_call 触发切分），不进时间线。
     let narrationCursor = 0
+    // 本回合是否已出现过工具调用（2026-12-23 旁白直播）：首个 tool_call 之后的文本增量
+    // 无法与最终回答区分（后端无旁白信号），但此时段落在过程区直播的代价远小于落在
+    // 气泡（旁白本就该只出现在过程区）——收尾时不是旁白再摘掉段、正文回落气泡即可。
+    // 首个 tool_call 之前的文本仍先进气泡（无工具回合的正文若也进过程区，收尾才
+    // 跳进气泡，普通问答体验不可接受），tool_call 到达时才确认为旁白段。
+    let hasTool = false
+    // 当前直播旁白段序号：tool_call 确认上一段后递增，新段用新 id（React key 稳定）
+    let liveNarrSeq = 0
     // 原生思考流（thinking SSE 事件，推理模型 reasoning 通道）：与 <think> 内联拆分并列展示
     let nativeThinking = ''
     // 已喂给时间线的 <think> 内联思考文本（splitThink 前缀稳定，长度差即本次增量）
@@ -127,21 +137,37 @@ export function useSSE() {
       if (!cur?.error) return // 没有残留错误：零写入（updateMessage 会触发落盘+同步）
       updateMessage(ids.assistantId, { error: undefined, errorCode: undefined, errorDetail: undefined }, sid)
     }
-    /** 把工具调用前累积的正文切成旁白段插进时间线（最终回答不调用，留在正文气泡）。 */
+    /** 把工具调用前累积的正文切成旁白段（最终回答不调用，留在正文气泡）。
+     *  2026-12-23 旁白直播：首个 tool_call 后的段落已由 text 事件逐 delta 直播进
+     *  过程区（upsertTimelineText），这里只需递增序号开新段；首个 tool_call 前的
+     *  旁白没有直播段（当时无法与最终回答区分），仍走补建确认段的老路径。 */
     const flushNarration = () => {
       if (!ids.assistantId) return
       const { content } = splitThink(raw, false)
       const delta = content.slice(narrationCursor).trim()
       narrationCursor = content.length
       if (!delta) return
+      if (hasTool) {
+        // 直播段已在过程区且文本正确，就地确认为正式旁白段（不换 id，避免行重挂载）；
+        // 递增序号让下一段文本用新 id 直播
+        liveNarrSeq++
+        return
+      }
       appendTimelineSegment(ids.assistantId, {
         kind: 'text',
         id: `${ids.assistantId}-narr-${narrationCursor}`,
         text: delta,
       }, sid)
     }
+    /** 流收尾摘掉当前直播旁白段：收尾时它若不是旁白（没有再来的 tool_call），
+     *  就是最终回答正文——留在气泡渲染即可；是旁白的情形（tool_call 已确认过）
+     *  此时 id 已递增，摘不到，天然只处理「最终回答」这一种。 */
+    const settleLiveNarration = () => {
+      if (!ids.assistantId || !hasTool) return
+      removeTimelineSegment(ids.assistantId, `${ids.assistantId}-narr-live-${liveNarrSeq}`, sid)
+    }
     const applySplit = (final: boolean) => {
-      if (!ids.assistantId) return
+      if (!ids.assistantId) return null
       const { thinking, content } = splitThink(raw, final)
       // 内联 <think> 通道的思考增量进时间线（与工具调用交替的关键）
       if (thinking.length > prevThink.length) {
@@ -152,6 +178,7 @@ export function useSSE() {
       if (thinking) steps.push({ id: `${ids.assistantId}-think`, text: thinking })
       if (nativeThinking) steps.push({ id: `${ids.assistantId}-native`, text: nativeThinking })
       updateMessage(ids.assistantId, { content, thinking: steps }, sid)
+      return { thinking, content }
     }
     // 轮次小计按轮 upsert（同一轮只保留最新一条，流式重放不堆积）
     const appendRoundStat = (assistantId: string, stat: NonNullable<Message['roundStats']>[number]) => {
@@ -182,7 +209,21 @@ export function useSSE() {
           if (payload.content) {
             clearResumeError()
             raw += payload.content
-            applySplit(false)
+            const split = applySplit(false)
+            // 旁白直播（2026-12-23）：首个 tool_call 之后的文本增量逐 delta 直播进
+            // 过程区（气泡正文由渲染层 stripNarration 按时间线剥掉）。首个 tool_call
+            // 前的正文仍只进气泡——此时无法与最终回答区分，无工具回合的正文若也进
+            // 过程区，收尾才跳进气泡，普通问答体验不可接受。
+            if (hasTool && ids.assistantId && split) {
+              const live = split.content.slice(narrationCursor).trim()
+              if (live) {
+                upsertTimelineText(ids.assistantId, {
+                  kind: 'text',
+                  id: `${ids.assistantId}-narr-live-${liveNarrSeq}`,
+                  text: live,
+                }, sid)
+              }
+            }
           }
           break
         case 'tool_call': {
@@ -198,6 +239,8 @@ export function useSSE() {
           // 工具调用前先落旁白段：模型在两次工具之间说的话按这个边界天然分块，
           // 时间线上就呈现「解说 → 工具 → 解说 → 工具」的真实时序（截图口径）
           flushNarration()
+          // 首个 tool_call 之后文本增量改走旁白直播（text 事件分支）
+          hasTool = true
           // 时间线按时序记录工具段（与思考/技能交替渲染的关键）
           if (ids.assistantId) {
             appendTimelineSegment(ids.assistantId, {
@@ -503,30 +546,36 @@ export function useSSE() {
       }
     }
 
-    while (true) {
-      const { done, value } = await reader.read()
-      if (done) break
-      buffer += decoder.decode(value, { stream: true })
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        if (done) break
+        buffer += decoder.decode(value, { stream: true })
 
-      // 按空行切分完整事件块
-      const parts = buffer.split('\n\n')
-      buffer = parts.pop() ?? ''
-      for (const part of parts) {
-        // 修复：event 名按事件块独立解析（原实现跨块共享变量，
-        // 事件块缺 event: 行时会误用上一个块的事件名）
-        const lines = part.split('\n')
-        let eventName = 'message'
-        const dataLines: string[] = []
-        for (const line of lines) {
-          if (line.startsWith('event:')) {
-            eventName = line.slice(6).trim()
-          } else if (line.startsWith('data:')) {
-            // SSE 规范：多行 data 用 \n 拼接
-            dataLines.push(line.slice(5).replace(/^ /, ''))
+        // 按空行切分完整事件块
+        const parts = buffer.split('\n\n')
+        buffer = parts.pop() ?? ''
+        for (const part of parts) {
+          // 修复：event 名按事件块独立解析（原实现跨块共享变量，
+          // 事件块缺 event: 行时会误用上一个块的事件名）
+          const lines = part.split('\n')
+          let eventName = 'message'
+          const dataLines: string[] = []
+          for (const line of lines) {
+            if (line.startsWith('event:')) {
+              eventName = line.slice(6).trim()
+            } else if (line.startsWith('data:')) {
+              // SSE 规范：多行 data 用 \n 拼接
+              dataLines.push(line.slice(5).replace(/^ /, ''))
+            }
           }
+          handleEvent(eventName, dataLines.join('\n'))
         }
-        handleEvent(eventName, dataLines.join('\n'))
       }
+    } finally {
+      // 旁白直播收尾（done/网络错误/用户叫停都经这里）：摘掉当前直播段——
+      // 它要么是最终回答正文（回落气泡），要么已被 tool_call 确认（序号已递增摘不到）
+      settleLiveNarration()
     }
     // 兜底：流结束时若仍在 streaming，关闭标记并做最终拆分
     applySplit(true)
