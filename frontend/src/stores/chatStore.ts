@@ -956,8 +956,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     },
 
     requestSuggestions: (sessionId, assistantMessageId) => {
-      const { sessionId: current, messages, messagesBySession } = get()
-      const msgs = sessionId === current ? messages : (messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const msgs = messagesOf(sessionId)
       const idx = msgs.findIndex((m) => m.id === assistantMessageId)
       if (idx < 0) return
       const assistantText = (msgs[idx].content ?? '').trim()
@@ -991,7 +990,7 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     attachConfirm: (sessionId, request) => {
       const inCurrent = sessionId === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const source = messagesOf(sessionId)
       // 从后往前找：最后一条带 running 调用的消息里，最新的那个 running 调用
       let targetMessageId: string | null = null
       let targetToolId: string | null = null
@@ -1140,9 +1139,8 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!sessionId) return
       const st = get()
       const queuedId = req.clientUserMessageId ?? uid()
-      const inCurrent = sessionId === st.sessionId
       // 会话未加载时 loadMessages 兜底（messagesBySession 为空 ≠ 气泡不存在）
-      const source = inCurrent ? st.messages : (st.messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const source = messagesOf(sessionId)
       const hit = source.find((m) => m.id === queuedId)
       if (hit) {
         // 乐观气泡已上屏：就地改 queued（行内 meta，不引起列表 re-mount → 零闪烁）
@@ -1220,8 +1218,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       const content = typeof text === 'string' && text.trim() ? text.trim() : ''
       if (!content) return
       const hit = get().lastInterjection[sid]
-      const source = get().sessionId === sid ? get().messages
-        : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       // 幂等（票据制）：同票据气泡已上屏则跳过；无票据（旧后端）退回同文本判定。
       // 此前该检查只在 lastInterjection 命中时生效——刷新后 lastInterjection 复位为空，
       // 重连/跨窗口的 interjected 广播会无条件再加一条同文本气泡，而本地乐观气泡与
@@ -1244,7 +1241,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // 既没等到 consumed（模型没看到）也没等到 undelivered（收尾事件丢失/迟到插话被吞）。
       // 延 5s 仍挂着 → 标未送达，复用既有补发链路（InputArea undeliveredHandler）
       const sid = sessionId
-      const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       let changed = false
       const next = source.map((m) => {
         if (m.role === 'user' && m.interjected && !m.interjectedConsumed && !m.interjectionUndelivered) {
@@ -1281,7 +1278,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     markInterjectionsUndelivered: (sessionId, items) => {
       if (!sessionId || !items?.length) return
       const sid = sessionId
-      const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       let changed = false
       const next = source.map((m) => {
         // 未被模型看到的插话（round 事件从未到达该轮）：标「未送达」，文案由 MessageItem 渲染。
@@ -1307,7 +1304,7 @@ export const useChatStore = create<ChatState>((set, get) => {
 
     dropInterjected: (sessionId, text, ticketId) => {
       const sid = sessionId
-      const source = get().sessionId === sid ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       // 票据制：有票据按 id 摘（同文本多条只摘该条）；无票据退回文本匹配
       const next = source.filter((m) => !(m.role === 'user' && m.interjected
         && (ticketId ? m.interjectionId === ticketId : m.content === text)))
@@ -1371,7 +1368,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         set({ messages: next })
         persistAndSync(sid, next)
       } else {
-        const cache = get().messagesBySession[sid] ?? loadMessages(sid)
+        const cache = messagesOf(sid)
         if (cache.some((m) => m.id === id)) return id
         const next = [...cache, full]
         set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
@@ -1383,7 +1380,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     updateMessage: (id, patch, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.map((m) => (m.id === id ? { ...m, ...patch } : m))
       if (inCurrent) {
         set({ messages: next })
@@ -1396,7 +1393,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     mergeSkillsLoaded: (messageId, names, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.map((m) =>
         m.id === messageId
           ? { ...m, skillsLoaded: [...new Set([...(m.skillsLoaded ?? []), ...names.filter(Boolean)])] }
@@ -1413,7 +1410,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     dropMessage: (id, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.filter((m) => m.id !== id)
       if (inCurrent) {
         set({ messages: next })
@@ -1426,7 +1423,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     addToolCall: (messageId, tool, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.map((m) =>
         m.id === messageId
           ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] }
@@ -1443,7 +1440,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     appendTimelineSegment: (messageId, seg, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.map((m) =>
         m.id === messageId
           ? { ...m, timeline: [...(m.timeline ?? []), seg] }
@@ -1463,7 +1460,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (!delta) return
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.map((m) => {
         if (m.id !== messageId) return m
         const tl = m.timeline ?? []
@@ -1485,7 +1482,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     updateToolCall: (messageId, toolId, patch, targetSessionId) => {
       const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
-      const source = inCurrent ? get().messages : (get().messagesBySession[sid] ?? loadMessages(sid))
+      const source = messagesOf(sid)
       const next = source.map((m) =>
         m.id === messageId
           ? {
@@ -1577,8 +1574,8 @@ export const useChatStore = create<ChatState>((set, get) => {
      */
     upgradeSessionTitle: (sessionId) => {
       if (titleTried.has(sessionId)) return
-      const { sessionId: current, messages, messagesBySession, sessions } = get()
-      const msgs = sessionId === current ? messages : (messagesBySession[sessionId] ?? loadMessages(sessionId))
+      const { sessions } = get()
+      const msgs = messagesOf(sessionId)
       const first = msgs.find((m) => m.role === 'user' && m.content.trim())
       if (!first) return
       titleTried.add(sessionId)
@@ -1750,6 +1747,13 @@ export const useChatStore = create<ChatState>((set, get) => {
 })
 
 export { uid }
+
+/** 取某会话的消息：当前会话走 messages，其余走 messagesBySession，未缓存才回落 localStorage。
+ *  调用方均为同步 action，helper 内每次读 getState() 与既有 get() 等价。 */
+function messagesOf(sid: string): Message[] {
+  const st = useChatStore.getState()
+  return sid === st.sessionId ? st.messages : (st.messagesBySession[sid] ?? loadMessages(sid))
+}
 
 // ==================== 会话消息统计（侧栏 tooltip 用） ====================
 
