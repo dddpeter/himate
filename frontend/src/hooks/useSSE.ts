@@ -475,6 +475,9 @@ export function useSSE() {
           // CONTEXT_OVERFLOW（上下文超窗口）：后端已置强制压缩信号，续跑请求进来时先折叠
           // 再发模型——即「压缩一次 + 重试一次」
           const resumeCap = payload.code === 'UPSTREAM_TRANSIENT' ? 3 : 20
+          // 错误到达时刻：用户在此之后点停止 → 待触发的续跑在 handler 侧作废
+          // （定时器无法逐一登记取消，改到触发点比对 dismissedStreams 时间戳）
+          const errAt = Date.now()
           if (!watching
               && (payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
               || payload.code === 'CONTEXT_OVERFLOW' || payload.code === 'OUTPUT_TRUNCATED')
@@ -490,7 +493,7 @@ export function useSSE() {
               if (!goal) return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
               const delayMs = Math.min(30_000, 1000 * 2 ** (seg - 1))
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid } }))
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt } }))
               }, delayMs)
             }
           }

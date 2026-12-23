@@ -496,8 +496,16 @@ export default function InputArea() {
       // 与手动发送区分展示。resumeGoal 来自 BUDGET_EXHAUSTED 载荷——续跑消息直接带上
       // 原始目标（进 ChatMemory，模型立刻看得见），不再发裸「继续」让模型从海量
       // 工具输出里自己猜任务（时间线图事故：裸「继续」→ turn2 把绘图目标漂移成文档摘要）
-      const { seg, goal, sid } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string }>).detail
+      const { seg, goal, sid, errAt } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string; errAt?: number }>).detail
       const message = goal ? `继续当前任务：${goal}` : '继续'
+      // 停止校验：errAt 之后点过停止 → 定时器触发的续跑作废（点了停止还被重新拉起的根因）；
+      // 手动重试（quick-send）不带 errAt，不受影响。dismissedStreams[_sid] 是停止时刻毫秒戳
+      if (errAt != null) {
+        const stoppedAt = useChatStore.getState().dismissedStreams[sid ?? useChatStore.getState().sessionId]
+        if (stoppedAt != null && stoppedAt >= errAt) {
+          return
+        }
+      }
       // 评审 A2：预算耗尽的会话不是当前浏览的会话（长任务用户切走了）——绕过面向当前
       // 会话的 send()，用户气泡与请求都路由回原会话
       if (sid && sid !== useChatStore.getState().sessionId) {
