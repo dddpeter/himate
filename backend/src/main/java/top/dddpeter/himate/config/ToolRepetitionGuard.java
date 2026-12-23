@@ -132,7 +132,7 @@ public class ToolRepetitionGuard implements ToolExecutor {
      */
     private ToolExecutionResult adviseIfRepeating(ToolExecutionResult result, ToolExecutionRequest request,
                                                   int identical) {
-        if (identical != MAX_IDENTICAL_CALLS) {
+        if (identical != MAX_IDENTICAL_CALLS || looksLikeJson(result.resultText())) {
             return result;
         }
         return ToolExecutionResult.builder()
@@ -160,7 +160,17 @@ public class ToolRepetitionGuard implements ToolExecutor {
         }
         String result = delegate.execute(request, memoryId);
         int identical = recordResult(session, signature, now, result);
-        return identical == MAX_IDENTICAL_CALLS ? result + "\n\n" + repeatAdvice(request.name()) : result;
+        return identical == MAX_IDENTICAL_CALLS && !looksLikeJson(result)
+                ? result + "\n\n" + repeatAdvice(request.name()) : result;
+    }
+
+    /** JSON 结果（模型/下游会解析）不追加提醒文本，否则整段结果解析失败；防线仍是下一次拦截。 */
+    static boolean looksLikeJson(String text) {
+        if (text == null) {
+            return false;
+        }
+        String t = text.strip();
+        return t.startsWith("{") || t.startsWith("[");
     }
 
     /**

@@ -106,6 +106,18 @@ class ToolRepetitionGuardTest {
     }
 
     @Test
+    void json结果不附提醒() {
+        ToolExecutor json = (req, mem) -> "{\"ok\":true}";
+        ToolRepetitionGuard guard = new ToolRepetitionGuard(json);
+        ToolExecutionRequest request = req("someTool", "{\"q\":\"x\"}");
+        String sess = "sess-json";
+        guard.execute(request, sess);
+        String second = guard.execute(request, sess);
+        assertTrue(second.startsWith("{"), "JSON 结果保持可解析");
+        assertFalse(second.contains("重复调用提醒"), "JSON 结果不追加提醒");
+    }
+
+    @Test
     void 结果不同时不附提醒() {
         AtomicInteger n = new AtomicInteger();
         ToolExecutor varying = new ToolExecutor() {
