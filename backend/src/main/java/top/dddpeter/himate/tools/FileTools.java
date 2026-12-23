@@ -672,8 +672,9 @@ public class FileTools {
             if (!hasRead(memoryId, file)) {
                 return "修改前必须先用 read_file 读过这个文件：" + file;
             }
+            // grantKey 与 editFile 同口径（绝对路径 + normalize），同一文件两条路径写法共用一张确认卡
             String denied = confirmIfDangerous(memoryId, isSensitive(file), "修改敏感文件：" + file, "edit_file",
-                    "edit_file:" + file);
+                    "edit_file:" + file.toAbsolutePath().normalize().toString());
             if (denied != null) {
                 return denied;
             }
@@ -1059,7 +1060,10 @@ public class FileTools {
             }
         }
         StringBuilder afterNorm = new StringBuilder(norm);
-        for (int i = edits.size() - 1; i >= 0; i--) {
+        // 必须按「文件位置」倒序替换：ranges 是原文件坐标，先替换前面的会让后面那处偏移失效。
+        // 按 edits 下标倒序只在 edits 恰好按文件顺序排列时才对，乱序就会落错位置。
+        for (int j = order.length - 1; j >= 0; j--) {
+            int i = order[j];
             afterNorm.replace(ranges[i][0], ranges[i][1], replacements[i]);
         }
         String after = "\r\n".equals(eol) ? afterNorm.toString().replace("\n", "\r\n") : afterNorm.toString();
