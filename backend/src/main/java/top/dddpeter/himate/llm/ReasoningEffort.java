@@ -36,20 +36,46 @@ public final class ReasoningEffort {
     /**
      * 模型感知归一（P2-2）：按目标模型名调整档位，返回 null = 不发送（走模型默认）。
      *
-     * <p>DeepSeek（模型名含 {@code deepseek}，大小写不敏感）官方口径
-     * （api-docs.deepseek.com/guides/thinking_mode）：OpenAI 格式 {@code reasoning_effort}
+     * <p>模型感知归一（P2-2）：按目标模型名调整档位。
+     * DeepSeek（模型名含 {@code deepseek}）：官方口径
+     * （api-docs.deepseek.com/guides/thinking_mode），OpenAI 格式 {@code reasoning_effort}
      * 支持 low/high/max，官方自行归一 minimal→low、medium→high，透传即可；
      * {@code none} 不支持——关思考需 extra_body 的 {@code thinking:{type:disabled}}，
      * langchain4j 不透传该参数，故降级为不发送（模型默认开思考、effort=high），
      * 优于发送未知值被上游拒绝。
+     * GLM 版本 ≥5.3（模型名含 {@code glm-<版本>}）：5.3 起取值域仅 low/high/max、无关闭档，
+     * none 档降级为 low（关思考的最低档）；GLM-5.2 及更早版本认 none，透传不动。
      */
     public static String forModel(String effort, String modelName) {
         if (effort == null || modelName == null) {
             return effort;
         }
-        if (modelName.toLowerCase().contains("deepseek") && "none".equals(effort)) {
-            return null;
+        String m = modelName.toLowerCase();
+        if ("none".equals(effort)) {
+            if (m.contains("deepseek")) {
+                return null;
+            }
+            if (glmVersionAtLeast(m, 5, 3)) {
+                return "low";
+            }
         }
         return effort;
+    }
+
+    /**
+     * 模型名是否为 GLM 且版本 ≥ major.minor（大小写已归一）。
+     * 匹配 {@code glm-5.3} / {@code glm5.3} / {@code glm-6} 等写法（含网关前缀）；
+     * 版本号解析失败（非 GLM 或无版本）返回 false——不误伤未知模型。
+     */
+    private static boolean glmVersionAtLeast(String lowerName, int major, int minor) {
+        java.util.regex.Matcher matcher = java.util.regex.Pattern
+                .compile("glm[-_]?(\\d+)(?:\\.(\\d+))?")
+                .matcher(lowerName);
+        if (!matcher.find()) {
+            return false;
+        }
+        int maj = Integer.parseInt(matcher.group(1));
+        int min = matcher.group(2) == null ? 0 : Integer.parseInt(matcher.group(2));
+        return maj > major || (maj == major && min >= minor);
     }
 }

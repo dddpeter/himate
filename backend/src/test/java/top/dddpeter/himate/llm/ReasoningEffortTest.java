@@ -50,4 +50,18 @@ class ReasoningEffortTest {
         assertNull(ReasoningEffort.forModel(null, "deepseek-chat"));
         assertEquals("high", ReasoningEffort.forModel("high", "claude-sonnet-4-5"));
     }
+
+    /** P2-2 扩展：GLM 5.3 及以上无关闭档，none 降级为 low；5.2 及更早认 none，透传。 */
+    @Test
+    void glm53AndAboveNoneDegradesToLow() {
+        assertEquals("low", ReasoningEffort.forModel("none", "glm-5.3"));
+        assertEquals("low", ReasoningEffort.forModel("none", "GLM-5.3-Flash"));
+        assertEquals("low", ReasoningEffort.forModel("none", "trae-cn/glm-5.3-flash"));
+        assertEquals("low", ReasoningEffort.forModel("none", "glm-5.4"), "后续版本一并覆盖");
+        assertEquals("low", ReasoningEffort.forModel("none", "glm-6"), "大版本升级也命中");
+        assertEquals("none", ReasoningEffort.forModel("none", "glm-5.2"), "5.2 认 none，透传");
+        assertEquals("none", ReasoningEffort.forModel("none", "glm4"), "旧版本透传");
+        assertEquals("high", ReasoningEffort.forModel("high", "glm-5.3"), "非 none 档透传");
+        assertEquals("none", ReasoningEffort.forModel("none", "glm"), "无版本号不误伤");
+    }
 }
