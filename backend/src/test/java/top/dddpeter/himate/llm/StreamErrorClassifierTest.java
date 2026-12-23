@@ -8,8 +8,6 @@ import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StreamErrorClassifierTest {
 
@@ -51,20 +49,5 @@ class StreamErrorClassifierTest {
     void 无特征归UNKNOWN() {
         assertEquals(StreamErrorClassifier.Code.UNKNOWN,
                 StreamErrorClassifier.classify(new RuntimeException("something odd")));
-    }
-
-    @Test
-    void 内容拒绝与凭证类不重试() {
-        assertFalse(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.CONTENT_REFUSED));
-        assertFalse(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.AUTH));
-        assertFalse(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.QUOTA));
-        assertFalse(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.INVALID_TOOL_ARGUMENTS));
-    }
-
-    @Test
-    void 限流与空响应与瞬态可重试() {
-        assertTrue(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.RATE_LIMIT));
-        assertTrue(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.EMPTY_RESPONSE));
-        assertTrue(StreamErrorClassifier.retryable(StreamErrorClassifier.Code.TRANSPORT));
     }
 }

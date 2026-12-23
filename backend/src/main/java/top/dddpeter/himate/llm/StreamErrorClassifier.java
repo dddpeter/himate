@@ -60,13 +60,6 @@ public final class StreamErrorClassifier {
         return Code.UNKNOWN;
     }
 
-    /** 是否值得重试：CONTENT_REFUSED / AUTH / QUOTA / INVALID_TOOL_ARGUMENTS 明确不重试。 */
-    public static boolean retryable(Code code) {
-        return code != Code.CONTENT_REFUSED && code != Code.AUTH
-                && code != Code.QUOTA && code != Code.INVALID_TOOL_ARGUMENTS
-                && code != Code.ABORTED;
-    }
-
     private static Code classifyOne(Throwable t) {
         String name = t.getClass().getName();
         if (name.endsWith("UserStoppedException")) {
