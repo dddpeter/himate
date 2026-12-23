@@ -61,6 +61,10 @@
 :root {
   color-scheme: dark;
 
+  /* ---- 头像列尺寸（跨主题恒定）：MessageItem 缩进与 MessageList 右侧让位共用同源 ---- */
+  --avatar-size: 36px;
+  --avatar-gap: 10px;
+
   /* ---- 背景层级（深蓝黑三档）---- */
   --color-bg: oklch(0.19 0.024 262);          /* 应用底色 */
   --color-surface: oklch(0.24 0.03 262);      /* 卡片/输入区 */

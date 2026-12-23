@@ -4,9 +4,7 @@
  * ============================================================ */
 
 .message-item {
-  /* 单列时间线：全宽、左对齐，无 avatar 列；头像尺寸/间距供缩进计算，窄屏统一缩小 */
-  --avatar-size: 36px;
-  --avatar-gap: 10px;
+  /* 头像尺寸/间距走 :root 全局令牌（--avatar-size/--avatar-gap），本处不再重复定义 */
   display: block;
   position: relative;
   padding: 5px 0 11px;

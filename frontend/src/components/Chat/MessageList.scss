@@ -1,13 +1,18 @@
 .message-list {
+  /* 右侧让出与左侧缩进（头像 + 间距）对称的一列，气泡左右留白完全一致；
+     头像尺寸/间距走 :root 全局令牌，窄屏覆写见媒体查询 */
   display: flex;
   flex-direction: column;
   gap: 2px;
   margin: 0 24px;
   padding: var(--space-3) var(--space-5) var(--space-2);
+  padding-right: calc(var(--space-5) + var(--avatar-size) + var(--avatar-gap));
 }
 
 @media (max-width: 768px) {
   .message-list {
+    --avatar-size: 26px;
+    --avatar-gap: 8px;
     margin: 0 10px;
   }
 }
