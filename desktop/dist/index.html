@@ -5,67 +5,163 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HiMate</title>
 <style>
-  :root { color-scheme: dark; }
+  /* ===== 主题令牌 =====
+     启动页在前端 React 加载前渲染，此时 index.scss 的 CSS 变量还不存在，
+     所以这里自带一份最小令牌集。默认值 = dark-klein（与 :root 一致），
+     下方内联脚本会按 localStorage 里的主题偏好覆盖成对应主题色。 */
+  :root {
+    color-scheme: dark;
+    /* 默认 = dark-klein，与 index.scss :root 块同值（OKLCH 原值） */
+    --bg: oklch(0.19 0.024 262);
+    --surface: oklch(0.24 0.024 262);
+    --text: oklch(0.95 0.008 260);
+    --muted: oklch(0.68 0.018 262);
+    --faint: oklch(0.56 0.018 262);
+    --border: rgba(130, 160, 230, 0.16);
+    --primary: oklch(0.63 0.205 262);
+    --primary-soft: rgba(74, 125, 255, 0.28);
+    --primary-strong: rgba(74, 125, 255, 0.42);
+    --bar-track: oklch(0.24 0.024 262);
+    --code-bg: oklch(0.22 0.022 262);
+  }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; display: grid; place-items: center;
-    background: #0d1117 radial-gradient(1100px 700px at 50% 38%, #17222f 0%, #0d1117 65%);
-    color: #e6edf3;
+    /* 极光底：主色柔光 + 底色，跟随主题 */
+    background:
+      radial-gradient(1100px 700px at 50% 38%,
+        color-mix(in oklab, var(--primary) 14%, var(--bg)) 0%,
+        var(--bg) 65%);
+    color: var(--text);
     font-family: "Segoe UI", "Microsoft YaHei", system-ui, sans-serif;
     user-select: none;
+    transition: background 0.3s, color 0.3s;
   }
   .card { text-align: center; max-width: 520px; padding: 40px 32px; }
+
+  /* ===== Logo：HiMate 品牌标识 =====
+     与 frontend/public/logo.svg 同源（橙红渐变方块 + 白色气泡 Hi 图形），
+     内联而非 <img>：启动页是本地文件，避免额外一次资源加载拖慢首帧。
+     呼吸动画的阴影色跟随主题主色，不再是写死的蓝色。 */
   .logo {
-    width: 72px; height: 72px; margin: 0 auto 18px; border-radius: 18px;
-    background: linear-gradient(135deg, #4a7dff, #7a5cff);
+    width: 72px; height: 72px; margin: 0 auto 18px; border-radius: 16px;
     display: grid; place-items: center;
-    box-shadow: 0 8px 32px rgba(74, 125, 255, 0.28);
+    box-shadow: 0 8px 32px var(--primary-soft);
     animation: breathe 2.6s ease-in-out infinite;
-    transition: background 0.3s, box-shadow 0.3s;
   }
-  .logo svg { width: 40px; height: 40px; display: block; }
+  .logo svg { width: 72px; height: 72px; display: block; }
   @keyframes breathe {
-    0%, 100% { transform: scale(1); box-shadow: 0 8px 32px rgba(74, 125, 255, 0.28); }
-    50% { transform: scale(1.05); box-shadow: 0 10px 40px rgba(74, 125, 255, 0.42); }
+    0%, 100% { transform: scale(1);    box-shadow: 0 8px 32px var(--primary-soft); }
+    50%      { transform: scale(1.05); box-shadow: 0 10px 40px var(--primary-strong); }
   }
-  h1 { font-size: 22px; margin: 0 0 10px; letter-spacing: 2px; }
-  .status { color: #9da7b3; line-height: 1.7; margin: 0; }
+
+  h1 { font-size: 22px; margin: 0 0 10px; letter-spacing: 2px; color: var(--text); }
+  .status { color: var(--muted); line-height: 1.7; margin: 0; }
+
   .bar {
     width: 200px; height: 3px; margin: 20px auto 0; border-radius: 999px;
-    overflow: hidden; background: #212b3a; position: relative;
+    overflow: hidden; background: var(--bar-track); position: relative;
   }
   .bar::after {
     content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 40%;
     border-radius: inherit;
-    background: linear-gradient(90deg, transparent, #4a7dff, transparent);
+    background: linear-gradient(90deg, transparent, var(--primary), transparent);
     animation: sweep 1.4s ease-in-out infinite;
   }
   @keyframes sweep {
-    0% { transform: translateX(-100%); }
+    0%   { transform: translateX(-100%); }
     100% { transform: translateX(350%); }
   }
-  .hint { color: #5b6673; font-size: 12px; margin-top: 20px; line-height: 1.6; }
+
+  .hint { color: var(--faint); font-size: 12px; margin-top: 20px; line-height: 1.6; }
   .hint code {
-    font-family: Consolas, monospace; font-size: 11.5px; color: #7d8794;
-    background: #1a222e; border: 1px solid #26303e; border-radius: 4px; padding: 1px 5px;
+    font-family: Consolas, monospace; font-size: 11.5px; color: var(--muted);
+    background: var(--code-bg); border: 1px solid var(--border);
+    border-radius: 4px; padding: 1px 5px;
   }
+
   /* 错误态（main.rs 注入状态文案前先给 body 加 is-error）：停掉呼吸与进度条，logo 转警示色 */
-  body.is-error .logo {
-    background: linear-gradient(135deg, #e5484d, #d9812b);
-    box-shadow: 0 8px 32px rgba(229, 72, 77, 0.30);
-    animation: none;
-  }
+  body.is-error .logo { animation: none; box-shadow: 0 8px 32px rgba(229, 72, 77, 0.30); }
   body.is-error .bar { display: none; }
   body.is-error .status { color: #f2b8bb; }
+
+  /* 尊重系统「减少动效」偏好 */
+  @media (prefers-reduced-motion: reduce) {
+    .logo { animation: none; }
+    .bar::after { animation: none; }
+  }
 </style>
+<script>
+  /* 首帧前套用主题：读 localStorage 的 himate-theme（与 themeStore 同一 key），
+     把对应主题的 bg / text / muted / primary 覆盖到 :root 上。
+     读不到或解析失败就保持默认 dark-klein，不阻塞渲染、不抛错。
+     色值直接取自 index.scss 各 [data-theme] 块（OKLCH 原值，不转 hex，避免往返色偏）。 */
+  (function () {
+    var THEMES = {
+      'dark-klein':   { bg: 'oklch(0.19 0.024 262)', text: 'oklch(0.95 0.008 260)', muted: 'oklch(0.68 0.018 262)', primary: 'oklch(0.63 0.205 262)', scheme: 'dark'  },
+      'dark-warm':    { bg: 'oklch(0.19 0.02 50)',   text: 'oklch(0.95 0.01 45)',   muted: 'oklch(0.68 0.02 50)',   primary: 'oklch(0.67 0.19 45)',  scheme: 'dark'  },
+      'dark-green':   { bg: 'oklch(0.19 0.02 162)',  text: 'oklch(0.95 0.01 162)',  muted: 'oklch(0.68 0.02 162)',  primary: 'oklch(0.7 0.17 162)',  scheme: 'dark'  },
+      'dark-pink':    { bg: 'oklch(0.19 0.02 350)',  text: 'oklch(0.95 0.012 350)', muted: 'oklch(0.68 0.02 350)',  primary: 'oklch(0.67 0.2 355)',  scheme: 'dark'  },
+      'dark-purple':  { bg: 'oklch(0.19 0.022 300)', text: 'oklch(0.95 0.012 300)', muted: 'oklch(0.68 0.02 300)',  primary: 'oklch(0.66 0.19 300)', scheme: 'dark'  },
+      'light-klein':  { bg: 'oklch(0.87 0.007 262)', text: 'oklch(0.18 0.02 262)',  muted: 'oklch(0.36 0.02 262)',  primary: 'oklch(0.38 0.2 262)',  scheme: 'light' },
+      'light-warm':   { bg: 'oklch(0.87 0.008 60)',  text: 'oklch(0.18 0.02 45)',   muted: 'oklch(0.36 0.02 50)',   primary: 'oklch(0.38 0.19 45)',  scheme: 'light' },
+      'light-green':  { bg: 'oklch(0.87 0.007 162)', text: 'oklch(0.18 0.02 162)',  muted: 'oklch(0.36 0.02 162)',  primary: 'oklch(0.38 0.14 162)', scheme: 'light' },
+      'light-pink':   { bg: 'oklch(0.87 0.008 350)', text: 'oklch(0.18 0.02 350)',  muted: 'oklch(0.36 0.02 350)',  primary: 'oklch(0.36 0.2 355)',  scheme: 'light' },
+      'light-purple': { bg: 'oklch(0.87 0.007 300)', text: 'oklch(0.18 0.02 300)',  muted: 'oklch(0.36 0.02 300)',  primary: 'oklch(0.34 0.18 300)', scheme: 'light' }
+    };
+    try {
+      var pref = localStorage.getItem('himate-theme');
+      /* system 档：跟随系统深浅色，落到 klein 系 */
+      if (!pref || pref === 'system') {
+        pref = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
+          ? 'light-klein' : 'dark-klein';
+      }
+      var t = THEMES[pref];
+      if (!t) return;
+      var s = document.documentElement.style;
+      s.setProperty('--bg', t.bg);
+      s.setProperty('--text', t.text);
+      s.setProperty('--muted', t.muted);
+      s.setProperty('--primary', t.primary);
+      /* 主色柔光按主题主色重新推导，避免亮色主题下留蓝色光晕 */
+      s.setProperty('--primary-soft', 'color-mix(in oklab, ' + t.primary + ' 26%, transparent)');
+      s.setProperty('--primary-strong', 'color-mix(in oklab, ' + t.primary + ' 40%, transparent)');
+      /* surface / border / bar-track / code-bg 由底色与文字色推导 */
+      s.setProperty('--surface', 'color-mix(in oklab, ' + t.bg + ' 88%, ' + t.text + ')');
+      s.setProperty('--border', 'color-mix(in oklab, ' + t.bg + ' 78%, ' + t.text + ')');
+      s.setProperty('--bar-track', 'color-mix(in oklab, ' + t.bg + ' 82%, ' + t.text + ')');
+      s.setProperty('--code-bg', 'color-mix(in oklab, ' + t.bg + ' 90%, ' + t.text + ')');
+      s.setProperty('--faint', 'color-mix(in oklab, ' + t.muted + ' 70%, ' + t.bg + ')');
+      document.documentElement.style.colorScheme = t.scheme;
+    } catch (e) {
+      /* localStorage 被禁用 / 主题值非法：静默保持默认 dark-klein，不阻断启动 */
+    }
+  })();
+</script>
 </head>
 <body>
   <div class="card">
     <div class="logo" aria-hidden="true">
-      <svg viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-        <path d="M10 14a8 8 0 0 1 8-8h12a8 8 0 0 1 8 8v10a8 8 0 0 1-8 8H22l-8.6 7.2c-.9.76-2.3.13-2.3-1.06V31.2A8 8 0 0 1 10 24z" fill="#ffffff" opacity="0.95"/>
-        <circle cx="19" cy="19" r="2.6" fill="#4a7dff"/>
-        <circle cx="29" cy="19" r="2.6" fill="#4a7dff"/>
+      <!-- HiMate 品牌标识：橙红渐变方块 + 白色气泡「Hi」图形（与 frontend/public/logo.svg 同源几何） -->
+      <svg viewBox="0 0 512 512" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="hm-tile" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" stop-color="#FF8A1E"/>
+            <stop offset="1" stop-color="#F5382C"/>
+          </linearGradient>
+        </defs>
+        <rect width="512" height="512" rx="112" fill="url(#hm-tile)"/>
+        <g transform="translate(76,56) scale(15)">
+          <path d="M7.4 5 H16.6 Q19.8 5 19.8 8.2 V12.4 Q19.8 15.6 16.6 15.6 H16.3 L16.3 17.9 L13.6 15.6 H7.4 Q4.2 15.6 4.2 12.4 V8.2 Q4.2 5 7.4 5 Z" fill="#FFFFFF"/>
+          <rect x="6.9" y="7.6" width="2.1" height="6" rx="0.6" fill="#F43F2E"/>
+          <rect x="11.1" y="7.6" width="2.1" height="6" rx="0.6" fill="#F43F2E"/>
+          <rect x="6.9" y="9.55" width="6.3" height="2.1" rx="0.6" fill="#F43F2E"/>
+          <rect x="15" y="9.9" width="2.1" height="3.7" rx="0.6" fill="#F43F2E"/>
+          <circle cx="16.05" cy="8.3" r="1.15" fill="#FFA51E"/>
+        </g>
+        <text x="256" y="420" text-anchor="middle" fill="#FFFFFF"
+              font-family="-apple-system,'Segoe UI','PingFang SC',sans-serif"
+              font-size="104" font-weight="800" letter-spacing="2">HiMate</text>
       </svg>
     </div>
     <h1>HiMate</h1>
