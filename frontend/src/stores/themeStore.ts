@@ -108,8 +108,3 @@ export function initTheme() {
   })
 }
 
-/** 当前生效主题（ThemePicker 图标态/代码高亮切换用） */
-export function currentResolvedTheme(): ResolvedTheme {
-  const { themePref, systemDark } = useThemeStore.getState()
-  return resolveTheme(themePref, systemDark)
-}

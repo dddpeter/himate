@@ -6,7 +6,6 @@
  *
  * 新增语言：在 LANGUAGES 里加一行即可，不要回退到全量 import。
  */
-import type { ComponentType } from 'react'
 import SyntaxHighlighter from 'react-syntax-highlighter/dist/esm/light'
 import java from 'react-syntax-highlighter/dist/esm/languages/hljs/java'
 import typescript from 'react-syntax-highlighter/dist/esm/languages/hljs/typescript'
@@ -70,6 +69,3 @@ for (const [name, def] of Object.entries(LANGUAGES)) {
 }
 
 export default SyntaxHighlighter
-
-/** 与 SyntaxHighlighter 同源的样式表类型（供调用方传 style 时保持类型一致）。 */
-export type HighlightStyle = ComponentType<{ children?: React.ReactNode }>

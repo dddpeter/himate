@@ -204,14 +204,6 @@ const ToolGroup = memo(function ToolGroup({
   )
 })
 
-/** 本条消息是否带有过程内容（timeline/思考/工具/技能任一非空）——MessageItem 抑制三点占位用。 */
-export function hasProcessContent(message: Message): boolean {
-  return !!(message.timeline?.length
-    || message.thinking?.length
-    || message.toolCalls?.length
-    || message.skillsLoaded?.length)
-}
-
 /** timeline 优先；旧消息从旧字段推导（思考拼接为一段 → 工具按序 → 未被 loadSkill 覆盖的技能）。 */
 function resolveTimeline(message: Message): TurnSegment[] {
   if (message.timeline?.length) return message.timeline

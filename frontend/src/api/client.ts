@@ -73,13 +73,6 @@ export async function uploadFile(file: File): Promise<UploadResponse> {
   return data
 }
 
-/** 删除会话（清服务端记忆 + 持久化文件）；失败静默。前端删除语义已改为归档，此 API 仅留给彻底清理 */
-export async function deleteSession(sessionId: string): Promise<void> {
-  try {
-    await http.delete(`/sessions/${sessionId}`)
-  } catch { /* ignore */ }
-}
-
 /** 归档/恢复会话（隐藏不删，可恢复）；失败静默 */
 export async function setSessionArchived(sessionId: string, archived: boolean): Promise<void> {
   try {
