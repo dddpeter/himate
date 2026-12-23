@@ -1,6 +1,6 @@
 # PLAN-SUBAGENT-MVP —— HiMate 子智能体与长任务健壮性
 
-> 日期：2026-12-23 · 状态：待评审 · 参照：`docs/reviews/2026-12-23-subagent-gap.md`（Pi p2 对照）、`docs/reviews/2026-12-23-dsh-subagent.md`（DeepSeek Harness 对照）
+> 日期：2026-12-23 · 状态：P1/P2/P3 已落地（见 §7 验收状态）· 参照：`docs/reviews/2026-12-23-subagent-gap.md`（Pi p2 对照）、`docs/reviews/2026-12-23-dsh-subagent.md`（DeepSeek Harness 对照）
 > 目标读者：HiMate 维护者
 
 ---
@@ -284,6 +284,35 @@ HiMate 现在没有——用户反馈「昨天那次卡了」无法定位到具�
 
 **P2-1**
 - 集成：制造 `BUDGET_EXHAUSTED` → 关闭前端 → 后端自动续跑一轮 → turn 表 `rounds_started` 递增。
+
+---
+
+## 7. 验收状态（2026-12-23 真机 0.3.32 实证）
+
+| 项 | 状态 | 提交 | 验证 |
+|---|---|---|---|
+| P1-1 归因头跨线程传递 | ✅ 代码完成 | `aa94fb1` | 定向单测 4/4（`StopCapableHttpClientAttributionTest` + `LlmResponseHeadersTest`）；探针实证 SSE onEvent/onComplete 与 onOpen 不同线程，onOpen 只存实例字段、首个事件/终态回调发布 |
+| P1-2 trace_id/request_id 落库 | ✅ 代码完成，**效果依赖上游** | 同上 | 见下方归因头实测 |
+| P2-1 续跑 blocker 落库 | ✅ 完成 | `5563de9` | `agent_turns.resume_blocker` 幂等补列；`AgentTurnStoreTest` 21/21；真机列已建，尚无撞顶/叫停触发（0 行非空属未演练非缺陷） |
+| P2-2 工具共享有界池 | ✅ 完成 | `28f7ea2` | `ToolTimeoutExecutorTest` 5/5；真机 `jcmd Thread.print` 见 12 个 `tool-timeout-N` 守护线程，单池无膨胀 |
+| P2-3 scout 记忆清理 | ✅ 完成 | `ac4c97a` | `ScoutServiceTest` 7/7；真机 `find` 无 `scout-*.json` 遗留 |
+| P3-1 移除零引用 `retryable` | ✅ 完成 | `0c7e847` | 重试判定单一事实源 = `MessageSanitizer.isTransientError` |
+| P3-2 guard 提醒不污染 JSON | ✅ 完成 | `8f315ca` | `ToolRepetitionGuardTest` 含「json结果不附提醒」用例 |
+| 提示词工具绑定声明 | ✅ 完成 | `5f7385b` | `PromptToolBindingTest` 5/5 |
+| 循环依赖（启动失败根因） | ✅ 完成 | `b2650ac` | ScoutService↔AssistantRegistry 环，`@Lazy` 字段注入打断；真机 0.3.32 `/api/health` UP |
+
+### 归因头（trace_id）实测结论（2026-12-23 真机）
+
+- **提取链路已实证可用**：Agnes（`api.agnes-ai.cn`）真机调用 3 条，`trace_id`/`request_id` 均落库成功（二者同值，上游同时回两个头）。
+- **magpie 网关（127.0.0.1:3425）不回任何归因头**：直连 curl 探针响应头仅 `Content-Type` / `X-Magpie-Model` / `X-Magpie-Provider` / `Date` 四项；全时段 7919 条调用 trace_id 全空。当前默认档案 `group/strong-code-cheap` 走 magpie，故真机 trace_id 恒空——**是上游源头无值，不是代码缺陷**。
+- 其余 provider（shusheng 1129 / nr 458 / 智谱 36 / 书生端砚 28）全时段 trace_id 也全空。
+- **口径**：trace_id 有无取决于上游网关是否回 `trace-id`/`x-trace-id`/`x-ds-trace-id`（request 侧同理 7 个候选键）；换用会回头的上游（如 Agnes、DeepSeek 官方）即自动生效，无需改代码。
+- `LlmResponseHeaders` 无日志语句，排查时 grep 日志不会有提取记录——判定走 `llm_call_stats` 表按 provider 分组统计。
+
+### 未验证项
+
+- P2-1 blocker 写入的端到端演练（需真实触发撞顶/叫停）。
+- §8 风险表中 scout 并发限流、hook 拒绝计数等仍待验证。
 
 ---
 
