@@ -302,27 +302,73 @@
   border-radius: var(--radius-md);
 }
 
-/* 观看端身份提示（另一端生成中，R6.3）：输入排队 + 全员刹车可用 */
+/* 观看端身份提示（另一端生成中，R6.3）：输入排队 + 全员刹车可用。
+   文档流内的胶囊（2026-12-23 定）：曾试过 absolute 浮层，但浮层会压住消息区
+   （右下盖「回到底部」、左下仍会盖聊天气泡文字）。放回文档流后不遮任何内容，
+   代价是出现/消失会把输入框下推一行——这一下位移换来的是永不误挡，值得。
+   既非浮层，就不带浮层的装饰：无 z-index、无 backdrop-filter、无浮层投影。
+   底色仍保持半透明，与输入区连成一片，不砸出一块实心板。 */
 .input-area__watching {
-  margin: 0 var(--space-4) var(--space-2);
-  padding: 4px 10px;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 0 var(--space-2);
+  padding: 4px 12px 4px 10px;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   font-size: calc(var(--text-xs) - 1px);
   color: var(--color-warning);
-  background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+  /* 半透明底：surface 六成 + 其余透出输入区底纹，不抢输入框的视觉分量 */
+  background: color-mix(in srgb, var(--color-surface) 60%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-warning) 25%, transparent);
-  border-radius: var(--radius-md);
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  animation: watching-in 0.18s ease-out;
+}
+
+/* 省略号必须挂在文字 span 上：胶囊是 flex 容器，text-overflow 对 flex 子项不生效，
+   挂父级只会硬裁掉半行字。min-width:0 让 span 在超宽时允许收窄到可截断 */
+.input-area__watching > span:not(.input-area__watching-dot) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@keyframes watching-in {
+  from { opacity: 0; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .input-area__watching-dot {
+  position: relative;
   width: 5px;
   height: 5px;
   flex: none;
   border-radius: 50%;
   background: var(--color-warning);
-  animation: breathe 1.4s ease-in-out infinite;
+}
+
+/* 呼吸灯：灯芯稳定亮着，外圈光晕明暗呼吸（复用全局 breathe，不新增 keyframes）。
+   此前是让灯芯自己淡出，观感是「闪烁」而非「呼吸」——灯的呼吸在光晕，不在灯芯 */
+.input-area__watching-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--color-warning) 45%, transparent);
+  animation: breathe 1.8s ease-in-out infinite;
+}
+
+/* 偏好减弱动效时保留灯芯常亮、只关光晕呼吸与淡入（与其余动效块的处置一致） */
+@media (prefers-reduced-motion: reduce) {
+  .input-area__watching {
+    animation: none;
+  }
+
+  .input-area__watching-dot::after {
+    animation: none;
+  }
 }
 
 /* 停止态动态双态：中央方块 = 点击停止，外圈旋转圆环 = 正在运行（loading 语义） */
