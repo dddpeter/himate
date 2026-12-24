@@ -423,8 +423,10 @@ class FeishuCardStreamer implements StreamCardObserver {
 
     @Override
     public void onConfirmRequired(String confirmId, String description, String kind) {
+        log.info("收到确认请求: confirmId={} kind={} desc={}", confirmId, kind, description);
         synchronized (lock) {
             if (done) {
+                log.info("卡片已收口，忽略确认请求: confirmId={}", confirmId);
                 return;
             }
             String desc = description == null ? "" : description.replaceAll("\\s+", " ").trim();
@@ -686,6 +688,8 @@ class FeishuCardStreamer implements StreamCardObserver {
                     panelStateLocked(), FeishuCardJson.sanitizeImages(fullText.toString()), streamingLost);
         }
         FeishuCardApi.ApiResult r = api.updateCard(card, json, nextSeq());
+        log.info("面板刷新结果: code={} ok={} msg={} hasConfirm={}", r.code(), r.ok(), r.msg(),
+                json.contains("himateConfirmId"));
         if (!r.ok() && r.code() != ALREADY_SEALED_CODE) {
             log.warn("面板刷新失败（answer 流不受影响）: code={} msg={}", r.code(), r.msg());
         }
