@@ -606,6 +606,13 @@ export interface GitDiffData {
   truncated?: boolean
 }
 
+/** 自动生成提交信息回执：ok=false 时 error 说明原因（暂存区空 / 未配置默认档案 / 模型报错）。 */
+export interface GitCommitMessageResult {
+  ok: boolean
+  message?: string
+  error?: string
+}
+
 /** 写操作（stage/commit/push）的统一回执。 */
 export interface GitActionResult {
   ok: boolean

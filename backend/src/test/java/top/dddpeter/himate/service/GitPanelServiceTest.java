@@ -93,6 +93,33 @@ class GitPanelServiceTest {
         assertEquals(false, disabled.repo(repo.toString(), null).get("isRepo"));
     }
 
+    // ==================== 暂存区上下文（自动生成提交信息） ====================
+
+    @Test
+    void stagedContextCarriesFileListAndStagedDiff() throws Exception {
+        write(repo.resolve("a.txt"), "one\n");
+        git(repo, "add", "a.txt");
+        // 空暂存区（未 commit 但已 add）：files 有，diff 有新增内容
+        GitPanelService.StagedContext ctx = service.stagedContext(repo.toString(), null);
+        assertEquals(null, ctx.error(), String.valueOf(ctx.error()));
+        assertEquals(1, ctx.files().size(), ctx.files().toString());
+        assertTrue(ctx.files().get(0).contains("a.txt"), ctx.files().toString());
+        assertTrue(ctx.diff().contains("+one"), ctx.diff());
+        assertEquals("main", ctx.branch());
+
+        // 未暂存的改动不进入该上下文（只讲 staged）
+        git(repo, "commit", "-q", "-m", "first");
+        write(repo.resolve("a.txt"), "one\ntwo\n");
+        GitPanelService.StagedContext empty = service.stagedContext(repo.toString(), null);
+        assertEquals(null, empty.error());
+        assertTrue(empty.files().isEmpty(), empty.files().toString());
+        assertEquals("", empty.diff().trim());
+
+        // 不是仓库：error 带上原因，不抛异常
+        GitPanelService.StagedContext bad = service.stagedContext(tempDir.resolve("nope").toString(), null);
+        assertNotNull(bad.error());
+    }
+
     // ==================== 只读：status ====================
 
     @Test

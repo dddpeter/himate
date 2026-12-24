@@ -6,6 +6,7 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import top.dddpeter.himate.service.GitCommitMessageService;
 import top.dddpeter.himate.service.GitPanelService;
 
 import java.util.List;
@@ -39,9 +40,11 @@ import java.util.Map;
 public class GitPanelController {
 
     private final GitPanelService service;
+    private final GitCommitMessageService commitMessageService;
 
-    public GitPanelController(GitPanelService service) {
+    public GitPanelController(GitPanelService service, GitCommitMessageService commitMessageService) {
         this.service = service;
+        this.commitMessageService = commitMessageService;
     }
 
     /** 轻量探测：会话当前工作目录是不是 git 仓库（聊天顶栏据此决定是否显示 Git 入口）。 */
@@ -73,6 +76,15 @@ public class GitPanelController {
         return service.diff(path, sessionId, scope, file);
     }
 
+    /** 自动生成提交信息：读暂存区清单 + staged diff 交给默认模型写一条中文 commit 信息。 */
+    @PostMapping("/git/commit-message")
+    public Map<String, Object> commitMessage(@RequestBody CommitMessageRequest req) {
+        if (req == null) {
+            return Map.of("ok", false, "error", "请求体不能为空");
+        }
+        return commitMessageService.generate(req.path(), req.sessionId());
+    }
+
     /** 暂存 / 取消暂存勾选的文件。 */
     @PostMapping("/git/stage")
     public Map<String, Object> stage(@RequestBody StageRequest req) {
@@ -99,6 +111,10 @@ public class GitPanelController {
             return Map.of("ok", false, "error", "请求体不能为空");
         }
         return service.push(req.path(), req.sessionId(), req.remote());
+    }
+
+    /** 生成提交信息请求：sessionId 解析项目目录，path 可显式指定。 */
+    public record CommitMessageRequest(String path, String sessionId) {
     }
 
     /** 暂存请求：mode 缺省为 stage，传 unstage 则取消暂存。 */

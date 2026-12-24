@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   fetchGitPanel,
   fetchGitDiff,
+  generateGitCommitMessage,
   gitStageFiles,
   gitCommitStaged,
   gitPushBranch,
@@ -77,6 +78,8 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
   /** 模态：commit / push；null=不显示 */
   const [modal, setModal] = useState<'commit' | 'push' | null>(null)
   const [commitMessage, setCommitMessage] = useState('')
+  /** 自动生成提交信息进行中（独立于 busy：不阻塞其它按钮，也不影响关闭模态的判定） */
+  const [genLoading, setGenLoading] = useState(false)
   const [busy, setBusy] = useState(false)
   const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
 
@@ -248,6 +251,44 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
     } else {
       showToast('err', res.error ?? '提交失败')
     }
+  }
+
+  /** 自动生成提交信息：后端读暂存区交给默认模型写一条；失败仅提示，不覆盖已写内容。 */
+  const autoMessage = async () => {
+    setGenLoading(true)
+    const res = await generateGitCommitMessage(sessionId)
+    setGenLoading(false)
+    if (res.ok && res.message) {
+      setCommitMessage(res.message)
+    } else {
+      showToast('err', res.error ?? '生成提交信息失败')
+    }
+  }
+
+  /** 提交并推送：先提交，再把提交结果告诉人后推送；提交成功但推送失败时拆开说清楚。 */
+  const doCommitPush = async () => {
+    if (!commitMessage.trim()) {
+      showToast('err', '提交信息不能为空')
+      return
+    }
+    setBusy(true)
+    const res = await gitCommitStaged(sessionId, commitMessage.trim())
+    if (!res.ok) {
+      setBusy(false)
+      showToast('err', res.error ?? '提交失败')
+      return
+    }
+    const push = await gitPushBranch(sessionId)
+    setBusy(false)
+    setModal(null)
+    setCommitMessage('')
+    if (push.ok) {
+      showToast('ok', `已提交 ${res.sha ?? ''} 并推送 ${push.branch ?? ''} → ${push.remote ?? 'origin'}`.trim())
+    } else {
+      // 提交已经进了历史：推送失败不是整体失败，文案必须把两件事拆开
+      showToast('err', `已提交 ${res.sha ?? ''}，但推送失败：${push.error ?? '未知原因'}`)
+    }
+    await load()
   }
 
   /** 推送（模态窗口里的按钮）。 */
@@ -540,9 +581,20 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
                 </li>
               ))}
             </ul>
-            <label className="git-modal__label" htmlFor="git-commit-msg">
-              提交信息
-            </label>
+            <div className="git-modal__labelrow">
+              <label className="git-modal__label" htmlFor="git-commit-msg">
+                提交信息
+              </label>
+              <button
+                type="button"
+                className="git-linkbtn git-linkbtn--gen"
+                onClick={() => void autoMessage()}
+                disabled={genLoading || busy}
+                title="根据暂存区改动让模型写一条提交信息"
+              >
+                {genLoading ? '生成中…' : '自动生成'}
+              </button>
+            </div>
             <textarea
               id="git-commit-msg"
               ref={commitInputRef}
@@ -559,11 +611,20 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
               </button>
               <button
                 type="button"
+                className="git-btn"
+                onClick={() => void doCommitPush()}
+                disabled={busy || !commitMessage.trim() || !panel.branch}
+                data-tip={!panel.branch ? '游离 HEAD 无法推送，只能先提交' : '提交后立刻推送当前分支'}
+              >
+                {busy ? '处理中…' : '提交并推送'}
+              </button>
+              <button
+                type="button"
                 className="git-btn git-btn--primary"
                 onClick={() => void doCommit()}
                 disabled={busy || !commitMessage.trim()}
               >
-                {busy ? '提交中…' : '提交'}
+                {busy ? '提交中…' : '仅提交'}
               </button>
             </div>
           </div>

@@ -91,6 +91,44 @@ public class GitPanelService {
     }
 
     /**
+     * 暂存区上下文：给「自动生成提交信息」用——分支名 + 已暂存文件清单 + staged diff。
+     *
+     * <p>与面板同一个 openRepo / statusOf 口径；diff 不截断（截断由调用方按需做，
+     * 生成提示词只取前面一段）。error 非空表示读不到（总闸/不是仓库/命令失败）。
+     */
+    public StagedContext stagedContext(String path, String sessionId) {
+        String gate = gate();
+        if (gate != null) {
+            return new StagedContext(gate, null, List.of(), "");
+        }
+        try {
+            Path repo = openRepo(path, sessionId);
+            Map<String, Object> status = statusOf(repo);
+            List<String> files = new ArrayList<>();
+            if (status.get("staged") instanceof List<?> list) {
+                for (Object e : list) {
+                    if (e instanceof Map<?, ?> fm) {
+                        files.add(fm.get("status") + " " + fm.get("path"));
+                    }
+                }
+            }
+            String branch = status.get("branch") == null ? null : String.valueOf(status.get("branch"));
+            CmdResult d = exec(repo, List.of("diff", "--cached", "--no-color"));
+            String diff = d.exitCode() == 0 ? d.stdout() : "";
+            return new StagedContext(null, branch, files, diff);
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return new StagedContext(e.getMessage(), null, List.of(), "");
+        } catch (Exception e) {
+            log.warn("读取暂存区上下文失败", e);
+            return new StagedContext("读取暂存区失败：" + message(e), null, List.of(), "");
+        }
+    }
+
+    /** 暂存区上下文：error 非空表示读不到；files 每项形如 "M src/a.java"；diff 是 staged 全量 diff。 */
+    public record StagedContext(String error, String branch, List<String> files, String diff) {
+    }
+
+    /**
      * 面板主数据：分支信息 + 三组文件 + 最近提交。
      *
      * @param path      仓库内任意路径（空则用会话默认目录）

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, GitRepoProbe, GitPanelData, GitDiffData, GitActionResult, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, GitRepoProbe, GitPanelData, GitDiffData, GitCommitMessageResult, GitActionResult, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -610,6 +610,24 @@ export async function gitStageFiles(
 ): Promise<GitActionResult> {
   try {
     const { data } = await http.post<GitActionResult>('/git/stage', { sessionId, files, mode, path })
+    return data ?? { ok: false, error: '空回执' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '请求失败' }
+  }
+}
+
+/** 自动生成提交信息：后端读暂存区清单 + staged diff 让默认模型写一条中文 commit 信息。
+ *  模型思考关、只拿摘要，超时给 60s；失败回 ok=false 由界面提示，不抛错。 */
+export async function generateGitCommitMessage(
+  sessionId: string | undefined,
+  path?: string,
+): Promise<GitCommitMessageResult> {
+  try {
+    const { data } = await http.post<GitCommitMessageResult>(
+      '/git/commit-message',
+      { sessionId, path },
+      { timeout: 60_000 },
+    )
     return data ?? { ok: false, error: '空回执' }
   } catch (e) {
     return { ok: false, error: e instanceof Error ? e.message : '请求失败' }

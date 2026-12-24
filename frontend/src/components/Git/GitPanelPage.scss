@@ -670,6 +670,27 @@
   white-space: nowrap;
 }
 
+/* 提交信息标题行：标签在左、「自动生成」在右 */
+.git-modal__labelrow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.git-linkbtn--gen {
+  padding: 2px 10px;
+  border: 1px solid color-mix(in oklab, var(--color-primary) 26%, transparent);
+  border-radius: var(--radius-full);
+  background: color-mix(in oklab, var(--color-primary) 8%, transparent);
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.git-linkbtn--gen:hover:not(:disabled) {
+  background: var(--color-primary-light);
+  border-color: color-mix(in oklab, var(--color-primary) 38%, transparent);
+}
+
 .git-modal__label {
   font-size: var(--text-sm);
   font-weight: 500;
@@ -696,6 +717,7 @@
 .git-modal__actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--space-2);
   margin-top: var(--space-1);
 }
