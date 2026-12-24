@@ -257,7 +257,9 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         String confirmId = String.valueOf(confirmIdObj);
         boolean approve = "approve".equals(String.valueOf(actionObj));
         String operatorOpenId = data.getOperator() == null ? null : data.getOperator().getOpenId();
-        // 白名单校验：与入站消息同口径（小写比较）。空白名单 = 未配置，只放行 p2p
+        // 白名单校验：与入站消息同口径（小写比较）。空白名单 = 未配置 → 一律拒绝：
+        // 卡片回调拿不到 chat_type，无法区分单聊/群聊，放行等于让群内任何人都能批准危险操作。
+        // 用户须在「设置 → 渠道」配置 allowedSenderIds 后才能在飞书侧审批。
         FeishuSettings.Config cfg = settings.current();
         java.util.Set<String> allowed = new java.util.HashSet<>();
         for (String s : cfg.allowedSenderIds()) {
@@ -265,8 +267,7 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                 allowed.add(s.trim().toLowerCase());
             }
         }
-        if (!allowed.isEmpty() && (operatorOpenId == null
-                || !allowed.contains(operatorOpenId.toLowerCase()))) {
+        if (operatorOpenId == null || !allowed.contains(operatorOpenId.toLowerCase())) {
             log.warn("飞书卡片确认被拒：操作者不在白名单 openId={} confirmId={}",
                     mask(operatorOpenId), confirmId);
             return;
@@ -1169,7 +1170,7 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     }
 
     private static String mask(String appId) {
-        return appId.length() <= 6 ? "***" : appId.substring(0, 6) + "***";
+        return appId == null ? "null" : appId.length() <= 6 ? "***" : appId.substring(0, 6) + "***";
     }
 
     // ==================== CardKit 卡片传输（FeishuCardApi 实现，PLAN-FEISHU-STREAMING-CARD §3.6） ====================

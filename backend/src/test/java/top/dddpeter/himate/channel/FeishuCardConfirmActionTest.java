@@ -60,7 +60,7 @@ class FeishuCardConfirmActionTest {
     @Test
     void 回调解析value并settle批准() {
         FakeConfirmService cs = new FakeConfirmService();
-        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub());
+        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_user1")));
         channel.setConfirmService(cs);
         channel.onCardAction(event("sh-9", "approve", "ou_user1", "oc_chat"));
         assertEquals("sh-9", cs.settledId.get());
@@ -70,7 +70,7 @@ class FeishuCardConfirmActionTest {
     @Test
     void 回调解析value并settle拒绝() {
         FakeConfirmService cs = new FakeConfirmService();
-        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub());
+        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_user1")));
         channel.setConfirmService(cs);
         channel.onCardAction(event("sh-9", "reject", "ou_user1", "oc_chat"));
         assertEquals("sh-9", cs.settledId.get());
@@ -107,12 +107,23 @@ class FeishuCardConfirmActionTest {
     }
 
     @Test
-    void 空白名单放行单聊操作者() {
+    void 空白名单一律拒绝回执() {
         FakeConfirmService cs = new FakeConfirmService();
         FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub());
         channel.setConfirmService(cs);
         channel.onCardAction(event("sh-9", "approve", "ou_user1", "oc_chat"));
-        assertEquals("sh-9", cs.settledId.get());
+        assertNull(cs.settledId.get(), "未配置白名单时不得放行任何卡片回执");
+    }
+
+    @Test
+    void operator缺失不崩且拒绝回执() {
+        FakeConfirmService cs = new FakeConfirmService();
+        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_allowed")));
+        channel.setConfirmService(cs);
+        P2CardActionTrigger ev = event("sh-9", "approve", "ou_allowed", "oc_chat");
+        ev.getEvent().setOperator(null);
+        channel.onCardAction(ev);
+        assertNull(cs.settledId.get(), "operator 缺失不得放行");
     }
 
     // ==================== 辅助 ====================
