@@ -35,11 +35,23 @@ export function sanitizeSvg(code: string): string {
   return code
     .replace(/<script[\s\S]*?<\/script>/gi, '')
     .replace(/<script[^>]*\/?>/gi, '')
-    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    // foreignObject 可内嵌任意 HTML（iframe/javascript: 链接），SVG 预览不需要它，
+    // 连同内部内容整体移除——逐属性剥 src 堵不住其内的全部 HTML 面。
+    .replace(/<foreignObject[\s\S]*?<\/foreignObject>/gi, '')
+    .replace(/<foreignObject[^>]*\/?>/gi, '')
+    // iframe/object/embed 在 SVG 命名空间下本不渲染，但残留标签是纵深防御缺口
+    // （一旦将来引入 foreignObject 或浏览器放宽解析即成执行面），一并整元素移除。
+    .replace(/<(iframe|object|embed)\b[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(iframe|object|embed)\b[^>]*\/?>/gi, '')
+    // 属性前分隔符：[\\s/] 而非仅 \\s——HTML5 允许 `<svg/onload=...>` 用斜杠作分隔符，
+    // 只判空白时该写法原样放行（2026-12-23 实测绕过）。
+    .replace(/[\s/]on\w+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
     // 带值捕获（评审 S1）：旧正则只匹配引号形式，`href=javascript:alert(1)` 无引号
-    // 写法可绕过；data: 一并剥（data:text/html 可内嵌脚本），data:image/ 放行
+    // 写法可绕过；data: 一并剥（data:text/html 可内嵌脚本），data:image/ 放行。
+    // src 同列（2026-12-23 实测）：`<iframe src="javascript:...">`、`<image src=...>`
+    // 都是脚本执行面，只判 href 时放行。
     .replace(
-      /(href|xlink:href)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
+      /(href|xlink:href|src)\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
       (m, _attr: string, raw: string) => (isScriptUrl(normalizeUrlVal(raw)) ? '' : m),
     )
     // <animate|set attributeName=href> 在动画/永久赋值里换 href（评审 S1 + 复审黄：
