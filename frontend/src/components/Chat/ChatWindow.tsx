@@ -44,11 +44,12 @@ export default function ChatWindow() {
   const sessionId = useChatStore((s) => s.sessionId)
   const presenceCounts = useChatStore((s) => s.presenceCounts)
   const compactions = useChatStore((s) => s.compactions)
+  const pendingOutbox = useChatStore((s) => s.pendingOutbox)
   const planNotices = useChatStore((s) => s.planNotices)
   const { refreshActiveStreams, refreshPresence } = useChatStore(
     useShallow((s) => ({ refreshActiveStreams: s.refreshActiveStreams, refreshPresence: s.refreshPresence })),
   )
-  const { streamChat } = useSSE()
+  const { streamChat, isBusyBackingOff } = useSSE()
   // 登录通过后才挂载：补拉服务端历史会话（store 创建于登录页时首拉没有 token，401 空列表）
   useEffect(() => {
     void useChatStore.getState().syncFromServer()
@@ -108,7 +109,9 @@ export default function ChatWindow() {
       // 多会话并排时第一个 busy 会话饥饿后面所有会话）
       const stillStreaming = st.activeStreams.some((s) => s.sessionId === sid && !s.closing)
       const localBusy = (st.busySessions[sid] ?? 0) > 0
-      if (stillStreaming || localBusy || sent) continue
+      // 撞锁退避中（SESSION_BUSY 后 3s 内）：不出箱——出箱必再撞锁，白打一次请求
+      // 且 setProcessing 翻转闪屏（2026-12-24 排队闪屏修复）
+      if (stillStreaming || localBusy || sent || isBusyBackingOff(sid)) continue
       const head = st.dequeueOutbox(sid)
       if (head) {
         if (head.clientUserMessageId) {
@@ -282,8 +285,15 @@ export default function ChatWindow() {
   const compaction = compactions[sessionId]
   // 「压缩中」带兜底过期：进度事件丢失时不让提示一直挂着
   const compactionStale = !!compaction && Date.now() - compaction.receivedAt > COMPACTION_TTL_MS
+  // 排队态（PLAN-SESSION-BUSY-QUEUE UI）：本会话发件箱非空 = 有消息在等锁，状态恒定不随
+  // 出箱探测翻转——pendingOutbox 只在入箱/出箱成功时变化，probe 撞锁重入不触发（同 id 去重）
+  const queuedCount = pendingOutbox[sessionId]?.length ?? 0
   let statusText = busy ? (isViewer ? '正在观看 · 另一端生成中' : '正在思考...') : '在线'
   let statusTitle = isViewer && busy ? '该会话正在另一端（其他窗口/浏览器）生成，本端只读观看；可随时停止' : ''
+  if (queuedCount > 0) {
+    statusText = `正在排队…（${queuedCount} 条待发）`
+    statusTitle = '上一条回复还在生成，已发送的消息在队列中等待，收尾后自动发出'
+  }
   if (compaction && !compactionStale) {
     if (compaction.type === 'compacting') {
       statusText = '正在压缩上下文…'

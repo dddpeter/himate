@@ -56,6 +56,7 @@ export default function InputArea() {
   const activeStreams = useChatStore((s) => s.activeStreams)
   const dismissedStreams = useChatStore((s) => s.dismissedStreams)
   const busySessions = useChatStore((s) => s.busySessions)
+  const queuedCount = useChatStore((s) => s.pendingOutbox[s.sessionId]?.length ?? 0)
   const sessionModels = useChatStore((s) => s.sessionModels)
   const sessionEfforts = useChatStore((s) => s.sessionEfforts)
   const sessionChatModes = useChatStore((s) => s.sessionChatModes)
@@ -809,6 +810,15 @@ export default function InputArea() {
               <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}><Icon.X /></button>
             </span>
           ))}
+        </div>
+      )}
+
+      {/* 排队态提示：本会话有消息在发件箱等锁。pendingOutbox 只在入箱/出箱成功时变化，
+          撞锁探测不翻转——胶囊稳定显示不闪（2026-12-24 排队闪屏修复配套） */}
+      {queuedCount > 0 && (
+        <div className="input-area__watching input-area__queued" role="status">
+          <Icon.Hourglass />
+          <span>正在排队 · {queuedCount} 条待发</span>
         </div>
       )}
 

@@ -58,6 +58,9 @@ export function useSSE() {
   const abortRefs = useRef<Map<string, AbortController>>(new Map())
   // streamChat 的最新引用（供观看模式结束后在回调内部重发）
   const streamChatRef = useRef<(req: ChatRequest, targetSid?: string) => Promise<void>>()
+  // 撞锁退避时刻表（2026-12-24 排队闪屏修复）：SESSION_BUSY 时记 now+3s，drainOutbox
+  // 出箱前查表——未到时刻不出箱，防出箱→撞锁→重入箱→1s probe 再出箱的每秒请求风暴
+  const busyRetryAtRef = useRef<Map<string, number>>(new Map())
 
   /** 取消正在进行的 SSE 请求：会话在跑时取消当前会话的流，否则取消所有（兜底）。
    *  只 abort 不摘 map——所有权清理由 streamChat/watchSession 的 finally 负责，
@@ -502,6 +505,10 @@ export function useSSE() {
           // 瞬态而非终态错误，气泡由 streamChat 侧收尾统一处理（dropMessage + 转可见排队）；
           // 此处只置 errored 防流关闭兜底给气泡填 EMPTY_REPLY，也不走自动续跑（不属于其范畴）
           if (payload.code === 'SESSION_BUSY') {
+            // 撞锁退避（2026-12-24 排队闪屏修复）：出箱重发再撞锁说明服务端锁未放，
+            // 立即重入箱会被 1s probe 再出箱→POST→再撞锁，每秒一轮请求风暴；且每轮
+            // setProcessing 翻转驱动输入区/状态栏闪屏。记录撞锁时刻，出箱守卫据此退避
+            busyRetryAtRef.current.set(sid, Date.now() + 3_000)
             onBusyStopped?.()
             break
           }
@@ -884,5 +891,11 @@ export function useSSE() {
   )
 
   streamChatRef.current = streamChat
-  return { streamChat, watchSession, abort, enqueueQueued }
+  /** 出箱守卫查询：该会话是否处于撞锁退避期（SESSION_BUSY 后 3s 内不出箱） */
+  const isBusyBackingOff = useCallback((sid: string) => {
+    const at = busyRetryAtRef.current.get(sid)
+    return at !== undefined && Date.now() < at
+  }, [])
+
+  return { streamChat, watchSession, abort, enqueueQueued, isBusyBackingOff }
 }
