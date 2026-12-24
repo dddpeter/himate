@@ -10,13 +10,85 @@ const http = axios.create({
 /** 本窗口 clientId（X-Client-Id 头，PLAN-MULTI-CLIENT-SESSION R2）：惰性生成并持久化，
  *  多端并发模型里作为「发起端 owner」身份凭证。存 sessionStorage：同一浏览器开多个
  *  窗口/标签各自独立身份（跨设备 + 跨窗口都唯一），窗口互为观看端走 owner 收口。 */
+/** 窗口注册表（复制标签页身份分裂，2026-12-24）：
+ *  localStorage 键 himate.cid-registry，windowToken → { cid, ts }。
+ *  每窗口加载时生成唯一 windowToken（仅本页内存），心跳每秒刷新 ts；
+ *  载入时发现「同 clientId 的他人新鲜条目」= 复制标签页（sessionStorage 被整份
+ *  拷贝），强制换新 clientId。localStorage 同步可读，模块加载期即可判定。 */
+const CID_REGISTRY_KEY = 'himate.cid-registry'
+const CID_HEARTBEAT_MS = 1_000
+const CID_STALE_MS = 3_000
+const windowToken = crypto.randomUUID()
+
+type RegistryEntry = { cid: string; ts: number }
+
+function readRegistry(): Record<string, RegistryEntry> {
+  try {
+    return JSON.parse(localStorage.getItem(CID_REGISTRY_KEY) ?? '{}') as Record<string, RegistryEntry>
+  } catch {
+    return {}
+  }
+}
+
+function writeRegistry(reg: Record<string, RegistryEntry>) {
+  try {
+    localStorage.setItem(CID_REGISTRY_KEY, JSON.stringify(reg))
+  } catch { /* 私隐模式等写失败：退化为不注册，最多丢分裂能力不丢功能 */ }
+}
+
+/** 心跳：刷新本窗口条目 + 清理 3s 无心跳的死窗口条目（防注册表无限膨胀） */
+function heartbeat() {
+  const reg = readRegistry()
+  const now = Date.now()
+  const next: Record<string, RegistryEntry> = {}
+  for (const [tok, e] of Object.entries(reg)) {
+    if (tok === windowToken) continue // 本窗口稍后统一写
+    if (now - e.ts > CID_STALE_MS) continue // 死窗口
+    next[tok] = e
+  }
+  // 读缓存而非调 getClientId：getClientId 尾部调 heartbeat → heartbeat 再调 getClientId
+  // 是互递归（2026-12-24 栈溢出实测）。首帧由 getClientId 首调先写缓存再首次心跳
+  if (!cachedId) return // getClientId 尚未被调用（理论不可达：setInterval 首跳晚于模块加载期的拦截器首调，保守守卫）
+  next[windowToken] = { cid: cachedId, ts: now }
+  writeRegistry(next)
+}
+
+let cachedId: string | null = null
+
 export function getClientId(): string {
+  if (cachedId) return cachedId
   let id = sessionStorage.getItem('himate.clientId')
   if (!id) {
     id = crypto.randomUUID()
     sessionStorage.setItem('himate.clientId', id)
+  } else {
+    // 复制标签页检测：sessionStorage 被整份拷贝 → 两窗口同 clientId → isViewer
+    // 判定（ownerId !== getClientId）永远 false，观看提示/侧栏动效/插话 owner 语义
+    // 全失效。发现同 id 的其他存活窗口（新鲜心跳）时换新 id，各窗口独立身份
+    const now = Date.now()
+    const duplicate = Object.entries(readRegistry())
+      .some(([tok, e]) => tok !== windowToken && e.cid === id && now - e.ts <= CID_STALE_MS)
+    if (duplicate) {
+      id = crypto.randomUUID()
+      sessionStorage.setItem('himate.clientId', id)
+    }
   }
+  // 注册表由心跳维护（首次即写一条，供后续复制窗口探测）；缓存先行，防 heartbeat 回读
+  cachedId = id
+  heartbeat()
   return id
+}
+
+if (typeof window !== 'undefined' && typeof setInterval === 'function') {
+  setInterval(heartbeat, CID_HEARTBEAT_MS)
+  window.addEventListener('pagehide', () => {
+    // 关窗即摘条目：不必等 3s 过期（多窗口频繁开关的注册表噪声更小）
+    try {
+      const reg = readRegistry()
+      delete reg[windowToken]
+      writeRegistry(reg)
+    } catch { /* 忽略：心跳过期兜底 */ }
+  })
 }
 
 /** token 存取（AuthGate 持久化在 localStorage，这里只读）。
