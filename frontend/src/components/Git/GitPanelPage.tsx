@@ -26,8 +26,14 @@ import './GitPanelPage.scss'
 interface Props {
   /** 当前会话 id：后端据此解析项目目录（未归属项目时用全局默认） */
   sessionId?: string
-  onToggleSidebar: () => void
-  sidebarToggleLabel: string
+  /** 嵌入右侧 dock 的紧凑形态：去页头/装饰线、分组降级为标题行 + 分隔线、圆角只剩两层。
+   *  整页形态（默认）一行未改——diff 在窄栏里几乎不可读，整页仍作为「展开」出口保留。 */
+  embedded?: boolean
+  /** 整页形态的侧栏开关（embedded 形态不需要） */
+  onToggleSidebar?: () => void
+  sidebarToggleLabel?: string
+  /** embedded 形态的「展开到整页」出口 */
+  onExpand?: () => void
 }
 
 /** 文件状态字母 → 语义类名（着色用）：增绿、删红、改琥珀、其余中性。 */
@@ -61,7 +67,13 @@ function dirName(path: string): string {
   return i > 0 ? path.slice(0, i + 1) : ''
 }
 
-export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggleLabel }: Props) {
+export default function GitPanelPage({
+  sessionId,
+  embedded = false,
+  onToggleSidebar,
+  sidebarToggleLabel,
+  onExpand,
+}: Props) {
   const [panel, setPanel] = useState<GitPanelData | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -190,6 +202,24 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
     paths.length > 0 && paths.every((p) => checked.has(`${group}:${p}`))
 
   /**
+   * 反选：组内已勾选的取消、未勾选的勾上。
+   *
+   * <p>只在该组文件集合内翻转，集合外的选择（另一组、已消失的文件）原样保留——
+   * 反选是「把这批文件倒过来」，不是「清空重来」。
+   */
+  const invertCheck = (group: 'staged' | 'unstaged', paths: string[]) => {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const p of paths) {
+        const key = `${group}:${p}`
+        if (next.has(key)) next.delete(key)
+        else next.add(key)
+      }
+      return next
+    })
+  }
+
+  /**
    * 点开文件才拉 diff：同一文件再点收起。scope 由它所在的分组决定。
    *
    * <p>响应必须对号入座：连点两个文件时，先发的请求可能后到，直接 setDiffData 会让 A 的内容
@@ -307,7 +337,63 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
 
   // ==================== 渲染 ====================
 
-  const header = (
+  const header = embedded ? (
+    /* embedded：dock 已有视图切换段，这里只留一排动作，不再重复标题与侧栏开关 */
+    <header className="git-page__header git-page__header--embedded">
+      <span className="git-page__embedded-label" data-tip={panel?.repoPath}>
+        {panel?.branch || (loading ? '读取中…' : 'Git')}
+      </span>
+      <div className="git-page__actions">
+        <button
+          type="button"
+          className={`git-iconbtn${loading ? ' git-iconbtn--busy' : ''}`}
+          onClick={() => void load()}
+          disabled={loading}
+          title="刷新仓库状态"
+          aria-label="刷新仓库状态"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M21 12a9 9 0 1 1-2.6-6.4" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+        {onExpand && (
+          <button
+            type="button"
+            className="git-iconbtn"
+            onClick={onExpand}
+            title="展开到整页"
+            aria-label="展开到整页"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M9 4H4v5" />
+              <path d="M15 20h5v-5" />
+              <path d="M20 9V4h-5" />
+              <path d="M4 15v5h5" />
+            </svg>
+          </button>
+        )}
+        <button
+          type="button"
+          className="git-btn"
+          onClick={() => setModal('push')}
+          disabled={!panel?.ok || !panel?.branch}
+          data-tip={!panel?.branch ? '游离 HEAD 或未读到分支' : '推送当前分支'}
+        >
+          推送{panel?.ahead ? ` ↑${panel.ahead}` : ''}
+        </button>
+        <button
+          type="button"
+          className="git-btn git-btn--primary"
+          onClick={() => setModal('commit')}
+          disabled={stagedCount === 0}
+          data-tip={stagedCount === 0 ? '暂存区为空' : '提交暂存区'}
+        >
+          提交{stagedCount > 0 ? ` (${stagedCount})` : ''}
+        </button>
+      </div>
+    </header>
+  ) : (
     <>
       <header className="git-page__header">
         <button
@@ -361,7 +447,7 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
   )
 
   return (
-    <div className="git-page">
+    <div className={`git-page${embedded ? ' git-page--embedded' : ''}`}>
       {header}
 
       <div className="git-page__body">
@@ -458,6 +544,13 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
                         </button>
                         <button
                           type="button"
+                          className="git-linkbtn"
+                          onClick={() => invertCheck('staged', panel.staged.map((f) => f.path))}
+                        >
+                          反选
+                        </button>
+                        <button
+                          type="button"
                           className="git-linkbtn git-linkbtn--strong"
                           onClick={() => applyStage('unstage')}
                           disabled={busy || checkedIn('staged') === 0}
@@ -502,6 +595,13 @@ export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggle
                           }
                         >
                           {allChecked('unstaged', workingFiles.map((f) => f.path)) ? '取消全选' : '全选'}
+                        </button>
+                        <button
+                          type="button"
+                          className="git-linkbtn"
+                          onClick={() => invertCheck('unstaged', workingFiles.map((f) => f.path))}
+                        >
+                          反选
                         </button>
                         <button
                           type="button"

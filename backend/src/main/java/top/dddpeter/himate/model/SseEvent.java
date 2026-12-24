@@ -213,6 +213,19 @@ public final class SseEvent {
         return of("done", Map.of("sessionId", sessionId));
     }
 
+    /**
+     * 流结束（用户叫停）：{@code stopped=true} 让所有订阅端落「用户已终止」语义。
+     * 叫停事件不能缺——订阅端没有终态信号时会把空正文渲染成「(回复为空)」空气泡。
+     */
+    public static SseEmitter.SseEventBuilder done(String sessionId, boolean stopped) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("sessionId", sessionId);
+        if (stopped) {
+            data.put("stopped", true);
+        }
+        return of("done", data);
+    }
+
     /** 错误事件（带类型化错误码，前端按 code 区分提示与重试策略）。 */
     public static SseEmitter.SseEventBuilder error(String message) {
         return error(message, "INTERNAL");

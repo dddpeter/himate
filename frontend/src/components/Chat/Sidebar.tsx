@@ -1,7 +1,7 @@
 import { useCallback, useEffect, memo, useReducer, useMemo, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { useChatStore, getSessionMessageStats, visibleActiveStreams, type SessionMeta } from '../../stores/chatStore'
-import { useUiStore } from '../../stores/uiStore'
+import { useUiStore, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
 import { sortSessionsByCreated } from '../../utils/sessionOrder'
 import ProjectDialog from './ProjectDialog'
@@ -494,6 +494,8 @@ interface SidebarProps {
   /** rail 态点击 logo 展开 */
   onExpand?: () => void
   onToggle?: () => void
+  /** 是否允许拖拽调宽（窄屏覆盖层不给：那里固定 260px，拉了也没意义） */
+  resizable?: boolean
 }
 
 /** 项目分区折叠状态的 localStorage 键 */
@@ -735,7 +737,7 @@ function readCollapsedProjects(): Set<string> {
 }
 
 /** 左侧边栏: 品牌区 + 新会话 + 项目分组会话列表 + 场景中心 + 底部；rail 态收成 64px icon 栏。 */
-export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
+export default function Sidebar({ collapsed, rail, onExpand, resizable = false }: SidebarProps) {
   // 逐字段 selector（rerender-derived-state）：messages 逐 token 变化不该重渲染侧栏——
   // 这里每次重渲染都要 O(n) 分组排序，流式期间纯白跑。动作引用稳定，shallow 合并一条。
   const sessionId = useChatStore((s) => s.sessionId)
@@ -849,6 +851,7 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
   // 主区当前视图：点亮「场景中心」导航项（宽栏/rail 共用）
   const view = useUiStore((s) => s.view)
   const setView = useUiStore((s) => s.setView)
+  const sidebarWidth = useUiStore((s) => s.sidebarWidth)
   // 聊天视图下的归属指示：草稿（没发过消息）=新会话、无归属会话=历史会话、项目会话=项目。
   // 仅在聊天视图点亮——停在场景中心页时只亮「场景中心」
   const onDraft = view === 'chat' && draft?.id === sessionId
@@ -1356,8 +1359,62 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
     setDialogOpen(true)
   }
 
+  // ===== 拖拽调宽（宽栏 only）：move 直写 DOM 不重渲染侧栏树，up 才落 store =====
+  // 侧栏每重渲染都要 O(n) 分组排序，拖拽期间逐帧 setState 会让列表明显卡顿
+  const asideRef = useRef<HTMLElement | null>(null)
+
+  const onResizeStart = (e: React.PointerEvent) => {
+    if (!resizable || rail || collapsed) return
+    e.preventDefault()
+    const el = asideRef.current
+    if (!el) return
+    el.setAttribute('data-sidebar-resizing', 'true')
+    const startX = e.clientX
+    const startW = el.getBoundingClientRect().width
+    const onMove = (ev: PointerEvent) => {
+      const w = Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, startW + (ev.clientX - startX)))
+      el.style.width = `${w}px`
+    }
+    const cleanup = () => {
+      el.removeAttribute('data-sidebar-resizing')
+      window.removeEventListener('pointermove', onMove)
+      window.removeEventListener('pointerup', onUp)
+      window.removeEventListener('pointercancel', onCancel)
+    }
+    // 触摸/系统打断时也清理监听，避免悬挂到下一次 pointerup
+    const onCancel = () => cleanup()
+    const onUp = () => {
+      cleanup()
+      const w = el.getBoundingClientRect().width
+      // state 与 DOM 存同一钳制值：下次拖拽从落库值起算，不会读回未钳制的中间态
+      useUiStore.getState().setSidebarWidth(w)
+      el.style.width = `${useUiStore.getState().sidebarWidth}px`
+    }
+    window.addEventListener('pointermove', onMove)
+    window.addEventListener('pointerup', onUp)
+    window.addEventListener('pointercancel', onCancel)
+  }
+
   return (
-    <aside className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''} ${rail ? 'sidebar--rail' : ''}`}>
+    <aside
+      ref={asideRef}
+      className={`sidebar ${collapsed ? 'sidebar--collapsed' : ''} ${rail ? 'sidebar--rail' : ''}`}
+      /* 收起态（.sidebar--collapsed 60px）由 CSS 定宽，这里不能再给内联宽度——
+         内联样式优先级高于类选择器，会给 60px 强行套上拖拽宽度，收起等于没收起 */
+      style={resizable && !rail && !collapsed ? { width: sidebarWidth } : undefined}
+    >
+      {resizable && !rail && !collapsed && (
+        <div
+          className="sidebar__resizer"
+          onPointerDown={onResizeStart}
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整侧边栏宽度"
+          aria-valuemin={SIDEBAR_WIDTH_MIN}
+          aria-valuemax={SIDEBAR_WIDTH_MAX}
+          aria-valuenow={sidebarWidth}
+        />
+      )}
       {/* 品牌区：rail 态下 logo 即「展开」按钮 */}
       <div className="sidebar__brand">
         {rail ? (

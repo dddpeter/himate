@@ -746,3 +746,75 @@
     margin-left: 0;
   }
 }
+
+/* ==================== embedded：嵌进右侧 dock 的紧凑形态 ====================
+ * 窄栏里圆角会套娃（dock 外壳 → 分组卡 → 文件行 → diff 块共四层），只保留两层：
+ * dock 外壳与 diff 块；分组降级为「标题行 + 分隔线」，不再有独立底与描边。
+ * 整页形态不受影响——diff 仍需整页宽度，那是「展开到整页」的出口。 */
+
+.git-page--embedded {
+  padding: 0;
+  gap: 0;
+}
+
+.git-page--embedded .git-page__header {
+  padding: var(--space-2) var(--space-3);
+  gap: var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.git-page--embedded .git-page__embedded-label {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  max-width: 45%;
+}
+
+.git-page--embedded .git-page__body {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  gap: var(--space-2);
+}
+
+/* 仓库概览：窄栏里只留数字，路径让位（hover 看 title） */
+.git-page--embedded .git-overview {
+  padding: var(--space-2);
+  border-radius: 0;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  gap: var(--space-1);
+}
+
+.git-page--embedded .git-branch__path {
+  display: none;
+}
+
+/* 分组：去卡化，退化成分隔的区块 */
+.git-page--embedded .git-section {
+  border-radius: 0;
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--color-border);
+  margin: 0;
+}
+
+.git-page--embedded .git-section:last-child {
+  border-bottom: none;
+}
+
+.git-page--embedded .git-section__head {
+  padding: var(--space-2) 0;
+  background: none;
+  border-bottom: none;
+}
+
+/* 第二层圆角：只留给 diff 块本身 */
+.git-page--embedded .git-diff {
+  border-radius: var(--radius-sm);
+  max-height: 42vh;
+}
+

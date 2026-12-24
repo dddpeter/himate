@@ -162,10 +162,12 @@ function Stats({ topics, switches, totalTurns, cpCount }: {
  * 每段主题的宽度按覆盖轮数分配，让「一个主题聊了很久」在视觉上真的更长。
  * 记忆压缩检查点按发生时刻归入对应主题段，点开可看归档原文；主题段可一键定位回聊天里那一轮。
  */
-export default function TopicTimeline({ open, sessionId, onClose }: {
+export default function TopicTimeline({ open, sessionId, onClose, variant = 'drawer' }: {
   open: boolean
   sessionId: string
   onClose: () => void
+  /** drawer：独立遮罩抽屉；dock：嵌在右侧面板里（不叠遮罩、不抢 Esc、自己滚） */
+  variant?: 'drawer' | 'dock'
 }) {
   const [topics, setTopics] = useState<SessionTopic[]>([])
   const [checkpoints, setCheckpoints] = useState<MemoryCheckpoint[]>([])
@@ -196,13 +198,13 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
     return () => { cancelled = true }
   }, [open, sessionId])
 
-  // Esc 关闭（与其它抽屉一致）
+  // Esc 关闭（与其它抽屉一致）；dock 形态不抢 Esc——右栏里按 Esc 去关整个面板是意外行为
   useEffect(() => {
-    if (!open) return
+    if (!open || variant === 'dock') return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [open, onClose])
+  }, [open, onClose, variant])
 
   if (!open) return null
 
@@ -236,7 +238,8 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
       if (el) {
         el.scrollIntoView({ block: 'center', behavior: 'smooth' })
         setJumpHint('')
-        onClose()
+        // dock 形态下时间轴是常驻面板，定位后不收面板，方便连着看下一段
+        if (variant === 'drawer') onClose()
       } else {
         setJumpHint(`第 ${t.startTurn} 轮消息较早、当前未加载——把消息列表上滑加载更早消息后再点定位`)
       }
@@ -261,22 +264,9 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
     />
   )
 
-  return (
-    <div
-      className="topic-backdrop"
-      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
-    >
-      <aside className="topic-drawer" role="dialog" aria-modal="true" aria-label="对话主题变化">
-        <div className="topic-drawer__head">
-          <span className="topic-drawer__title">对话主题变化</span>
-          <button type="button" className="topic-drawer__close" onClick={onClose} aria-label="关闭">
-            <Icon.X />
-          </button>
-        </div>
-
-        {loading ? (
-          <p className="topic-drawer__hint">读取中…</p>
-        ) : topics.length === 0 && checkpoints.length === 0 ? (
+  const content = loading ? (
+    <p className="topic-drawer__hint">读取中…</p>
+  ) : topics.length === 0 && checkpoints.length === 0 ? (
           <div className="topic-empty">
             <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
               <path d="M3 12h4l3-8 4 16 3-8h4" />
@@ -367,7 +357,26 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
               话题由每轮结束后的自动判断得出；压缩归档来自上下文整理时的检查点，点开可看原文。
             </p>
           </>
-        )}
+        )
+
+  // dock 形态：右栏已是容器，不再叠遮罩与标题栏（视图切换段已表明这是「话题」），也不做 dialog 语义
+  if (variant === 'dock') {
+    return <div className="topic-dock">{content}</div>
+  }
+
+  return (
+    <div
+      className="topic-backdrop"
+      onMouseDown={(e) => { if (e.target === e.currentTarget) onClose() }}
+    >
+      <aside className="topic-drawer" role="dialog" aria-modal="true" aria-label="对话话题变化">
+        <div className="topic-drawer__head">
+          <span className="topic-drawer__title">对话话题变化</span>
+          <button type="button" className="topic-drawer__close" onClick={onClose} aria-label="关闭">
+            <Icon.X />
+          </button>
+        </div>
+        {content}
       </aside>
     </div>
   )

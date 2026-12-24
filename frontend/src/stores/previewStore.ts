@@ -10,6 +10,10 @@ import { create } from 'zustand'
 
 export type DockMode = 'right' | 'bottom'
 
+/** dock 视图：文件预览 / Git 面板 / 话题轨迹。三者共用同一块右栏，一次只显示一个。
+ *  刻意不做成 tab 的一种：tab 条语义是「同一事物的多个实例」，文件是内容、另两个是工具视图。 */
+export type DockView = 'files' | 'git' | 'topic'
+
 export interface DockTab {
   /** tab 唯一标识：直接用路径（同文件只开一个 tab 的去重键） */
   id: string
@@ -79,6 +83,8 @@ function readSourceWrap(): boolean {
 interface PreviewState {
   /** dock 面板是否展开（收起不清 tab） */
   open: boolean
+  /** 当前视图（不持久化：刷新回 files，与终端面板同一取向） */
+  dockView: DockView
   tabs: DockTab[]
   activeTabId: string | null
   dockMode: DockMode
@@ -87,6 +93,10 @@ interface PreviewState {
   /** 源码视图自动换行（渲染/源码切换与 text 类共用，localStorage 持久化） */
   sourceWrap: boolean
   openFilePreview: (path: string, filename?: string) => void
+  /** 切视图（文件 / Git / 话题）；不改变 open，由调用方决定要不要开面板 */
+  setDockView: (v: DockView) => void
+  /** 顶栏入口：展开面板并切到指定工具视图（git / topic），不碰文件 tab */
+  openDockView: (v: Exclude<DockView, 'files'>) => void
   closeTab: (id: string) => void
   setActiveTab: (id: string) => void
   /** 收起面板（tab 保留，keep-alive 不卸载） */
@@ -104,6 +114,7 @@ interface PreviewState {
 
 export const usePreviewStore = create<PreviewState>((set, get) => ({
   open: false,
+  dockView: 'files',
   tabs: [],
   activeTabId: null,
   dockMode: readDockMode(),
@@ -113,15 +124,19 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     const name = filename || path.split(/[\\/]/).pop() || path
     const existing = get().tabs.find((t) => t.id === path)
     if (existing) {
-      set({ open: true, activeTabId: existing.id })
+      // 开文件即回到文件视图：从 Git/话题里点开文件卡，不该出现「点了没反应」
+      set({ open: true, dockView: 'files', activeTabId: existing.id })
       return
     }
     set((s) => ({
       open: true,
+      dockView: 'files',
       tabs: [...s.tabs, { id: path, path, filename: name }],
       activeTabId: path,
     }))
   },
+  setDockView: (v) => set({ dockView: v }),
+  openDockView: (v) => set({ open: true, dockView: v }),
   closeTab: (id) =>
     set((s) => {
       const tabs = s.tabs.filter((t) => t.id !== id)
@@ -169,10 +184,15 @@ export const usePreviewStore = create<PreviewState>((set, get) => ({
     const s = get()
     writeViewSnapshot(sessionId, s)
   },
-  clearTabs: () => set({ open: false, tabs: [], activeTabId: null }),
+  clearTabs: () => set({ open: false, dockView: 'files', tabs: [], activeTabId: null }),
 }))
 
 /** 全局入口：事件处理器/工具卡直接调用，不经过 hook。 */
 export function openFilePreview(path: string, filename?: string): void {
   usePreviewStore.getState().openFilePreview(path, filename)
+}
+
+/** 全局入口：顶栏图标直接调用，展开右栏并切到工具视图。 */
+export function openDockView(v: Exclude<DockView, 'files'>): void {
+  usePreviewStore.getState().openDockView(v)
 }

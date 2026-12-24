@@ -8,6 +8,22 @@ export type MainView = 'chat' | 'scenes' | 'stats' | 'git' | 'settings'
 /** 桌面侧栏宽度偏好：'wide'（宽栏，出厂默认）| 'rail'（窄 icon 栏）；窄屏覆盖层不受其影响 */
 export type SidebarMode = 'rail' | 'wide'
 
+/** 宽栏可拖拽调宽的边界：下限保证会话标题不被迫挤成两行截断，上限 500px 留住聊天区 */
+export const SIDEBAR_WIDTH_MIN = 240
+export const SIDEBAR_WIDTH_MAX = 500
+export const SIDEBAR_WIDTH_DEFAULT = 340
+
+const SIDEBAR_WIDTH_KEY = 'himate:sidebar-width'
+
+function readSidebarWidth(): number {
+  try {
+    const n = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY))
+    return Number.isFinite(n) && n >= SIDEBAR_WIDTH_MIN && n <= SIDEBAR_WIDTH_MAX ? n : SIDEBAR_WIDTH_DEFAULT
+  } catch {
+    return SIDEBAR_WIDTH_DEFAULT
+  }
+}
+
 /** 沿用旧版 ChatWindow 的存储键与裸字符串写入格式（非 JSON）：显式切换过的用户选择必须保留 */
 const SIDEBAR_MODE_KEY = 'himate-sidebar-mode'
 
@@ -97,6 +113,9 @@ interface UiState {
   sidebarMode: SidebarMode
   /** 切换即持久化（下次启动恢复），设置页与顶栏切换键共用 */
   setSidebarMode: (mode: SidebarMode) => void
+  /** 宽栏拖拽后的宽度（px，持久化；rail/收起/窄屏覆盖层各走自己的 CSS 宽度，不吃这个值） */
+  sidebarWidth: number
+  setSidebarWidth: (px: number) => void
   /** 「从此处编辑」：待回填输入框的消息文本（nonce 保证重复点击同一文本也能再次触发）。
    *  replace=true 时替换输入框现有内容（快捷提示词推荐用），否则追加（「从此处编辑」沿用旧行为） */
   composerEdit: { text: string; nonce: number; replace?: boolean } | null
@@ -136,6 +155,12 @@ export const useUiStore = create<UiState>((set) => ({
   setSidebarMode: (mode) => {
     try { localStorage.setItem(SIDEBAR_MODE_KEY, mode) } catch { /* ignore */ }
     set({ sidebarMode: mode })
+  },
+  sidebarWidth: readSidebarWidth(),
+  setSidebarWidth: (px) => {
+    const v = Math.min(SIDEBAR_WIDTH_MAX, Math.max(SIDEBAR_WIDTH_MIN, Math.round(px)))
+    try { localStorage.setItem(SIDEBAR_WIDTH_KEY, String(v)) } catch { /* ignore */ }
+    set({ sidebarWidth: v })
   },
   composerEdit: null,
   requestComposerEdit: (text, replace) => set({ composerEdit: { text, nonce: Date.now(), replace: !!replace } }),

@@ -402,7 +402,9 @@ export function useSSE() {
         }
         case 'done':
           applySplit(true)
-          updateMessage(ids.assistantId, { isStreaming: false }, sid)
+          // 用户叫停也走 done（带 stopped 标记）：completeAll 只关连接、订阅端没有终态信号时
+          // 会被当成正常结束，空正文渲染成「(回复为空)」空气泡——这里统一落终止语义
+          updateMessage(ids.assistantId, payload.stopped ? { isStreaming: false, stopped: true } : { isStreaming: false }, sid)
           // 回合结束 → 异步要「快捷提示词」推荐（失败静默；观看端不要，避免重复请求）。
           // isAborted 排除：用户叫停与 done 有竞态窗（停止信号已置位而 done 先到），
           // 此时该回合实为 stopped，不该再花一次 LLM 调用、也不该冒推荐条
@@ -690,7 +692,14 @@ export function useSSE() {
           updateMessage(ids.assistantId, { isStreaming: true }, targetSessionId)
         }, () => controller.signal.aborted)
       } catch (err) {
-        if (!(err instanceof DOMException && err.name === 'AbortError') && ids.assistantId) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          // 观看端点停止：abort() 掐的是本端 watch 控制器（服务端同步被叫停）。此前这里直接
+          // 跳过，影子气泡的 isStreaming 永远是 true——loading 图标挂死不收（2026-12-25 实测）。
+          // 与发起端 AbortError 分支同口径：已发生的思考/工具保留，气泡标终止态
+          if (ids.assistantId) {
+            updateMessage(ids.assistantId, { isStreaming: false, stopped: true }, targetSessionId)
+          }
+        } else if (ids.assistantId) {
           updateMessage(ids.assistantId, { isStreaming: false }, targetSessionId)
         }
         clearStaleCompacting(targetSessionId)

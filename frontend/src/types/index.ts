@@ -375,6 +375,8 @@ export interface SsePayload {
   fileUrl?: string
   sessionId?: string
   message?: string
+  /** done 事件：用户叫停时为 true（订阅端据此落「用户已终止」而非「(回复为空)」空气泡） */
+  stopped?: boolean
   /** 错误事件携带的类型化错误码 */
   code?: string
   /** 错误事件携带的上游原始错误 body（可缺省，前端折叠展示） */

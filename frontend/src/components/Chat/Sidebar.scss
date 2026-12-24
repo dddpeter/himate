@@ -36,12 +36,52 @@
   display: flex;
   flex-direction: column;
   height: 100%;
+  position: relative; /* 拖拽手柄的定位上下文 */
   transition: width 0.2s ease;
   overflow: hidden;
 }
 
 .sidebar--collapsed {
   width: 60px;
+}
+
+/* ===== 拖拽调宽手柄：贴右缘内侧 6px 热区 =====
+ * 侧栏自身 overflow:hidden（列表滚动要靠它），手柄不能伸到栏外，故贴内缘；
+ * 视觉线只有 2px 宽落在最右，不占内容空间。 */
+.sidebar__resizer {
+  position: absolute;
+  right: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: col-resize;
+  z-index: 5;
+}
+
+/* 热区只有 6px，光标靠近时给一条主色提示线——不然用户不知道这里能拖 */
+.sidebar__resizer::after {
+  content: '';
+  position: absolute;
+  inset: 0 2px;
+  background: transparent;
+  transition: background 0.12s ease;
+}
+
+.sidebar__resizer:hover::after,
+.sidebar[data-sidebar-resizing='true'] .sidebar__resizer::after {
+  background: color-mix(in oklab, var(--color-primary) 55%, transparent);
+}
+
+/* 拖拽期间禁掉宽度过渡（transition 会让手柄跟手感变黏），并禁选中防拖出蓝选区 */
+.sidebar[data-sidebar-resizing='true'] {
+  transition: none;
+  user-select: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sidebar__resizer::after {
+    transition: none;
+  }
 }
 
 /* ===== 桌面窄侧栏（icon 栏，64px）：菜单项=图标在上文字在下，点 logo/项目/历史会话展开 ===== */

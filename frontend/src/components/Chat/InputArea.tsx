@@ -108,6 +108,9 @@ export default function InputArea() {
     setSessionSkills(sessionId, typeof updater === 'function' ? updater(prev) : updater)
   }
   const [skillMenuOpen, setSkillMenuOpen] = useState(false)
+  // 已选技能折叠堆叠 → 点击向上展开清单（就地管理、就地移除）
+  const [skillChipsOpen, setSkillChipsOpen] = useState(false)
+  const skillChipsRef = useRef<HTMLDivElement>(null)
   const [skillList, setSkillList] = useState<SkillItem[] | null>(null)
   const [skillQuery, setSkillQuery] = useState('')
   const skillPickerRef = useRef<HTMLDivElement>(null)
@@ -147,6 +150,30 @@ export default function InputArea() {
     document.addEventListener('mousedown', onDoc)
     return () => document.removeEventListener('mousedown', onDoc)
   }, [skillMenuOpen])
+
+  // 已选技能面板：点击外部 / Esc 收起
+  useEffect(() => {
+    if (!skillChipsOpen) return
+    const onDoc = (e: MouseEvent) => {
+      if (skillChipsRef.current && !skillChipsRef.current.contains(e.target as Node)) {
+        setSkillChipsOpen(false)
+      }
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSkillChipsOpen(false)
+    }
+    document.addEventListener('mousedown', onDoc)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [skillChipsOpen])
+
+  // 技能被移空时面板没有内容可展开，自动收起（否则留一格空面板）
+  useEffect(() => {
+    if (selectedSkills.length === 0) setSkillChipsOpen(false)
+  }, [selectedSkills.length])
 
   // 错误气泡「重试」：清除该气泡错误提示并挂「已重试」标记（推理/工具过程保留），按其上一条
   // 纯文本用户消息原样重发，新回复落到新气泡（streamChat 每次新建 assistantId）
@@ -799,34 +826,66 @@ export default function InputArea() {
         </div>
       )}
 
-      {selectedSkills.length > 0 && (
-        <div className="input-area__skills" aria-label="本轮指定技能">
-          {selectedSkills.map((s) => (
-            <span key={s} className="input-area__skill-chip" data-tip="本轮强制加载该技能，点右侧按钮移除">
-              <span className="input-area__skill-chip-icon" aria-hidden>
-                <Icon.Zap />
-              </span>
-              <span className="input-area__skill-chip-name">{s}</span>
-              <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}><Icon.X /></button>
-            </span>
-          ))}
-        </div>
-      )}
+      {/* 输入区上方的一行附属信息：本轮技能 chip + 排队/观看提示。
+          同处一行而非各占一块——三者都是「本轮状态」的短提示，竖排会在输入框上方堆出三行空隙 */}
+      {(selectedSkills.length > 0 || queuedCount > 0 || isViewer) && (
+        <div className="input-area__meta-row">
+          {selectedSkills.length > 0 && (
+            <div className="input-area__skills" aria-label="本轮指定技能" ref={skillChipsRef}>
+              {/* 折叠态：头像堆叠 + 数量，点击展开清单。技能可能选很多个，
+                  全铺开会把输入框上方顶成一行标签墙，收成一摞更省地方也更好点 */}
+              <button
+                type="button"
+                className={`input-area__skill-stack ${skillChipsOpen ? 'input-area__skill-stack--open' : ''}`}
+                onClick={() => setSkillChipsOpen((v) => !v)}
+                aria-expanded={skillChipsOpen}
+                aria-label={`本轮已选 ${selectedSkills.length} 个技能，点击展开管理`}
+                data-tip="本轮已选技能（点击展开管理）"
+              >
+                <span className="input-area__skill-stack-faces" aria-hidden>
+                  {selectedSkills.slice(0, 3).map((s, i) => (
+                    <span key={s} className="input-area__skill-stack-face" style={{ zIndex: 3 - i }}>
+                      <Icon.Zap />
+                    </span>
+                  ))}
+                </span>
+                <span className="input-area__skill-stack-count">
+                  {selectedSkills.length === 1 ? selectedSkills[0] : `${selectedSkills.length} 个技能`}
+                </span>
+              </button>
 
-      {/* 排队态提示：本会话有消息在发件箱等锁。pendingOutbox 只在入箱/出箱成功时变化，
-          撞锁探测不翻转——胶囊稳定显示不闪（2026-12-24 排队闪屏修复配套） */}
-      {queuedCount > 0 && (
-        <div className="input-area__watching input-area__queued" role="status">
-          <Icon.Hourglass />
-          <span>正在排队 · {queuedCount} 条待发</span>
-        </div>
-      )}
+              {skillChipsOpen && (
+                <div className="input-area__skill-pop" role="group" aria-label="管理本轮技能">
+                  {selectedSkills.map((s) => (
+                    <span key={s} className="input-area__skill-chip" data-tip="本轮强制加载该技能，点右侧按钮移除">
+                      <span className="input-area__skill-chip-icon" aria-hidden>
+                        <Icon.Zap />
+                      </span>
+                      <span className="input-area__skill-chip-name">{s}</span>
+                      <button type="button" onClick={() => setSelectedSkills((prev) => prev.filter((x) => x !== s))} aria-label={`移除技能 ${s}`}><Icon.X /></button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
-      {/* 观看端身份提示（R6.3）：另一端在生成，本端只读观看——置于快捷动作行上方 */}
-      {isViewer && (
-        <div className="input-area__watching" role="status">
-          <span className="input-area__watching-dot" aria-hidden />
-          <span>正在观看 · 另一端生成中{activeStream?.kind === 'media' ? '（媒体生成）' : ''}</span>
+          {/* 排队态提示：本会话有消息在发件箱等锁。pendingOutbox 只在入箱/出箱成功时变化，
+              撞锁探测不翻转——胶囊稳定显示不闪（2026-12-24 排队闪屏修复配套） */}
+          {queuedCount > 0 && (
+            <div className="input-area__watching input-area__queued" role="status">
+              <Icon.Hourglass />
+              <span>正在排队 · {queuedCount} 条待发</span>
+            </div>
+          )}
+
+          {/* 观看端身份提示（R6.3）：另一端在生成，本端只读观看 */}
+          {isViewer && (
+            <div className="input-area__watching" role="status">
+              <span className="input-area__watching-dot" aria-hidden />
+              <span>正在观看 · 另一端生成中{activeStream?.kind === 'media' ? '（媒体生成）' : ''}</span>
+            </div>
+          )}
         </div>
       )}
 

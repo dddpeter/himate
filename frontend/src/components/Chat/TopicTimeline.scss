@@ -537,3 +537,49 @@
   white-space: pre-wrap;
   word-break: break-word;
 }
+
+/* ==================== dock 形态 ====================
+ * 嵌在右侧面板时：不叠遮罩、不带标题栏（视图切换段已表明当前是话题），
+ * 自己填满高度并滚正文；其余卡片样式与抽屉形态完全共用。 */
+
+.topic-dock {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: none;
+}
+
+/* 顶部与底部说明在窄栏里字号已够小，去掉页面级左右内边距，与 dock 边缘对齐 */
+.topic-dock .topic-stats {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.topic-dock .topic-drawer__body {
+  padding: var(--space-3);
+}
+
+.topic-dock .topic-drawer__foot {
+  padding: var(--space-2) var(--space-3) var(--space-3);
+}
+
+.topic-dock .topic-drawer__hint,
+.topic-dock .topic-empty {
+  padding: var(--space-4) var(--space-3);
+}
+
+/* 窄栏里时间轴卡片的内边距收紧一档，不然正文被挤成两三个字一行 */
+.topic-dock .topic-node__card {
+  padding: var(--space-2) var(--space-3);
+}
+
+.topic-dock .topic-node__time {
+  display: none;
+}
+
+.topic-dock .topic-node__foot {
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+

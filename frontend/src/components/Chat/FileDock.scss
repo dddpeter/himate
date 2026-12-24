@@ -49,15 +49,73 @@
   width: 100%;
 }
 
-/* ===== tab 条 ===== */
+/* ===== chrome：视图切换段（上）+ 文件 tab 条（下，仅 files 视图） ===== */
 .file-dock__chrome {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  flex-direction: column;
   flex-shrink: 0;
-  padding: 6px 8px 0 8px;
   border-bottom: 1px solid var(--color-border);
   background: color-mix(in srgb, var(--color-surface) 60%, transparent);
+}
+
+/* 视图切换行：左三段切换 + 右动作按钮 */
+.file-dock__chrome-main {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px;
+}
+
+/* 三段切换：胶囊底托 + 当前项实底（与顶栏图标组同一套混色，10 主题自适应） */
+.file-dock__views {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in oklab, var(--color-text) 5%, transparent);
+}
+
+.file-dock__view-btn {
+  font: inherit;
+  font-size: var(--text-xs);
+  padding: 3px 10px;
+  border: none;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: transparent;
+  color: var(--color-text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.file-dock__view-btn:hover {
+  color: var(--color-text);
+}
+
+.file-dock__view-btn--active {
+  background: var(--color-surface);
+  color: var(--color-primary);
+  font-weight: 500;
+  box-shadow: 0 1px 2px color-mix(in oklab, black 10%, transparent);
+}
+
+.file-dock__view-btn:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .file-dock__view-btn {
+    transition: none;
+  }
+}
+
+/* 文件 tab 条：只在 files 视图渲染，独立一行 */
+.file-dock__tabbar {
+  display: flex;
+  align-items: center;
+  padding: 0 8px 6px;
 }
 
 .file-dock__tabs {
@@ -141,7 +199,7 @@
   align-items: center;
   gap: 2px;
   flex-shrink: 0;
-  padding-bottom: 4px;
+  margin-left: auto;
 }
 
 .file-dock__icon-btn {
@@ -169,6 +227,20 @@
   flex: 1;
   min-height: 0;
   overflow: hidden;
+}
+
+/* 视图层：三视图各自铺满 body，靠 display 切换（keep-alive） */
+.file-dock__view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.file-dock__view > * {
+  flex: 1;
+  min-height: 0;
 }
 
 .file-dock__page {

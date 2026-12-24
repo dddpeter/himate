@@ -1,10 +1,13 @@
 import { memo, useEffect, useRef, useState } from 'react'
-import { usePreviewStore } from '../../stores/previewStore'
+import { usePreviewStore, type DockView } from '../../stores/previewStore'
+import { useUiStore } from '../../stores/uiStore'
 import { useChatStore } from '../../stores/chatStore'
 import { fetchPreview, PreviewBody } from './FilePreview'
 import { Icon } from './Sidebar'
 import { DockTabIcon } from './dockTabIcon'
 import type { PreviewFetch } from './FilePreview'
+import GitPanelPage from '../Git/GitPanelPage'
+import TopicTimeline from './TopicTimeline'
 import './FileDock.scss';
 
 /**
@@ -67,11 +70,21 @@ const DockFileView = memo(function DockFileView({ path, filename }: { path: stri
   return <PreviewBody data={data} downloadUrl={downloadUrl} />
 })
 
-/** dock 工具栏：tab 条 + 模式切换 / 收起 */
+/** 视图段的三个选项：文件是内容实例，Git / 话题是工具视图——刻意分成两个维度，
+ *  不跟文件 tab 混在同一条 tablist 里（混排会让人以为点 Git 会关掉文件）。 */
+const VIEWS: Array<{ key: DockView; label: string; tip: string }> = [
+  { key: 'files', label: '文件', tip: '已打开的文件预览' },
+  { key: 'git', label: 'Git', tip: '工作区状态、diff 与提交' },
+  { key: 'topic', label: '话题', tip: '这段对话聊过哪些话题、何时压缩过上下文' },
+]
+
+/** dock 工具栏：视图切换段 + （仅 files 视图）文件 tab 条 + 模式切换/收起 */
 function DockChrome() {
   const tabs = usePreviewStore((s) => s.tabs)
   const activeTabId = usePreviewStore((s) => s.activeTabId)
   const dockMode = usePreviewStore((s) => s.dockMode)
+  const dockView = usePreviewStore((s) => s.dockView)
+  const setDockView = usePreviewStore((s) => s.setDockView)
   const setActiveTab = usePreviewStore((s) => s.setActiveTab)
   const closeTab = usePreviewStore((s) => s.closeTab)
   const closeDock = usePreviewStore((s) => s.closeDock)
@@ -79,45 +92,64 @@ function DockChrome() {
 
   return (
     <div className="file-dock__chrome">
-      <div className="file-dock__tabs" role="tablist">
-        {tabs.map((t) => (
-          <div
-            key={t.id}
-            role="tab"
-            aria-selected={t.id === activeTabId}
-            className={`file-dock__tab ${t.id === activeTabId ? 'file-dock__tab--active' : ''}`}
-            data-tip={t.path}
-            onClick={() => setActiveTab(t.id)}
-          >
-            <DockTabIcon path={t.path} />
-            <span className="file-dock__tab-name">{t.filename}</span>
+      <div className="file-dock__chrome-main">
+        <div className="file-dock__views" role="group" aria-label="面板视图">
+          {VIEWS.map((v) => (
             <button
+              key={v.key}
               type="button"
-              className="file-dock__tab-close"
-              aria-label={`关闭 ${t.filename}`}
-              onClick={(e) => {
-                e.stopPropagation()
-                closeTab(t.id)
-              }}
+              className={`file-dock__view-btn${dockView === v.key ? ' file-dock__view-btn--active' : ''}`}
+              aria-pressed={dockView === v.key}
+              data-tip={v.tip}
+              onClick={() => setDockView(v.key)}
             >
-              <Icon.X />
+              {v.label}
             </button>
-          </div>
-        ))}
+          ))}
+        </div>
+        <div className="file-dock__actions">
+          <button
+            type="button"
+            className="file-dock__icon-btn"
+            data-tip={dockMode === 'right' ? '切到底部（横向面板）' : '切到右侧'}
+            onClick={() => setDockMode(dockMode === 'right' ? 'bottom' : 'right')}
+          >
+            {dockMode === 'right' ? <Icon.DockPanel /> : <Icon.GridSquare />}
+          </button>
+          <button type="button" className="file-dock__icon-btn" data-tip="收起面板（内容保留）" aria-label="收起面板" onClick={closeDock}>
+            <Icon.X />
+          </button>
+        </div>
       </div>
-      <div className="file-dock__actions">
-        <button
-          type="button"
-          className="file-dock__icon-btn"
-          data-tip={dockMode === 'right' ? '切到底部（横向面板）' : '切到右侧'}
-          onClick={() => setDockMode(dockMode === 'right' ? 'bottom' : 'right')}
-        >
-          {dockMode === 'right' ? <Icon.DockPanel /> : <Icon.GridSquare />}
-        </button>
-        <button type="button" className="file-dock__icon-btn" data-tip="收起面板（文件页保留）" aria-label="收起面板" onClick={closeDock}>
-          <Icon.X />
-        </button>
-      </div>
+      {/* 文件 tab 条只在 files 视图出现：Git / 话题是单实例视图，给它一条空 tab 行只是浪费高度 */}
+      {dockView === 'files' && tabs.length > 0 && (
+        <div className="file-dock__tabbar" role="tablist">
+          {tabs.map((t) => (
+            <div
+              key={t.id}
+              role="tab"
+              aria-selected={t.id === activeTabId}
+              className={`file-dock__tab ${t.id === activeTabId ? 'file-dock__tab--active' : ''}`}
+              data-tip={t.path}
+              onClick={() => setActiveTab(t.id)}
+            >
+              <DockTabIcon path={t.path} />
+              <span className="file-dock__tab-name">{t.filename}</span>
+              <button
+                type="button"
+                className="file-dock__tab-close"
+                aria-label={`关闭 ${t.filename}`}
+                onClick={(e) => {
+                  e.stopPropagation()
+                  closeTab(t.id)
+                }}
+              >
+                <Icon.X />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 }
@@ -127,6 +159,7 @@ export default function FileDock() {
   const tabs = usePreviewStore((s) => s.tabs)
   const activeTabId = usePreviewStore((s) => s.activeTabId)
   const dockMode = usePreviewStore((s) => s.dockMode)
+  const dockView = usePreviewStore((s) => s.dockView)
   const sessionId = useChatStore((s) => s.sessionId)
 
   // ===== 视图快照：订阅变更写穿 localStorage（带当前会话标签） =====
@@ -215,24 +248,41 @@ export default function FileDock() {
       ref={asideRef}
       className={`file-dock file-dock--${dockMode}`}
       style={dockMode === 'right' ? { width: usePreviewStore.getState().dockWidth } : undefined}
-      aria-label="文件预览面板"
+      aria-label="右侧面板"
     >
       {dockMode === 'right' && (
         <div className="file-dock__resizer" onPointerDown={onResizeStart} aria-hidden />
       )}
       <div className="file-dock__inner">
         <DockChrome />
-        <div className="file-dock__body">
-          {/* keep-alive：所有 tab 的 body 都保持挂载，非激活的 display:none（Octop 同款，
-              切 tab 不丢加载态/滚动位置；OctopChatDockPanels 的 mountedTabs 简化为直接渲染 tabs） */}
-          {tabs.map((t) => (
-            <div key={t.id} className="file-dock__page" style={{ display: t.id === activeTabId ? undefined : 'none' }}>
-              <DockFileView path={t.path} filename={t.filename} />
-            </div>
-          ))}
-          {tabs.length === 0 && (
-            <div className="file-preview__empty"><p>没有打开的文件。</p></div>
-          )}
+        <div className="file-dock__body" data-view={dockView}>
+          {/* 三视图常驻挂载，靠 display 切换：切视图不丢文件滚动位置、不丢 Git 已展开的文件行。
+              话题视图的数据仍按「每次进入重拉」刷新（轨迹随对话变化），这是有意的 */}
+          <div className="file-dock__view" style={{ display: dockView === 'files' ? undefined : 'none' }}>
+            {tabs.map((t) => (
+              <div key={t.id} className="file-dock__page" style={{ display: t.id === activeTabId ? undefined : 'none' }}>
+                <DockFileView path={t.path} filename={t.filename} />
+              </div>
+            ))}
+            {tabs.length === 0 && (
+              <div className="file-preview__empty">
+                <p>还没有打开文件</p>
+                <small>点对话里的文件卡，或用顶栏的文件夹图标选一个目录。</small>
+              </div>
+            )}
+          </div>
+          <div className="file-dock__view" style={{ display: dockView === 'git' ? undefined : 'none' }}>
+            {/* 窄栏里 diff 读不了，给一个「展开到整页」出口（整页形态与之前完全一致） */}
+            <GitPanelPage embedded sessionId={sessionId} onExpand={() => useUiStore.getState().setView('git')} />
+          </div>
+          <div className="file-dock__view" style={{ display: dockView === 'topic' ? undefined : 'none' }}>
+            <TopicTimeline
+              variant="dock"
+              open={dockView === 'topic'}
+              sessionId={sessionId}
+              onClose={() => usePreviewStore.getState().closeDock()}
+            />
+          </div>
         </div>
       </div>
     </aside>

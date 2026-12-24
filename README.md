@@ -26,6 +26,7 @@
 | 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
 | Git 工程 | `gitStatus` / `gitDiff` / `gitLog` / `gitStage` / `gitCommit` / `gitPush` 六个工具，直接调 git 可执行文件（不经 shell，免转义与注入面）；仓库用 `rev-parse --show-toplevel` 定位、路径限定在允许目录内；`gitCommit` 传 paths 时走**隔离索引**只提这些路径、全程不碰用户真实暂存区（他人 staged 内容逐字节保留），不传 paths 才提交整个暂存区；敏感文件（`.env*`、密钥、证书）与二进制拒绝提交；`gitStage`/`gitCommit` 按仓库加锁防并发污染；只有 `gitCommit` 弹确认卡（唯一产生历史的动作），`gitPush` 免确认、首次推送自动设 upstream、超时上限 300 秒；不接受 `--force`/`--hard`/`--amend` 等破坏性参数（不进参数面） | 与本地命令共用总闸与允许目录 |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆增量折叠（旧轮次摘要成折叠块累积，每次只折上次折叠后新增的原文，单次摘要输入恒小；被折原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
+| 右侧面板（dock） | 聊天右侧一块面板三种视图：文件预览（多标签 keep-alive，切视图不丢滚动位置）、Git（工作区/暂存/diff/提交历史 + 自动生成提交信息 + 提交并推送，窄栏为紧凑形态、可展开到整页）、话题轨迹（会话主题时间轴 + 记忆压缩记录，可定位回某一轮）。视图切换段与文件标签条分开——文件是内容实例、Git/话题是工具视图，不混在同一条标签里；顶栏 Git 与话题图标直接切到对应视图，`#/git` 旧直链等价于打开 Git 视图 | 无 |
 | 模型档案 | 多模型管理：提供商（凭证收归）+ 模型档案按提供商分组（设置增删改即时生效，连通性测试与端点发现，导入自动归组） | SQLite（内置） |
 | 用户记忆 | 本机用户画像与长期记忆（~/.himate/USER.md、MEMORY.md），跨会话延续 | 无 |
 | 项目上下文 | 会话归属带工作目录的项目时，自动读取项目主目录下的约定文档（AGENTS.md / CLAUDE.md / GEMINI.md / .cursorrules / .windsurfrules / .github/copilot-instructions.md / README.md）注入 system message；单文件 ≤8K 字符、整段 ≤20K、内容相同去重，文件改动即时生效 | 无 |

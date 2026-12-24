@@ -10,7 +10,6 @@ import InputArea from './InputArea'
 import ConfirmPanel from './ConfirmPanel'
 import PlanExecPanel from './PlanExecPanel'
 import TaskRail from './TaskRail'
-import TopicTimeline from './TopicTimeline'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 import { compactionScopeText } from '../../utils/compaction'
@@ -25,7 +24,7 @@ import FileDock from './FileDock'
 import TerminalPanel from './TerminalPanel'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
 import PanelErrorBoundary from './PanelErrorBoundary'
-import { openFilePreview, usePreviewStore } from '../../stores/previewStore'
+import { openDockView, openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import { useSSE } from '../../hooks/useSSE'
 import './ChatWindow.scss';
 
@@ -137,11 +136,8 @@ export default function ChatWindow() {
   const sidebarToggleLabel = isNarrow ? '切换侧边栏' : sidebarMode === 'rail' ? '展开侧边栏' : '收起为窄侧栏'
   // 顶栏「打开文件夹」：选目录后在右侧文件 dock 里开该目录标签（2026-12-17）
   const [folderPickerOpen, setFolderPickerOpen] = useState(false)
-  // 对话主题变化抽屉（PLAN-TOPIC-TIMELINE）：顶栏右上角入口打开，数据按会话实时拉取
-  const [topicOpen, setTopicOpen] = useState(false)
   // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
   const view = useUiStore((s) => s.view)
-  const setView = useUiStore((s) => s.setView)
   // Git 入口显隐：会话当前工作目录是不是 git 仓库（非仓库不露出图标；切会话重探）
   const [gitRepo, setGitRepo] = useState<{ repoPath?: string } | null>(null)
   useEffect(() => {
@@ -189,7 +185,9 @@ export default function ChatWindow() {
         return
       }
       if (hash.startsWith('#/git')) {
-        useUiStore.getState().setView('git')
+        // 旧直链兼容：#/git 不再切整页，改为在当前会话里展开右栏的 Git 视图
+        useUiStore.getState().setView('chat')
+        openDockView('git')
         return
       }
       if (hash.startsWith('#/settings')) {
@@ -379,6 +377,7 @@ export default function ChatWindow() {
       <Sidebar
         collapsed={collapsed}
         rail={!isNarrow && sidebarMode === 'rail'}
+        resizable={!isNarrow}
         onExpand={toggleSidebarMode}
         onToggle={() => setCollapsed((v) => !v)}
       />
@@ -400,7 +399,7 @@ export default function ChatWindow() {
             sidebarToggleLabel={sidebarToggleLabel}
           />
         ) : view === 'git' ? (
-          /* Git 面板页面：工作区状态 / 提交历史 / diff + stage-commit-push 快捷模态（PLAN-GIT-PANEL） */
+          /* Git 整页形态：仅由右栏的「展开到整页」进入（diff 在窄栏里读不了，需要整页宽度） */
           <GitPanelPage
             sessionId={sessionId}
             onToggleSidebar={toggleSidebar}
@@ -454,13 +453,13 @@ export default function ChatWindow() {
           {/* 顶栏右侧图标组：统一底托（带背景色的父容器）+ 更紧的图标间距 */}
           <div className="chat-header__actions">
             <ThemePicker />
-          {/* 对话主题变化入口：打开右侧抽屉看本会话的主题转移时间轴（PLAN-TOPIC-TIMELINE） */}
+          {/* 话题轨迹入口：在右栏展开话题视图（原独立遮罩抽屉） */}
           <button
             type="button"
             className="chat-header__settings"
-            onClick={() => setTopicOpen(true)}
-            data-tip="对话主题变化"
-            aria-label="对话主题变化"
+            onClick={() => openDockView('topic')}
+            data-tip="对话话题变化"
+            aria-label="对话话题变化"
           >
             <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 17l5-6 4 3 5-7 4 4" />
@@ -497,7 +496,7 @@ export default function ChatWindow() {
             <button
               type="button"
               className="chat-header__settings"
-              onClick={() => setView('git')}
+              onClick={() => openDockView('git')}
               data-tip={gitRepo.repoPath ? `Git 面板 · ${gitRepo.repoPath}` : 'Git 面板'}
               aria-label="Git 面板"
             >
@@ -571,9 +570,6 @@ export default function ChatWindow() {
               }}
               onClose={() => setFolderPickerOpen(false)}
             />
-
-            {/* 对话主题变化抽屉（PLAN-TOPIC-TIMELINE）：按当前会话拉主题段，历史会话展示空态 */}
-            <TopicTimeline open={topicOpen} sessionId={sessionId} onClose={() => setTopicOpen(false)} />
           </>
         )}
       </main>

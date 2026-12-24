@@ -2076,6 +2076,10 @@ public class HiMateService {
         // 从源头消除「点停止后余热条目被轮询接回、冒幽灵气泡」。锁与 stoppedTurns 标记保留——
         // 窗口内撞锁重发仍走 blockedByStopped 排队，收尾器 release 时按所有权校验放锁
         runtimeStreams.remove(sessionId);
+        // 叫停先发带 stopped 标记的 done：completeAll 只关连接不发事件，另一端窗口的流会像
+        // 「正常结束」一样收尾——空正文渲染成「(回复为空)」空气泡。补这个终态事件后，
+        // 所有窗口统一落「用户已终止操作」语义
+        hub.send(SseEvent.done(sessionId, true));
         hub.completeAll();
         // 渠道观察者立即收口（尾流 token 因 done 守卫不再上卡）；本地窗口的取消不涉及观察者
         notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
