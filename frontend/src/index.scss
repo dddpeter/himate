@@ -100,6 +100,9 @@
 
   /* ---- 渐变与辉光（霓虹特效专用）---- */
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字（填充按钮/发送键）：暗色主题主色 L≥0.63，白字对比度仅 2.4~3.6
+     不达 AA，必须用深字；亮色主题主色 L≤0.38，白字 8.8~12.9 良好，故按主题分别取值 */
+  --color-on-primary: oklch(0.19 0.02 262);
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -217,6 +220,8 @@
   --color-icon-hover: oklch(0.8 0.14 45);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
+  --color-on-primary: oklch(0.19 0.02 45);
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -286,6 +291,8 @@
   --color-icon-hover: oklch(0.82 0.12 162);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
+  --color-on-primary: oklch(0.19 0.02 162);
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -358,6 +365,8 @@
   --color-icon-hover: var(--color-primary-dark);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：亮色主色深，白字对比度良好 */
+  --color-on-primary: #fff;
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -430,6 +439,8 @@
   --color-icon-hover: var(--color-primary-dark);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：亮色主色深，白字对比度良好 */
+  --color-on-primary: #fff;
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -502,6 +513,8 @@
   --color-icon-hover: var(--color-primary-dark);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：亮色主色深，白字对比度良好 */
+  --color-on-primary: #fff;
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -572,6 +585,8 @@
   --color-icon-hover: oklch(0.8 0.14 355);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
+  --color-on-primary: oklch(0.19 0.02 355);
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -641,6 +656,8 @@
   --color-icon-hover: oklch(0.78 0.13 300);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
+  --color-on-primary: oklch(0.19 0.02 300);
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -712,6 +729,8 @@
   --color-icon-hover: var(--color-primary-dark);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：亮色主色深，白字对比度良好 */
+  --color-on-primary: #fff;
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
@@ -784,6 +803,8 @@
   --color-icon-hover: var(--color-primary-dark);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
+  /* 主色实底上的前景字：亮色主色深，白字对比度良好 */
+  --color-on-primary: #fff;
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 

@@ -249,7 +249,7 @@
   height: 34px;
   border-radius: 10px;
   background: var(--grad-accent);
-  color: #fff;
+  color: var(--color-on-primary);
   flex-shrink: 0;
   box-shadow: 0 2px 14px color-mix(in srgb, var(--color-primary) 35%, transparent);
   transition: filter 0.15s, transform 0.1s, box-shadow 0.2s;
@@ -273,6 +273,8 @@
 
 .input-area__send--stop {
   background: color-mix(in oklab, var(--color-success) 80%, #000);
+  /* 与黑混过的深底：白字仍是对的那个（不跟 --color-on-primary 走） */
+  color: #fff;
   box-shadow: 0 2px 14px color-mix(in srgb, var(--color-success) 30%, transparent);
 }
 
@@ -284,6 +286,7 @@
 /* 插话模式（生成中且有输入）：琥珀色提示"发送即插话不打断"，与发送/停止区分 */
 .input-area__send--steer {
   background: color-mix(in oklab, var(--color-warning) 85%, #000);
+  color: #fff;
   box-shadow: 0 2px 14px color-mix(in srgb, var(--color-warning) 28%, transparent);
 }
 

@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import { getConfig, putConfig } from '../api/client'
-import { applyRetint, getTheme, type ThemePalette } from '../theme'
+import { applyRetint, getTheme, inkOnPrimary, type ThemePalette } from '../theme'
 
 /** 主题偏好：system=跟随系统深浅色（色系取默认克莱因蓝），其余为显式主题 */
 export type ThemePref =
@@ -94,19 +94,30 @@ const ACCENT_VARS: Array<[keyof ThemePalette, string]> = [
  *
  * 只写 accent 家族：中性色（bg/surface/text/border）是应用表面而非品牌，
  * 跟着种子旋转会让每套主题变成单色水洗。
+ *
+ * `--color-on-primary`（主色实底上的字/图标色）也在这里定：主题块里的静态值是
+ * 「该主题自带 accent」的答案，一旦用户换了强调色就不再成立，必须跟着实际 primary
+ * 重算——否则浅强调色配白字直接看不清。
  */
 export function applyAccent(theme: ResolvedTheme, accent: string | null) {
   const root = document.documentElement
   for (const [, cssVar] of ACCENT_VARS) root.style.removeProperty(cssVar)
-  if (!accent) return
+  root.style.removeProperty('--color-on-primary')
 
   const base = getTheme(theme)
   if (!base) return
+
+  if (!accent) {
+    root.style.setProperty('--color-on-primary', inkOnPrimary(base.colors.primary, base.surface))
+    return
+  }
+
   const patched = applyRetint(base, accent)
   for (const [key, cssVar] of ACCENT_VARS) {
     const value = patched[key]
     if (value) root.style.setProperty(cssVar, value)
   }
+  root.style.setProperty('--color-on-primary', inkOnPrimary(patched.primary, base.surface))
 }
 
 const media = window.matchMedia('(prefers-color-scheme: dark)')

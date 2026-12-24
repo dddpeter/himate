@@ -30,6 +30,7 @@ import {
   mixOklab,
   normalizeHex,
   oklchToHex,
+  readableOn,
   type Oklch,
 } from './color'
 import type { RetintResult, Theme, ThemePalette } from './types'
@@ -253,6 +254,19 @@ export const contrastOn = (css: string, surface: string): number | null => {
   const hex = toHex(css)
   const bg = toHex(surface)
   return hex && bg ? contrastRatio(hex, bg) : null
+}
+
+/**
+ * 主色实底上的前景墨色（填充按钮、发送键、选中胶囊里的图标）。
+ *
+ * 白字不是普适答案：暗色主题主色 L≈0.63~0.7，白字对比度只有 2.4~3.6，远低于
+ * AA 要求的 4.5；亮色主题主色 L≤0.38，白字反而有 8.8~12.9。自定义强调色更无法
+ * 预先静态取值，所以这里按「实际主色」当场比较白与主题表面两个候选，取更高的那个。
+ */
+export function inkOnPrimary(primary: string, surface: string): string {
+  const bg = toHex(primary)
+  if (!bg) return '#ffffff'
+  return readableOn(bg, ['#ffffff', toHex(surface) ?? '#000000'])
 }
 
 export { mixOklab }

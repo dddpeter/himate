@@ -136,7 +136,7 @@
 }
 .settings-tab-btn.active > svg {
   background: var(--color-primary);
-  color: #fff;
+  color: var(--color-on-primary);
 }
 
 /* 正文：整列滚动（滚动条贴页面最右），内容限阅读列宽靠左 */
@@ -286,9 +286,9 @@
 .settings-btn--primary {
   background: var(--color-primary);
   border-color: var(--color-primary);
-  color: #fff;
+  color: var(--color-on-primary);
 }
-.settings-btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); border-color: var(--color-primary-hover); color: #fff; }
+.settings-btn--primary:hover:not(:disabled) { background: var(--color-primary-hover); border-color: var(--color-primary-hover); color: var(--color-on-primary); }
 .settings-btn--danger:hover:not(:disabled) { border-color: var(--color-error); color: var(--color-error); }
 
 .settings-form { display: flex; flex-direction: column; gap: var(--space-3); }
@@ -400,7 +400,7 @@
 .settings-interface__modes .settings-btn--primary:disabled {
   opacity: 1;
   background: var(--color-primary);
-  color: #fff;
+  color: var(--color-on-primary);
 }
 
 /* 默认档案徽标 */

@@ -10,7 +10,7 @@ import {
   oklchToHex,
 } from './color'
 import { THEMES, getTheme } from './palettes'
-import { applyRetint, retintTheme, themeHue } from './retint'
+import { applyRetint, inkOnPrimary, retintTheme, themeHue } from './retint'
 
 /** 从任意 CSS 颜色串取 hex（oklch / rgba / hex 都吃） */
 function toHex(css: string): string | null {
@@ -181,5 +181,47 @@ describe('retintTheme', () => {
     const patched = applyRetint(theme, '#e0218a')
     expect(patched.primaryLight.startsWith('rgba(')).toBe(true)
     expect(patched.primaryLight).toContain('0.16')
+  })
+})
+
+describe('inkOnPrimary（主色实底上的前景墨色）', () => {
+  it('每套主题自带 accent 上，墨色都过 AA', () => {
+    for (const theme of THEMES) {
+      const primary = toHex(theme.colors.primary)!
+      const surface = toHex(theme.surface)!
+      const ink = inkOnPrimary(primary, surface)
+      const ratio = contrastRatio(ink, primary)!
+      expect(ratio, `${theme.id} 墨色 ${ink} 对比度 ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('暗色主题主色偏亮 → 选深墨而不是白字', () => {
+    // 白字在暗色 accent 上只有 2.4~3.6，这正是「选中项看不清」的成因
+    for (const theme of THEMES.filter((t) => t.dark)) {
+      const primary = toHex(theme.colors.primary)!
+      expect(inkOnPrimary(primary, toHex(theme.surface)!), `${theme.id} 不该用白字`).not.toBe('#ffffff')
+    }
+  })
+
+  it('亮色主题主色深 → 保持白字', () => {
+    for (const theme of THEMES.filter((t) => !t.dark)) {
+      const primary = toHex(theme.colors.primary)!
+      expect(inkOnPrimary(primary, toHex(theme.surface)!), `${theme.id} 应用白字`).toBe('#ffffff')
+    }
+  })
+
+  it('浅色自定义强调色在暗色主题下仍能拿到深墨', () => {
+    const theme = getTheme('dark-klein')!
+    const surface = toHex(theme.surface)!
+    for (const seed of ['#ffe066', '#7bd88f', '#e0218a', '#ffffff']) {
+      const primary = toHex(applyRetint(theme, seed).primary)!
+      const ink = inkOnPrimary(primary, surface)
+      const ratio = contrastRatio(ink, primary)!
+      expect(ratio, `seed ${seed} 对比度 ${ratio.toFixed(2)}`).toBeGreaterThanOrEqual(4.5)
+    }
+  })
+
+  it('无法解析的主色回退白字，不抛错', () => {
+    expect(inkOnPrimary('rgb(1,2,3)', '#000000')).toBe('#ffffff')
   })
 })
