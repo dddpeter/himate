@@ -96,8 +96,14 @@ public class FileTools {
     static final List<Pattern> SENSITIVE = List.of(
             // .env / .ENV.local / .Env.production——Windows 文件系统大小写不敏感，不忽略大小写等于没防
             Pattern.compile("^\\.env($|\\..*$)", Pattern.CASE_INSENSITIVE),
-            Pattern.compile(".*(credentials|secrets?|tokens?|password|api[-_]?keys?).*",
-                    Pattern.CASE_INSENSITIVE),                                     // api-keys.json / secrets.yaml …
+            // 凭证类文件：名字含 credentials/secrets/tokens/password/api-keys，且扩展名是数据/配置类
+            // （json/yaml/properties/txt 或无扩展名）。代码文件（.java/.ts/.py…）不算——
+            // TokenStore.java / AgentTokenService.java 是引用凭证的业务代码，不是凭证本身；
+            // 按「整个文件名含关键字」判会让日常改代码每改必弹卡（2026-12-24 实证误伤）
+            Pattern.compile(".*(credentials|secrets?|tokens?|password|api[-_]?keys?).*"
+                    + "\\.(json|ya?ml|properties|txt|toml|ini|conf|cfg)$", Pattern.CASE_INSENSITIVE),
+            Pattern.compile(".*(credentials|secrets?|tokens?|password|api[-_]?keys?)[^.]*$",
+                    Pattern.CASE_INSENSITIVE),                                     // 无扩展名：credentials / api-keys
             Pattern.compile("^(id_(rsa|dsa|ecdsa|ed25519)|authorized_keys)$", Pattern.CASE_INSENSITIVE),
             Pattern.compile(".*\\.(pem|key|p12|pfx|jks|keystore|crt|cer)$", Pattern.CASE_INSENSITIVE),
             Pattern.compile("^\\.?(npmrc|pypirc|netrc|gitconfig|git-credentials|dockerconfigjson|hgignore)$",

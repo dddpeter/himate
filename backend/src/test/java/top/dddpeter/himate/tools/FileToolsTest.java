@@ -489,7 +489,12 @@ class FileToolsTest {
                 "settings.yaml", "package-notes.md",
                 // 2026-12-11 放宽：构建清单与脚本不再算敏感（日常高频修改对象，改坏 git 可回滚）
                 "pom.xml", "build.gradle.kts", "go.mod", "cargo.toml", "package.json",
-                "package-lock.json", "run.bat", "deploy.sh", "app.exe", "app.jar", "gradlew")) {
+                "package-lock.json", "run.bat", "deploy.sh", "app.exe", "app.jar", "gradlew",
+                // 2026-12-24 放宽：名字含 token/password 等关键字的**代码文件**不算敏感——
+                // TokenStore.java 是引用凭证的业务代码，不是凭证本身；按整名含关键字判会
+                // 让日常改 Java 每改必弹卡（实证误伤），凭证判定只认数据/配置类扩展名
+                "TokenStore.java", "AgentTokenService.java", "PasswordEncoder.java",
+                "JwtTokenProvider.java", "ApiKeyService.java", "credentials.ts", "password_utils.py")) {
             assertFalse(FileTools.isSensitiveName(name), "不应判定为敏感: " + name);
             assertFalse(FileTools.isSensitive(Path.of(name)), "不应判定为敏感: " + name);
         }
