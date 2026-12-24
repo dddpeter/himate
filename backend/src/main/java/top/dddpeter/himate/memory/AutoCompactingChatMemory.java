@@ -57,8 +57,17 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     private static final Logger log = LoggerFactory.getLogger(AutoCompactingChatMemory.class);
 
-    /** 兜底硬上限（条数，含 system）：压缩失败/滞后时的最后防线。 */
-    static final int HARD_MAX_MESSAGES = 200;
+    /**
+     * 兜底硬上限（条数，含 system）：压缩失败/滞后时的最后防线。
+     * 400 而非 200：工具密集型编码会话（每轮 readFile/grep/executeCommand 数条）条数涨得远快于
+     * token——1M 窗口模型的 token 线（窗口×0.6=60 万 tok）实测不可达，水位只到 13-16 万，条数线
+     * 成了唯一触发门；200 条上限 + 160 条触发线让单会话 3.6h 内折 25 次（2026-12-24 会话
+     * 1798075146630-b6uud7 实测，纯摘要耗时约 25 分钟）。抬到 400 后单次折叠体量翻倍、
+     * 折叠总次数减半（摘要总字符量随之减少，因每块上限被 SUMMARY_MAX_CHARS 封顶）。
+     * 中小窗口模型不受影响：token 线先到（按实测 700 tok/条，128K 窗口约 112 条、256K 约 225 条），
+     * 400 条这刀只在 1M 级大窗口下才真正起作用。
+     */
+    static final int HARD_MAX_MESSAGES = 400;
     /**
      * contextWindow 探测失败时的兜底窗口（256K），供 compactThreshold/degradeCeiling 按比例联动。
      * 往大了估、不往小了估：偏小会让大窗口模型 2.4 万 tok 就折叠（上午事故模型 agnes-3.0-flash
@@ -81,16 +90,24 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final int KEEP_RECENT = 8;
     /** legacy 展示估算常数：每条消息固定开销（正文走 {@link ChatMessageText#tokenEstimate}）。仅展示口径，禁止参与任何决策。 */
     static final int PER_MESSAGE_OVERHEAD = 8;
-    /** 单块摘要输入字符预算（超出分块，防摘要请求自身爆窗）。30K 字符流式 ~10-20s 级回完，120s 总限下 6 块从容。 */
+    /** 单块摘要输入字符预算（超出分块，防摘要请求自身爆窗）。30K 字符流式 ~10-20s 级回完，240s 总限下 10 块并行从容。 */
     static final int SUMMARY_INPUT_CHARS = 30_000;
     /**
-     * 单次折叠摘要的字数上限：折叠区按 CJK 口径 ~1 token/字，增量 5 万时旧上限 3000 字
-     * 保留率只有 6%，摘要丢细节直接导致模型重复调查；8000 字 → 保留率 16%，中等增量
-     * （增量/4 口径）不受影响。下限 400 不变。轻量摘要模型输出 3 万+ tok 时 8000 字安全。
+     * 单块摘要的字数上限（注意是**每块**，不是整段合计）：折叠区按 CJK 口径 ~1 token/字，
+     * 增量 5 万时旧上限 3000 字保留率只有 6%，摘要丢细节直接导致模型重复调查；8000 字 →
+     * 16%，中等增量（增量/4 口径）不受影响。下限 400 不变。
+     * 别往上抬：实际每块上限 = min(本值, 整段增量 tok/4)。分块数随增量线性增长，但每块的实际
+     * 上限由本值封顶，所以摘要总量 ≈ 块数 × 8000——本值翻倍会让摘要总量直接翻倍，
+     * 30 万字符折叠区能摘出 16 万字（53%），摘要几乎不比原文小，压缩失去意义（2026-12-24 回滚）。
      */
     static final int SUMMARY_MAX_CHARS = 8_000;
-    /** 单次压缩最多做几块摘要：首块（含上一轮摘要）+ 最近的若干块；中间的块只归档不进摘要。 */
-    static final int MAX_SUMMARY_CHUNKS = 6;
+    /**
+     * 单次压缩最多做几块摘要：首块（含上一轮摘要）+ 最近的若干块；中间的块只归档不进摘要。
+     * 10 而非 6：条数线抬到 320 后折叠区按 200 条、每块 30K 字符上限算约 6-9 块
+     * （实测单次折叠区 5-16 万字符、最多 166 条），6 块会把较大的折叠区尾部切掉，
+     * 只归档不进摘要 → 模型看不到就会重复调查。10 块覆盖到 30 万字符。
+     */
+    static final int MAX_SUMMARY_CHUNKS = 10;
     /**
      * 占位降级触发线占模型上下文窗口的比例：真实用量锚点越过即把旧工具输出整批降级为占位提示。
      * 纯本地操作、不依赖摘要成败——摘要持续失败退避期间由它扛住水位，打破
@@ -118,22 +135,29 @@ public class AutoCompactingChatMemory implements ChatMemory {
     static final double COMPACT_CONTEXT_RATIO = 0.6;
     /**
      * 压缩触发的条数线（0.8×硬上限）：token 线（窗口×比例）在超大窗口模型上数学上不可达——
-     * 1M 窗口的 0.6 线是 62.9 万 tok，而 {@link #HARD_MAX_MESSAGES} 上限的窗口最多装 4~5 万 tok，
-     * 摘要压缩永远轮不到，条数硬裁成了唯一裁剪路径（2026-12-08 会话 1796609282040-a9y3wd 实证：
-     * 66 条 HARD_TRIM、0 条 COMPACT）。条数到线也必须触发摘要压缩。
+     * 1M 窗口的 0.6 线是 60 万 tok，而工具密集型会话的实际水位只到 13-16 万 tok（2026-12-24
+     * 会话 1798075146630-b6uud7 实测），条数线成了唯一触发门；200 条上限时几乎每次都在
+     * 「总 160 条」触发。条数到线也必须触发摘要压缩。
      */
     static final int COMPACT_TRIGGER_MESSAGES = (int) Math.round(HARD_MAX_MESSAGES * 0.8);
     /**
-     * 单次压缩（全部分块合计）的时间上限。压缩在 {@code add()} 里同步执行、挡着下一次模型请求，
-     * 摘要模型迟迟不回时不能让整轮聊天跟着等：超时按压缩失败处理（窗口不动、退避后再试）。
+     * 单块摘要的时间上限（**每块各给满**，不是全部分块合计）。压缩在 {@code add()} 里同步执行、
+     * 挡着下一次模型请求，摘要模型迟迟不回时不能让整轮聊天跟着等：超时按压缩失败处理
+     * （窗口不动、退避后再试）。分块并行执行，墙钟 ≈ 最慢单块而非累加。
      * 取值要小于前端 SSE 的 5 分钟超时。240s：trae-cn/glm-5.3-flash 实测单块摘要 47~90s，
      * 120s 时大增量第三块必超时→退避重试循环失败（2026-12-13 实证），放宽一倍留足余量。
      */
     static final long SUMMARY_TIMEOUT_MS = 240_000L;
     /** 停止信号轮询切片：等待摘要期间每隔这么久检查一次叫停，被停则立即让路。 */
     private static final long STOP_POLL_SLICE_MS = 500L;
-    /** 摘要调用线程池：有界，避免超时后线程无限泄漏；队列满时拒绝（按摘要失败处理）。 */
-    private static final int SUMMARY_POOL_SIZE = 4;
+    /**
+     * 摘要调用线程池：有界，避免超时后线程无限泄漏；队列满时拒绝（按摘要失败处理）。
+     * 池大小必须 ≥ {@link #MAX_SUMMARY_CHUNKS}：分块层按 MAX_SUMMARY_CHUNKS 并发提交，而每块各自
+     * 吃满 SUMMARY_TIMEOUT_MS（不递减），池小于它就退化成排队——10 块 4 线程要排 3 轮
+     * （3×90s=270s > 240s）第 10 块必超时，任一块失败即整次压缩失败。流式路径不占本池
+     * （直接异步 HTTP 回调），但同步兜底路径（网关不支持流式时）全靠这个数。
+     */
+    private static final int SUMMARY_POOL_SIZE = MAX_SUMMARY_CHUNKS;
     private static final int SUMMARY_QUEUE_CAPACITY = 16;
     private static final java.util.concurrent.ExecutorService SUMMARY_EXECUTOR =
             new java.util.concurrent.ThreadPoolExecutor(

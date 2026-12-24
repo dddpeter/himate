@@ -451,7 +451,9 @@ export default function ChatWindow() {
               </span>
             )
           })()}
-          <ThemePicker />
+          {/* 顶栏右侧图标组：统一底托（带背景色的父容器）+ 更紧的图标间距 */}
+          <div className="chat-header__actions">
+            <ThemePicker />
           {/* 对话主题变化入口：打开右侧抽屉看本会话的主题转移时间轴（PLAN-TOPIC-TIMELINE） */}
           <button
             type="button"
@@ -519,6 +521,7 @@ export default function ChatWindow() {
               <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z" />
             </svg>
           </button>
+          </div>
           {/* 设置入口在侧栏品牌区尾部（rail 态在底部），顶栏不放齿轮 */}
         </header>
 

@@ -6,6 +6,7 @@ import dev.langchain4j.service.tool.ToolExecutionResult;
 import dev.langchain4j.service.tool.ToolExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import top.dddpeter.himate.llm.UserStopPropagatingErrorHandler;
 
 /**
  * MCP 工具失败守卫：包装 MCP 工具的真实 {@link ToolExecutor}，把失败改写成
@@ -51,6 +52,11 @@ public class McpToolGuard implements ToolExecutor {
             }
             return result;
         } catch (Exception e) {
+            // 用户停止必须穿透：本守卫的职责是把「工具失败」改写成换路指引，但停止不是失败
+            // ——吞成回执会让 agent 循环继续跑（模型对着回执再组织一跳），停止语义彻底失效。
+            if (UserStopPropagatingErrorHandler.isUserStop(e)) {
+                throw e;
+            }
             log.warn("MCP 工具 [{}] 执行失败: {}", toolName, e.toString());
             return failure(rootMessage(e));
         }
@@ -61,6 +67,10 @@ public class McpToolGuard implements ToolExecutor {
         try {
             return delegate.execute(request, memoryId);
         } catch (Exception e) {
+            // 同上：停止信号穿透，不参与失败改写
+            if (UserStopPropagatingErrorHandler.isUserStop(e)) {
+                throw e;
+            }
             log.warn("MCP 工具 [{}] 执行失败: {}", toolName, e.toString());
             return failureText(rootMessage(e));
         }

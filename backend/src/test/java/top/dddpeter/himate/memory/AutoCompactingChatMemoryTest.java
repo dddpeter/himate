@@ -426,12 +426,12 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void countTriggerCompactsEvenWhenTokenThresholdUnreachable() {
-        // 172 条短消息：token 远够不着 1e9 阈值（复刻 1M 窗口下 token 线不可达），
-        // 但条数越过 160 条线——修复前不压缩，修复后必须压
+        // 短消息：token 远够不着 1e9 阈值（复刻 1M 窗口下 token 线不可达），
+        // 但条数越过 COMPACT_TRIGGER_MESSAGES 线——修复前不压缩，修复后必须压
         List<ChatMessage> seed = new ArrayList<>();
         seed.add(SystemMessage.from("sys"));
-        String body = "内容".repeat(60); // 每条约 38 tok，摘要区 ≈160 条 ≈6k tok ≥ 500 起摘线
-        for (int i = 0; i < 170; i++) {
+        String body = "内容".repeat(60); // 每条约 38 tok，摘要区整段 ≈38 tok/条 × 条数线 ≥ 500 起摘线
+        for (int i = 0; i < AutoCompactingChatMemory.COMPACT_TRIGGER_MESSAGES + 10; i++) {
             seed.add(UserMessage.from("问题" + i + body));
         }
         Fixture f = fixture(VALID_SUMMARY, seed, newStore(newDb(true)), Double.POSITIVE_INFINITY);
@@ -446,12 +446,12 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void countTriggerFiresRightAfterHardTrimInSameAdd() {
-        // 210 条种子 + add 一条即越硬上限：硬裁先裁窗（HARD_TRIM 归档），紧随其后的
+        // 超硬上限的种子 + add 一条即越线：硬裁先裁窗（HARD_TRIM 归档），紧随其后的
         // compactIfNeeded 必须按条数线接应摘要压缩——旧内容不再「只裁不摘」静默消失
         Db db = newDb(true);
         List<ChatMessage> seed = new ArrayList<>();
         seed.add(SystemMessage.from("sys"));
-        for (int i = 0; i < 210; i++) {
+        for (int i = 0; i < AutoCompactingChatMemory.HARD_MAX_MESSAGES + 20; i++) {
             seed.add(UserMessage.from("m" + i + "内容".repeat(40)));
         }
         Fixture f = fixture(VALID_SUMMARY, seed, newStore(db), Double.POSITIVE_INFINITY);
@@ -474,7 +474,9 @@ class AutoCompactingChatMemoryTest {
         List<ChatMessage> seed = new ArrayList<>();
         seed.add(SystemMessage.from("sys"));
         int users = 0;
-        for (int i = 0; i < 70; i++) {
+        // 必须真的越过硬上限才会走 hardTrim（每轮 3 条：user + 请求 Ai + 工具结果）
+        int rounds = AutoCompactingChatMemory.HARD_MAX_MESSAGES / 3 + 10;
+        for (int i = 0; i < rounds; i++) {
             seed.add(UserMessage.from("任务消息-u" + i));
             users++;
             ToolExecutionRequest req = ToolExecutionRequest.builder().id("t" + i).name("readFile")
@@ -711,7 +713,9 @@ class AutoCompactingChatMemoryTest {
 
     @Test
     void tooManyChunksKeepsFirstAndRecentChunks() {
-        // 旧区间 60 条 → 15 块，超过上限 6 块：首块（含上一轮摘要）+ 最近 5 块进摘要，其余只归档
+        // 旧区间 60 条 → 15 块，超过 MAX_SUMMARY_CHUNKS：首块（含上一轮摘要）+ 最近若干块进摘要，
+        // 其余只归档并在摘要里写明段数
+        int oldRegionChunks = 15;
         List<ChatMessage> seed = bigSingleMessages(67);
         Fixture f = fixture(VALID_SUMMARY, seed, newStore(newDb(true)), 1);
         armRealUsage(f.memory());
@@ -721,7 +725,8 @@ class AutoCompactingChatMemoryTest {
         assertTrue(f.model().prompts.stream().anyMatch(p -> p.contains("MSG-0 ")));
         assertTrue(f.model().prompts.stream().anyMatch(p -> p.contains("MSG-40 ")));
         String summaryText = ((AiMessage) f.memory().messages().get(1)).text();
-        assertTrue(summaryText.contains("另有 9 段较早的对话未纳入摘要"), summaryText);
+        int skipped = oldRegionChunks - AutoCompactingChatMemory.MAX_SUMMARY_CHUNKS;
+        assertTrue(summaryText.contains("另有 " + skipped + " 段较早的对话未纳入摘要"), summaryText);
         assertEquals(60, newStore(newDb(true)).list("test-session").get(0).messageCount());
     }
 
@@ -806,12 +811,13 @@ class AutoCompactingChatMemoryTest {
     // 相关两个用例（档案解析失败回退/优先专用档案）随之移除
 
     @Test
-    void 大增量摘要字数上限8000() {
-        // 1M 窗（阈值 62.9 万）+ 锚点越线：旧上限 3000 字保留率仅 6%，8000 上限 → 16%
+    void 大增量摘要字数上限跟随SUMMARY_MAX_CHARS() {
+        // charLimit = min(SUMMARY_MAX_CHARS, 整段增量 tok/4)：要撞上限就得让增量 tok ≥ 上限×4
+        // （每轮 ≈4000 字符 ≈1000 tok，保留区吃掉 12 轮，24 轮只剩 12k tok/4=3000 撞不到）
         var profile = new top.dddpeter.himate.model.ModelProfile();
         profile.setStreaming(false);
         profile.setContextWindow(1_048_576L);
-        Fixture f = fixture(profile, VALID_SUMMARY, bigHistory(11), newStore(newDb(true)), 1);
+        Fixture f = fixture(profile, VALID_SUMMARY, bigHistory(60), newStore(newDb(true)), 1);
 
         f.memory().updateRealUsage(700_000);
         f.memory().add(UserMessage.from("新问题"));
@@ -819,7 +825,7 @@ class AutoCompactingChatMemoryTest {
         assertEquals(List.of("compacting", "compacted"), phases(f));
         assertTrue(f.model().prompts.stream().anyMatch(p ->
                         p.contains("不超过 " + AutoCompactingChatMemory.SUMMARY_MAX_CHARS + " 字")),
-                "摘要指令应放宽到 8000 字");
+                "大增量下摘要指令应放宽到 " + AutoCompactingChatMemory.SUMMARY_MAX_CHARS + " 字");
     }
 
     @Test

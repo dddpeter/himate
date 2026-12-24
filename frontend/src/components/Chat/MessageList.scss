@@ -6,7 +6,8 @@
   gap: 2px;
   margin: 0 24px;
   padding: var(--space-3) var(--space-5) var(--space-2);
-  padding-right: calc(var(--space-5) + var(--avatar-size) + var(--avatar-gap));
+  /* 右侧再多留 15px：气泡右边与滚动条/窄栏边缘不再贴脸 */
+  padding-right: calc(var(--space-5) + var(--avatar-size) + var(--avatar-gap) + 15px);
 }
 
 @media (max-width: 768px) {

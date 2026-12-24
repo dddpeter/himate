@@ -205,6 +205,25 @@
   background: var(--color-primary-lighter);
 }
 
+/* 顶栏右侧图标组：统一底托 + 更紧的图标间距。
+   只包图标（主题/主题时间轴/终端/Git/文件夹），文字与状态不在组内；
+   组本身接替 ThemePicker 原来的「顶到最右」推手角色。
+   无边框：底色用前景色 5% 混透明——暗色主题自动提亮一档、亮色主题自动压暗一档，
+   比 surface-2 贴底，不糊也不跳（10 套主题同一套混色自适应）。 */
+.chat-header__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+  padding: 3px;
+  border-radius: var(--radius);
+  background: color-mix(in oklab, var(--color-text) 5%, transparent);
+}
+
+.chat-header__actions > .theme-picker {
+  margin-left: 0;
+}
+
 /* ============================================================
  * 聊天流 + 文件 dock 并排布局（FileDock 复刻 Octop chat dock）
  * ============================================================ */

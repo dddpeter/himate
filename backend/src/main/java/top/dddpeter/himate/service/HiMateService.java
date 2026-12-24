@@ -2482,21 +2482,8 @@ public class HiMateService {
                         if (userStopped) {
                             // 真停止：工具边界自杀抵达这里——回合 INTERRUPTED（非 FAILED），锁经 self.run()
                             // 立即释放（收尾器 detach+release 正常走），不做 autoResume、不保留插话队列。
-                            // 「继续」走断点续跑（继承 task_goal + 记忆里的工具证据链）
-                            log.info("回合因用户停止终止（工具边界自杀）: sessionId={} turnId={}", sessionId, turnId);
-                            stopSignals.clear(sessionId);
-                            // 用户停止时模型未出 AiMessage，直注的图片 base64 不会走 stripImageParts
-                            // 正常回收——钉在 UserMessage 里跨轮重放必然超窗（1261 实证）。此处兜底回收
-                            evictImagesAfterStop(sessionId);
-                            // 渠道观察者终态（cancelStream 的 USER_STOPPED 通常先到，此处幂等空转）
-                            notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
-                            // 评审 P1-4：不再向 hub 发 USER_STOPPED/done——自杀只能由 cancelStream
-                            // 置位触发，而它已 completeAll 清空订阅者与缓冲，这里是发向空集的死发送；
-                            // 终态经 turnStore.finishTurn(INTERRUPTED) 直写，两端 SSE 循环均已随 complete 关闭
-                            if (turnId != null) {
-                                turnStore.finishTurn(turnId,
-                                        top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED, null);
-                            }
+                            // 与 start() 同步抛出路径共用同一收口（finishUserStopped）。
+                            finishUserStopped(sessionId, turnId, rtEntry, "工具边界自杀·onError");
                         } else if (paramError) {
                             // 消息序列被拒：先修复记忆里残留的畸形序列（未回应 tool_calls 等），
                             // 否则脏序列会在后续每一轮复发，会话就此卡死
@@ -2558,6 +2545,14 @@ public class HiMateService {
                 })
                 .start();
         } catch (Exception e) {
+            // 用户停止：TokenStream.start() 会在工具轮次同步抛出（AiServiceStreamingResponseHandler
+            // 在 onCompleteResponse 里执行工具，异常直穿 start 栈，不走 onError 回调）——这是停止
+            // 的正常抵达路径之一，必须与 onError 的 userStopped 分支同口径收口（2026-12-24 实测）。
+            if (isUserStopped(e)) {
+                finishUserStopped(sessionId, turnId, rtEntry, "工具边界自杀·start 同步抛");
+                self.run();
+                return;
+            }
             // start() 失败（如模型客户端构建异常）：onError 不会再回调，走显式收尾
             // ——否则锁与 hub 永久悬挂、回合永远 RUNNING
             log.error("流启动失败: sessionId={}", sessionId, e);
@@ -2578,6 +2573,26 @@ public class HiMateService {
     static void markClosingQuietly(RuntimeEntry entry) {
         if (entry != null) {
             entry.markClosing();
+        }
+    }
+
+    /**
+     * 用户停止的统一收口（两条抵达路径共用）：工具边界自杀经 {@code onError} 回调，
+     * 或经 {@code TokenStream.start()} 同步抛出。语义固定为——日志 warn（不是 error，
+     * 用户主动停止不是故障）、回合 INTERRUPTED（不是 FAILED）、立即放锁、不 autoResume、
+     * 不向前端发 error 事件、不保留插话队列。「继续」走断点续跑。
+     */
+    private void finishUserStopped(String sessionId, String turnId, RuntimeEntry rtEntry, String where) {
+        log.warn("回合因用户停止终止（{}）: sessionId={} turnId={}", where, sessionId, turnId);
+        markClosingQuietly(rtEntry);
+        stopSignals.clear(sessionId);
+        // 用户停止时模型未出 AiMessage，直注的图片 base64 不会走 stripImageParts 正常回收
+        // ——钉在 UserMessage 里跨轮重放必然超窗（1261 实证）。此处兜底回收
+        evictImagesAfterStop(sessionId);
+        // 渠道观察者终态（cancelStream 的 USER_STOPPED 通常先到，此处幂等空转）
+        notifyObserverFinal(sessionId, null, "USER_STOPPED", null);
+        if (turnId != null) {
+            turnStore.finishTurn(turnId, top.dddpeter.himate.db.AgentTurnStore.INTERRUPTED, null);
         }
     }
 

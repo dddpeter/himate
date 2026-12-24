@@ -8,6 +8,7 @@ import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.config.McpFirstToolProvider;
 import top.dddpeter.himate.config.McpManager;
 import top.dddpeter.himate.llm.HallucinatedToolRecovery;
+import top.dddpeter.himate.llm.UserStopPropagatingErrorHandler;
 import dev.langchain4j.model.chat.ChatModel;
 import dev.langchain4j.model.chat.StreamingChatModel;
 import dev.langchain4j.service.AiServices;
@@ -569,6 +570,9 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         log.info("构建同步 assistant: profile={} family={}", profileId, family);
         var builder = AiServices.builder(HiMateAssistant.class)
                 .chatModel(chatModelOf(profileId, profile))
+                // 默认 handler 会把「用户停止」当普通工具错误吞成回执给模型，循环多跑一跳、
+                // onError 的 userStopped 收口分支永远收不到——改为穿透（见 handler 注释）
+                .toolExecutionErrorHandler(UserStopPropagatingErrorHandler.INSTANCE)
                 .chatMemoryProvider(id -> memoryFor(id.toString(), profileId));
         switch (family) {
             case CHAT -> {
@@ -607,6 +611,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         log.info("构建流式 assistant: profile={} family={}", profileId, family);
         var builder = AiServices.builder(StreamingAssistant.class)
                 .streamingChatModel(streamingChatModelOf(profileId, profile))
+                // 同 buildSync：用户停止必须穿透默认 handler，否则停止后 agent 循环多跑一跳
+                .toolExecutionErrorHandler(UserStopPropagatingErrorHandler.INSTANCE)
                 .chatMemoryProvider(id -> memoryFor(id.toString(), profileId));
         if (family == Family.RESEARCH) {
             List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
