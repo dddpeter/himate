@@ -175,6 +175,8 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
   const [cpDetails, setCpDetails] = useState<Record<number, CheckpointDetail | null>>({})
   const [cpLoading, setCpLoading] = useState<number | null>(null)
   const [jumpHint, setJumpHint] = useState('')
+  // 主题段内压缩卡折叠态（默认全部收起；key=主题段 seq）
+  const [openTopics, setOpenTopics] = useState<Record<number, boolean>>({})
 
   // 打开时拉一次：轨迹随对话进展变化，重新打开即刷新（不开着轮询——它是回看视图）
   useEffect(() => {
@@ -184,6 +186,7 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
     setExpandedCp(null)
     setCpDetails({})
     setJumpHint('')
+    setOpenTopics({})
     void Promise.all([fetchSessionTopics(sessionId), fetchSessionCheckpoints(sessionId)]).then(([t, c]) => {
       if (cancelled) return
       setTopics(t)
@@ -215,6 +218,10 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
       setCpDetails((prev) => ({ ...prev, [seq]: d }))
       setCpLoading((cur) => (cur === seq ? null : cur))
     })
+  }
+
+  const toggleTopicCp = (seq: number) => {
+    setOpenTopics((prev) => ({ ...prev, [seq]: !prev[seq] }))
   }
 
   /** 定位到某段主题的第一轮用户消息（消息较早被折叠时提示先上滑加载）。 */
@@ -303,6 +310,7 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
                   const ratio = totalTurns > 0 ? (turnSpan(t) / totalTurns) * 100 : 0
                   const cps = groups[i] ?? []
                   const isCurrent = i === topics.length - 1
+                  const cpOpen = !!openTopics[t.seq]
                   return (
                     <li key={t.seq} className="topic-node">
                       {/* 时间轴左列：圆点 + 连接线（伪元素画线，首尾自然截断） */}
@@ -322,6 +330,18 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
                           </div>
                           <div className="topic-node__foot">
                             <span className="topic-node__range">{turnText(t)}</span>
+                            {cps.length > 0 && (
+                              <button
+                                type="button"
+                                className={`topic-node__cp-toggle${cpOpen ? ' topic-node__cp-toggle--open' : ''}`}
+                                aria-expanded={cpOpen}
+                                title={cpOpen ? '收起压缩记录' : '展开查看压缩记录'}
+                                onClick={() => toggleTopicCp(t.seq)}
+                              >
+                                压缩 {cps.length} 次
+                                <span className="topic-node__cp-chev" aria-hidden><Icon.Chevron /></span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               className="topic-node__jump"
@@ -331,7 +351,7 @@ export default function TopicTimeline({ open, sessionId, onClose }: {
                               定位
                             </button>
                           </div>
-                          {cps.length > 0 && (
+                          {cpOpen && cps.length > 0 && (
                             <ul className="topic-cp-list">
                               {cps.map(renderCp)}
                             </ul>
