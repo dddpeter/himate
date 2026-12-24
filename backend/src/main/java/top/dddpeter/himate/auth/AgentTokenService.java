@@ -97,7 +97,7 @@ public class AgentTokenService implements ApplicationListener<WebServerInitializ
     }
 
     /** 测试专用：直接绑定端口（不走 WebServer 事件）。 */
-    void bindPort(int p) {
+    public void bindPort(int p) {
         this.port = p;
     }
 }

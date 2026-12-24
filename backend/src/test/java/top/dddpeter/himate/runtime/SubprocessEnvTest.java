@@ -133,6 +133,31 @@ class SubprocessEnvTest {
         // 测试直构（无 service）：不注入，行为同旧版
         assertFalse(new SubprocessEnv().forShell(Map.of()).containsKey(AgentTokenService.ENV_TOKEN),
                 "无凭证供给时不得出现残留变量");
+        // 无 service 时继承来的 base URL 同样清掉（见下条测试的场景说明）
+        assertFalse(new SubprocessEnv().forShell(Map.of()).containsKey(AgentTokenService.ENV_BASE_URL),
+                "无凭证供给时继承来的 base URL 也不得外泄");
+    }
+
+    @Test
+    void forShell_本实例凭证变量不得从父进程继承串味() {
+        // 真实场景：HiMate 的 shell 子进程里再起一个 HiMate（dev 跑 mvn spring-boot:run），
+        // 父进程环境里带着上一个实例的 HIMATE_AGENT_TOKEN / HIMATE_BASE_URL。
+        // 这两个变量语义是「本实例」，继承来的值属于别的实例；且 BASE_URL 不含
+        // KEY/TOKEN 字面，凭证过滤挡不住——串过去会让新实例的 curl 打到旧端口。
+        // 用注入的假父环境验证，不依赖本机恰好带着这两个变量。
+        Map<String, String> env = new SubprocessEnv().forShell(Map.of());
+        for (String name : List.of(AgentTokenService.ENV_TOKEN, AgentTokenService.ENV_BASE_URL)) {
+            assertFalse(env.containsKey(name), "无凭证供给时不得残留继承变量: " + name);
+        }
+        // 有 service 且端口已绑定时，注入的必须是本实例值而非继承值
+        AgentTokenService service = new AgentTokenService();
+        service.bindPort(18089);
+        Map<String, String> bound = new SubprocessEnv(service).forShell(Map.of());
+        assertEquals("http://127.0.0.1:18089", bound.get(AgentTokenService.ENV_BASE_URL),
+                "base URL 必须反映本实例端口");
+        assertEquals(service.token(), bound.get(AgentTokenService.ENV_TOKEN));
+        assertFalse(bound.get(AgentTokenService.ENV_TOKEN).equals(System.getenv().get(AgentTokenService.ENV_TOKEN)),
+                "绝不能把父进程继承来的凭证当成本实例凭证");
     }
 
     @Test

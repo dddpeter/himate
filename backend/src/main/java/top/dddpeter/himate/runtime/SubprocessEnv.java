@@ -130,8 +130,15 @@ public class SubprocessEnv {
      * agent 回环凭证注入（PLAN-AUTH 补充通道）：agent 用 curl 调本实例 API 时
      * 无浏览器登录态，靠 {@code X-Agent-Token} 头 + 实例凭证通过 AuthFilter。
      * 变量在凭证过滤之后写入（名字含 TOKEN，过滤名单会误伤）；显式 overrides 仍可覆盖。
+     *
+     * <p>先无条件清掉从父进程继承的同名变量：这两个变量的语义是「本实例」，
+     * 继承来的值属于别的实例。典型串味场景——HiMate 的 shell 子进程里再起一个
+     * HiMate（dev 跑 {@code mvn spring-boot:run}），子进程会拿到上一个实例的
+     * base URL 指向错端口；{@code BASE_URL} 不含 KEY/TOKEN 字面，凭证过滤挡不住它。
      */
     private void appendAgentCredentials(Map<String, String> env) {
+        env.remove(AgentTokenService.ENV_TOKEN);
+        env.remove(AgentTokenService.ENV_BASE_URL);
         if (agentToken == null) {
             return;
         }
