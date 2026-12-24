@@ -1211,7 +1211,21 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         return defaultProfile();
     }
 
-    /** 清理超过 TTL 未访问的会话记忆窗口，防止内存泄漏。 */
+    /**
+     * 清理超过 TTL 未访问的会话记忆窗口，防止内存泄漏。
+     *
+     * <p><b>活跃会话不清</b>（2026-12-24 修复顶栏上下文占用显示 0）：{@code memoryLastAccess}
+     * 只在请求入口（{@code memoryFor}）刷新，一个长任务（几十次工具循环、单回合十几分钟）在整个
+     * 回合期间不再刷新——30 分钟 TTL 一到就把<b>正在使用</b>的记忆清掉，此后
+     * {@link #contextTokens} 恒返回 0，前端只能按「占用未知」渲染成 0。
+     * 判活跃取两个来源的较晚者（任一够新即视为在用）：
+     * <ul>
+     *   <li>{@code memoryLastAccess}：请求入口时间，覆盖普通问答；</li>
+     *   <li>{@link AutoCompactingChatMemory#lastReadAt()}：记忆最后一次被读取（= 每跳 LLM 请求），
+     *       覆盖长任务与工具循环——入口早走过，只有这里持续刷新。</li>
+     * </ul>
+     * 回合结束后不再有新打点，下一轮清理照常回收，不会变成永久免死。
+     */
     private void cleanupExpiredMemory() {
         long now = System.currentTimeMillis();
         long ttlMs = MEMORY_TTL_MINUTES * 60 * 1000;
@@ -1219,11 +1233,20 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         var it = memoryLastAccess.entrySet().iterator();
         while (it.hasNext()) {
             var entry = it.next();
-            if (now - entry.getValue() > ttlMs) {
-                memoryStore.remove(entry.getKey());
-                profileIdBySession.remove(entry.getKey());
+            String sessionId = entry.getKey();
+            long lastActive = entry.getValue();
+            AutoCompactingChatMemory active = memoryStore.get(sessionId);
+            if (active != null) {
+                lastActive = Math.max(lastActive, active.lastReadAt());
+            }
+            if (now - lastActive > ttlMs) {
+                memoryStore.remove(sessionId);
+                profileIdBySession.remove(sessionId);
                 it.remove();
                 removed++;
+            } else if (lastActive != entry.getValue()) {
+                // 记忆读取时间更新：把入口时间戳一并推进，免得每轮清理重复比对
+                memoryLastAccess.put(sessionId, lastActive);
             }
         }
         // scout 记忆同样按 TTL 清（一次性侦察，不常驻）

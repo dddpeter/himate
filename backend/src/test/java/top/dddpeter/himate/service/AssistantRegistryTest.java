@@ -647,4 +647,105 @@ class AssistantRegistryTest {
         field.setAccessible(true);
         return (java.util.Map<String, String>) field.get(registry);
     }
+
+    /**
+     * 回归（2026-12-24，顶栏上下文占用显示 0 事故）：TTL 清理不能清掉<b>仍在读取记忆</b>的会话。
+     *
+     * <p>事实链：memoryLastAccess 只在请求入口刷新，长任务（几十次工具循环）整回合不刷新 →
+     * 30 分钟 TTL 一到清掉正在使用的记忆 → contextTokens() 恒返回 0 → 前端「占用未知」。
+     * 修法是判活跃时取「入口时间」与「记忆最后读取时间」的较晚者；本用例把入口时间拨到 2 小时前，
+     * 但让记忆刚被读过（= 这一跳正在发请求），验证它会活下来。
+     */
+    @Test
+    void cleanupSkipsSessionStillReadingMemory() throws Exception {
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.lenient().when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv ->
+                ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                skillRegistryForTest());
+
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("你好", "s-active");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("你好", "s-idle");
+        assertTrue(registry.contextTokens("s-active") > 0, "前提：记忆已建、占用可读");
+
+        // 模拟长任务：入口时间早已超过 TTL，但 s-active 此刻仍在读记忆（工具循环下一跳）
+        long stale = System.currentTimeMillis() - 2 * 60 * 60 * 1000L;
+        lastAccessMap(registry).put("s-active", stale);
+        lastAccessMap(registry).put("s-idle", stale);
+        // s-idle 的读取打点也要拨回过去，否则它刚聊完的读取时间同样算「在用」
+        setLastReadAt(registry, "s-idle", stale);
+        memoryOf(registry, "s-active").messages();
+
+        cleanupExpiredMemory(registry);
+
+        assertTrue(registry.contextTokens("s-active") > 0,
+                "仍在读取记忆的会话不得被 TTL 清掉——否则顶栏占用显示 0");
+        assertEquals(0, registry.contextTokens("s-idle"),
+                "既没入口访问也没在读取的会话照常回收，泄漏面不变");
+    }
+
+    /** 读取打点不能变成永久免死：停读之后超 TTL，下一轮清理必须回收。 */
+    @Test
+    void cleanupReclaimsSessionAfterReadingStops() throws Exception {
+        dev.langchain4j.model.chat.ChatModel chatModel = mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.lenient().when(chatModel.chat(any(ChatRequest.class))).thenAnswer(inv ->
+                ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                skillRegistryForTest());
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("你好", "s-done");
+        assertTrue(registry.contextTokens("s-done") > 0);
+
+        // 回合进行中：刚读过，入口时间虽旧也保活
+        lastAccessMap(registry).put("s-done",
+                System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+        memoryOf(registry, "s-done").messages();
+        cleanupExpiredMemory(registry);
+        assertTrue(registry.contextTokens("s-done") > 0, "读取期间的会话应保留");
+
+        // 回合结束：读取时间也拨回过去，下一轮清理就该回收
+        lastAccessMap(registry).put("s-done",
+                System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+        setLastReadAt(registry, "s-done", System.currentTimeMillis() - 2 * 60 * 60 * 1000L);
+        cleanupExpiredMemory(registry);
+        assertEquals(0, registry.contextTokens("s-done"), "回合结束后照常回收，不能永久免死");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static top.dddpeter.himate.memory.AutoCompactingChatMemory memoryOf(
+            AssistantRegistry registry, String sessionId) throws Exception {
+        java.lang.reflect.Field field = AssistantRegistry.class.getDeclaredField("memoryStore");
+        field.setAccessible(true);
+        var store = (java.util.Map<String, top.dddpeter.himate.memory.AutoCompactingChatMemory>)
+                field.get(registry);
+        return store.get(sessionId);
+    }
+
+    private static void setLastReadAt(AssistantRegistry registry, String sessionId, long value)
+            throws Exception {
+        var memory = memoryOf(registry, sessionId);
+        java.lang.reflect.Field f = top.dddpeter.himate.memory.AutoCompactingChatMemory.class
+                .getDeclaredField("lastReadAt");
+        f.setAccessible(true);
+        f.setLong(memory, value);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static java.util.Map<String, Long> lastAccessMap(AssistantRegistry registry) throws Exception {
+        java.lang.reflect.Field field = AssistantRegistry.class.getDeclaredField("memoryLastAccess");
+        field.setAccessible(true);
+        return (java.util.Map<String, Long>) field.get(registry);
+    }
+
+    private static void cleanupExpiredMemory(AssistantRegistry registry) throws Exception {
+        java.lang.reflect.Method m = AssistantRegistry.class.getDeclaredMethod("cleanupExpiredMemory");
+        m.setAccessible(true);
+        m.invoke(registry);
+    }
 }

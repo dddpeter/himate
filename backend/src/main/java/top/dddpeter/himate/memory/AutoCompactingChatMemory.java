@@ -716,7 +716,21 @@ public class AutoCompactingChatMemory implements ChatMemory {
 
     @Override
     public List<ChatMessage> messages() {
+        // 活跃打点（2026-12-24）：每次读记忆都是“这一跳要发 LLM 请求”，比请求入口的
+        // memoryLastAccess 细得多——长任务/工具循环期间入口早已走过，只有这里持续发生。
+        lastReadAt = System.currentTimeMillis();
         return applyToolArgRewrites(messages.get());
+    }
+
+    /**
+     * 记忆最后一次被读取的时刻（毫秒）。TTL 清理据此判断会话是否仍在使用中，
+     * 见 {@code AssistantRegistry.cleanupExpiredMemory}。
+     */
+    private volatile long lastReadAt = 0L;
+
+    /** 只读访问器：0 表示本实例尚未被读过。 */
+    public long lastReadAt() {
+        return lastReadAt;
     }
 
     /** 工具入参改写查询（PLAN-HOOKS-REWRITE）：toolUseId → 生效参数 JSON；未命中返回 null。 */
