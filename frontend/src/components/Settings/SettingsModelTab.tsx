@@ -511,6 +511,7 @@ export default function SettingsModelTab() {
       </div>
       {wizardOpen && (
         <ModelImportWizard
+          profiles={profiles}
           onImport={async (drafts) => {
             setWizardOpen(false)
             try {

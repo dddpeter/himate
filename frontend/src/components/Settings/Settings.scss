@@ -477,6 +477,9 @@
   text-align: left;
 }
 .settings-row:hover { border-color: var(--color-primary); color: var(--color-text); }
+/* 已导入（禁止重复勾选）的发现行：灰掉且不响应 hover */
+.settings-row:disabled { opacity: 0.55; cursor: not-allowed; }
+.settings-row:disabled:hover { border-color: var(--color-border-light); color: var(--color-text-secondary); }
 .settings-row__title {
   font-size: var(--text-sm);
   color: var(--color-text);
