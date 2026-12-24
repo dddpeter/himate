@@ -1,0 +1,225 @@
+/* 对话主题变化抽屉（PLAN-TOPIC-TIMELINE）
+ * 全部颜色走主题令牌——10 套主题各自生效，不硬编码色值。
+ * 时间轴用纯 CSS 画（左列圆点 + 连接线），不引图表库。 */
+
+.topic-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--shadow-scrim);
+  z-index: 60;
+}
+
+.topic-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  height: 100dvh; /* 移动端可视高度变化优先 dvh（同其它抽屉） */
+  width: min(420px, 94vw);
+  max-width: 100vw;
+  background: var(--color-surface);
+  border-left: 1px solid var(--color-border);
+  z-index: 61;
+  display: flex;
+  flex-direction: column;
+  animation: topic-drawer-in 0.18s ease-out;
+}
+
+@keyframes topic-drawer-in {
+  from { transform: translateX(24px); opacity: 0; }
+  to { transform: translateX(0); opacity: 1; }
+}
+
+.topic-drawer__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 16px 18px 4px;
+  flex-shrink: 0;
+}
+
+.topic-drawer__title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.topic-drawer__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-muted);
+  cursor: pointer;
+}
+
+.topic-drawer__close:hover {
+  color: var(--color-text);
+  background: var(--color-primary-lighter);
+}
+
+.topic-drawer__hint {
+  margin: 0;
+  padding: 0 18px 12px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  border-bottom: 1px solid var(--color-border-light);
+  flex-shrink: 0;
+}
+
+.topic-drawer__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 16px 18px 8px;
+}
+
+.topic-drawer__foot {
+  margin: 0;
+  padding: 10px 18px 14px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  border-top: 1px solid var(--color-border-light);
+  line-height: 1.55;
+  flex-shrink: 0;
+}
+
+/* ===== 空态：历史会话无轨迹（不补数据） ===== */
+.topic-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 24px 26px 40px;
+  text-align: center;
+  color: var(--color-muted);
+}
+
+.topic-empty > svg {
+  color: var(--color-icon);
+  opacity: 0.7;
+  margin-bottom: 2px;
+}
+
+.topic-empty__title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text-secondary);
+}
+
+.topic-empty__desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.65;
+  max-width: 30em;
+}
+
+/* ===== 时间轴 ===== */
+.topic-track {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.topic-node {
+  display: flex;
+  gap: 10px;
+  min-height: 0;
+}
+
+/* 左列：圆点 + 向下连接线。连接线用伪元素挂在 rail 上，最后一项自然截断 */
+.topic-node__rail {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  width: 14px;
+  flex-shrink: 0;
+  padding-top: 5px;
+}
+
+.topic-node__rail::before {
+  content: '';
+  position: absolute;
+  top: 14px;
+  bottom: -2px;
+  width: 1px;
+  background: var(--color-border);
+}
+
+.topic-node:last-child .topic-node__rail::before {
+  display: none; /* 最后一个节点不画向下延伸的线 */
+}
+
+.topic-node__dot {
+  position: relative;
+  z-index: 1;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-primary-lighter);
+  flex-shrink: 0;
+}
+
+.topic-node__main {
+  flex: 1;
+  min-width: 0;
+  padding-bottom: 18px;
+}
+
+.topic-node__head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.topic-node__label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--color-text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.topic-node__meta {
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+/* 覆盖区间条：宽度按该段占全部轮次的比例，聊得久的主题更显眼 */
+.topic-node__bar {
+  margin-top: 6px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-border-light);
+  overflow: hidden;
+}
+
+.topic-node__bar-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--color-primary);
+  opacity: 0.55;
+}
+
+.topic-node__range {
+  display: block;
+  margin-top: 5px;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+}

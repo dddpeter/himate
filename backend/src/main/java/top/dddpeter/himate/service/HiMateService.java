@@ -132,6 +132,8 @@ public class HiMateService {
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
     /** plan 模式计划自动存档（PLAN-PLAN-MODE-AUTOSAVE）。 */
     private final top.dddpeter.himate.chat.PlanArchiveService planArchive;
+    /** 对话主题轨迹（PLAN-TOPIC-TIMELINE）：回合收尾异步判定是否换题。 */
+    private final TopicDriftService topicDrift;
     /** 定时任务调度（删除会话时级联清理该会话的任务）。 */
     private final top.dddpeter.himate.cron.CronManager cronManager;
     /** 本地命令/文件写入确认登记处：断线重连补发确认卡的数据源。 */
@@ -168,6 +170,7 @@ public class HiMateService {
                                   top.dddpeter.himate.config.AgentTuningSettings tuningSettings,
                                   top.dddpeter.himate.chat.ChatModeService chatModeService,
                                   top.dddpeter.himate.chat.PlanArchiveService planArchive,
+                                  TopicDriftService topicDrift,
                                   top.dddpeter.himate.cron.CronManager cronManager,
                                   top.dddpeter.himate.tools.ShellConfirmService confirmService,
                                   top.dddpeter.himate.config.LessonObservationRecorder lessonRecorder,
@@ -177,6 +180,7 @@ public class HiMateService {
         this.tuningSettings = tuningSettings;
         this.chatModeService = chatModeService;
         this.planArchive = planArchive;
+        this.topicDrift = topicDrift;
         this.cronManager = cronManager;
         this.confirmService = confirmService;
         this.lessonRecorder = lessonRecorder;
@@ -2235,6 +2239,7 @@ public class HiMateService {
         long totalMs = (System.nanoTime() - streamStart) / 1_000_000L;
         emitUsage(hub, ref, sessionId, resp, totalMs, roundTracker.current(sessionId));
         archivePlanQuietly(hub, sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
+        recordTopicQuietly(sessionId, rtEntry, resp.aiMessage() == null ? null : resp.aiMessage().text());
         var truncatedMsg = resp.aiMessage();
         boolean outputTruncated = truncatedMsg != null
                 && truncatedMsg.text() != null && !truncatedMsg.text().isBlank()
@@ -2858,6 +2863,18 @@ public class HiMateService {
                 hub.send(SseEvent.planSaved(planPath));
             }
         } catch (Exception ignored) {}
+    }
+
+    /**
+     * 对话主题轨迹记录（PLAN-TOPIC-TIMELINE）：只把「本轮用户消息 + 回复」交给旁路服务异步判定，
+     * 立即返回——LLM 调用与落库全在独立线程，不占回合收尾时间、不改对话内容。
+     * 失败静默（可视化是旁路能力，不能反过来影响主线对话）。
+     */
+    private void recordTopicQuietly(String sessionId, RuntimeEntry rtEntry, String assistantText) {
+        try {
+            topicDrift.recordAsync(sessionId, rtEntry == null ? null : rtEntry.userMessage, assistantText);
+        } catch (Exception ignored) {
+        }
     }
 
     /** 静默开启回合落盘（autoResumeSegment 用于续跑目标继承，family 供断点续跑直派）；失败返回 null（本回合不落盘，不影响对话）。 */
@@ -3713,6 +3730,7 @@ public class HiMateService {
         sessionMetaStore.deleteSession(sessionId);
         todoStore.deleteBySession(sessionId);
         turnStore.deleteBySession(sessionId);
+        topicDrift.forgetSession(sessionId);
         if (a2aTaskStore != null) {
             a2aTaskStore.deleteBySession(sessionId);
         }

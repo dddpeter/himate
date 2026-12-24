@@ -10,6 +10,7 @@ import InputArea from './InputArea'
 import ConfirmPanel from './ConfirmPanel'
 import PlanExecPanel from './PlanExecPanel'
 import TaskRail from './TaskRail'
+import TopicTimeline from './TopicTimeline'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
 import { compactionScopeText } from '../../utils/compaction'
@@ -135,6 +136,8 @@ export default function ChatWindow() {
   const sidebarToggleLabel = isNarrow ? '切换侧边栏' : sidebarMode === 'rail' ? '展开侧边栏' : '收起为窄侧栏'
   // 顶栏「打开文件夹」：选目录后在右侧文件 dock 里开该目录标签（2026-12-17）
   const [folderPickerOpen, setFolderPickerOpen] = useState(false)
+  // 对话主题变化抽屉（PLAN-TOPIC-TIMELINE）：顶栏右上角入口打开，数据按会话实时拉取
+  const [topicOpen, setTopicOpen] = useState(false)
   // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
   const view = useUiStore((s) => s.view)
   // 内嵌终端面板开关（持久化；后端总闸默认关，未启用时连接会被拒绝并提示）
@@ -422,6 +425,23 @@ export default function ChatWindow() {
             )
           })()}
           <ThemePicker />
+          {/* 对话主题变化入口：打开右侧抽屉看本会话的主题转移时间轴（PLAN-TOPIC-TIMELINE） */}
+          <button
+            type="button"
+            className="chat-header__settings"
+            onClick={() => setTopicOpen(true)}
+            data-tip="对话主题变化"
+            aria-label="对话主题变化"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 17l5-6 4 3 5-7 4 4" />
+              <circle cx="3" cy="17" r="1.4" />
+              <circle cx="8" cy="11" r="1.4" />
+              <circle cx="12" cy="14" r="1.4" />
+              <circle cx="17" cy="7" r="1.4" />
+              <circle cx="21" cy="11" r="1.4" />
+            </svg>
+          </button>
           <button
             type="button"
             className="chat-header__settings"
@@ -503,6 +523,9 @@ export default function ChatWindow() {
               }}
               onClose={() => setFolderPickerOpen(false)}
             />
+
+            {/* 对话主题变化抽屉（PLAN-TOPIC-TIMELINE）：按当前会话拉主题段，历史会话展示空态 */}
+            <TopicTimeline open={topicOpen} sessionId={sessionId} onClose={() => setTopicOpen(false)} />
           </>
         )}
       </main>

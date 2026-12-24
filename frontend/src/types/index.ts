@@ -504,6 +504,26 @@ export interface TodoBatch {
   items: TodoItem[]
 }
 
+/**
+ * 会话主题段（PLAN-TOPIC-TIMELINE）：一行 = 一段主题。
+ * 同主题延续只延长 endTurn/endAt，真正换题才起新行（seq 会话内递增，1 起）。
+ * 历史会话没有轨迹数据时后端返回空数组——不补历史。
+ */
+export interface SessionTopic {
+  /** 会话内序号（1 起，升序即时间顺序） */
+  seq: number
+  /** 主题名（≤24 字） */
+  label: string
+  /** 起始回合号（会话内第几轮用户消息，1 起） */
+  startTurn: number
+  /** 覆盖到的回合号 */
+  endTurn: number
+  /** 起始时刻 epoch ms */
+  startAt: number
+  /** 最近一次覆盖时刻 epoch ms */
+  endAt: number
+}
+
 /** 共享记忆检索响应（enabled=false 或服务不可用时 memories 为空） */
 export interface SharedMemoriesResponse {
   enabled: boolean

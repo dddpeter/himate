@@ -85,6 +85,8 @@ public class HiMateController {
     private final top.dddpeter.himate.db.LessonPendingStore lessonPendingStore;
     /** 教训候选采纳落盘（PLAN-LESSON-CONFIRM-LITE）。 */
     private final top.dddpeter.himate.service.LessonAdoptService lessonAdoptService;
+    /** 会话主题轨迹（PLAN-TOPIC-TIMELINE）：只读查询，历史会话无数据返回空数组不补录。 */
+    private final top.dddpeter.himate.db.SessionTopicStore sessionTopicStore;
 
     public HiMateController(HiMateService service,
                                      FileStorageService fileStorageService,
@@ -97,7 +99,8 @@ public class HiMateController {
                                      top.dddpeter.himate.db.ProjectStore projectStore,
                                      top.dddpeter.himate.db.AgentTurnStore agentTurnStore,
                                      top.dddpeter.himate.db.LessonPendingStore lessonPendingStore,
-                                     top.dddpeter.himate.service.LessonAdoptService lessonAdoptService) {
+                                     top.dddpeter.himate.service.LessonAdoptService lessonAdoptService,
+                                     top.dddpeter.himate.db.SessionTopicStore sessionTopicStore) {
         this.service = service;
         this.fileStorageService = fileStorageService;
         this.healthChecker = healthChecker;
@@ -110,6 +113,7 @@ public class HiMateController {
         this.agentTurnStore = agentTurnStore;
         this.lessonPendingStore = lessonPendingStore;
         this.lessonAdoptService = lessonAdoptService;
+        this.sessionTopicStore = sessionTopicStore;
     }
 
     /** 健康检查。 */
@@ -300,6 +304,16 @@ public class HiMateController {
     @GetMapping("/sessions/{sessionId}/todos")
     public Map<String, Object> getSessionTodos(@PathVariable String sessionId) {
         return Map.of("batches", service.todoBatchesOf(sessionId));
+    }
+
+    /**
+     * 会话主题轨迹（PLAN-TOPIC-TIMELINE）：主题段序列，前端据此画主题时间轴。
+     * 无轨迹（历史会话/刚开始对话）返回空数组而不 404——前端把它当「暂无数据」展示，
+     * 不回填历史：回填要对每轮重跑 LLM，成本与历史长度成正比。
+     */
+    @GetMapping("/sessions/{sessionId}/topics")
+    public Map<String, Object> getSessionTopics(@PathVariable String sessionId) {
+        return Map.of("topics", sessionTopicStore.list(sessionId));
     }
 
     /** 全量保存会话消息的服务端副本（前端防抖推送，幂等覆盖）。 */

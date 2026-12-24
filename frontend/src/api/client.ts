@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -489,6 +489,20 @@ export async function fetchSessionTodos(sessionId: string): Promise<TodoBatch[]>
     if (!Array.isArray(data?.batches)) return []
     return (data.batches as TodoBatch[]).filter(
       (b): b is TodoBatch => !!b && Array.isArray(b.items)
+    )
+  } catch {
+    return []
+  }
+}
+
+/** 会话主题轨迹（PLAN-TOPIC-TIMELINE）：按 seq 升序返回主题段；无数据（历史会话/刚开对话）返空。
+ *  不抛错——可视化是旁路能力，接口挂了也不该拖住聊天。 */
+export async function fetchSessionTopics(sessionId: string): Promise<SessionTopic[]> {
+  try {
+    const { data } = await http.get<{ topics?: unknown[] }>(`/sessions/${sessionId}/topics`)
+    if (!Array.isArray(data?.topics)) return []
+    return (data.topics as SessionTopic[]).filter(
+      (t): t is SessionTopic => !!t && typeof t.label === 'string'
     )
   } catch {
     return []

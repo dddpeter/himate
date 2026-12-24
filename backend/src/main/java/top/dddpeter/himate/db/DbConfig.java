@@ -337,6 +337,8 @@ public class DbConfig {
         // A2A 任务表（PLAN-A2A）：主键即 A2A taskId，session_id 映射 HiMate 会话（= contextId）。
         initA2aTasksTable(jdbc);
         initA2aPeersTable(jdbc);
+        // 对话主题轨迹（PLAN-TOPIC-TIMELINE）：每轮收尾判漂移，漂移才起新行；只记新数据不补历史
+        initSessionTopicsTable(jdbc);
         // 模型提供商实体（2026-12-09）：凭证收归提供商，模型档案通过 provider_id 挂靠
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS llm_providers (
@@ -540,6 +542,23 @@ public class DbConfig {
                     capabilities TEXT,
                     created_at   INTEGER NOT NULL
                 )""");
+    }
+
+    /** 对话主题轨迹建段：一行=一段主题（会话内 seq 递增），新主题才起新行。 */
+    private static void initSessionTopicsTable(JdbcTemplate jdbc) {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS session_topics (
+                    session_id TEXT    NOT NULL,
+                    seq        INTEGER NOT NULL,              -- 会话内递增（1 起）
+                    label      TEXT    NOT NULL,              -- 主题名（≤24 字，LLM 产出后钳制）
+                    start_turn INTEGER NOT NULL,              -- 起始回合号（会话内第几轮用户消息，1 起）
+                    end_turn   INTEGER NOT NULL,              -- 当前覆盖到的回合号；同主题延续时更新
+                    start_at   INTEGER NOT NULL DEFAULT 0,    -- 起始时刻 epoch ms
+                    end_at     INTEGER NOT NULL DEFAULT 0,    -- 最近一次覆盖时刻 epoch ms
+                    PRIMARY KEY (session_id, seq)
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_session_topics_session"
+                + " ON session_topics(session_id, seq)");
     }
 
     /** todos 表建段（PLAN-TASK-RAIL 批次化）：五列时间/批次字段 + 旧库幂等迁移 + 批次查询索引。 */

@@ -39,6 +39,7 @@ class HiMateServiceRuntimeStateTest {
                         Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class), 0.5, 0.2, 0.2, 0.0, 8, 15, 25, false),
                 Mockito.mock(top.dddpeter.himate.chat.ChatModeService.class),
                 Mockito.mock(top.dddpeter.himate.chat.PlanArchiveService.class),
+                Mockito.mock(top.dddpeter.himate.service.TopicDriftService.class),
                 Mockito.mock(top.dddpeter.himate.cron.CronManager.class),
                 Mockito.mock(top.dddpeter.himate.tools.ShellConfirmService.class),
                 null,
