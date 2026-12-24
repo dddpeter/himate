@@ -717,8 +717,13 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
      * @return true=流式路径已接管；false=建卡失败，调用方降级同步路径
      */
     private boolean startStreamedTurn(InboundMessage msg, ChatRequest request, String typingReactionId) {
-        // onDone：封卡完成后推进游标（含 Typing 双删兜底，幂等无害）
+        // onDone：封卡完成后推进游标（含 Typing 双删兜底，幂等无害）。
+        // 同时注销活跃卡片登记（确认按钮回调按 chatId 反查，封卡后必须摘掉防泄漏）
+        final FeishuCardStreamer[] streamerRef = new FeishuCardStreamer[1];
         Runnable onDone = () -> {
+            if (streamerRef[0] != null) {
+                feishuChannel.unregisterStreamer(msg.chatId(), streamerRef[0]);
+            }
             feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
             advanceCursor(msg);
         };
@@ -727,6 +732,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         if (streamer == null) {
             return false;
         }
+        streamerRef[0] = streamer;
+        feishuChannel.registerStreamer(msg.chatId(), streamer);
         feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
         try {
             hiMateService.chatStreamObserved(request, mediaAware(streamer, msg), CHANNEL_CLIENT_ID);

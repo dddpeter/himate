@@ -4,6 +4,8 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.lark.oapi.core.response.BaseResponse;
 import com.lark.oapi.event.EventDispatcher;
+import com.lark.oapi.event.cardcallback.model.P2CardActionTrigger;
+import com.lark.oapi.event.cardcallback.model.P2CardActionTriggerResponse;
 import com.lark.oapi.service.cardkit.v1.model.Card;
 import com.lark.oapi.service.cardkit.v1.model.ContentCardElementReq;
 import com.lark.oapi.service.cardkit.v1.model.ContentCardElementReqBody;
@@ -90,6 +92,11 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     private static final ObjectMapper POST_JSON = new ObjectMapper();
 
     private final FeishuSettings settings;
+    /** 审批回执服务（setter 注入：避免与 tools 包形成构造环）。 */
+    private volatile top.dddpeter.himate.tools.ShellConfirmService confirmService;
+    /** 活跃流式卡片注册表：chatId → streamer（卡片按钮回调据此反查要刷哪张卡）。 */
+    private final java.util.concurrent.ConcurrentHashMap<String, FeishuCardStreamer> activeStreamers =
+            new java.util.concurrent.ConcurrentHashMap<>();
     private volatile Client wsClient;
     private volatile State state = State.DISABLED;
     private volatile String lastError;
@@ -105,6 +112,26 @@ public class FeishuChannel implements Channel, FeishuCardApi {
 
     public FeishuChannel(FeishuSettings settings) {
         this.settings = settings;
+    }
+
+    /** 审批服务 setter（Spring 注入；非 Spring 单测可手工调用）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setConfirmService(top.dddpeter.himate.tools.ShellConfirmService confirmService) {
+        this.confirmService = confirmService;
+    }
+
+    /** 登记活跃流式卡片（dispatcher 开卡成功后调用；封卡 onDone 注销）。 */
+    public void registerStreamer(String chatId, FeishuCardStreamer streamer) {
+        if (chatId != null && streamer != null) {
+            activeStreamers.put(chatId, streamer);
+        }
+    }
+
+    /** 注销流式卡片（封卡后调用，幂等）。 */
+    public void unregisterStreamer(String chatId, FeishuCardStreamer streamer) {
+        if (chatId != null) {
+            activeStreamers.remove(chatId, streamer);
+        }
     }
 
     @Override
@@ -158,6 +185,14 @@ public class FeishuChannel implements Channel, FeishuCardApi {
                         // 不动作
                     }
                 })
+                // 卡片交互回调：确认按钮（批准/拒绝）回执，value 带 himateConfirmId + himateConfirmAction
+                .onP2CardActionTrigger(new com.lark.oapi.event.cardcallback.P2CardActionTriggerHandler() {
+                    @Override
+                    public P2CardActionTriggerResponse handle(P2CardActionTrigger event) {
+                        onCardAction(event);
+                        return new P2CardActionTriggerResponse();
+                    }
+                })
                 .build();
         Client client = new com.lark.oapi.ws.Client.Builder(cfg.appId(), cfg.appSecret())
                 .eventHandler(dispatcher)
@@ -194,6 +229,66 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     @Override
     public boolean running() {
         return wsClient != null;
+    }
+
+    /**
+     * 卡片交互回调（确认按钮）：解析 value → 校验操作者白名单 → settle 审批 → 刷卡。
+     *
+     * <p>安全口径：operator.openId 必须在 allowedSenderIds 白名单内（与入站消息同口径），
+     * 防群内他人批准。白名单为空时只放行 p2p（单聊即本人）。
+     *
+     * <p>线程纪律：WS 回调线程只做解析与 settle（纯内存 latch，不阻塞），刷卡丢异步——
+     * 卡片更新是网络调用，绝不在回调线程做。
+     */
+    void onCardAction(P2CardActionTrigger event) {
+        if (event == null || event.getEvent() == null) {
+            return;
+        }
+        com.lark.oapi.event.cardcallback.model.P2CardActionTriggerData data = event.getEvent();
+        com.lark.oapi.event.cardcallback.model.CallBackAction action = data.getAction();
+        if (action == null || action.getValue() == null) {
+            return;
+        }
+        Object confirmIdObj = action.getValue().get("himateConfirmId");
+        Object actionObj = action.getValue().get("himateConfirmAction");
+        if (confirmIdObj == null || actionObj == null) {
+            return; // 非确认按钮（其它卡片交互），忽略
+        }
+        String confirmId = String.valueOf(confirmIdObj);
+        boolean approve = "approve".equals(String.valueOf(actionObj));
+        String operatorOpenId = data.getOperator() == null ? null : data.getOperator().getOpenId();
+        // 白名单校验：与入站消息同口径（小写比较）。空白名单 = 未配置，只放行 p2p
+        FeishuSettings.Config cfg = settings.current();
+        java.util.Set<String> allowed = new java.util.HashSet<>();
+        for (String s : cfg.allowedSenderIds()) {
+            if (s != null && !s.isBlank()) {
+                allowed.add(s.trim().toLowerCase());
+            }
+        }
+        if (!allowed.isEmpty() && (operatorOpenId == null
+                || !allowed.contains(operatorOpenId.toLowerCase()))) {
+            log.warn("飞书卡片确认被拒：操作者不在白名单 openId={} confirmId={}",
+                    mask(operatorOpenId), confirmId);
+            return;
+        }
+        top.dddpeter.himate.tools.ShellConfirmService cs = confirmService;
+        if (cs == null) {
+            log.warn("飞书卡片确认失败：审批服务未注入 confirmId={}", confirmId);
+            return;
+        }
+        boolean settled = cs.settle(confirmId, approve);
+        if (!settled) {
+            log.info("飞书卡片确认回执无效（已超时/已处理）: confirmId={}", confirmId);
+            return;
+        }
+        log.info("飞书卡片确认回执: confirmId={} approve={} operator={}",
+                confirmId, approve, mask(operatorOpenId));
+        // 刷卡：按钮行换成结果文本（按 chatId 反查活跃 streamer）
+        String chatId = data.getContext() == null ? null : data.getContext().getOpenChatId();
+        FeishuCardStreamer streamer = chatId == null ? null : activeStreamers.get(chatId);
+        if (streamer != null) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> streamer.onConfirmSettled(approve));
+        }
     }
 
     @Override

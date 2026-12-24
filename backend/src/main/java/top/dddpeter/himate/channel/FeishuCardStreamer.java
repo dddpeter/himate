@@ -88,6 +88,8 @@ class FeishuCardStreamer implements StreamCardObserver {
     private long curThinkingStart;
     private boolean waitingModel;
     private String confirmNote;
+    /** 当前待回执的确认 id（卡片按钮 value 绑定它；回执/超时后清空，按钮随之消失）。 */
+    private String curConfirmId;
     /** 记忆折叠进行中的面板提示（compacting 期显示，结束清空）。 */
     private String compactionNote;
     /** 插话标记行（📩 已插话：…，最多 3 条；面板提示区展示）。 */
@@ -429,7 +431,8 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (desc.length() > 80) {
                 desc = desc.substring(0, 80) + "…";
             }
-            confirmNote = "⚠ 等待确认：" + desc + "（请在 HiMate 本地窗口批准）";
+            confirmNote = "⚠ 等待确认：" + desc + "（点下方按钮批准或拒绝）";
+            curConfirmId = confirmId;
             boolean phaseChanged = !PHASE_THINKING.equals(phase);
             if (phaseChanged) {
                 phase = PHASE_THINKING;
@@ -438,6 +441,30 @@ class FeishuCardStreamer implements StreamCardObserver {
             panelDirty = true;
         }
         flushPanel(true);
+    }
+
+    /**
+     * 飞书卡片按钮回执（卡片交互回调经 FeishuChannel 调用）：按钮行换成结果文本。
+     * 与桌面端 ConfirmPanel 的回执语义一致——批准后工具线程从 await 醒来继续执行。
+     */
+    public void onConfirmSettled(boolean approved) {
+        synchronized (lock) {
+            if (done || curConfirmId == null) {
+                return;
+            }
+            confirmNote = approved ? "✓ 已批准" : "✗ 已拒绝";
+            curConfirmId = null;
+            panelSentAt = Long.MIN_VALUE / 4;
+            panelDirty = true;
+        }
+        flushPanel(true);
+    }
+
+    /** 当前待回执的确认 id（卡片交互回调据此校验 value 里的 confirmId 是否仍有效）。 */
+    public String pendingConfirmId() {
+        synchronized (lock) {
+            return curConfirmId;
+        }
     }
 
     @Override
@@ -675,7 +702,7 @@ class FeishuCardStreamer implements StreamCardObserver {
     private FeishuCardJson.PanelState panelStateLocked() {
         return new FeishuCardJson.PanelState(List.copyOf(doneRounds), List.copyOf(doneTools),
                 runningToolName, runningToolArgs, curThinking.toString(), waitingModel, confirmNote,
-                compactionNote, List.copyOf(interjectionNotes));
+                compactionNote, List.copyOf(interjectionNotes), curConfirmId);
     }
 
     private String footerFor(String errorCode, String errorMessage) {
