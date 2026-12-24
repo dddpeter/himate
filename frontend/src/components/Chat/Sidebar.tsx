@@ -1864,16 +1864,6 @@ export default function Sidebar({ collapsed, rail, onExpand }: SidebarProps) {
           <span className="sidebar__nav-icon"><Icon.Stats /></span>
           <span>用量统计</span>
         </button>
-        {/* Git 面板：工作区状态/提交历史/diff 常驻视图 + stage-commit-push 快捷模态（PLAN-GIT-PANEL） */}
-        <button
-          type="button"
-          className={`sidebar__nav-item ${view === 'git' ? 'sidebar__nav-item--active' : ''}`}
-          onClick={() => setView('git')}
-          data-tip="Git 面板"
-        >
-          <span className="sidebar__nav-icon"><Icon.Git /></span>
-          <span>Git</span>
-        </button>
       </nav>
 
       {/* 底部；rail 态缩成状态点+短文字，仍钉在底部 */}

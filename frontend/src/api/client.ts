@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, GitPanelData, GitDiffData, GitActionResult, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, GitRepoProbe, GitPanelData, GitDiffData, GitActionResult, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -531,6 +531,16 @@ export async function fetchCheckpointDetail(sessionId: string, seq: number): Pro
     return data
   } catch {
     return null
+  }
+}
+
+/** 仓库探测：顶栏据此决定是否露出 Git 入口。失败一律 isRepo=false（入口不出现，不报错）。 */
+export async function fetchGitRepo(sessionId: string | undefined): Promise<GitRepoProbe> {
+  try {
+    const { data } = await http.get<GitRepoProbe>('/git/repo', { params: { sessionId } })
+    return { ok: !!data?.ok, isRepo: !!data?.isRepo, repoPath: data?.repoPath }
+  } catch {
+    return { ok: false, isRepo: false }
   }
 }
 

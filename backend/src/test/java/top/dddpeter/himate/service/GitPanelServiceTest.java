@@ -75,6 +75,24 @@ class GitPanelServiceTest {
         assertEquals(false, disabled.push(repo.toString(), null, null).get("ok"));
     }
 
+    // ==================== 仓库探测（顶栏入口） ====================
+
+    @Test
+    void repoProbeReportsRealRepoOnly() throws Exception {
+        Map<String, Object> hit = service.repo(repo.toString(), null);
+        assertEquals(true, hit.get("isRepo"), hit.toString());
+        assertEquals(repo.toString(), hit.get("repoPath"));
+
+        // 工作目录不存在：不是仓库，入口不该出现。
+        // （不构造「存在但不是仓库」的目录：测试的 tmpdir 可能落在本仓库内，那样上级 .git 会命中）
+        assertEquals(false, service.repo(tempDir.resolve("nope").toString(), null).get("isRepo"));
+
+        // 本地工具总闸关闭时面板不可用，入口也不该出现
+        ShellProperties off = props(true, "off");
+        GitPanelService disabled = new GitPanelService(settings(off), new SubprocessEnv());
+        assertEquals(false, disabled.repo(repo.toString(), null).get("isRepo"));
+    }
+
     // ==================== 只读：status ====================
 
     @Test

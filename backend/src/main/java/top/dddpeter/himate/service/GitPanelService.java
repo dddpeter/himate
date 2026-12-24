@@ -66,6 +66,31 @@ public class GitPanelService {
     }
 
     /**
+     * 轻量仓库探测：只回答「会话当前工作目录是不是 git 仓库」，供聊天顶栏决定是否露出 Git 入口。
+     *
+     * <p>不跑 status/log，切会话调一次成本近零。不是仓库 / 工具未开启 / 不在允许目录都算
+     * {@code isRepo=false}——入口语义就是「有仓库才出现」，这些原因由面板页自己讲。
+     */
+    public Map<String, Object> repo(String path, String sessionId) {
+        if (gate() != null) {
+            return Map.of("ok", true, "isRepo", false);
+        }
+        try {
+            Path repo = openRepo(path, sessionId);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("ok", true);
+            m.put("isRepo", true);
+            m.put("repoPath", repo.toString());
+            return m;
+        } catch (IllegalArgumentException | IllegalStateException e) {
+            return Map.of("ok", true, "isRepo", false);
+        } catch (Exception e) {
+            log.warn("探测 git 仓库失败", e);
+            return Map.of("ok", false, "isRepo", false);
+        }
+    }
+
+    /**
      * 面板主数据：分支信息 + 三组文件 + 最近提交。
      *
      * @param path      仓库内任意路径（空则用会话默认目录）

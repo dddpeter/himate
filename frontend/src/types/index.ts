@@ -550,6 +550,16 @@ export interface CheckpointDetail {
 }
 
 /**
+ * 仓库探测（顶栏 Git 入口的显隐依据）：只看会话当前工作目录是不是 git 仓库。
+ * isRepo=false 涵盖「不是仓库 / 不在允许目录 / 本地工具未开启」，都是常态分支。
+ */
+export interface GitRepoProbe {
+  ok: boolean
+  isRepo: boolean
+  repoPath?: string
+}
+
+/**
  * Git 面板数据（PLAN-GIT-PANEL）：一次拉齐分支、三组文件、最近提交。
  * ok=false 时 error 带可操作提示（不是仓库 / 不在允许目录 / 本地工具未开启）。
  */

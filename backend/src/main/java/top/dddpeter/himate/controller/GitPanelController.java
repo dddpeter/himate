@@ -44,6 +44,14 @@ public class GitPanelController {
         this.service = service;
     }
 
+    /** 轻量探测：会话当前工作目录是不是 git 仓库（聊天顶栏据此决定是否显示 Git 入口）。 */
+    @GetMapping("/git/repo")
+    public Map<String, Object> repo(
+            @RequestParam(name = "path", required = false) String path,
+            @RequestParam(name = "sessionId", required = false) String sessionId) {
+        return service.repo(path, sessionId);
+    }
+
     /** 面板主数据：分支/upstream/领先落后 + staged/unstaged/untracked/conflicts + 最近提交。 */
     @GetMapping("/git/panel")
     public Map<String, Object> panel(

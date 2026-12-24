@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
-import { getClientId } from '../../api/client'
+import { fetchGitRepo, getClientId } from '../../api/client'
 import { fontFamilyStack, useUiStore } from '../../stores/uiStore'
 import { hydrateAccent, hydrateTheme } from '../../stores/themeStore'
 import Sidebar from './Sidebar'
@@ -141,6 +141,19 @@ export default function ChatWindow() {
   const [topicOpen, setTopicOpen] = useState(false)
   // 场景中心：独立页面（原抽屉移除）；视图放 uiStore 共享（Sidebar 据此点亮导航项 active 态）
   const view = useUiStore((s) => s.view)
+  const setView = useUiStore((s) => s.setView)
+  // Git 入口显隐：会话当前工作目录是不是 git 仓库（非仓库不露出图标；切会话重探）
+  const [gitRepo, setGitRepo] = useState<{ repoPath?: string } | null>(null)
+  useEffect(() => {
+    if (view !== 'chat') return
+    let cancelled = false
+    // 先收旧仓库信息，避免切到非仓库会话时上一会话的入口残留
+    setGitRepo(null)
+    void fetchGitRepo(sessionId).then((p) => {
+      if (!cancelled) setGitRepo(p.isRepo ? { repoPath: p.repoPath } : null)
+    })
+    return () => { cancelled = true }
+  }, [sessionId, view])
   // 内嵌终端面板开关（持久化；后端总闸默认关，未启用时连接会被拒绝并提示）
   const terminalOpen = useUiStore((s) => s.terminalOpen)
   const setTerminalOpen = useUiStore((s) => s.setTerminalOpen)
@@ -477,6 +490,24 @@ export default function ChatWindow() {
               <line x1="12" y1="19" x2="20" y2="19" />
             </svg>
           </button>
+          {/* Git 面板入口：只有会话归属目录是 git 仓库时才出现（顶栏终端图标之后） */}
+          {gitRepo && (
+            <button
+              type="button"
+              className="chat-header__settings"
+              onClick={() => setView('git')}
+              data-tip={gitRepo.repoPath ? `Git 面板 · ${gitRepo.repoPath}` : 'Git 面板'}
+              aria-label="Git 面板"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="6" cy="6" r="2.2" />
+                <circle cx="6" cy="18" r="2.2" />
+                <circle cx="18" cy="9" r="2.2" />
+                <path d="M6 8.2v7.6" />
+                <path d="M18 11.2v1.3a3.5 3.5 0 0 1-3.5 3.5H8.2" />
+              </svg>
+            </button>
+          )}
           <button
             type="button"
             className="chat-header__settings"
