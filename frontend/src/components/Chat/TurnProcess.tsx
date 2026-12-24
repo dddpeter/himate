@@ -206,7 +206,17 @@ const ToolGroup = memo(function ToolGroup({
 
 /** timeline 优先；旧消息从旧字段推导（思考拼接为一段 → 工具按序 → 未被 loadSkill 覆盖的技能）。 */
 function resolveTimeline(message: Message): TurnSegment[] {
-  if (message.timeline?.length) return message.timeline
+  // 按 id 去重（2026-12-24）：撞锁风暴时代同一轮被双 POST，两条 SSE 流往同一 assistant
+  // 消息各写一份 timeline 段（同 id），已持久化进库。React 遇重复 key 会省略子节点致
+  // 过程区渲染错乱——渲染前保留首条丢重复。写入侧 appendTimelineSegment 已按 id 幂等，
+  // 这里是库内历史脏数据的兜底清洗
+  const seen = new Set<string>()
+  const timeline = message.timeline?.filter((seg) => {
+    if (seen.has(seg.id)) return false
+    seen.add(seg.id)
+    return true
+  })
+  if (timeline?.length) return timeline
   const segments: TurnSegment[] = []
   const thinkText = (message.thinking ?? []).map((s) => s.text).join('')
   if (thinkText) segments.push({ kind: 'thinking', id: `${message.id}-think`, text: thinkText })

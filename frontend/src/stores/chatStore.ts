@@ -1473,7 +1473,9 @@ export const useChatStore = create<ChatState>((set, get) => {
       const source = messagesOf(sid)
       const next = source.map((m) =>
         m.id === messageId
-          ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool] }
+          // 同 id 幂等（2026-12-24）：双流竞写（撞锁风暴/重连重放）时同 id 工具调用
+          // 会 append 两份，React 重复 key 省略子节点致过程区错乱。同 id 保留先到者
+          ? { ...m, toolCalls: [...(m.toolCalls ?? []), tool].filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i) }
           : m,
       )
       if (inCurrent) {
@@ -1490,7 +1492,9 @@ export const useChatStore = create<ChatState>((set, get) => {
       const source = messagesOf(sid)
       const next = source.map((m) =>
         m.id === messageId
-          ? { ...m, timeline: [...(m.timeline ?? []), seg] }
+          // 同 id 幂等（2026-12-24）：双流竞写（撞锁风暴/重连重放）时同 id 段会
+          // append 两份并持久化，React 重复 key 省略子节点致过程区错乱。保留先到者
+          ? { ...m, timeline: [...(m.timeline ?? []), seg].filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i) }
           : m,
       )
       if (inCurrent) {
