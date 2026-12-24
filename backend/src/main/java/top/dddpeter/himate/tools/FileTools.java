@@ -835,8 +835,11 @@ public class FileTools {
      * 按文件名判定敏感。Windows 允许文件名带尾随空格/点但文件系统会剥掉：
      * 新建 "evil.bat " 实际落盘 evil.bat——按剥掉后的名字再判一次
      * （Windows 上 Path.of 会直接拒绝这类名字，此变体主要防 Unix 侧绕过）。
+     *
+     * <p>public 供 {@code GitPanelService} 复用同一份名单：面板写操作与工具侧必须同一口径，
+     * 两处各维护一份迟早漂移（新增一类凭证文件时只改一处就漏防）。
      */
-    static boolean isSensitiveName(String name) {
+    public static boolean isSensitiveName(String name) {
         if (matchesSensitive(name)) {
             return true;
         }

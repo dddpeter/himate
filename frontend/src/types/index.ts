@@ -549,6 +549,68 @@ export interface CheckpointDetail {
   messages: unknown[]
 }
 
+/**
+ * Git 面板数据（PLAN-GIT-PANEL）：一次拉齐分支、三组文件、最近提交。
+ * ok=false 时 error 带可操作提示（不是仓库 / 不在允许目录 / 本地工具未开启）。
+ */
+export interface GitPanelData {
+  ok: boolean
+  error?: string
+  /** 仓库根绝对路径 */
+  repoPath?: string
+  /** 当前分支；null = 游离 HEAD */
+  branch?: string | null
+  upstream?: string | null
+  ahead?: number
+  behind?: number
+  staged: GitFileEntry[]
+  unstaged: GitFileEntry[]
+  untracked: string[]
+  conflicts: GitFileEntry[]
+  commits: GitCommitEntry[]
+}
+
+/** 一个变更文件：status 是 M/A/D/R/C/T/U 单字母，界面据此着色。 */
+export interface GitFileEntry {
+  path: string
+  /** 改名/复制时的原路径 */
+  origPath?: string
+  status: string
+}
+
+/** 一条提交：sha 短 hash、author 作者、when 相对时间、subject 标题。 */
+export interface GitCommitEntry {
+  sha: string
+  author: string
+  when: string
+  subject: string
+}
+
+/** 单文件 diff 响应：truncated=true 表示超限已截断。 */
+export interface GitDiffData {
+  ok: boolean
+  error?: string
+  file?: string
+  scope?: string
+  diff?: string
+  truncated?: boolean
+}
+
+/** 写操作（stage/commit/push）的统一回执。 */
+export interface GitActionResult {
+  ok: boolean
+  error?: string
+  /** commit 成功后的短 sha */
+  sha?: string
+  /** push 成功的分支/远端 */
+  branch?: string
+  remote?: string
+  newUpstream?: boolean
+  /** git 原始输出（错误详情或推送摘要） */
+  output?: string
+  count?: number
+}
+
 /** 共享记忆检索响应（enabled=false 或服务不可用时 memories 为空） */
 export interface SharedMemoriesResponse {
   enabled: boolean

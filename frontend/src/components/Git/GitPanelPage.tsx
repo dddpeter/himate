@@ -1,0 +1,633 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  fetchGitPanel,
+  fetchGitDiff,
+  gitStageFiles,
+  gitCommitStaged,
+  gitPushBranch,
+} from '../../api/client'
+import type { GitActionResult, GitDiffData, GitFileEntry, GitPanelData } from '../../types'
+import './GitPanelPage.scss'
+
+/**
+ * Git 面板页（PLAN-GIT-PANEL）：工作区状态 / 提交历史 / diff 预览的常驻视图。
+ *
+ * <p>此前 git 能力只在对话过程区的工具卡里可见——要看 diff 得翻聊天记录，status/log
+ * 是纯文本。这一页把只读信息摊开成常驻视图，并把 stage / commit / push 做成快捷模态。
+ *
+ * <p><b>安全口径</b>：写操作由用户在本页模态窗口里亲手触发，窗口即人工确认闸；
+ * 硬拒条件（敏感文件、大文件、二进制、空暂存区、路径穿越）全在后端拦，前端只负责把
+ * 拒绝原因原样显示出来，不自己判一遍——两处各判一份迟早不一致。
+ *
+ * <p><b>数据流</b>：面板一次拉齐（branch + 三组文件 + 提交历史）；diff 点开某个文件才拉。
+ * 会话归属项目时后端按项目目录定位仓库，未归属则用全局默认目录。
+ */
+
+interface Props {
+  /** 当前会话 id：后端据此解析项目目录（未归属项目时用全局默认） */
+  sessionId?: string
+  onToggleSidebar: () => void
+  sidebarToggleLabel: string
+}
+
+/** 文件状态字母 → 语义类名（着色用）：增绿、删红、改琥珀、其余中性。 */
+function statusClass(status: string): string {
+  switch (status) {
+    case 'A':
+      return 'git-file__status--add'
+    case 'D':
+      return 'git-file__status--del'
+    case 'M':
+      return 'git-file__status--mod'
+    case 'R':
+    case 'C':
+      return 'git-file__status--move'
+    case 'U':
+      return 'git-file__status--conflict'
+    default:
+      return 'git-file__status--other'
+  }
+}
+
+/** 取文件路径的最后一段（界面窄，完整路径放 title 里）。 */
+function baseName(path: string): string {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return i >= 0 ? path.slice(i + 1) : path
+}
+
+/** 取文件所在目录（末尾带 /），根目录文件返回空串。 */
+function dirName(path: string): string {
+  const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
+  return i > 0 ? path.slice(0, i + 1) : ''
+}
+
+export default function GitPanelPage({ sessionId, onToggleSidebar, sidebarToggleLabel }: Props) {
+  const [panel, setPanel] = useState<GitPanelData | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
+  /** 勾选的文件（key=staged|unstaged 前缀 + 路径，避免同名文件在两组里冲突） */
+  const [checked, setChecked] = useState<Set<string>>(new Set())
+  /** 展开中的文件 → 其 diff（点开才拉） */
+  const [expanded, setExpanded] = useState<string | null>(null)
+  const [diffData, setDiffData] = useState<GitDiffData | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
+  /** diff 请求序号：只认最后一次发出的响应，防连点时旧响应覆盖新内容 */
+  const diffSeq = useRef(0)
+  /** 面板刷新序号：同上，防切会话/连点刷新时旧仓库数据回填 */
+  const loadSeq = useRef(0)
+  /** 模态：commit / push；null=不显示 */
+  const [modal, setModal] = useState<'commit' | 'push' | null>(null)
+  const [commitMessage, setCommitMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null)
+
+  const load = useCallback(
+    async (keepExpanded = false) => {
+      const seq = ++loadSeq.current
+      setLoading(true)
+      const data = await fetchGitPanel(sessionId)
+      // 会话切换 / 连点刷新时，先发的请求可能后到：只认最后一次，否则面板会闪现上一个仓库的数据
+      if (seq !== loadSeq.current) return
+      setPanel(data)
+      setError(data.ok ? null : (data.error ?? '读取仓库失败'))
+      setLoading(false)
+      if (!keepExpanded) {
+        setExpanded(null)
+        setDiffData(null)
+      }
+      // 勾选状态随文件清单刷新：已不存在的条目要摘掉，否则提交时会带上无效路径
+      setChecked((prev) => {
+        if (prev.size === 0) return prev
+        const alive = new Set<string>()
+        for (const e of data.staged) alive.add(`staged:${e.path}`)
+        for (const e of data.unstaged) alive.add(`unstaged:${e.path}`)
+        for (const p of data.untracked) alive.add(`unstaged:${p}`)
+        const next = new Set<string>()
+        for (const k of prev) if (alive.has(k)) next.add(k)
+        return next
+      })
+    },
+    [sessionId],
+  )
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  /**
+   * 模态的键盘出口：ESC 关闭、打开时把焦点送进对话框。
+   * 项目里所有模态都这么写（DirectoryPickerDialog / Lightbox），没有键盘出口对
+   * 纯键盘用户等于关不掉的遮罩。busy 期间不给关——请求在飞，关掉只会让人以为没执行。
+   */
+  const commitInputRef = useRef<HTMLTextAreaElement | null>(null)
+  useEffect(() => {
+    if (!modal) return
+    if (modal === 'commit') commitInputRef.current?.focus()
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      if (busy) return
+      setModal(null)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [modal, busy])
+
+  /** toast 自动消失（3.5s）：不打断操作，但要让结果看得见。 */
+  const toastTimer = useRef<number | null>(null)
+  const showToast = useCallback((kind: 'ok' | 'err', text: string) => {
+    setToast({ kind, text })
+    if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    toastTimer.current = window.setTimeout(() => setToast(null), 3500)
+  }, [])
+  useEffect(
+    () => () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current)
+    },
+    [],
+  )
+
+  /** 暂存区条目（已暂存组）；未暂存组 = unstaged + untracked 合并展示。 */
+  const stagedCount = panel?.staged.length ?? 0
+  const workingFiles = useMemo<GitFileEntry[]>(() => {
+    if (!panel) return []
+    const list: GitFileEntry[] = [...panel.unstaged]
+    for (const p of panel.untracked) list.push({ path: p, status: '?' })
+    return list
+  }, [panel])
+
+  const toggleCheck = (group: 'staged' | 'unstaged', path: string) => {
+    const key = `${group}:${path}`
+    setChecked((prev) => {
+      const next = new Set(prev)
+      if (next.has(key)) next.delete(key)
+      else next.add(key)
+      return next
+    })
+  }
+
+  const checkAll = (group: 'staged' | 'unstaged', paths: string[], on: boolean) => {
+    setChecked((prev) => {
+      const next = new Set(prev)
+      for (const p of paths) {
+        const key = `${group}:${p}`
+        if (on) next.add(key)
+        else next.delete(key)
+      }
+      return next
+    })
+  }
+
+  /**
+   * 点开文件才拉 diff：同一文件再点收起。scope 由它所在的分组决定。
+   *
+   * <p>响应必须对号入座：连点两个文件时，先发的请求可能后到，直接 setDiffData 会让 A 的内容
+   * 显示在 B 的标题下。用请求序号做闸，只认最后一次发出的那次响应。
+   */
+  const toggleDiff = async (group: 'staged' | 'unstaged', path: string) => {
+    const key = `${group}:${path}`
+    if (expanded === key) {
+      setExpanded(null)
+      setDiffData(null)
+      return
+    }
+    const seq = ++diffSeq.current
+    setExpanded(key)
+    setDiffData(null)
+    setDiffLoading(true)
+    const data = await fetchGitDiff(sessionId, path, group)
+    if (seq !== diffSeq.current) return
+    setDiffData(data)
+    setDiffLoading(false)
+  }
+
+  /** 勾选文件 → 暂存 / 取消暂存。 */
+  const applyStage = async (mode: 'stage' | 'unstage') => {
+    const group = mode === 'stage' ? 'unstaged' : 'staged'
+    const files = [...checked]
+      .filter((k) => k.startsWith(`${group}:`))
+      .map((k) => k.slice(group.length + 1))
+    if (files.length === 0) {
+      showToast('err', mode === 'stage' ? '先勾选要暂存的文件' : '先勾选要取消暂存的文件')
+      return
+    }
+    setBusy(true)
+    const res = await gitStageFiles(sessionId, files, mode)
+    setBusy(false)
+    if (res.ok) {
+      showToast('ok', mode === 'stage' ? `已暂存 ${files.length} 个文件` : `已取消暂存 ${files.length} 个文件`)
+      setChecked(new Set())
+      await load()
+    } else {
+      showToast('err', res.error ?? '操作失败')
+    }
+  }
+
+  /** 提交（模态窗口里的按钮）。 */
+  const doCommit = async () => {
+    if (!commitMessage.trim()) {
+      showToast('err', '提交信息不能为空')
+      return
+    }
+    setBusy(true)
+    const res: GitActionResult = await gitCommitStaged(sessionId, commitMessage.trim())
+    setBusy(false)
+    if (res.ok) {
+      setModal(null)
+      setCommitMessage('')
+      showToast('ok', `已提交 ${res.sha ?? ''}`.trim())
+      await load()
+    } else {
+      showToast('err', res.error ?? '提交失败')
+    }
+  }
+
+  /** 推送（模态窗口里的按钮）。 */
+  const doPush = async () => {
+    setBusy(true)
+    const res = await gitPushBranch(sessionId)
+    setBusy(false)
+    if (res.ok) {
+      setModal(null)
+      showToast('ok', `已推送 ${res.branch ?? ''} → ${res.remote ?? 'origin'}`.trim())
+      await load()
+    } else {
+      showToast('err', res.error ?? '推送失败')
+    }
+  }
+
+  // ==================== 渲染 ====================
+
+  const header = (
+    <>
+      <header className="git-page__header">
+        <button
+          type="button"
+          className="chat-header__menu"
+          onClick={onToggleSidebar}
+          data-tip={sidebarToggleLabel}
+          aria-label={sidebarToggleLabel}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+            <line x1="3" y1="6" x2="21" y2="6" /><line x1="3" y1="12" x2="21" y2="12" /><line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+        <h1 className="git-page__title">Git</h1>
+        <div className="git-page__actions">
+          <button type="button" className="git-btn" onClick={() => void load()} disabled={loading}>
+            刷新
+          </button>
+          <button
+            type="button"
+            className="git-btn git-btn--primary"
+            onClick={() => setModal('commit')}
+            disabled={stagedCount === 0}
+            data-tip={stagedCount === 0 ? '暂存区为空' : '提交暂存区'}
+          >
+            提交{stagedCount > 0 ? ` (${stagedCount})` : ''}
+          </button>
+          <button
+            type="button"
+            className="git-btn"
+            onClick={() => setModal('push')}
+            disabled={!panel?.ok || !panel?.branch}
+            data-tip={!panel?.branch ? '游离 HEAD 或未读到分支' : '推送当前分支'}
+          >
+            推送
+          </button>
+        </div>
+      </header>
+      <div className="git-page__rule" />
+    </>
+  )
+
+  return (
+    <div className="git-page">
+      {header}
+
+      <div className="git-page__body">
+        {loading && !panel && <div className="git-hint">正在读取仓库…</div>}
+
+        {!loading && error && (
+          <div className="git-empty">
+            <p>{error}</p>
+            <small>
+              会话归属项目时按项目目录定位仓库；未归属则用「设置 → 本地工具」的默认目录。
+              也可以直接告诉会话要操作哪个仓库。
+            </small>
+          </div>
+        )}
+
+        {panel?.ok && (
+          <>
+            {/* 分支条 */}
+            <div className="git-branch">
+              <span className="git-branch__name">{panel.branch ?? '(游离 HEAD)'}</span>
+              {panel.upstream && <span className="git-branch__upstream">→ {panel.upstream}</span>}
+              {!!panel.ahead && <span className="git-branch__ahead">↑{panel.ahead}</span>}
+              {!!panel.behind && <span className="git-branch__behind">↓{panel.behind}</span>}
+              <span className="git-branch__path" title={panel.repoPath}>
+                {panel.repoPath}
+              </span>
+            </div>
+
+            {panel.conflicts.length > 0 && (
+              <section className="git-section">
+                <div className="git-section__head">
+                  <h2 className="git-section__title">冲突（需先解决）</h2>
+                  <span className="git-section__count">{panel.conflicts.length}</span>
+                </div>
+                {panel.conflicts.map((f) => (
+                  <FileRow
+                    key={`c:${f.path}`}
+                    file={f}
+                    group="unstaged"
+                    checked={false}
+                    onCheck={() => undefined}
+                    selectable={false}
+                    expanded={expanded === `unstaged:${f.path}`}
+                    onToggleDiff={() => void toggleDiff('unstaged', f.path)}
+                    diff={expanded === `unstaged:${f.path}` ? diffData : null}
+                    diffLoading={expanded === `unstaged:${f.path}` && diffLoading}
+                  />
+                ))}
+              </section>
+            )}
+
+            {/* 已暂存 */}
+            <section className="git-section">
+              <div className="git-section__head">
+                <h2 className="git-section__title">已暂存（将进入下次提交）</h2>
+                <span className="git-section__count">{panel.staged.length}</span>
+                {panel.staged.length > 0 && (
+                  <div className="git-section__tools">
+                    <button
+                      type="button"
+                      className="git-linkbtn"
+                      onClick={() => checkAll('staged', panel.staged.map((f) => f.path), true)}
+                    >
+                      全选
+                    </button>
+                    <button type="button" className="git-linkbtn" onClick={() => applyStage('unstage')} disabled={busy}>
+                      取消暂存
+                    </button>
+                  </div>
+                )}
+              </div>
+              {panel.staged.length === 0 ? (
+                <div className="git-hint">暂存区为空</div>
+              ) : (
+                panel.staged.map((f) => (
+                  <FileRow
+                    key={`s:${f.path}`}
+                    file={f}
+                    group="staged"
+                    checked={checked.has(`staged:${f.path}`)}
+                    onCheck={() => toggleCheck('staged', f.path)}
+                    selectable
+                    expanded={expanded === `staged:${f.path}`}
+                    onToggleDiff={() => void toggleDiff('staged', f.path)}
+                    diff={expanded === `staged:${f.path}` ? diffData : null}
+                    diffLoading={expanded === `staged:${f.path}` && diffLoading}
+                  />
+                ))
+              )}
+            </section>
+
+            {/* 未暂存 + 未跟踪 */}
+            <section className="git-section">
+              <div className="git-section__head">
+                <h2 className="git-section__title">未暂存（工作区改动与新文件）</h2>
+                <span className="git-section__count">{workingFiles.length}</span>
+                {workingFiles.length > 0 && (
+                  <div className="git-section__tools">
+                    <button
+                      type="button"
+                      className="git-linkbtn"
+                      onClick={() => checkAll('unstaged', workingFiles.map((f) => f.path), true)}
+                    >
+                      全选
+                    </button>
+                    <button type="button" className="git-linkbtn" onClick={() => applyStage('stage')} disabled={busy}>
+                      加入暂存区
+                    </button>
+                  </div>
+                )}
+              </div>
+              {workingFiles.length === 0 ? (
+                <div className="git-hint">工作区干净</div>
+              ) : (
+                workingFiles.map((f) => (
+                  <FileRow
+                    key={`u:${f.path}`}
+                    file={f}
+                    group="unstaged"
+                    checked={checked.has(`unstaged:${f.path}`)}
+                    onCheck={() => toggleCheck('unstaged', f.path)}
+                    selectable
+                    expanded={expanded === `unstaged:${f.path}`}
+                    onToggleDiff={() => void toggleDiff('unstaged', f.path)}
+                    diff={expanded === `unstaged:${f.path}` ? diffData : null}
+                    diffLoading={expanded === `unstaged:${f.path}` && diffLoading}
+                  />
+                ))
+              )}
+            </section>
+
+            {/* 提交历史 */}
+            <section className="git-section">
+              <div className="git-section__head">
+                <h2 className="git-section__title">最近提交</h2>
+                <span className="git-section__count">{panel.commits.length}</span>
+              </div>
+              {panel.commits.length === 0 ? (
+                <div className="git-hint">还没有提交</div>
+              ) : (
+                <ul className="git-commits">
+                  {panel.commits.map((c) => (
+                    <li key={c.sha} className="git-commit">
+                      <code className="git-commit__sha">{c.sha}</code>
+                      <span className="git-commit__subject" title={c.subject}>
+                        {c.subject}
+                      </span>
+                      <span className="git-commit__meta">
+                        {c.author} · {c.when}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </>
+        )}
+      </div>
+
+      {toast && <div className={`git-toast git-toast--${toast.kind}`}>{toast.text}</div>}
+
+      {/* 提交模态：文件清单 + 提交信息 → 提交（按钮即确认闸） */}
+      {modal === 'commit' && panel && (
+        <div className="git-modal__backdrop" onClick={() => !busy && setModal(null)}>
+          <div className="git-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <h3 className="git-modal__title">提交暂存区</h3>
+            <p className="git-modal__hint">
+              将提交 {stagedCount} 个已暂存文件。工作区未暂存的改动不会进入这次提交。
+            </p>
+            <ul className="git-modal__files">
+              {panel.staged.map((f) => (
+                <li key={f.path} className="git-modal__file">
+                  <span className={`git-file__status ${statusClass(f.status)}`}>{f.status}</span>
+                  <span className="git-modal__path" title={f.path}>{f.path}</span>
+                </li>
+              ))}
+            </ul>
+            <label className="git-modal__label" htmlFor="git-commit-msg">
+              提交信息
+            </label>
+            <textarea
+              id="git-commit-msg"
+              ref={commitInputRef}
+              className="git-modal__textarea"
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              placeholder="fix(scope): 一句话说明这次改了什么"
+              rows={3}
+              disabled={busy}
+            />
+            <div className="git-modal__actions">
+              <button type="button" className="git-btn" onClick={() => setModal(null)} disabled={busy}>
+                取消
+              </button>
+              <button
+                type="button"
+                className="git-btn git-btn--primary"
+                onClick={() => void doCommit()}
+                disabled={busy || !commitMessage.trim()}
+              >
+                {busy ? '提交中…' : '提交'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 推送模态：先讲清推什么、推到哪，再由人点 */}
+      {modal === 'push' && panel && (
+        <div className="git-modal__backdrop" onClick={() => !busy && setModal(null)}>
+          <div className="git-modal" onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true">
+            <h3 className="git-modal__title">推送分支</h3>
+            <p className="git-modal__hint">
+              将把 <strong>{panel.branch}</strong> 推送到 {panel.upstream ?? 'origin（首次推送会设置 upstream）'}。
+              推送只搬运已提交的内容，不改工作区、不产生历史，也不会覆盖远端。
+            </p>
+            {!!panel.ahead && (
+              <p className="git-modal__hint">当前领先远端 {panel.ahead} 个提交。</p>
+            )}
+            {!panel.ahead && panel.upstream && (
+              <p className="git-modal__hint">当前与远端一致，推送不会产生变化。</p>
+            )}
+            <div className="git-modal__actions">
+              <button type="button" className="git-btn" onClick={() => setModal(null)} disabled={busy}>
+                取消
+              </button>
+              <button type="button" className="git-btn git-btn--primary" onClick={() => void doPush()} disabled={busy}>
+                {busy ? '推送中…' : '推送'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** 一行文件：勾选框 + 状态字母 + 路径 + 点开看 diff。 */
+function FileRow({
+  file,
+  group,
+  checked,
+  onCheck,
+  selectable,
+  expanded,
+  onToggleDiff,
+  diff,
+  diffLoading,
+}: {
+  file: GitFileEntry
+  group: 'staged' | 'unstaged'
+  checked: boolean
+  onCheck: () => void
+  selectable: boolean
+  expanded: boolean
+  onToggleDiff: () => void
+  diff: GitDiffData | null
+  diffLoading: boolean
+}) {
+  const name = baseName(file.path)
+  const dir = dirName(file.path)
+  return (
+    <div className={`git-file ${expanded ? 'git-file--expanded' : ''}`}>
+      <div className="git-file__row">
+        {selectable ? (
+          <input
+            type="checkbox"
+            className="git-file__check"
+            checked={checked}
+            onChange={onCheck}
+            aria-label={`选择 ${file.path}`}
+          />
+        ) : (
+          <span className="git-file__check-placeholder" />
+        )}
+        <button type="button" className="git-file__main" onClick={onToggleDiff} title={file.path}>
+          <span className={`git-file__status ${statusClass(file.status)}`}>
+            {file.status === '?' ? 'U' : file.status}
+          </span>
+          <span className="git-file__name">{name}</span>
+          {dir && <span className="git-file__dir">{dir}</span>}
+          {file.origPath && <span className="git-file__orig">← {file.origPath}</span>}
+        </button>
+        <span className="git-file__group">{group === 'staged' ? '已暂存' : '未暂存'}</span>
+      </div>
+      {expanded && (
+        <div className="git-file__diff">
+          {diffLoading && <div className="git-hint">正在读取 diff…</div>}
+          {!diffLoading && diff && !diff.ok && <div className="git-hint">{diff.error}</div>}
+          {!diffLoading && diff?.ok && !diff.diff?.trim() && (
+            <div className="git-hint">
+              {file.status === '?'
+                ? '新文件尚未加入暂存区，没有 diff（加入暂存区后可见完整内容）'
+                : '没有差异内容'}
+            </div>
+          )}
+          {!diffLoading && diff?.ok && !!diff.diff?.trim() && (
+            <>
+              {diff.truncated && <div className="git-hint">内容过大，已截断显示</div>}
+              <DiffView text={diff.diff} />
+            </>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** unified diff 逐行着色：与对话过程区的 gitDiff 渲染同口径（段头/文件头/hunk/增/删）。 */
+function DiffView({ text }: { text: string }) {
+  const lines = text.split('\n')
+  return (
+    <pre className="git-diff">
+      {lines.map((line, i) => {
+        let cls = 'git-diff__line'
+        if (line.startsWith('+++') || line.startsWith('---')) cls += ' git-diff__line--file'
+        else if (line.startsWith('@@')) cls += ' git-diff__line--hunk'
+        else if (line.startsWith('diff ') || line.startsWith('index ')) cls += ' git-diff__line--meta'
+        else if (line.startsWith('+')) cls += ' git-diff__line--add'
+        else if (line.startsWith('-')) cls += ' git-diff__line--del'
+        return (
+          <div key={i} className={cls}>
+            {line || ' '}
+          </div>
+        )
+      })}
+    </pre>
+  )
+}

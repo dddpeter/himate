@@ -18,6 +18,7 @@ import { compactionScopeText } from '../../utils/compaction'
 import SettingsPage from '../Settings/SettingsPage'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
 import StatsPage from '../Stats/StatsPage'
+import GitPanelPage from '../Git/GitPanelPage'
 import ThemePicker from '../Theme/ThemePicker'
 import { PromptTemplateDialogs } from './PromptTemplates'
 import FileDock from './FileDock'
@@ -161,7 +162,7 @@ export default function ChatWindow() {
     return () => window.removeEventListener('keydown', onKey, true)
   }, [])
 
-  // ===== hash 路由：#/chat/:sessionId、#/new[/:projectId]、#/scenes、#/stats、#/settings =====
+  // ===== hash 路由：#/chat/:sessionId、#/new[/:projectId]、#/scenes、#/stats、#/git、#/settings =====
   // 读：首次挂载 + hashchange（刷新/直链/前进后退都恢复视图与会话上下文）
   useEffect(() => {
     const applyRoute = () => {
@@ -172,6 +173,10 @@ export default function ChatWindow() {
       }
       if (hash.startsWith('#/stats')) {
         useUiStore.getState().setView('stats')
+        return
+      }
+      if (hash.startsWith('#/git')) {
+        useUiStore.getState().setView('git')
         return
       }
       if (hash.startsWith('#/settings')) {
@@ -205,13 +210,15 @@ export default function ChatWindow() {
       ? '#/scenes'
       : v === 'stats'
         ? '#/stats'
-        : v === 'settings'
-          ? window.location.hash.startsWith('#/settings/')
-            ? window.location.hash
-            : '#/settings'
-          : st.draft && st.draft.id === st.sessionId
-          ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
-          : `#/chat/${encodeURIComponent(st.sessionId)}`
+        : v === 'git'
+          ? '#/git'
+          : v === 'settings'
+            ? window.location.hash.startsWith('#/settings/')
+              ? window.location.hash
+              : '#/settings'
+            : st.draft && st.draft.id === st.sessionId
+              ? (st.draft.projectId ? `#/new/${encodeURIComponent(st.draft.projectId)}` : '#/new')
+              : `#/chat/${encodeURIComponent(st.sessionId)}`
     if (window.location.hash !== desired) history.replaceState(null, '', desired)
   }, [view, sessionId, draft])
 
@@ -376,6 +383,13 @@ export default function ChatWindow() {
         ) : view === 'stats' ? (
           /* 用量统计页面：token 与工具调用两维度（PLAN-USAGE-STATS） */
           <StatsPage
+            onToggleSidebar={toggleSidebar}
+            sidebarToggleLabel={sidebarToggleLabel}
+          />
+        ) : view === 'git' ? (
+          /* Git 面板页面：工作区状态 / 提交历史 / diff + stage-commit-push 快捷模态（PLAN-GIT-PANEL） */
+          <GitPanelPage
+            sessionId={sessionId}
             onToggleSidebar={toggleSidebar}
             sidebarToggleLabel={sidebarToggleLabel}
           />

@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, GitPanelData, GitDiffData, GitActionResult, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -531,6 +531,110 @@ export async function fetchCheckpointDetail(sessionId: string, seq: number): Pro
     return data
   } catch {
     return null
+  }
+}
+
+/** Git 面板（PLAN-GIT-PANEL）：一次拉齐分支/文件/提交。失败返回 ok=false 的回执，不抛错——
+ *  面板自己负责显示可操作提示（不是仓库、工具未开启都是常态分支）。 */
+export async function fetchGitPanel(
+  sessionId: string | undefined,
+  path?: string,
+): Promise<GitPanelData> {
+  try {
+    const { data } = await http.get<GitPanelData>('/git/panel', {
+      params: { sessionId, path },
+    })
+    if (!data || typeof data.ok !== 'boolean') {
+      return emptyGitPanel('面板返回数据格式异常')
+    }
+    // 后端 Map 序列化时缺失字段会是 undefined，补齐成空数组免得组件里到处判空
+    return {
+      ...data,
+      staged: data.staged ?? [],
+      unstaged: data.unstaged ?? [],
+      untracked: data.untracked ?? [],
+      conflicts: data.conflicts ?? [],
+      commits: data.commits ?? [],
+    }
+  } catch (e) {
+    return emptyGitPanel(e instanceof Error ? e.message : '请求失败')
+  }
+}
+
+/** 面板的空/错状态：ok=false 且四组清单为空，组件统一按「无数据 + 提示」渲染。 */
+function emptyGitPanel(error: string): GitPanelData {
+  return {
+    ok: false,
+    error,
+    staged: [],
+    unstaged: [],
+    untracked: [],
+    conflicts: [],
+    commits: [],
+  }
+}
+
+/** 单文件 diff：点开文件才拉，避免整库 diff 一次灌进前端。 */
+export async function fetchGitDiff(
+  sessionId: string | undefined,
+  file: string,
+  scope: 'staged' | 'unstaged',
+  path?: string,
+): Promise<GitDiffData> {
+  try {
+    const { data } = await http.get<GitDiffData>('/git/diff', {
+      params: { sessionId, file, scope, path },
+    })
+    return data ?? { ok: false, error: 'diff 返回为空' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '请求失败' }
+  }
+}
+
+/** 暂存 / 取消暂存勾选的文件。 */
+export async function gitStageFiles(
+  sessionId: string | undefined,
+  files: string[],
+  mode: 'stage' | 'unstage',
+  path?: string,
+): Promise<GitActionResult> {
+  try {
+    const { data } = await http.post<GitActionResult>('/git/stage', { sessionId, files, mode, path })
+    return data ?? { ok: false, error: '空回执' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '请求失败' }
+  }
+}
+
+/** 提交暂存区。 */
+export async function gitCommitStaged(
+  sessionId: string | undefined,
+  message: string,
+  path?: string,
+): Promise<GitActionResult> {
+  try {
+    const { data } = await http.post<GitActionResult>('/git/commit', { sessionId, message, path })
+    return data ?? { ok: false, error: '空回执' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '请求失败' }
+  }
+}
+
+/** 推送当前分支：走网络，超时放宽到 300s（与后端 push 超时同口径，120s 不够首推大仓库）。 */
+export async function gitPushBranch(
+  sessionId: string | undefined,
+  remote?: string,
+  path?: string,
+): Promise<GitActionResult> {
+  try {
+    const { data } = await http.post<GitActionResult>(
+      '/git/push',
+      { sessionId, remote, path },
+      { timeout: 300_000 },
+    )
+    return data ?? { ok: false, error: '空回执' }
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '请求失败' }
   }
 }
 
