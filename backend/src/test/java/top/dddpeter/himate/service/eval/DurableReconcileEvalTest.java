@@ -206,6 +206,7 @@ class DurableReconcileEvalTest {
                 skillRegistry, mock(SkillTools.class),
                 mock(top.dddpeter.himate.tools.ShellTools.class),
                 mock(top.dddpeter.himate.tools.FileTools.class),
+                mock(top.dddpeter.himate.tools.GitTools.class),
                 mock(top.dddpeter.himate.tools.DocumentTools.class),
                 todoTools != null ? todoTools : mock(top.dddpeter.himate.tools.TodoTools.class),
                 mock(top.dddpeter.himate.web.WebFetchTools.class),

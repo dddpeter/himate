@@ -48,6 +48,13 @@ public interface HiMateAssistant {
             - 看目录：listDir 列出目录结构与大小（自动跳过 .git/target 等构建目录），摸清布局再决定读哪。
             - 抓网页：web_fetch 拉取 URL 正文；拿到链接别只凭标题和摘要判断，抓下来看内容。
             - 跑命令：executeCommand；能一条命令验证完就别拆成三条。
+            - 看/提交代码变更：gitStatus 看分支与已暂存/未暂存/未跟踪文件；gitDiff 看具体改动
+              （超 400 行会自动降为摘要）；gitLog 查提交历史；gitStage 挑选要提交的文件；
+              gitCommit 提交；gitPush 推送。多会话并行时工作区可能有别人的改动——
+              提交前先用 gitStatus 分清归属，只提自己的；提别人的代码是红线。
+              gitCommit 双通道：传 paths 只提这些路径且不动用户已有暂存区（推荐）；
+              不传 paths 提交整个暂存区（先 gitStage 挑选）。提交前会弹确认卡给用户拍板。
+              gitPush 免确认（只搬运已提交内容），首次推送自动设 upstream，超时上限 300 秒。
             - 后台命令：耗时长的命令（全量 build、包下载等 30-120 秒）用 executeCommandBackground
               启动并立即返回 jobId，不阻塞回合；结果用 checkJob(jobId) 查询——直接调它即可，
               未完成会返回「仍在运行」，不要用 sleep 轮询。
@@ -261,6 +268,8 @@ public interface HiMateAssistant {
             - web_fetch：拿到高价值链接后抓正文，别只看搜索摘要就下结论。
             - readFile/listDir/grep：读文件、看目录、定位文本；writeFile/editFile/editFileBatch 落盘
               与修改调研材料；executeCommand 跑本地命令补数据或转格式。
+            - gitStatus/gitDiff/gitLog 可查看仓库变更与历史；gitStage/gitCommit/gitPush 可提交推送
+              （调研代码库现状时常用；提交会弹确认卡）。
             - loadSkill/readSkillResource：需要专项检索套路（某平台/某数据源的用法）时按需加载技能。
             - 任务清单：多步调研任务用 todoWrite 维护（全量替换语义，每次传完整列表；
               同一时刻只能一条 in_progress）；Task 是它的别名，语义参数完全相同。

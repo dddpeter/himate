@@ -28,6 +28,7 @@ import top.dddpeter.himate.skills.SkillTools;
 import top.dddpeter.himate.tools.GuardedSearchTool;
 import top.dddpeter.himate.tools.DocumentTools;
 import top.dddpeter.himate.tools.FileTools;
+import top.dddpeter.himate.tools.GitTools;
 import top.dddpeter.himate.tools.ImageTools;
 import top.dddpeter.himate.tools.TodoTools;
 import top.dddpeter.himate.tools.ShellTools;
@@ -123,6 +124,7 @@ public class AssistantRegistry {
     private final SkillTools skillTools;
     private final ShellTools shellTools;
     private final FileTools fileTools;
+    private final GitTools gitTools;
     private final DocumentTools documentTools;
     private final TodoTools todoTools;
     private final WebFetchTools webFetchTools;
@@ -224,6 +226,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                              SkillTools skillTools,
                              ShellTools shellTools,
                              FileTools fileTools,
+                             GitTools gitTools,
                              DocumentTools documentTools,
                              TodoTools todoTools,
                              WebFetchTools webFetchTools,
@@ -259,6 +262,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         this.skillTools = skillTools;
         this.shellTools = shellTools;
         this.fileTools = fileTools;
+        this.gitTools = gitTools;
         this.documentTools = documentTools;
         this.todoTools = todoTools;
         this.webFetchTools = webFetchTools;
@@ -1014,6 +1018,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(historyRecallTools);
                 tools.add(shellTools);
                 tools.add(fileTools);
+                addIfPresent(tools, gitTools);
                 tools.add(documentTools);
                 tools.add(todoTools);
                 tools.add(webFetchTools);
@@ -1031,6 +1036,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(historyRecallTools);
                 tools.add(shellTools);
                 tools.add(fileTools);
+                addIfPresent(tools, gitTools);
                 tools.add(documentTools);
                 tools.add(todoTools);
                 tools.add(webFetchTools);
