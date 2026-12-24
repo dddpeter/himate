@@ -172,15 +172,17 @@ final class FeishuCardJson {
      * 与桌面端 ConfirmPanel 走同一条审批链路。按钮 width 默认 fill 等分。
      */
     private static Map<String, Object> confirmButtons(String confirmId) {
+        // 飞书卡片 schema 2.0：button 的 text 必须是 plain_text 对象，裸字符串会被服务端
+        // 以 code=10002（failed to unmarshal for BaseText）整卡拒收——确认卡弹不出来就是这个。
         Map<String, Object> approve = new LinkedHashMap<>();
         approve.put("tag", "button");
-        approve.put("text", "批准");
+        approve.put("text", Map.of("tag", "plain_text", "content", "批准"));
         approve.put("type", "primary");
         approve.put("width", "fill");
         approve.put("value", Map.of("himateConfirmId", confirmId, "himateConfirmAction", "approve"));
         Map<String, Object> reject = new LinkedHashMap<>();
         reject.put("tag", "button");
-        reject.put("text", "拒绝");
+        reject.put("text", Map.of("tag", "plain_text", "content", "拒绝"));
         reject.put("type", "danger");
         reject.put("width", "fill");
         reject.put("value", Map.of("himateConfirmId", confirmId, "himateConfirmAction", "reject"));
