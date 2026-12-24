@@ -15,6 +15,8 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_notification::NotificationExt;
 
+mod orphan;
+
 /// 共享 sidecar 句柄：退出事件统一回收。
 struct Backend(Mutex<Option<Child>>);
 
@@ -227,6 +229,10 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
         log_line("[desktop] minimized start: 后端就绪前窗口保持隐藏，就绪后驻留托盘");
     }
     let (java, jar) = locate_backend(app)?;
+    // 清历史孤儿必须先于选端口：孤儿还占着 18089 起的端口，先清理才能拿回首选端口。
+    // 壳异常退出（SIGHUP/崩溃/双开竞态）时 RunEvent::Exit 不触发，reap_backend 没机会
+    // 跑，留下的 JVM 会一直占端口——攒几个就端口段耗尽。
+    reap_stale_orphans();
     let port = pick_port()?;
 
     // sidecar 输出落到与后端同一日志目录，排查问题一个地方看全
@@ -514,6 +520,12 @@ fn spawn_backend(
         cmd.env(k, v);
         log_line(&format!("[desktop] env {k}={v}"));
     }
+    // 父进程守卫（A 侧）：把本壳 pid 告诉后端，壳被强杀/崩溃/SIGHUP 时
+    // RunEvent::Exit 不触发、reap_backend 没机会跑，后端靠这条 pid 自查父死而自行收尾。
+    // 必须放在 env_overrides 之后设置：desktop.env 里的同名项不能静默关掉守卫，
+    // 否则壳死了后端照旧变孤儿（用户改了 env 文件却不知道守卫已失效）。
+    cmd.env("HIMATE_PARENT_PID", std::process::id().to_string())
+        .env("HIMATE_PARENT_WATCH_ENABLED", "true");
     // GUI 父进程的 stdin 是无效句柄，别让子进程继承；CWD 对齐 jar+bat 版的 cd %~dp0
     cmd.stdin(Stdio::null());
     if let Some(dir) = jar.parent() {
@@ -626,6 +638,30 @@ fn reap_backend(app: &AppHandle, why: &str) {
             let _ = child.wait();
         }
     };
+}
+
+/// 启动期清理历史孤儿 sidecar（Linux）：壳异常退出时 RunEvent::Exit 不触发，
+/// reap_backend 没机会跑，留下的 JVM 会一直占着桌面端口段。本函数只做一次扫描，
+/// 判据见 [`orphan::is_orphan_sidecar`]：桌面 jar 名 + 桌面端口段 + 父进程已死三条齐备。
+/// 发 SIGTERM 让它走 JVM shutdown hook 正常收尾（不 SIGKILL，避免丢未落盘状态）。
+fn reap_stale_orphans() {
+    let self_pid = std::process::id();
+    let found = orphan::scan_orphans(self_pid);
+    if found.is_empty() {
+        return;
+    }
+    for o in &found {
+        log_line(&format!(
+            "[desktop] 清理孤儿 sidecar: pid={} port={}",
+            o.pid, o.port
+        ));
+        if !orphan::terminate(o.pid) {
+            log_line(&format!("[desktop] 孤儿 pid={} 发送 SIGTERM 失败", o.pid));
+        }
+    }
+    // 给 JVM 一点收尾时间（shutdown hook 落盘 + 释放端口），再交给 pick_port 探测。
+    // 不无限等：真赖着不走的进程由 pick_port 顺延兜底。
+    std::thread::sleep(Duration::from_millis(1500));
 }
 
 fn sidecar_log_path() -> Option<PathBuf> {

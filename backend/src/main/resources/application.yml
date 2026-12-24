@@ -204,6 +204,13 @@ himate:
     outbound-timeout-seconds: ${HIMATE_A2A_OUTBOUND_TIMEOUT:120}
   log:
     dir: ${HIMATE_LOG_DIR:}
+  # 父进程守卫（桌面壳 sidecar 收尾）：壳被强杀/崩溃/关终端时 RunEvent::Exit 不触发，
+  # 后端靠这些配置自查父进程消失后自行退出，避免变成孤儿占住 18089 起的端口段。
+  # 默认关：dev（mvn spring-boot:run）与独立 jar 部署不受影响；桌面壳 spawn 时注入
+  # HIMATE_PARENT_PID 并置 HIMATE_PARENT_WATCH_ENABLED=true 显式打开。
+  parent-watch:
+    enabled: ${HIMATE_PARENT_WATCH_ENABLED:false}
+    parent-pid: ${HIMATE_PARENT_PID:0}
   llm:
     call-log: ${HIMATE_LLM_CALL_LOG:true}   # 大模型调用日志：每次模型请求一行流水（档案/模型/耗时/token，logger 名 LLM_CALL）；false 关闭（重启生效）
 
