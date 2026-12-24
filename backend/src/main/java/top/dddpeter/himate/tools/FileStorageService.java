@@ -52,7 +52,8 @@ public class FileStorageService {
             int dot = original.lastIndexOf('.');
             if (dot >= 0 && dot < original.length() - 1) {
                 String raw = original.substring(dot + 1).toLowerCase();
-                if (raw.matches("[a-z0-9]{1,10}")) {
+                // 活动内容（html/svg/xml）不进 /files/** 存储根，见 ACTIVE_CONTENT_EXTENSIONS
+                if (raw.matches("[a-z0-9]{1,10}") && !ACTIVE_CONTENT_EXTENSIONS.contains(raw)) {
                     ext = "." + raw;
                 }
             }
@@ -142,6 +143,13 @@ public class FileStorageService {
     }
 
     /** 扩展名规范化：字母数字串（1~10 位），非法则回落 bin（防注入，与既有 store 同口径）。 */
+    /**
+     * 不允许落盘为原扩展名的活动内容（2026-12-23 审计 P1）：{@code /files/**} 免鉴权直出，
+     * {@code html/htm/svg/xml} 一旦保留扩展名即成为同源执行面（可读走 localStorage 里的 JWT）。
+     * 落盘时统一降级为 {@code bin}——内容解析不受影响（解析走字节与 MIME 嗅探，不看扩展名）。
+     */
+    private static final Set<String> ACTIVE_CONTENT_EXTENSIONS = Set.of("html", "htm", "svg", "xml");
+
     private static String sanitizeExtension(String extension) {
         if (extension == null) {
             return "bin";
@@ -150,7 +158,10 @@ public class FileStorageService {
         if (raw.startsWith(".")) {
             raw = raw.substring(1);
         }
-        return raw.matches("[a-z0-9]{1,10}") ? raw : "bin";
+        if (!raw.matches("[a-z0-9]{1,10}")) {
+            return "bin";
+        }
+        return ACTIVE_CONTENT_EXTENSIONS.contains(raw) ? "bin" : raw;
     }
 
     /** 原名清洗：取最后一段 → 剥控制字符与 Windows 非法字符 → trim → 去原扩展名 → 截断 180。 */

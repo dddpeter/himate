@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
 
 /**
  * 存储根目录的运行时可变配置源（2026-12-11 设置页热切）：
@@ -40,7 +41,16 @@ public class StoragePathService {
                 ? "/data/files" : fallbackPath;
         String saved = metaStore.getConfig(CONFIG_KEY);
         this.customized = saved != null && !saved.isBlank();
-        this.root = normalize(this.customized ? saved : this.fallbackPath);
+        // 启动时同样过黑名单：历史版本可能已把根存成系统目录，重启即重新暴露免鉴权读取面。
+        // 违规时不阻断启动，回落 yml/env 兜底值并告警（否则旧配置会让应用起不来）。
+        Path loaded = normalize(this.customized ? saved : this.fallbackPath);
+        try {
+            this.root = validateRoot(loaded);
+        } catch (IllegalArgumentException e) {
+            log.warn("已保存的存储目录不合规，回落兜底值: {} → {}", loaded, this.fallbackPath);
+            this.customized = false;
+            this.root = validateRoot(normalize(this.fallbackPath));
+        }
         ensureDir(this.root, "存储根目录");
         log.info("存储根目录: {}（{}）", this.root, this.customized ? "用户设置" : "默认（yml/env）");
     }
@@ -48,6 +58,68 @@ public class StoragePathService {
     /** 当前存储根（所有消费方每次现场调用，不缓存 Path 成员）。 */
     public Path root() {
         return root;
+    }
+
+    /**
+     * 存储根黑名单（2026-12-23 审计 P0）：{@code /files/**} 静态映射不在 {@code /api/} 下，
+     * 被 {@code AuthFilter} 判为免鉴权——存储根一旦指向系统目录，即成为<i>无需登录</i>的
+     * 任意文件读取面（设置页把根设为 {@code /} 或家目录即可读取整树）。故在入口处拒绝：
+     * 文件系统根、家目录及其上级、系统敏感目录，以及各敏感点目录内部。
+     */
+    static final List<String> PROTECTED_DIRS =
+            List.of(".ssh", ".gnupg", ".aws", ".kube", ".docker", ".himate", ".config");
+
+    /** 系统级敏感根：其下全部内容不得作为存储根。 */
+    static final List<String> SYSTEM_ROOTS =
+            List.of("/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/var/lib", "/usr", "/bin", "/sbin");
+
+    /**
+     * 校验存储根合法性，不合规抛 {@link IllegalArgumentException}（文案可直接回给设置页）。
+     *
+     * <p>按真实路径比对：符号链接指向敏感目录时同样被拒（词法 normalize 防不住）。
+     */
+    static Path validateRoot(Path candidate) {
+        Path real = realOf(candidate);
+        Path home = homeDir();
+        if (real.getParent() == null) {
+            throw new IllegalArgumentException("存储目录不能是文件系统根目录：" + real);
+        }
+        // 家目录及其任一上级（/home、/）都会把 ~/.himate（含 himate.db 与模型密钥）暴露出去
+        if (home != null && (real.equals(home) || home.startsWith(real))) {
+            throw new IllegalArgumentException("存储目录不能是用户家目录或其上级目录：" + real);
+        }
+        for (String name : PROTECTED_DIRS) {
+            Path sensitive = home == null ? null : home.resolve(name);
+            if (sensitive != null && (real.equals(sensitive) || real.startsWith(sensitive))) {
+                throw new IllegalArgumentException("存储目录不能位于敏感目录内：" + real);
+            }
+        }
+        for (String sys : SYSTEM_ROOTS) {
+            Path sensitive = Paths.get(sys);
+            if (real.equals(sensitive) || real.startsWith(sensitive)) {
+                throw new IllegalArgumentException("存储目录不能位于系统目录内：" + real);
+            }
+        }
+        return real;
+    }
+
+    /** 家目录的真实路径（解析失败或缺失时返回 null，由调用方跳过家目录相关判定）。 */
+    private static Path homeDir() {
+        String home = System.getProperty("user.home");
+        if (home == null || home.isBlank()) {
+            return null;
+        }
+        Path p = Paths.get(home);
+        return p.getParent() == null ? null : realOf(p);
+    }
+
+    /** 真实路径：存在的解析符号链接，不存在的退回归一化绝对路径（与 FileTools.realOf 同口径）。 */
+    private static Path realOf(Path path) {
+        try {
+            return path.toRealPath();
+        } catch (IOException | RuntimeException e) {
+            return path.toAbsolutePath().normalize();
+        }
     }
 
     public boolean customized() {
@@ -69,7 +141,7 @@ public class StoragePathService {
         if (rawPath == null || rawPath.isBlank()) {
             throw new IllegalArgumentException("路径不能为空");
         }
-        Path next = normalize(rawPath);
+        Path next = validateRoot(normalize(rawPath));
         if (next.equals(root)) {
             throw new IllegalArgumentException("与当前存储目录相同");
         }
@@ -85,7 +157,7 @@ public class StoragePathService {
     public Path resetToDefault() {
         metaStore.putConfig(CONFIG_KEY, "");
         customized = false;
-        Path def = normalize(fallbackPath);
+        Path def = validateRoot(normalize(fallbackPath));
         ensureDir(def, "默认存储目录");
         root = def;
         log.info("存储根目录已恢复默认: {}", def);
