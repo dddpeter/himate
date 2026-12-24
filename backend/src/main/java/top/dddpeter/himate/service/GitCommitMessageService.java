@@ -112,12 +112,12 @@ public class GitCommitMessageService {
             return "";
         }
         String s = raw.trim();
-        if (s.startsWith("```")) {
+        // 只在「首行是围栏开头 且 末行是围栏结尾」配对时剥离整体包裹；正文内嵌的 ```
+        // 代码块不是包裹层，不能动——旧逻辑 lastIndexOf 会把首行标题之后的内容整体切掉
+        if (s.startsWith("```") && s.endsWith("```")) {
             int nl = s.indexOf('\n');
-            s = nl >= 0 ? s.substring(nl + 1) : s;
-            int end = s.lastIndexOf("```");
-            if (end >= 0) {
-                s = s.substring(0, end);
+            if (nl >= 0) {
+                s = s.substring(nl + 1, s.length() - 3);
             }
         }
         s = s.trim();

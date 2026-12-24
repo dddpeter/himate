@@ -145,8 +145,15 @@ export default function ChatWindow() {
     let cancelled = false
     // 先收旧仓库信息，避免切到非仓库会话时上一会话的入口残留
     setGitRepo(null)
-    void fetchGitRepo(sessionId).then((p) => {
+    // 探测失败（后端未起/网络抖动）不静默吞掉：延迟 2s 重试一次，仍失败才放弃——
+    // 否则 git 仓库会话的入口图标凭空消失且整会话不恢复，极难排查
+    const probe = () => fetchGitRepo(sessionId).then((p) => {
       if (!cancelled) setGitRepo(p.isRepo ? { repoPath: p.repoPath } : null)
+      return p.isRepo === true
+    }).catch(() => false)
+    void probe().then((ok) => {
+      if (ok || cancelled) return
+      setTimeout(() => { if (!cancelled) void probe() }, 2000)
     })
     return () => { cancelled = true }
   }, [sessionId, view])

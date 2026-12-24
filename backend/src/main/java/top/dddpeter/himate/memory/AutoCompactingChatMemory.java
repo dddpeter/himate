@@ -151,11 +151,11 @@ public class AutoCompactingChatMemory implements ChatMemory {
     /** 停止信号轮询切片：等待摘要期间每隔这么久检查一次叫停，被停则立即让路。 */
     private static final long STOP_POLL_SLICE_MS = 500L;
     /**
-     * 摘要调用线程池：有界，避免超时后线程无限泄漏；队列满时拒绝（按摘要失败处理）。
-     * 池大小必须 ≥ {@link #MAX_SUMMARY_CHUNKS}：分块层按 MAX_SUMMARY_CHUNKS 并发提交，而每块各自
-     * 吃满 SUMMARY_TIMEOUT_MS（不递减），池小于它就退化成排队——10 块 4 线程要排 3 轮
-     * （3×90s=270s > 240s）第 10 块必超时，任一块失败即整次压缩失败。流式路径不占本池
-     * （直接异步 HTTP 回调），但同步兜底路径（网关不支持流式时）全靠这个数。
+     * 内层单块摘要调用线程池（仅同步兜底路径 {@code callSync} 用）：有界，避免超时后线程无限泄漏；
+     * 队列满时拒绝（按摘要失败处理）。注意分块层用的是每次压缩新建的 {@code chunkExecutor}
+     * （见下方 sumChunk 注释），不走本池——两层共用同一有界池会线程饥饿死锁
+     * （外层任务占满池等内层出队，内层排队等外层释放，互等超时）。
+     * 大小取 MAX_SUMMARY_CHUNKS 保证同步兜底路径单块不排队。
      */
     private static final int SUMMARY_POOL_SIZE = MAX_SUMMARY_CHUNKS;
     private static final int SUMMARY_QUEUE_CAPACITY = 16;
