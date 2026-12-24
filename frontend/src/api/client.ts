@@ -1,5 +1,5 @@
 import axios from 'axios'
-import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
+import type { ChatRequest, LogDirResult, RuntimeInfo, RuntimeReadyInfo, ChatResponse, DiscoverResult, InterruptedTurn, McpOverview, McpImportResult, McpToggleResult, MemoryFileState, ModelProfile, ModelProfilesResponse, ModelProviderDto, ModelProtocol, SharedMemoriesResponse, SharedMemoryConfig, SharedMemoryConfigInput, SharedMemoryConfigResult, ShellHistoryItem, ShellResult, ShellStatus, SkillListResponse, SkillMutationResponse, SkillInstallResult, UploadResponse, CouponStatus, CouponRecordItem, CouponRecordsResponse, CouponEnabledResult, WebToolsStatus, WebToolsResult, AutoStartStatus, AutoStartResult, NetworkStatus, NetworkModeResult, StoredPromptTemplate, PromptTemplatesResponse, PromptTemplatesSaveResult, MediaProvidersResponse, MediaProviderDto, MediaSettingsDto, MediaProviderTestResult, MediaMutationResult, SearxngSettingsDto, AgentTuningDto, LessonCandidate, TodoBatch, SessionTopic, MemoryCheckpoint, CheckpointDetail, HooksStatus, HooksReloadResult, HooksTestResult } from '../types'
 
 /** axios 实例：基址走 Vite 代理（/api → http://localhost:8080） */
 const http = axios.create({
@@ -506,6 +506,31 @@ export async function fetchSessionTopics(sessionId: string): Promise<SessionTopi
     )
   } catch {
     return []
+  }
+}
+
+/** 会话记忆压缩检查点（元数据，不含原文）：主题时间轴用来把压缩记录按时间穿插展示。
+ *  不抛错——同主题轨迹，旁路能力接口挂了不影响对话。 */
+export async function fetchSessionCheckpoints(sessionId: string): Promise<MemoryCheckpoint[]> {
+  try {
+    const { data } = await http.get<{ checkpoints?: unknown[] }>(`/sessions/${sessionId}/checkpoints`)
+    if (!Array.isArray(data?.checkpoints)) return []
+    return (data.checkpoints as MemoryCheckpoint[]).filter(
+      (c): c is MemoryCheckpoint => !!c && typeof c.seq === 'number' && typeof c.kind === 'string'
+    )
+  } catch {
+    return []
+  }
+}
+
+/** 某个检查点的归档原文（元数据 + 移出窗口前的原始消息）；读取失败返回 null。 */
+export async function fetchCheckpointDetail(sessionId: string, seq: number): Promise<CheckpointDetail | null> {
+  try {
+    const { data } = await http.get<CheckpointDetail>(`/sessions/${sessionId}/checkpoints/${seq}`)
+    if (!data || !Array.isArray(data.messages)) return null
+    return data
+  } catch {
+    return null
   }
 }
 

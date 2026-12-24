@@ -330,7 +330,10 @@ const MessageItem = memo(function MessageItem({ message, onRetry, onRetryStopped
   }
 
   return (
-    <div className={`message-item ${isUser ? 'message-item--user' : 'message-item--assistant'}`}>
+    <div
+      className={`message-item ${isUser ? 'message-item--user' : 'message-item--assistant'}`}
+      data-msg-id={message.id}
+    >
       <div className="message-item__main">
         {/* 时间线 meta 行（picoclaw 风格）：头像 + 角色大写标签 + 时间戳 */}
         <div className="message-item__meta">

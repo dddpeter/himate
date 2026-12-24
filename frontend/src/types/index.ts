@@ -524,6 +524,31 @@ export interface SessionTopic {
   endAt: number
 }
 
+/**
+ * 会话记忆压缩检查点（元数据，不含原文）：上下文压缩/硬裁剪/占位降级时归档。
+ * 主题时间轴把它按时间归入对应主题段，回看时能看到「这里压缩过一次」。
+ */
+export interface MemoryCheckpoint {
+  /** 会话内递增序号（1 起） */
+  seq: number
+  /** 类型：COMPACT 摘要压缩 / HARD_TRIM 超限硬裁剪 / DEGRADE 工具输出降级 / COMPACT_FAIL 压缩失败 */
+  kind: string
+  /** 归档时刻 epoch ms */
+  createdAt: number
+  /** 归档的消息条数 */
+  messageCount: number
+  /** 归档体量（字符数，非 token 换算） */
+  estTokens: number
+  /** 摘要文本（COMPACT_FAIL 时为失败原因诊断），可空 */
+  summary?: string | null
+}
+
+/** 检查点详情：元数据 + 归档原文（不透明消息 JSON，由展示侧宽松解析 role/text）。 */
+export interface CheckpointDetail {
+  checkpoint?: MemoryCheckpoint | null
+  messages: unknown[]
+}
+
 /** 共享记忆检索响应（enabled=false 或服务不可用时 memories 为空） */
 export interface SharedMemoriesResponse {
   enabled: boolean
