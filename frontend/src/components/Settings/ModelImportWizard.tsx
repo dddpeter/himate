@@ -191,7 +191,7 @@ export default function ModelImportWizard({ profiles, onPick, onImport, onCancel
                     disabled={exists} title={exists ? '该提供商已导入此模型' : undefined}>
                     <span className="settings-row__title">
                       <input type="checkbox" checked={checked.has(m.id)} disabled={exists} onChange={() => toggle(m.id)} />
-                      {m.id}
+                      <span className="settings-row__name">{m.id}</span>
                       {exists ? <span className="settings-row__tag">已导入</span> : null}
                       {m.ownedBy ? <span className="settings-row__tag">{m.ownedBy}</span> : null}
                     </span>

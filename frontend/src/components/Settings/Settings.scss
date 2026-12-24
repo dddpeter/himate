@@ -461,32 +461,62 @@
 .settings-list--scroll {
   max-height: 300px;
   overflow-y: auto;
+  /* 发现列表一行多列：模型 id 普遍较长，列宽给足后自动折列 */
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 6px;
+  align-content: start;
 }
+/* 卡片等高：li 撑满所在行高，卡内按钮 flex:1 跟随拉伸 */
+.settings-list--scroll > li { display: flex; min-width: 0; }
+.settings-list--scroll .settings-row { flex: 1; }
 
 .settings-row {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  justify-content: space-between;
+  gap: 4px;
   width: 100%;
+  min-height: 58px;
   border: 1px solid var(--color-border-light);
-  background: var(--color-bg);
+  background: var(--color-surface);
   color: var(--color-text-secondary);
-  padding: 8px 10px;
-  border-radius: 9px;
+  padding: 10px 12px;
+  border-radius: var(--radius);
   cursor: pointer;
   text-align: left;
+  transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
 }
-.settings-row:hover { border-color: var(--color-primary); color: var(--color-text); }
+.settings-row:hover {
+  border-color: var(--color-primary);
+  color: var(--color-text);
+  background: color-mix(in oklab, var(--color-primary) 6%, var(--color-surface));
+}
+/* 已勾选：主色描边 + 淡主色底，一眼看清将导入哪些 */
+.settings-row:has(input[type="checkbox"]:checked) {
+  border-color: color-mix(in oklab, var(--color-primary) 60%, var(--color-border-light));
+  background: color-mix(in oklab, var(--color-primary) 12%, var(--color-surface));
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--color-primary) 22%, transparent);
+}
 /* 已导入（禁止重复勾选）的发现行：灰掉且不响应 hover */
 .settings-row:disabled { opacity: 0.55; cursor: not-allowed; }
-.settings-row:disabled:hover { border-color: var(--color-border-light); color: var(--color-text-secondary); }
+.settings-row:disabled:hover {
+  border-color: var(--color-border-light);
+  color: var(--color-text-secondary);
+  background: var(--color-surface);
+}
 .settings-row__title {
   font-size: var(--text-sm);
   color: var(--color-text);
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
 }
+.settings-row__title input[type="checkbox"] { margin-top: 2px; }
+.settings-row__name { flex: 1 1 auto; min-width: 0; }
+.settings-row__tag { flex: none; }
 .settings-row__meta {
   font-size: var(--text-xs);
   color: var(--color-faint);
