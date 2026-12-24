@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import { getClientId } from '../../api/client'
 import { fontFamilyStack, useUiStore } from '../../stores/uiStore'
-import { hydrateTheme } from '../../stores/themeStore'
+import { hydrateAccent, hydrateTheme } from '../../stores/themeStore'
 import Sidebar from './Sidebar'
 import MessageList from './MessageList'
 import InputArea from './InputArea'
@@ -52,8 +52,9 @@ export default function ChatWindow() {
   // 登录通过后才挂载：补拉服务端历史会话（store 创建于登录页时首拉没有 token，401 空列表）
   useEffect(() => {
     void useChatStore.getState().syncFromServer()
-    // 主题服务端水合：localStorage 随桌面壳端口漂移整库丢失时从 app_config 拉回（失败静默）
+    // 主题与强调色服务端水合：localStorage 随桌面壳端口漂移整库丢失时从 app_config 拉回（失败静默）
     void hydrateTheme()
+    void hydrateAccent()
   }, [])
   // 窄屏（≤768px）时侧边栏为覆盖层，初始即收起，避免遮住聊天区
 

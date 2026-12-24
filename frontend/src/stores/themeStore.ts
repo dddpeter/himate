@@ -122,8 +122,9 @@ interface ThemeState {
   setAccent: (accent: string | null) => void
 }
 
-/** 用户在水合返回前已手动选过主题 → 服务端旧值不得覆盖（与 Sidebar 折叠态同款守卫） */
+/** 用户在水合返回前已手动选过主题/强调色 → 服务端旧值不得覆盖（与 Sidebar 折叠态同款守卫） */
 let themeDirtyBeforeHydration = false
+let accentDirtyBeforeHydration = false
 
 export const useThemeStore = create<ThemeState>((set, get) => ({
   themePref: lsGet(THEME_KEY, 'system'),
@@ -144,14 +145,22 @@ export const useThemeStore = create<ThemeState>((set, get) => ({
   },
 
   setAccent: (accent) => {
+    accentDirtyBeforeHydration = true
     lsSetAccent(accent)
     set({ accent })
     applyAccent(resolveTheme(get().themePref, get().systemDark), accent)
+
+    // 服务端真源同步写（失败静默）：localStorage 会随桌面壳端口漂移整库丢失
+    void putConfig(ACCENT_SERVER_KEY, accent ?? ACCENT_NONE)
   },
 }))
 
 /** 服务端 app_config 持久化键（localStorage origin 隔离不可靠，见 lsGet 注释） */
 const THEME_SERVER_KEY = 'ui.themePref'
+const ACCENT_SERVER_KEY = 'ui.accent'
+/** 「用户显式恢复主题默认」的落盘标记：与「服务端从未存过」（getConfig 返回 null）区分开，
+ *  后者不得覆盖本地已有的强调色——老版本只写 localStorage，升级后首次水合不能清掉它。 */
+const ACCENT_NONE = 'none'
 
 /** 服务端水合：拉回持久真源覆盖内存态。首帧已按 localStorage 渲染，服务端值不同才重应用；
  *  返回前用户已手动选过主题则放弃（服务端快照是旧值，不得覆盖更新选择）。 */
@@ -165,6 +174,19 @@ export async function hydrateTheme(): Promise<void> {
   const resolved = resolveTheme(serverPref, useThemeStore.getState().systemDark)
   applyTheme(resolved)
   applyAccent(resolved, useThemeStore.getState().accent)
+}
+
+/** 强调色的服务端水合：与 hydrateTheme 同款通道与脏值守卫。
+ *  getConfig 返回 null（服务端没有记录）时保持本地值不动，只有读到显式标记才恢复默认。 */
+export async function hydrateAccent(): Promise<void> {
+  const raw = await getConfig(ACCENT_SERVER_KEY)
+  if (raw === null || accentDirtyBeforeHydration) return
+  const serverAccent = /^#[0-9a-f]{6}$/i.test(raw) ? raw : null
+  if (serverAccent === useThemeStore.getState().accent) return
+  lsSetAccent(serverAccent)
+  useThemeStore.setState({ accent: serverAccent })
+  const state = useThemeStore.getState()
+  applyAccent(resolveTheme(state.themePref, state.systemDark), serverAccent)
 }
 
 /** 应用初始主题（main.tsx render 前调用，防闪烁）；并挂系统深浅色监听实现实时跟随 */
