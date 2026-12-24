@@ -29,6 +29,7 @@ step() { echo ""; echo "===== $1 ====="; }
 die() { echo ""; echo "❌ 失败于: $1"; exit 1; }
 
 CONF="desktop/src-tauri/tauri.conf.json"
+CARGO="desktop/src-tauri/Cargo.toml"
 PS1_FILE="desktop/deploy-local.ps1"
 POM="backend/pom.xml"
 ARCH="ARCHITECTURE.md"
@@ -43,13 +44,14 @@ else
   echo "工作区干净（仅 tmp_ 垃圾不进包）"
 fi
 
-# ==================== 2. 版本号 ====================
-step "2/9 版本号（四处同步）"
+# ==================== 2. 版本号（五处同步） ====================
+step "2/9 版本号（五处同步）"
 CURRENT=$(grep -o '"version": "[^"]*"' "$CONF" | cut -d'"' -f4)
 if [ "$DO_BUMP" = "1" ]; then
   VERSION="${VERSION:-$(echo "$CURRENT" | awk -F. '{$3+=1; print $1"."$2"."$3}')}"
   echo "升级: $CURRENT → $VERSION"
   sed -i "s/\"version\": \"$CURRENT\"/\"version\": \"$VERSION\"/" "$CONF"
+  sed -i "0,/^version = \".*\"/s//version = \"$VERSION\"/" "$CARGO"
   sed -i "s/HiMate_${CURRENT}_x64_en-US\.msi/HiMate_${VERSION}_x64_en-US.msi/" "$PS1_FILE"
   sed -i "s|<version>$CURRENT</version>|<version>$VERSION</version>|" "$POM"
   sed -i "s/backend \`$CURRENT\`/backend \`$VERSION\`/" "$ARCH"
@@ -57,12 +59,13 @@ else
   VERSION="$CURRENT"
   echo "跳过 bump，按现值构建: $VERSION"
 fi
-# 断言四处一致（漏一处立刻死）
+# 断言五处一致（漏一处立刻死）
 grep -q "\"version\": \"$VERSION\"" "$CONF" || die "tauri.conf 版本"
+grep -q "^version = \"$VERSION\"" "$CARGO" || die "Cargo.toml 版本"
 grep -q "HiMate_${VERSION}_x64_en-US\.msi" "$PS1_FILE" || die "deploy-local.ps1 \$msi 版本"
 grep -q "<version>$VERSION</version>" "$POM" || die "pom 版本"
 grep -q "backend \`$VERSION\`" "$ARCH" || die "ARCHITECTURE.md 版本"
-echo "四处同步 ✓ → $VERSION"
+echo "五处同步 ✓ → $VERSION"
 
 MSI="desktop/src-tauri/target/release/bundle/msi/HiMate_${VERSION}_x64_en-US.msi"
 

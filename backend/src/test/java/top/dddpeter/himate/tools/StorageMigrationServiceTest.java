@@ -7,6 +7,7 @@ import top.dddpeter.himate.db.SessionMetaStore;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -166,7 +167,7 @@ class StorageMigrationServiceTest {
             @Override
             void copyTree(Path src, Path dst) throws IOException {
                 super.copyTree(src, dst);
-                // 模拟「第一遍拷贝之后才落盘」的旧根新写入（mtime 必然 > startedAt）
+                // 模拟「第一遍拷贝之后才落盘」的旧根新写入
                 try {
                     Files.writeString(src.resolve("late.txt"), "v2");
                 } catch (java.io.IOException ignored) {
@@ -184,5 +185,100 @@ class StorageMigrationServiceTest {
         assertTrue(Files.exists(target.resolve("late.txt")), "窗口期写入应由第二遍增量补拷带走");
         assertEquals("v2", Files.readString(target.resolve("late.txt")));
         assertTrue(Files.exists(target.resolve("early.txt")));
+    }
+
+    /**
+     * 回归（2026-12-24）：窗口期写入与 startedAt 落在<b>同一毫秒</b>时必须仍然补拷。
+     * 旧实现用「源 mtime &gt; startedAt」，同毫秒判不出来 → 文件永久留在旧根。
+     * 这里把 late.txt 的 mtime 显式压到和 early.txt 完全一致（即必然 ≤ startedAt 的旧时间），
+     * 模拟最坏情况：时间戳完全无法区分「窗口期新写入」。
+     */
+    @Test
+    void 窗口期写入与启动时刻同毫秒也要补拷() throws Exception {
+        Path old = tmp.resolve("old");
+        Files.createDirectories(old);
+        Path early = old.resolve("early.txt");
+        Files.writeString(early, "v1");
+        Files.setLastModifiedTime(early, FileTime.fromMillis(1_600_000_000_000L));
+        StoragePathService paths = newService(old);
+        StorageMigrationService migration = new StorageMigrationService(paths) {
+            @Override
+            void copyTree(Path src, Path dst) throws IOException {
+                super.copyTree(src, dst);
+                try {
+                    Path late = src.resolve("late.txt");
+                    Files.writeString(late, "v2");
+                    // 关键：把 mtime 设成远古时间——任何基于「mtime > startedAt」的判据都会漏掉它
+                    Files.setLastModifiedTime(late, FileTime.fromMillis(1_600_000_000_000L));
+                } catch (java.io.IOException ignored) {
+                    // 同上
+                }
+            }
+        };
+        Path target = tmp.resolve("new");
+        migration.start(target.toString());
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!"done".equals(migration.status().get("state")) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("done", migration.status().get("state"));
+        assertTrue(Files.exists(target.resolve("late.txt")),
+                "同毫秒（甚至更早 mtime）的窗口期写入也必须补拷——判据不能依赖时间戳先后");
+        assertEquals("v2", Files.readString(target.resolve("late.txt")));
+    }
+
+    /**
+     * 第一遍拷完没再改过的文件不应在第二遍被重复拷贝：
+     * 判据是「缺文件 / 大小或 mtime 不一致」，COPY_ATTRIBUTES 让两侧 mtime 相等。
+     */
+    @Test
+    void 未变动文件不会被第二遍重复拷贝() throws Exception {
+        Path old = tmp.resolve("old");
+        Files.createDirectories(old);
+        for (int i = 0; i < 5; i++) {
+            Files.writeString(old.resolve("f" + i + ".txt"), "same-" + i);
+        }
+        StoragePathService paths = newService(old);
+        StorageMigrationService migration = new StorageMigrationService(paths);
+        Path target = tmp.resolve("new");
+        migration.start(target.toString());
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!"done".equals(migration.status().get("state")) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("done", migration.status().get("state"));
+        // 5 个文件各拷一次，计数不得翻倍
+        assertEquals(5, migration.status().get("copiedFiles"));
+    }
+
+    /** 拷完之后源文件被改（大小变化）：第二遍应覆盖成最新内容。 */
+    @Test
+    void 拷完之后源被改会覆盖为新内容() throws Exception {
+        Path old = tmp.resolve("old");
+        Files.createDirectories(old);
+        Path data = old.resolve("data.txt");
+        Files.writeString(data, "short");
+        StoragePathService paths = newService(old);
+        StorageMigrationService migration = new StorageMigrationService(paths) {
+            @Override
+            void copyTree(Path src, Path dst) throws IOException {
+                super.copyTree(src, dst);
+                try {
+                    // 第一遍已拷「short」，之后源被追加成更长内容
+                    Files.writeString(src.resolve("data.txt"), "short-and-longer");
+                } catch (java.io.IOException ignored) {
+                    // 同上
+                }
+            }
+        };
+        Path target = tmp.resolve("new");
+        migration.start(target.toString());
+        long deadline = System.currentTimeMillis() + 5000;
+        while (!"done".equals(migration.status().get("state")) && System.currentTimeMillis() < deadline) {
+            Thread.sleep(50);
+        }
+        assertEquals("done", migration.status().get("state"));
+        assertEquals("short-and-longer", Files.readString(target.resolve("data.txt")),
+                "第一遍拷了旧版，第二遍必须按大小差异覆盖成最新");
     }
 } 

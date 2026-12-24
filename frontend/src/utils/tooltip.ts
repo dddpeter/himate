@@ -28,6 +28,29 @@ function ensureEl(): HTMLElement {
   return tipEl
 }
 
+/** 取目标内文字内容的实际末尾 x 坐标：整行容器（旁白、命令行等）文字未必撑满行，
+ *  行尾锚定会让 tips 飘到行尾——用 Range 取最后一段文本节点的右端代替。 */
+function textEndX(target: Element): number {
+  try {
+    const walker = document.createTreeWalker(target, NodeFilter.SHOW_TEXT)
+    let last: Text | null = null
+    let node = walker.nextNode() as Text | null
+    while (node) {
+      if (node.textContent?.trim()) last = node
+      node = walker.nextNode() as Text | null
+    }
+    if (last && last.textContent) {
+      const range = document.createRange()
+      range.selectNodeContents(last)
+      const rect = range.getBoundingClientRect()
+      if (rect.width > 0) return rect.right
+    }
+  } catch {
+    // DOM 结构异常时退回行尾
+  }
+  return target.getBoundingClientRect().right
+}
+
 function hide(): void {
   window.clearTimeout(timer)
   current = null
@@ -51,10 +74,17 @@ function show(target: Element): void {
   let x = r.right + 8
   let y = r.bottom + 6
   if (x + tw > window.innerWidth - 8) {
-    x = Math.max(8, r.left - tw - 8)
-  }
-  if (x + tw > window.innerWidth - 8) {
-    x = Math.max(8, window.innerWidth - tw - 8)
+    // 右缘放不下：占满整行的目标（旁白、命令行等）不能锚行尾（tips 飘到行尾/行左都没意义），
+    // 改锚文字内容的实际末尾（最后一段文本的右端），tips 出现在文字附近右下方；
+    // 窄目标才翻到目标左侧，左侧也放不下再按视口收拢
+    if (r.width >= tw) {
+      const textEnd = textEndX(target)
+      x = Math.max(8, Math.min(textEnd + 4, window.innerWidth - tw - 8))
+    } else if (r.left - tw - 8 < 8) {
+      x = Math.max(8, window.innerWidth - tw - 8)
+    } else {
+      x = r.left - tw - 8
+    }
   }
   if (y + th > window.innerHeight - 8) {
     y = Math.max(8, r.top - th - 6)

@@ -509,6 +509,12 @@
   color: var(--color-success);
 }
 
+/* git diff 的文件头（---/+++）与 hunk 头（@@）：弱化为路标，不与增删行抢注意力 */
+.turn-process__diff-line--head {
+  color: var(--color-muted);
+  background: color-mix(in srgb, var(--color-muted) 8%, var(--color-surface));
+}
+
 /* 运行指示脉冲在偏好减弱动效时关停（评审 2026-12-08：rm 覆盖补齐） */
 @media (prefers-reduced-motion: reduce) {
   .turn-process__dot,

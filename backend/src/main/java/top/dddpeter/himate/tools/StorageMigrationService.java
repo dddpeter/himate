@@ -29,8 +29,9 @@ import java.util.concurrent.atomic.AtomicInteger;
  *   <li>拷贝<b>不覆盖</b>已存在文件——迁移窗口内的新写入（新根侧）不会被旧数据盖掉；</li>
  *   <li>目标不得位于旧根内部（防递归自拷）；目标已存在且非空 → 拒绝（引导先清空）；
  *       系统目录拒绝（对齐日志目录口径，{@link LogDirSettings#assertNotSystemDir}）；</li>
- *   <li>拷贝完成后做第二遍增量补拷（mtime > startedAt），消除「拷贝期间写入旧根 →
- *       指针切到新根后文件留在旧根」的丢失窗口（2026-12-11 评审 P1）；</li>
+ *   <li>拷贝完成后做第二遍增量补拷（目标侧缺文件 / 大小或 mtime 不一致），消除「拷贝期间写入
+ *       旧根 → 指针切到新根后文件留在旧根」的丢失窗口（2026-12-11 评审 P1）；判据刻意不用
+ *       「源 mtime &gt; startedAt」——同毫秒写入判不出来，且依赖 FS 时间戳精度；</li>
  *   <li>迁移窗口内避免上传附件/生成媒体（copy 后切换，残余窗口=第二遍扫描期间的毫秒级新写入）——UI 提示；</li>
  *   <li>单飞：RUNNING 中拒绝再次 start；失败置 ERROR 可重试（已拷文件因不覆盖天然幂等）。</li>
  * </ul>
@@ -166,18 +167,22 @@ public class StorageMigrationService {
     }
 
     /**
-     * 第二遍增量补拷（2026-12-11 评审 P1）：第一遍 copyTree 走完后，把窗口期写入/修改旧根
-     * 的文件（mtime > startedAt）补拷到新根，消除「拷贝之后才落盘 → 指针切到新根后文件
+     * 第二遍增量补拷（2026-12-11 评审 P1）：第一遍 copyTree 走完后，把第一遍<b>没拷到</b>或
+     * <b>拷完之后源又被改</b>的文件补拷到新根，消除「拷贝之后才落盘 → 指针切到新根后文件
      * 永久留在旧根」的丢失窗口。迁移期间 set() 未调用、所有组件仍写旧根——新根侧无新写入，
-     * 覆盖拷安全（也顺带把「第一遍拷旧版、之后又被改」的文件覆盖为最新）。残余窗口=本遍
-     * 扫描期间的新写入，全树增量扫描毫秒级完成，可忽略。
+     * 覆盖拷安全（也顺带把「第一遍拷旧版、之后又被改」的文件覆盖为最新）。
+     *
+     * <p>判据是<b>目标侧对比</b>（缺文件 / 大小或 mtime 不一致），不是「源 mtime &gt; startedAt」：
+     * 后者要求源文件时间戳严格跨过 startedAt 这一刻，文件写入与 startedAt 落在同一毫秒时判不出来
+     * （整树迁移毫秒级完成时必然踩中），且依赖底层文件系统的时间戳精度。
+     * 残余窗口=本遍扫描期间的新写入，全树增量扫描毫秒级完成，可忽略。
      */
     private void catchUpTree(Path src, Path dst) throws IOException {
         Files.walkFileTree(src, new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                if (attrs.lastModifiedTime().toMillis() > startedAt) {
-                    Path targetFile = dst.resolve(src.relativize(file).toString());
+                Path targetFile = dst.resolve(src.relativize(file).toString());
+                if (needsCatchUp(attrs, targetFile)) {
                     Files.createDirectories(targetFile.getParent());
                     Files.copy(file, targetFile, StandardCopyOption.COPY_ATTRIBUTES,
                             StandardCopyOption.REPLACE_EXISTING);
@@ -186,6 +191,25 @@ public class StorageMigrationService {
                 return FileVisitResult.CONTINUE;
             }
         });
+    }
+
+    /**
+     * 该文件是否需要补拷：目标侧没有（第一遍扫描之后才落盘），或拷完之后源又被改过
+     * （大小/mtime 变了）。
+     *
+     * <p>mtime 比较用<b>毫秒</b>而非 {@link java.nio.file.attribute.FileTime#equals}：{@code COPY_ATTRIBUTES} 只把
+     * mtime 保留到微秒（实测源 {@code ...097282841Z} → 目标 {@code ...097282Z}），
+     * 而 {@code FileTime.equals} 按纳秒比——用 equals 会让「没动过的文件」永远判定为不一致，
+     * 第二遍把所有文件重拷一遍（实测 copiedFiles 翻倍）。毫秒是所有常见文件系统都能落地的
+     * 粒度，也足以识别「拷完又被改」。
+     */
+    private static boolean needsCatchUp(BasicFileAttributes srcAttrs, Path targetFile) throws IOException {
+        if (!Files.exists(targetFile)) {
+            return true;
+        }
+        BasicFileAttributes dstAttrs = Files.readAttributes(targetFile, BasicFileAttributes.class);
+        return srcAttrs.size() != dstAttrs.size()
+                || srcAttrs.lastModifiedTime().toMillis() != dstAttrs.lastModifiedTime().toMillis();
     }
 
     @PreDestroy

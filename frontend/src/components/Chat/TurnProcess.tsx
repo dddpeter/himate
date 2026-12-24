@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import type { Message, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall, toolDisplayName } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
-import { CollapsibleIO, EditDiff, editDiffPairsOf, previewablePathOf } from './ToolCallParts'
+import { CollapsibleIO, EditDiff, editDiffPairsOf, GitDiffView, hasGitDiffOutput, previewablePathOf } from './ToolCallParts'
 import BarsSpinner from './BarsSpinner'
 import MarkdownContent from './MarkdownContent'
 import NarrationIcon from './NarrationIcon'
@@ -401,6 +401,7 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
   const duration = formatToolDuration(tc.durationMs)
   const previewPath = previewablePathOf(tc.name, tc.input)
   const hasDiff = editDiffPairsOf(tc.name, tc.input).length > 0
+  const hasGitDiff = hasGitDiffOutput(tc.name, tc.output)
   return (
     <div className="turn-process__row">
       <button type="button" className="turn-process__row-head" onClick={() => setOpen((v) => !v)}>
@@ -454,7 +455,13 @@ const ToolRow = memo(function ToolRow({ seg, toolCall: tc }: { seg: TurnSegment;
 
       {open && (
         <div className="turn-process__row-body">
-          {hasDiff ? (
+          {hasGitDiff ? (
+            /* gitDiff：unified diff 逐行着色（段头 + 文件头 + hunk 头 + 增删行） */
+            <>
+              <GitDiffView output={tc.output} />
+              {tc.input && <CollapsibleIO kind="in" text={tc.input} />}
+            </>
+          ) : hasDiff ? (
             /* editFile/editFileBatch：替换对以红绿 diff 展示（diff 只进 UI，回喂模型的是精简回执） */
             <>
               <EditDiff name={tc.name} input={tc.input} />
@@ -483,7 +490,7 @@ const NarrationRow = memo(function NarrationRow({ seg }: { seg: TurnSegment }) {
   const text = (seg.text ?? '').replace(/\n{2,}/g, '\n').trim()
   if (!text) return null
   return (
-    <div className="turn-process__narration" data-tip="模型在工具调用之间的解说">
+    <div className="turn-process__narration">
       <span className="turn-process__narration-icon" aria-hidden>
         <NarrationIcon />
       </span>
