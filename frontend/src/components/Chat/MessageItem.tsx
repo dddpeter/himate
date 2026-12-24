@@ -555,7 +555,10 @@ const MessageItem = memo(function MessageItem({ message, onRetry, onRetryStopped
             正文到达时气泡出现、此占位让位（两者互斥，不叠加） */}
         {!isUser && message.isStreaming && !body.trim() && message.type === 'text' && (
           <div className="message-typing-line" aria-label="正在思考">
-            <ChatSpinner />
+            {/* size 传 1em：跟着气泡正文的字号走（--chat-font-size，设置可调），
+                而不是钉死像素——否则用户调大字号后指示器反而显小、调小后显突兀。
+                行高由 .message-typing-line 的 min-height 撑住，不随图标缩小而塌陷 */}
+            <ChatSpinner size="1.8em" />
           </div>
         )}
 
