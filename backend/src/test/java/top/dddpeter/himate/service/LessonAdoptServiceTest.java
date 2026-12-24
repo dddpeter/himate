@@ -161,17 +161,23 @@ class LessonAdoptServiceTest {
     }
 
     @Test
-    void project正文写失败_候选保持PENDING可重试() {
+    void project正文写失败_候选保持PENDING可重试() throws Exception {
         var jdbc = newJdbc();
         var pending = new LessonPendingStore(jdbc);
-        // primaryDir 指向不存在盘符 → createDirectories 抛 IOException → adopt 抛 IllegalStateException
-        LessonAdoptService svc = new LessonAdoptService(pending, projectStoreOf("Q:\\no-such-drive"),
-                newMemoryStore());
+        // 造一个「路径被普通文件占住」的场景：createDirectories 在所有平台都必然失败
+        // （原实现用不存在的盘符 Q:\，那是 Windows 专有语义——Linux 上它是合法相对路径，
+        //  反而会真的建目录写成功，用例失去意义且在仓库里留下垃圾目录）
+        Path blocker = tempDir.resolve("blocker-file");
+        Files.writeString(blocker, "not a directory", StandardCharsets.UTF_8);
+        LessonAdoptService svc = new LessonAdoptService(pending,
+                projectStoreOf(blocker.resolve("sub").toString()), newMemoryStore());
         long id = insertCandidate(pending, "s6", "project", "失败重试教训");
         assertThrows(IllegalStateException.class, () -> svc.adopt(id, null),
                 "正文写失败应抛异常保持 PENDING");
         assertEquals("PENDING", String.valueOf(pending.findById(id).get("status")),
                 "失败后候选必须保持 PENDING 供重试");
+        // 反证：确实什么都没写出去（不是「写了但没报错」）
+        assertFalse(Files.exists(blocker.resolve("sub")), "失败路径不应留下任何目录");
     }
 
     // ==================== 工具函数 ====================
