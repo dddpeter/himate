@@ -444,6 +444,24 @@ class GitToolsTest {
     }
 
     @Test
+    void commitConfirmationPushesNotifier() throws Exception {
+        commitFile("a.txt", "1\n", "init");
+        write(repo.resolve("b.txt"), "b\n");
+        java.util.concurrent.atomic.AtomicReference<String> pushedId = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicReference<String> pushedKind = new java.util.concurrent.atomic.AtomicReference<>();
+        tools.setConfirmNotifier("s1", (confirmId, description, kind) -> {
+            pushedId.set(confirmId);
+            pushedKind.set(kind);
+        });
+
+        tools.gitCommit("fix(tools): 推确认卡", "b.txt", repo.toString(), "s1");
+
+        assertTrue(pushedId.get() != null,
+                "gitCommit 必须推确认卡——否则飞书卡片按钮与桌面端确认卡都不弹");
+        assertEquals("git_commit", pushedKind.get());
+    }
+
+    @Test
     void commitRejectsSensitivePath() throws Exception {
         commitFile("a.txt", "1\n", "init");
         write(repo.resolve("id_rsa"), "key\n");

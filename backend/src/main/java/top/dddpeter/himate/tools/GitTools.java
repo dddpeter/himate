@@ -64,6 +64,15 @@ public class GitTools {
     private final ShellSettings settings;
     private final SubprocessEnv subprocessEnv;
     private final ShellConfirmService confirmService;
+    /** 确认请求的监听（流式链路据此往聊天窗口/飞书卡片推确认卡），按会话持有（对齐 ShellTools 同款机制）。 */
+    private final ConcurrentHashMap<String, ConfirmNotifier> notifiers = new ConcurrentHashMap<>();
+
+    /** 确认请求登记通知：id 已入表，界面可以立即回执。 */
+    @FunctionalInterface
+    public interface ConfirmNotifier {
+        void onRequested(String confirmId, String description, String kind);
+    }
+
     /** 仓库级互斥锁（key=toplevel 绝对路径）：stage 与 commit 都会改真实索引。 */
     private final ConcurrentHashMap<String, ReentrantLock> repolocks = new ConcurrentHashMap<>();
 
@@ -740,6 +749,7 @@ public class GitTools {
             return null;
         }
         String id = confirmService.request(sid, description, description, "git_commit", grantKey);
+        notifyConfirm(sid, id, description, "git_commit");
         int timeout = 60;
         boolean approved = confirmService.await(id, timeout);
         if (!approved) {
@@ -747,6 +757,33 @@ public class GitTools {
                     + "本轮内也不要重试；请向用户说明并等待指示。";
         }
         return null;
+    }
+
+    /** 挂/摘某会话的确认通知（流式链路进 hub 前挂上，流结束摘除）；传 null 即摘除。 */
+    public void setConfirmNotifier(String sessionId, ConfirmNotifier notifier) {
+        if (sessionId == null) {
+            return;
+        }
+        if (notifier == null) {
+            notifiers.remove(sessionId);
+        } else {
+            notifiers.put(sessionId, notifier);
+        }
+    }
+
+    /** 登记后推确认卡（多窗口经 hub 同步看到，飞书渠道经 observer 推卡片按钮）；无会话或无监听时静默。 */
+    private void notifyConfirm(String sessionId, String confirmId, String description, String kind) {
+        if (sessionId == null) {
+            return;
+        }
+        ConfirmNotifier n = notifiers.get(sessionId);
+        if (n != null) {
+            try {
+                n.onRequested(confirmId, description, kind);
+            } catch (Exception e) {
+                log.warn("确认卡推送失败: session={} confirmId={} {}", sessionId, confirmId, e.getMessage());
+            }
+        }
     }
 
     /** 确认卡描述截断：文件多时只列前 N 行 + 总数。 */

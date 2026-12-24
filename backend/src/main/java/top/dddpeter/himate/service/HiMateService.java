@@ -385,6 +385,7 @@ public class HiMateService {
         registry.setCurrentTaskSupplier(sessionId, null);
         registry.setFileConfirmNotifier(sessionId, null);
         registry.setShellConfirmNotifier(sessionId, null);
+        registry.setGitConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
         confirmService.clearRoundGrant(sessionId);
         registry.setStopCheck(sessionId, null);
@@ -1864,6 +1865,11 @@ public class HiMateService {
                     hub.send(SseEvent.confirmRequired(confirmId, description, kind));
                     notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
                 });
+        registry.setGitConfirmNotifier(sessionId,
+                (confirmId, description, kind) -> {
+                    hub.send(SseEvent.confirmRequired(confirmId, description, kind));
+                    notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
+                });
         // hook 执行轨迹事件（PLAN-HOOKS）：hook 完成即广播，前端思考过程区渲染决策
         hooks.setHookNotifier(sessionId, hub::send);
         // 上个回合遗留的未回执确认项（如用户停止后确认卡仍挂着）：新流首帧即补发，
@@ -2142,6 +2148,7 @@ public class HiMateService {
                 registry.setCurrentTaskSupplier(sessionId, null);
                 registry.setFileConfirmNotifier(sessionId, null);
                 registry.setShellConfirmNotifier(sessionId, null);
+                registry.setGitConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
                 confirmService.clearRoundGrant(sessionId);
                 registry.setStopCheck(sessionId, null);
@@ -2326,6 +2333,7 @@ public class HiMateService {
                     registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
+                    registry.setGitConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
                     confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);

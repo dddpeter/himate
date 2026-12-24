@@ -1123,6 +1123,13 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
         shellTools.setConfirmNotifier(sessionId, notifier);
     }
 
+    /**
+     * 挂/摘某会话 git 提交的确认通知（同款机制；gitCommit 是唯一产生提交历史的动作）。
+     */
+    public void setGitConfirmNotifier(String sessionId, GitTools.ConfirmNotifier notifier) {
+        gitTools.setConfirmNotifier(sessionId, notifier);
+    }
+
     // ==================== 会话记忆窗口 ====================
 
     private AutoCompactingChatMemory memoryFor(String id, String profileId) {
