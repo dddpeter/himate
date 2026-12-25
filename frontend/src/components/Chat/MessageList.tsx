@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useShallow } from 'zustand/react/shallow'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
+import { SCROLL_TO_BOTTOM_EVENT } from '../../hooks/useAppShortcuts'
 import type { CompactionNotice } from '../../types'
 import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
 import MessageItem from './MessageItem'
@@ -298,6 +299,19 @@ export default function MessageList() {
     // messages.length 不入 deps：跳底读的是本次提交的 DOM，消息数变化由下方跟随 effect 处理
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionId, activeNow, sessionEnterTick])
+
+  /** 全局快捷键 Ctrl+↓：跳到底部并恢复跟随（用户可能在半路滚动过）。
+   *  与「回到底部」按钮同款收尾——清掉浮标、重置 stick、逐帧结算补跳。 */
+  useEffect(() => {
+    const onJump = () => {
+      stickToBottom.current = true
+      setShowBackToBottom(false)
+      jumpToBottom()
+      settleToBottom()
+    }
+    window.addEventListener(SCROLL_TO_BOTTOM_EVENT, onJump)
+    return () => window.removeEventListener(SCROLL_TO_BOTTOM_EVENT, onJump)
+  }, [])
 
   /** 滚动监听（最新版持有于 handleScrollRef，供原生监听调用）：判定用户是否离底
    *  （程序化 scrollIntoView 也会触发，但距底≈0 不会误判离底）；

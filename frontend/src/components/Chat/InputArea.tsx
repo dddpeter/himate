@@ -48,6 +48,103 @@ export default function InputArea() {
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
+  /** 输入框自维护的撤销/重做栈（2026-12-25）。
+   *  为什么需要：React 受控 textarea 每次 setText 都是「整段替换」，浏览器原生撤销栈随之
+   *  作废——快捷提示词填入、/命令执行后清空、Tab 接受补全这些程序化写入之后，Ctrl+Z 就
+   *  再也撤不回来（这是「Ctrl+Z 不灵」的根因）。这里自建历史覆盖全部写入路径。
+   *  只记文本不记光标：用户认知里 Ctrl+Z 撤的是内容，不是光标位置。 */
+  const undoStack = useRef<string[]>([])
+  const redoStack = useRef<string[]>([])
+  /** 最近一次写入的文本：区分「用户敲键」与「程序化赋值」，避免重复入栈 */
+  const lastTextRef = useRef('')
+  /** 历史深度上限：100 步足够日常，也防长会话里无限增长 */
+  const UNDO_LIMIT = 100
+
+  /** 打字停顿定时器与「本段打字起点」：见 typeText / flushTyping */
+  const typingIdleTimer = useRef<number | undefined>(undefined)
+  const typingBaseRef = useRef<string | null>(null)
+
+  /** 撤销/重做后把光标放到文末（等 React 把新值刷进 DOM 再设，否则被下次渲染覆盖）。
+   *  不还原精确光标位置：历史里只存文本，猜位置反而更扰人。 */
+  const restoreCaret = (value: string) => {
+    requestAnimationFrame(() => {
+      const el = textareaRef.current
+      if (!el || el.value !== value) return
+      const end = value.length
+      el.setSelectionRange(end, end)
+    })
+  }
+
+  /** 把挂起的打字段落立即落成一步历史（程序化写入/卸载前调用） */
+  const flushTyping = () => {
+    if (typingIdleTimer.current !== undefined) {
+      window.clearTimeout(typingIdleTimer.current)
+      typingIdleTimer.current = undefined
+    }
+    const base = typingBaseRef.current
+    typingBaseRef.current = null
+    if (base !== null && base !== lastTextRef.current) {
+      undoStack.current.push(base)
+      if (undoStack.current.length > UNDO_LIMIT) undoStack.current.shift()
+      redoStack.current = []
+    }
+  }
+
+  /** 统一的文本写入入口：入撤销栈 → 更新 state。所有程序化写入都走它 */
+  const commitText = (next: string) => {
+    // 程序化写入前先把「正在打字」的那段历史落定，避免两套记录互相覆盖
+    flushTyping()
+    const cur = textareaRef.current?.value ?? lastTextRef.current
+    // 内容没变不记（避免 setState 同值产生空撤销步）
+    if (next !== cur) {
+      undoStack.current.push(cur)
+      if (undoStack.current.length > UNDO_LIMIT) undoStack.current.shift()
+      // 新编辑作废重做链（标准编辑器语义）
+      redoStack.current = []
+    }
+    lastTextRef.current = next
+    setText(next)
+  }
+
+
+  /** 撤销：回到上一个文本快照。栈空返回 false，让浏览器原生撤销接手 */
+  const undoText = (): boolean => {
+    const prev = undoStack.current.pop()
+    if (prev === undefined) return false
+    redoStack.current.push(text)
+    lastTextRef.current = prev
+    setText(prev)
+    restoreCaret(prev)
+    return true
+  }
+
+  /** 重做：撤销的反向操作 */
+  const redoText = (): boolean => {
+    const next = redoStack.current.pop()
+    if (next === undefined) return false
+    undoStack.current.push(text)
+    lastTextRef.current = next
+    setText(next)
+    restoreCaret(next)
+    return true
+  }
+
+  /** 用户手动输入：按「停顿」合并成一步历史（每键一步会让 Ctrl+Z 变成逐字撤销，很难用）。
+   *  打字期间只更新 state，并挂 600ms 定时器，在停顿点调用 flushTyping 把「打字前的文本」
+   *  压入撤销栈；commitText 的程序化写入会先 flush，两套记录不会打架。 */
+  const typeText = (next: string) => {
+    // 记录本段打字的起点（一段连续输入只记一次）
+    if (typingBaseRef.current === null) typingBaseRef.current = text
+    lastTextRef.current = next
+    setText(next)
+    if (typingIdleTimer.current !== undefined) window.clearTimeout(typingIdleTimer.current)
+    typingIdleTimer.current = window.setTimeout(flushTyping, 600)
+  }
+  // 卸载时清掉挂起的定时器
+  useEffect(() => () => {
+    if (typingIdleTimer.current !== undefined) window.clearTimeout(typingIdleTimer.current)
+  }, [])
+
   // 逐字段 selector（rerender-derived-state）：InputArea 原全量订阅 useChatStore()，
   // 流式期间 messages 每帧 delta 都会重渲染整个输入区（含 ModelPicker/技能抽屉树）。
   // actions（引用稳定）shallow 合并一条；data 字段各自订阅。
@@ -266,7 +363,7 @@ export default function InputArea() {
   useEffect(() => {
     const handler = (e: Event) => {
       const prompt = (e as CustomEvent<string>).detail
-      setText(prompt)
+      commitText(prompt)
       textareaRef.current?.focus()
     }
     window.addEventListener('quick-prompt', handler)
@@ -279,7 +376,9 @@ export default function InputArea() {
   useEffect(() => {
     if (!composerEdit) return
     // replace 模式（快捷提示词推荐）：直接替换现有内容；否则追加（「从此处编辑」旧行为）
-    setText((prev) => (composerEdit.replace ? composerEdit.text : prev.trim() ? `${prev}\n${composerEdit.text}` : composerEdit.text))
+    // 读 textarea 当前值而非函数式更新：commitText 需要真值才能记历史
+    const cur = textareaRef.current?.value ?? ''
+    commitText(composerEdit.replace ? composerEdit.text : cur.trim() ? `${cur}\n${composerEdit.text}` : composerEdit.text)
     useUiStore.getState().clearComposerEdit()
     textareaRef.current?.focus()
   }, [composerEdit])
@@ -310,7 +409,7 @@ export default function InputArea() {
   }, [slashQuery])
 
   /** 执行一条斜杠命令的客户端动作（新命令只需后端目录加条目 + 这里加一个 case）。 */  const runSlashCommand = (c: SlashCommand) => {
-    setText('')
+    commitText('')
     setSlashOpen(false)
     textareaRef.current?.focus()
     switch (c.clientAction) {
@@ -383,7 +482,7 @@ export default function InputArea() {
 
   const acceptGhost = () => {
     if (!ghost) return
-    setText(text + ghost)
+    commitText(text + ghost)
     setGhost('')
     textareaRef.current?.focus()
   }
@@ -421,7 +520,7 @@ export default function InputArea() {
           useChatStore.getState().markInterjected(sessionId, msgId, res.round, res.id)
         }
         touchSession(message)
-        setText('')
+        commitText('')
         return
       }
       if (res.error === 'NO_ACTIVE_STREAM' || res.error === 'CLOSING') {
@@ -432,7 +531,7 @@ export default function InputArea() {
         addMessage({ id: queuedMsgId, role: 'user', content: message, type: 'text', queued: true })
         enqueueQueued(sessionId, { message, sessionId, clientUserMessageId: queuedMsgId })
         touchSession(message)
-        setText('')
+        commitText('')
         return
       }
       setSteerNotice('插话发送失败（' + (res.error ?? '请求错误') + '），消息未发出；请重试或等当前回复结束后再发送。')
@@ -472,7 +571,7 @@ export default function InputArea() {
       : firstDoc?.name || (images.length ? (images.length > 1 ? `图片理解（${images.length}张）` : '图片理解') : '文档分析')
     touchSession(message || titleFallback)
 
-    setText('')
+    commitText('')
     const reqAttachments = attachments
     setAtts([])
 
@@ -505,6 +604,14 @@ export default function InputArea() {
     })
   }
 
+  // 全局快捷键「停止生成」（Ctrl+.）经事件中转到这里：abort 由本组件持有（useSSE 在此实例化），
+  // 全局层拿不到，只能发事件让持有方便于执行
+  useEffect(() => {
+    const onStop = () => abort()
+    window.addEventListener('himate:stop-stream', onStop)
+    return () => window.removeEventListener('himate:stop-stream', onStop)
+  }, [abort])
+
   /** 发送语义：空闲=新回复；生成中且有输入=插话（不打断，send 内部分流）；
    *  观看端生成中=入发件箱排队（streamChat 内分流），空输入=停止（全员刹车）。 */
   const handleSendClick = () => {
@@ -528,7 +635,7 @@ export default function InputArea() {
   useEffect(() => {
     const handler = (e: Event) => {
       const prompt = (e as CustomEvent<string>).detail
-      setText(prompt)
+      commitText(prompt)
       textareaRef.current?.focus()
       // busy 降级：只填输入框不发送，发送权留给用户——按发送即走正常发送路径，
       // busy 时自动转插话（send 内置语义）。裸「继续」类消息不宜自动入队/插话：
@@ -633,6 +740,37 @@ export default function InputArea() {
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     // IME 组合期不抢键：Tab/Esc 让输入法自己处理
     if (e.nativeEvent.isComposing) return
+    // 撤销 / 重做（Ctrl+Z / Ctrl+Shift+Z / Ctrl+Y）：走自维护历史——
+    // 原生撤销会被本组件的 setText 整段替换清空，栈空时才退给浏览器原生行为
+    const mod = e.ctrlKey || e.metaKey
+    if (mod && !e.altKey) {
+      const k = e.key.toLowerCase()
+      if (k === 'z' && !e.shiftKey) {
+        if (undoText()) {
+          e.preventDefault()
+          return
+        }
+      } else if ((k === 'z' && e.shiftKey) || k === 'y') {
+        if (redoText()) {
+          e.preventDefault()
+          return
+        }
+      }
+    }
+    // Ctrl+U 清空输入框（可撤销——清空本身也是一步历史）
+    if (mod && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'u') {
+      if (text) {
+        e.preventDefault()
+        commitText('')
+        return
+      }
+    }
+    // Ctrl+Enter 也是发送：笔记本/小键盘习惯，与 Enter 行为一致（生成中则分流为插话）
+    if (mod && e.key === 'Enter') {
+      e.preventDefault()
+      send()
+      return
+    }
     if (e.key === 'Tab' && ghost) {
       e.preventDefault()
       acceptGhost()
@@ -895,7 +1033,7 @@ export default function InputArea() {
             key={a.key}
             type="button"
             className="input-area__quick-chip"
-            onClick={() => { setText(a.prompt); textareaRef.current?.focus() }}
+            onClick={() => { commitText(a.prompt); textareaRef.current?.focus() }}
             data-tip={a.prompt}
           >
             <span className="input-area__quick-icon">{a.icon}</span>
@@ -959,7 +1097,7 @@ export default function InputArea() {
             onSelect={syncCaretAtEnd}
             onScroll={(e) => { if (ghostRef.current) ghostRef.current.scrollTop = e.currentTarget.scrollTop }}
             rows={1}
-            onChange={(e) => setText(e.target.value)}
+            onChange={(e) => typeText(e.target.value)}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
             disabled={confirmPending}
@@ -1062,7 +1200,7 @@ export default function InputArea() {
               <button
                 type="button"
                 className="input-area__tool-btn"
-                onClick={() => { setText(''); textareaRef.current?.focus() }}
+                onClick={() => { commitText(''); textareaRef.current?.focus() }}
                 data-tip="清空输入"
                 aria-label="清空输入"
               >
@@ -1075,7 +1213,7 @@ export default function InputArea() {
               <button
                 type="button"
                 className="input-area__tool-btn"
-                onClick={() => { setText(tidyInput(text)); textareaRef.current?.focus() }}
+                onClick={() => { commitText(tidyInput(text)); textareaRef.current?.focus() }}
                 data-tip="整理：去除空行与多余空白"
                 aria-label="整理输入"
               >

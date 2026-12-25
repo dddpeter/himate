@@ -189,6 +189,13 @@ const Icon = {
       <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
     </svg>
   ),
+  /** 键盘：快捷键入口 */
+  Keyboard: () => (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <rect x="2" y="6" width="20" height="12" rx="2" />
+      <path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8" />
+    </svg>
+  ),
   /** 用量统计（lucide chart-column-big）：三根竖柱代表 token/调用/耗时三维度 */
   Stats: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -825,6 +832,26 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
   const [search, setSearch] = useState('')
   /** 搜索框聚焦前保持只读：字段不可写时浏览器自动填充/密码管理器填不进来（聚焦即解除） */
   const [searchEditable, setSearchEditable] = useState(false)
+  const searchInputRef = useRef<HTMLInputElement>(null)
+
+  /** 全局快捷键 Ctrl+K：聚焦会话搜索框。rail 模式下搜索框不渲染，先切宽栏再聚焦
+   *  （下一帧才有 DOM，故用 rAF 等一次渲染）。 */
+  useEffect(() => {
+    const onFocusSearch = () => {
+      if (useUiStore.getState().sidebarMode !== 'wide') useUiStore.getState().setSidebarMode('wide')
+      requestAnimationFrame(() => {
+        const el = searchInputRef.current
+        if (el) {
+          el.readOnly = false
+          el.focus()
+          el.select()
+        }
+      })
+    }
+    window.addEventListener('himate:focus-session-search', onFocusSearch)
+    return () => window.removeEventListener('himate:focus-session-search', onFocusSearch)
+  }, [])
+
   /** 打开中的会话行溢出操作菜单：会话 id + 视口锚点（fixed 定位，同移动菜单通道） */
   const [actionsMenu, setActionsMenu] = useState<{ sessionId: string; top: number; right: number } | null>(null)
   /** 打开中的「移动到项目」菜单：会话 id + 视口锚点（fixed 定位，避免被侧栏滚动容器裁剪） */
@@ -1575,6 +1602,7 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
             <input
               type="text"
               id="sidebar-search-main"
+              ref={searchInputRef}
               name="session-search"
               role="searchbox"
               className="sidebar__search-input"
@@ -2041,6 +2069,15 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
       {rail && (
         /* rail（窄菜单）态：设置入口与在线状态一起钉在侧栏底部，设置在其上方（2026-12-17） */
         <div className="sidebar__rail-bottom">
+          <button
+            type="button"
+            className="sidebar__rail-settings"
+            onClick={() => window.dispatchEvent(new CustomEvent('himate:toggle-shortcuts-help'))}
+            data-tip="快捷键（Ctrl+/）"
+            aria-label="快捷键"
+          >
+            <Icon.Keyboard />
+          </button>
           <button
             type="button"
             className="sidebar__rail-settings"

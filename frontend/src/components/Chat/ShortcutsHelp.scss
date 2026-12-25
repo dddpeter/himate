@@ -1,0 +1,123 @@
+/* 快捷键一览面板（Ctrl+/）。沿用 about-dialog 的浮层语汇：遮罩 + 居中卡片 + 关闭按钮。 */
+.shortcuts-help__overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 260; /* 高于确认面板家族（200/220），低于文件预览（1000） */
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--color-bg) 55%, transparent);
+  backdrop-filter: blur(3px);
+}
+
+.shortcuts-help {
+  width: min(680px, calc(100vw - 48px));
+  max-height: min(76vh, 720px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  background: var(--color-surface);
+  box-shadow: 0 24px 64px rgb(0 0 0 / 28%);
+  overflow: hidden;
+}
+
+.shortcuts-help__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.shortcuts-help__title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--color-text);
+}
+
+.shortcuts-help__close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--color-text-muted);
+  cursor: pointer;
+
+  &:hover {
+    background: var(--color-surface-hover);
+    color: var(--color-text);
+  }
+}
+
+.shortcuts-help__body {
+  padding: 10px 18px 18px;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px 26px;
+
+  @media (max-width: 620px) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.shortcuts-help__group {
+  /* 分组之间留白，但不画分隔线（面板已有边框，再加线会显得碎） */
+  padding-top: 10px;
+
+  & + & {
+    padding-top: 10px;
+  }
+}
+
+.shortcuts-help__group-title {
+  margin: 0 0 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--color-text-faint);
+}
+
+.shortcuts-help__list {
+  margin: 0;
+}
+
+.shortcuts-help__row {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.shortcuts-help__keys {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 3px;
+  min-width: 96px;
+}
+
+.shortcuts-help__key {
+  display: inline-block;
+  padding: 2px 6px;
+  border: 1px solid var(--color-border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--color-surface-hover);
+  color: var(--color-text);
+  font-family: var(--ui-font-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.35;
+  white-space: nowrap;
+}
+
+.shortcuts-help__label {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--color-text-muted);
+}

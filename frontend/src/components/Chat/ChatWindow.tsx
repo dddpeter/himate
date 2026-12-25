@@ -24,6 +24,8 @@ import FileDock from './FileDock'
 import TerminalPanel from './TerminalPanel'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
 import CursorGlow from './CursorGlow'
+import ShortcutsHelp from './ShortcutsHelp'
+import { useAppShortcuts } from '../../hooks/useAppShortcuts'
 import PanelErrorBoundary from './PanelErrorBoundary'
 import { openDockView, openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import { useSSE } from '../../hooks/useSSE'
@@ -35,6 +37,16 @@ import './ChatWindow.scss';
  * 窄屏时侧边栏可收起(汉堡按钮切换)。
  */
 export default function ChatWindow() {
+  // 应用级快捷键（Ctrl+N 新会话 / Ctrl+K 搜会话 / Ctrl+. 停止生成 / Ctrl+/ 一览 等）
+  useAppShortcuts()
+  // 快捷键一览面板开关：全局快捷键与侧栏入口都经同一个事件打开
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  useEffect(() => {
+    const onToggle = () => setShortcutsOpen((v) => !v)
+    window.addEventListener('himate:toggle-shortcuts-help', onToggle)
+    return () => window.removeEventListener('himate:toggle-shortcuts-help', onToggle)
+  }, [])
+
   // 逐字段 selector（rerender-derived-state）：全量订阅会让 messages 的每帧 token delta
   // 重渲染整个布局树（Sidebar + 主区 + 路由页面）。字段各自订阅，只在真正用到的字段变化时重渲染。
   // 动作类（refreshActiveStreams/refreshPresence）引用稳定，合并一条 shallow 订阅。
@@ -381,6 +393,7 @@ export default function ChatWindow() {
     <div className="app-layout">
       {/* 跟随光标的环境光斑（纯装饰层，fixed + pointer-events:none，不吃点击） */}
       <CursorGlow />
+      <ShortcutsHelp open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
       {isNarrow && !collapsed && (
         <div className="sidebar-backdrop" onClick={() => setCollapsed(true)} />
       )}
