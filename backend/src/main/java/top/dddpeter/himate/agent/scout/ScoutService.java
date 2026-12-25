@@ -5,6 +5,9 @@ import dev.langchain4j.service.tool.AiServiceTool;
 import dev.langchain4j.service.tool.ToolProvider;
 import dev.langchain4j.service.tool.ToolProviderResult;
 import dev.langchain4j.service.tool.ToolService;
+import dev.langchain4j.service.tool.ToolExecutor;
+import top.dddpeter.himate.config.ToolRepetitionGuard;
+import top.dddpeter.himate.hooks.HookToolExecutor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -174,8 +177,25 @@ public class ScoutService {
     private final AtomicInteger writableRunning = new AtomicInteger();
     /** 已完成的最近记录（供 status 查询；容量有界）。 */
     private final Map<String, ScoutRun> finished = new ConcurrentHashMap<>();
-    /** 执行池：daemon 线程，应用退出即消亡。 */
-    private final ExecutorService pool = Executors.newFixedThreadPool(DEFAULT_MAX_CONCURRENT, r -> {
+    /**
+     * 执行池容量（只读档）。按 db 可配上限铺，不按默认闸门（4）铺：
+     * 闸门在 db 里可调到 16，池若只铺 4，第 5 路起直接「执行池已满」被拒——闸门形同虚设。
+     */
+    static final int POOL_SIZE = 16;
+
+    /**
+     * 可写档执行池容量（与只读档同口径）。
+     */
+    static final int WRITABLE_POOL_SIZE = 16;
+
+    /**
+     * 执行池：daemon 线程，应用退出即消亡。
+     *
+     * <p>池大小按 db 可配上限（16）铺，不按默认闸门（4）铺：闸门在 db 里可调到 16，
+     * 池若只铺 4，第 5 路起直接「执行池已满」被拒——<b>并发上限形同虚设</b>。
+     * 线程按需创建，铺大只是留余量。
+     */
+    private final ExecutorService pool = Executors.newFixedThreadPool(POOL_SIZE, r -> {
         Thread t = new Thread(r, "scout-worker");
         t.setDaemon(true);
         return t;
@@ -186,7 +206,7 @@ public class ScoutService {
      * <p>池大小按 db 可配上限（16）铺，实际并发闸另算（默认 3）——线程按需创建，
      * 铺大只是留出余量，避免 db 把闸门调高时撞到池满被拒（那会让「并发上限」形同虚设）。
      */
-    private final ExecutorService writablePool = Executors.newFixedThreadPool(16, r -> {
+    private final ExecutorService writablePool = Executors.newFixedThreadPool(WRITABLE_POOL_SIZE, r -> {
         Thread t = new Thread(r, "subagent-writer");
         t.setDaemon(true);
         return t;
@@ -207,6 +227,12 @@ public class ScoutService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.db.LlmUsageStatsStore usageStatsStore;
+
+    /**
+     * Hook 策略闸（可写档工具面必须过闸）。字段注入同上；缺失时零包装（无配置/测试）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.hooks.HookService hookService;
 
     public ScoutService(ModelFactory modelFactory,
                         ModelProfileCatalog profileCatalog,
@@ -324,16 +350,24 @@ public class ScoutService {
             try {
                 report = future.get(timeoutSec, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
-                future.cancel(true);
+                cancelWorker(workerId, future);
                 return finish(new ScoutRun(workerId, task, "timeout", null,
                         System.currentTimeMillis() - start, "可写子代理超时（" + timeoutSec + "s）", null));
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause() == null ? e : e.getCause();
+                // 熔断升级（ToolLoopAbortedError）单列状态：它靠「Error 穿透 catch(Exception)」生效，
+                // 但到了子代理这里被 Future.get 包成 ExecutionException——穿透机制失效。
+                // 不单列的话，主模型拿到的只是「失败：工具重复调用…」文本，分不清死循环与普通失败。
+                if (isLoopAborted(cause)) {
+                    return finish(new ScoutRun(workerId, task, "loop_aborted", null,
+                            System.currentTimeMillis() - start,
+                            "子代理工具重复调用死循环，已熔断终止（" + cause.getMessage() + "）", null));
+                }
                 return finish(new ScoutRun(workerId, task, "failed", null,
                         System.currentTimeMillis() - start, String.valueOf(cause.getMessage()), null));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                future.cancel(true);
+                cancelWorker(workerId, future);
                 return finish(new ScoutRun(workerId, task, "failed", null,
                         System.currentTimeMillis() - start, "被中断", null));
             }
@@ -362,10 +396,74 @@ public class ScoutService {
     }
 
     /**
+     * 已取消的可写子代理（超时/中断/派发方放弃等待）。
+     *
+     * <p>为什么需要：{@code future.cancel(true)} 只置中断标志，而子代理线程多半卡在
+     * LLM 流式调用或确认等待上，<b>中断打不断</b>——不设防的话，主会话已收到「超时」回执，
+     * 幽灵子代理还在改文件、跑命令，最长再跑完剩余轮数。可写档是有副作用的档位，
+     * 这比只读档严重一个量级。
+     *
+     * <p>机制：派发方放弃等待时登记 workerId；子代理工具面套 {@link WorkerStopGuard}，
+     * 每次工具调用前查表，命中即抛 {@link top.dddpeter.himate.service.UserStoppedException}
+     * ——沿子代理自己的 agent 循环上翻，杀死幽灵。正常完成的 worker 不登记。
+     */
+    private final java.util.Set<String> cancelledWorkers =
+            java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
      * 测试入口：注入 ShellTools（生产走 Spring 字段注入；单测直接 new 时不经过容器）。
      */
     void shellToolsForTest(top.dddpeter.himate.tools.ShellTools tools) {
         this.shellTools = tools;
+    }
+
+    /**
+     * 熔断升级判定（与 {@code HiMateService.isRepeatLoopAborted} 同口径：类名后缀 + cause 链）。
+     * 按类名匹配而非 instanceof，避免对异常类型的编译期耦合。
+     */
+    static boolean isLoopAborted(Throwable err) {
+        for (Throwable t = err; t != null; t = t.getCause()) {
+            if (t instanceof top.dddpeter.himate.llm.ToolLoopAbortedError
+                    || t.getClass().getName().endsWith("ToolLoopAbortedError")) {
+                return true;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 派发方放弃等待时取消 worker：登记到 {@link #cancelledWorkers}（工具面守卫据此自杀）
+     * 并中断其线程。中断只是辅助——真正的保险是登记表，下一次工具调用必被拦。
+     */
+    private void cancelWorker(String workerId, Future<?> future) {
+        cancelledWorkers.add(workerId);
+        future.cancel(true);
+        log.warn("可写子代理已取消（幽灵拦截已布防）: workerId={}", workerId);
+    }
+
+    /** worker 是否已被派发方取消（包内可见，供工具面守卫与单测）。 */
+    boolean isWorkerCancelled(String workerId) {
+        return workerId != null && cancelledWorkers.contains(workerId);
+    }
+
+    /** 测试缝：模拟「派发方超时/中断后登记取消」。 */
+    void cancelWorkerForTest(String workerId) {
+        cancelledWorkers.add(workerId);
+    }
+
+    /**
+     * 幽灵守卫的抛出点（{@link WorkerStopGuard} 每次工具调用前调）：已取消即抛
+     * {@link WorkerCancelledError}，硬终止子代理自己的 agent 循环。
+     * 抛出后从登记表移除——幽灵已死，不必常驻（防长会话里登记表无界增长）。
+     */
+    void throwIfWorkerCancelled(String workerId) {
+        if (workerId != null && cancelledWorkers.remove(workerId)) {
+            log.warn("幽灵子代理在工具边界自杀: workerId={}", workerId);
+            throw new WorkerCancelledError(workerId);
+        }
     }
 
     /**
@@ -484,14 +582,15 @@ public class ScoutService {
         if (webFetch != null) {
             tools.add(webFetch);
         }
-        // 写工具走白名单 ToolProvider：整 bean 注入会把 FileTools 里其余方法一并放进来
-        List<AiServiceTool> writableFiles = writableFileTools();
+        // 写工具走白名单 ToolProvider：整 bean 注入会把 FileTools 里其余方法一并放进来。
+        // 带 workerId 构建：工具面据此套幽灵守卫（派发方超时后子代理下一次工具调用即自杀）
+        List<AiServiceTool> writableFiles = writableFileTools(workerId);
         ToolProvider fileProvider = request -> ToolProviderResult.builder()
                 .addAll(writableFiles).build();
         builder.toolProvider(fileProvider);
         // 本地命令工具（可写档才有）：ShellTools 自身的安全门照旧生效——
         // 工具 memoryId 是主会话 id，黑名单门/危险命令人工确认/只读模式门查的都是主会话
-        List<AiServiceTool> shellToolsList = writableShellTools();
+        List<AiServiceTool> shellToolsList = writableShellTools(workerId);
         if (!shellToolsList.isEmpty()) {
             builder.toolProvider(request -> ToolProviderResult.builder()
                     .addAll(shellToolsList).build());
@@ -503,9 +602,14 @@ public class ScoutService {
 
     /** 从 FileTools bean 解析出可写档方法（按 {@link #WRITABLE_FILE_TOOLS} 过滤）。 */
     List<AiServiceTool> writableFileTools() {
+        return writableFileTools(null);
+    }
+
+    /** 带 workerId 的重载：工具面套幽灵守卫（B1）+ Hook 闸与熔断（B4）+ 统计。 */
+    List<AiServiceTool> writableFileTools(String workerId) {
         return ToolService.findTools(fileTools).stream()
                 .filter(t -> WRITABLE_FILE_TOOLS.contains(t.name()))
-                .map(this::withStats)
+                .map(t -> withGuards(t, workerId))
                 .toList();
     }
 
@@ -514,13 +618,47 @@ public class ScoutService {
      * ShellTools bean 缺失时返回空列表（降级：可写档仍能改文件，只是不能跑命令）。
      */
     List<AiServiceTool> writableShellTools() {
+        return writableShellTools(null);
+    }
+
+    List<AiServiceTool> writableShellTools(String workerId) {
         if (shellTools == null) {
             return List.of();
         }
         return ToolService.findTools(shellTools).stream()
                 .filter(t -> WRITABLE_SHELL_TOOLS.contains(t.name()))
-                .map(this::withStats)
+                .map(t -> withGuards(t, workerId))
                 .toList();
+    }
+
+    /**
+     * 可写档工具面的统一包装（外→内）：Hook 策略闸 → 幽灵守卫 → 重复调用熔断 → 统计。
+     *
+     * <p>与主链路 {@code McpFirstToolProvider.wrapBuiltin} 同口径，少一层都留缺口：
+     * <ul>
+     *   <li><b>Hook 闸</b>（B4）：用户配的 PreToolUse 策略（如「禁止写 .env」）必须对子代理生效，
+     *       否则可写档成了绕过策略闸的后门；</li>
+     *   <li><b>幽灵守卫</b>（B1）：派发方超时/中断后，子代理下一次工具调用即自杀——
+     *       {@code future.cancel(true)} 的中断标志打不断 LLM 流式调用，光靠它拦不住幽灵写操作；</li>
+     *   <li><b>熔断</b>（B4）：子代理内同参死循环不能只靠 60 轮预算兜底（主链路是 10 次硬上限）；</li>
+     *   <li><b>统计</b>：写操作必须有审计痕迹（PLAN-WRITABLE-SUBAGENT §3.7）。</li>
+     * </ul>
+     * 统计在熔断内层：被熔断拦截的调用不产生真实执行，不计数。
+     */
+    private AiServiceTool withGuards(AiServiceTool tool, String workerId) {
+        ToolExecutor inner = withStats(tool).toolExecutor();
+        inner = new ToolRepetitionGuard(inner);
+        if (workerId != null) {
+            inner = new WorkerStopGuard(workerId, this, inner);
+        }
+        inner = HookToolExecutor.over(hookService, inner);
+        try {
+            return tool.toBuilder().toolExecutor(inner).build();
+        } catch (RuntimeException e) {
+            // 包装是旁路观测：套不上就原样放行，绝不因审计拖累写操作
+            log.warn("子代理工具守卫包装失败（放行）: tool={} {}", tool.name(), e.getMessage());
+            return tool;
+        }
     }
 
     /**

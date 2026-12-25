@@ -66,10 +66,16 @@ public class ScoutTools {
                     + run.summary()
                     + (run.artifactPath() == null ? "" : "\n（完整报告：" + run.artifactPath() + "）");
         }
+        if ("loop_aborted".equals(run.status())) {
+            // 熔断终止：明确告诉主模型「换问法/拆任务」，而不是让它原样再派一次（会再撞同一堵墙）
+            return "执行子代理因工具重复调用死循环被熔断终止（" + run.scoutId() + "）："
+                    + (run.error() == null ? "无附加信息" : run.error())
+                    + "\n该任务在子代理内陷入了重复调用循环，原样再派发大概率复发；"
+                    + "请拆小任务、换更具体的指令，或改由主会话直接处理。";
+        }
         return "执行子代理未完成（status=" + run.status() + "）："
                 + (run.error() == null ? "无附加信息" : run.error());
     }
-
     /**
      * 派生一路可写执行子智能体（PLAN-WRITABLE-SUBAGENT）。
      *

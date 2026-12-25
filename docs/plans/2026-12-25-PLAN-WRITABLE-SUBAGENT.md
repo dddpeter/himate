@@ -239,3 +239,87 @@ subagent_type ∈ {Explore, scout, read-only, 空}        → 只读档（默认
 - ask/plan 档派发前拒绝：逻辑已实现（`writableModeDenial`），未在实机跑只读会话验证；
 - 并发闸 3 路：未做 4 路并发压测；
 - 危险命令人工确认卡在子代理线程的回执流转：未实测（E2E 命令均为无害命令）。
+
+---
+
+## 九、复审修复（2026-12-25 bug 猎捕后的加固）
+
+对可写档链路做了一遍 bug 猎捕，**坐实 4 个、存疑 3 个**，本轮把坐实的与可低风险修的
+都修了。存疑项里 S1c 也一并修掉。
+
+### 9.1 B1【高危】幽灵子代理：超时后仍在改文件、跑命令
+
+**根因**：`future.cancel(true)` 只置中断标志，而子代理线程多半卡在 LLM 流式调用或确认等待上，
+**中断打不断**。主会话已收到「超时」回执，幽灵子代理还在改文件、跑命令，最长再跑完剩余轮数。
+可写档是有副作用的档位，这比只读档严重一个量级。
+
+**修法**（新增 `WorkerStopGuard`）：
+- 派发方超时/中断时把 workerId 登记进 `ScoutService.cancelledWorkers`；
+- 子代理工具面套 `WorkerStopGuard`：每次工具调用前查表，命中即抛 `WorkerCancelledError`——
+  沿子代理**自己的** agent 循环上翻，幽灵在下一次工具边界自杀；
+- 工具边界是唯一确定会经过的同步点（每轮 LLM 调用后、每个工具执行前），
+  线程中断对阻塞在 NIO/HTTP 的线程无效。
+
+**关键细节：抛 Error 而非 RuntimeException**。langchain4j 工具执行链 `catch(Exception)`，
+RuntimeException 会被吞成 error result 喂回模型——agent 循环**不会死**，模型收到一句错误
+文本后继续下一轮，幽灵虽然不再有副作用，但仍在烧 token。`Error` 穿透 `catch(Exception)`
+（与 `ToolLoopAbortedError` 同款机制）才能硬终止。故新增 `WorkerCancelledError extends Error`。
+
+### 9.2 B4【中危】可写档工具面缺 Hook 策略闸与重复调用熔断
+
+**根因**：主链路工具包装是 `Hook → Lesson → RepetitionGuard → Stats → Timeout`，
+可写档只套了 `Stats`。用户配的 `PreToolUse` hook（如「禁止写 .env」）对子代理**不生效**——
+可写档成了绕过策略闸的后门。
+
+**修法**：`ScoutService.withGuards` 统一包装（外→内）：
+`HookToolExecutor → WorkerStopGuard → ToolRepetitionGuard → Stats`。
+与主链路同口径，少一层都留缺口。
+
+### 9.3 B2【中危】用户点停止杀不死子代理
+
+**根因**：`ShellConfirmService.await` 是一次性 latch 等待（最长 120s），等待期间没有任何
+停止检查点——用户点停止后，子代理还要干等到确认超时才动，期间一直占着可写并发位。
+
+**修法**：`await` 增加带 `stopSessionId` 的重载，等待循环每秒醒一次查停止信号，命中即抛。
+调用方全部带上会话 id：`ShellTools`（危险命令）、`FileTools`（敏感写入）、`HookService`（hook ask）。
+
+### 9.4 B3【中危】熔断 Error 被 Future 包装吞掉
+
+**根因**：`ToolLoopAbortedError extends Error`，靠「Error 穿透 `catch(Exception)`」生效；
+到了子代理这里被 `Future.get()` 包成 `ExecutionException`——穿透机制失效，主模型拿到的
+只是「失败：工具重复调用…」普通失败文本，分不清死循环与普通失败。
+
+**修法**：`ExecutionException` 分支按类名后缀 + cause 链单列 `loop_aborted` 状态；
+`ScoutTools.formatWorker` 对该状态给出**换路指引**（拆小任务/换更具体指令），
+避免主模型原样再派一次、复发。
+
+### 9.5 S1c【低危】只读档执行池容量小于可配闸门
+
+**根因**：只读池按默认闸门（4）铺，但 db 里闸门可调到 16——调高后第 5 路起直接
+「执行池已满」被拒，**并发上限形同虚设**。可写档已按 16 铺，只读档漏了。
+
+**修法**：两池统一按 `POOL_SIZE = WRITABLE_POOL_SIZE = 16` 铺，线程按需创建。
+
+### 9.6 遗留项：确认卡在子代理线程的回执流转（已修）
+
+§8.3 遗留的「危险命令确认卡」问题——主会话正阻塞在 `Task` 上等子代理，
+用户看不到这张卡也无从回执，子代理只能干等 120s 超时，可写档等于「白派」。
+
+**修法**（新增 `WorkerAutoApprove`）：
+- 子代理工具执行前打 ThreadLocal 标记（工具边界与 LLM 调用同线程）；
+- `ShellConfirmService.request` 检测到标记即**自动批准**，并照常落审计
+  （审批记录仍可查，来源是子代理而非用户）；
+- 标记 `finally` 清除，只在子代理线程生效——**主会话的确认卡照弹不误**；
+- 只放行「确认卡」这一层，**不绕过** Shell 黑名单与危险判定本身。
+
+### 9.7 本轮改动文件
+
+| 文件 | 改动 |
+|---|---|
+| `agent/scout/ScoutService.java` | 取消登记表、幽灵守卫接入、熔断状态单列、池容量常量、`isLoopAborted` |
+| `agent/scout/WorkerStopGuard.java` | 新增：工具边界幽灵守卫 + 自动放行标记 |
+| `agent/scout/WorkerAutoApprove.java` | 新增：ThreadLocal 自动放行标记 |
+| `agent/scout/ScoutTools.java` | `loop_aborted` 渲染分支（换路指引） |
+| `tools/ShellConfirmService.java` | `await` 停止检查点重载 + 子代理自动放行 |
+| `tools/ShellTools.java`、`tools/FileTools.java`、`hooks/HookService.java` | 确认等待带上会话 id（触发停止检查点） |
+| `test/.../WorkerGuardTest.java` | 新增：B1/B2/B3/B4/S1c/自动放行 10 例 |

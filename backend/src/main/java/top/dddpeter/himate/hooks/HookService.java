@@ -269,7 +269,7 @@ public class HookService {
         String id = confirmService.request(sessionId, toolName, desc, "hook");
         sendEvent(sessionId, SseEvent.confirmRequired(id, desc, "hook"));
         log.info("hook ask 等待确认: id={} tool={} session={}", id, toolName, sessionId);
-        return confirmService.await(id, HookProtocol.ASK_TIMEOUT_SECONDS);
+        return confirmService.await(id, HookProtocol.ASK_TIMEOUT_SECONDS, sessionId);
     }
 
     /** 会话工作目录（hook payload cwd / 进程目录 / CLAUDE_PROJECT_DIR 同源）。 */

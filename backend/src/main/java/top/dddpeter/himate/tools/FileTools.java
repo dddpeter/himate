@@ -895,7 +895,7 @@ public class FileTools {
                 log.warn("确认通知失败: session={} confirmId={} {}", sid, id, e.getMessage());
             }
         }
-        boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
+        boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds(), sid);
         if (!approved) {
             return "用户未允许这次操作（" + description + "）。不要换别的方式达成同一件事，本轮内也不要重试此操作；"
                     + "请向用户说明情况并等待指示。";

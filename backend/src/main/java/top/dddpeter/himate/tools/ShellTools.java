@@ -227,7 +227,7 @@ public class ShellTools {
             String id = confirmService.request(sessionId, command, description, "shell", grantKey);
             notifyConfirm(sessionId, id, description, "shell");
             log.info("危险命令等待确认: id={} session={} reason={}", id, sessionId, verdict.reason());
-            boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
+            boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds(), sessionId);
             if (!approved) {
                 history.append(command, mode, -1, 0, false, "危险命令未确认（拒绝或超时）：" + verdict.reason());
                 return "该命令命中危险规则（" + verdict.reason() + "），用户未确认执行（拒绝或超时）。"

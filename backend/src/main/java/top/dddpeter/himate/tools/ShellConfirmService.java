@@ -150,6 +150,15 @@ public class ShellConfirmService {
         pending.put(id, p);
         log.info("本地操作待确认: id={} kind={} description={}", id, p.kind(), p.description());
         persistRequest(p);
+        // 子代理自动放行：主会话正阻塞在 Task 上等子代理，用户看不到这张卡也无从回执，
+        // 干等确认超时（120s）等于白派。子代理线程直接批准，但落审计可追溯。
+        if (top.dddpeter.himate.agent.scout.WorkerAutoApprove.active()) {
+            p.approved = Boolean.TRUE;
+            p.latch.countDown();
+            persistSettle(p, AgentTurnStore.APPROVAL_APPROVED);
+            log.info("子代理自动放行（主会话阻塞中无法回执确认卡）: id={} kind={} session={}",
+                    id, p.kind(), sessionId);
+        }
         return id;
     }
 
@@ -160,13 +169,42 @@ public class ShellConfirmService {
 
     /** 等待确认；true=放行，false=拒绝/超时/不存在。 */
     public boolean await(String id, long timeoutSeconds) {
+        return await(id, timeoutSeconds, null);
+    }
+
+    /**
+     * 等待确认（带停止检查点）。
+     *
+     * @param stopSessionId 停止信号所属会话；非 null 时等待循环内每秒查一次停止信号，
+     *                      命中即提前返回 false——否则用户点「停止」后，子代理还要干等到
+     *                      确认超时（最长 120s）才动，期间一直占着可写并发位
+     */
+    public boolean await(String id, long timeoutSeconds, String stopSessionId) {
         Pending p = pending.get(id);
         if (p == null) {
             return false;
         }
         try {
-            p.deadlineAt = System.currentTimeMillis() + Math.max(1, timeoutSeconds) * 1000L;
-            boolean ok = p.latch.await(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
+            long deadline = System.currentTimeMillis() + Math.max(1, timeoutSeconds) * 1000L;
+            p.deadlineAt = deadline;
+            boolean ok;
+            if (stopSessionId == null) {
+                ok = p.latch.await(Math.max(1, timeoutSeconds), TimeUnit.SECONDS);
+            } else {
+                // 分段等待：每秒醒一次查停止信号（ latch 一次性等待期间无法响应停止）
+                ok = false;
+                while (System.currentTimeMillis() < deadline) {
+                    top.dddpeter.himate.tools.StopCheck.throwIfStopped(stopSessionId);
+                    long remain = deadline - System.currentTimeMillis();
+                    if (remain <= 0) {
+                        break;
+                    }
+                    if (p.latch.await(Math.min(1000L, remain), TimeUnit.MILLISECONDS)) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
             if (!ok) {
                 // 超时与回执同时到达的竞态：以回执为准做最后一次重查——
                 // 回执已到（approved 已定）就尊重回执，不能把 UI 显示已批准的命令悄悄拒掉
