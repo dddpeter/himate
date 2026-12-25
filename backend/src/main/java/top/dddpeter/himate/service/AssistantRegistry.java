@@ -70,6 +70,29 @@ public class AssistantRegistry {
     private static final int MAX_CACHE_SIZE = 32;
     private static final long MEMORY_TTL_MINUTES = 30;
 
+    /**
+     * 同轮多工具并发执行池（仅主链路 CHAT）。模型在一轮里发出多个互相独立的工具调用
+     * （典型场景：同轮派发两个 Task 子代理）时并发跑，串行时总耗时是各工具之和。
+     *
+     * <p>不用 langchain4j 默认池（虚拟线程或 {@code ThreadPoolExecutor(0, MAX_VALUE, ..., SynchronousQueue)}，
+     * 每工具一线程且不复用）；这里给有界 daemon 池，队列满走 CallerRunsPolicy 退回调用线程
+     * 串行执行——不抛拒绝异常、不炸整个回合。子代理链（worker/scout）不启用并发：
+     * 它们本身就是被并发调度的对象，且 {@code WorkerAutoApprove} 依赖同线程 ThreadLocal。
+     */
+    private static final java.util.concurrent.ExecutorService TOOL_CONCURRENCY_POOL = newToolPool();
+
+    private static java.util.concurrent.ExecutorService newToolPool() {
+        java.util.concurrent.atomic.AtomicInteger seq = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.ThreadFactory factory = r -> {
+            Thread t = new Thread(r, "tool-concurrent-" + seq.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        };
+        return new java.util.concurrent.ThreadPoolExecutor(8, 8, 60L, TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(64), factory,
+                new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+    }
+
     /** assistant 链路家族。 */
     public enum Family { CHAT, RESEARCH, DOCQA }
 
@@ -665,7 +688,9 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tuningSettings.toolTimeoutMsOrDefault(),
                         tuningSettings.subagentToolTimeoutOverrides()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
-                        .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
+                        .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"))
+                        // 同轮多个独立工具调用并发执行（同轮两个 Task 不再串行相加）
+                        .executeToolsConcurrently(TOOL_CONCURRENCY_POOL);
             }
             case RESEARCH -> {
                 List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
@@ -715,7 +740,9 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tuningSettings.toolTimeoutMsOrDefault(),
                         tuningSettings.subagentToolTimeoutOverrides()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
-                    .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
+                    .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"))
+                    // 同轮多个独立工具调用并发执行（同轮两个 Task 不再串行相加）
+                    .executeToolsConcurrently(TOOL_CONCURRENCY_POOL);
         }
         return builder.build();
     }

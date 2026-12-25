@@ -48,6 +48,20 @@ public final class UserStopPropagatingErrorHandler implements ToolExecutionError
             }
             throw new UserStoppedException();
         }
+        // 重复调用熔断（{@link ToolLoopAbortedError}，Error 子类）必须同样穿透：
+        // 主链路并发执行工具（executeToolsConcurrently）时，工具在线程池里跑，Error 被
+        // CompletableFuture 包成 RuntimeException(cause=Error) 才到本 handler——若不还原成
+        // Error 抛出，就会落进下面的「回执给模型自纠」分支，熔断硬终止退化成一句错误文本，
+        // 模型继续原样重发烧轮数（2026-12-09 事故防线失效）。
+        Error loopAbort = loopAbortError(error);
+        if (loopAbort != null) {
+            log.warn("工具重复调用熔断上穿终止 agent 循环: tool={} sessionId={} cause={}",
+                    context == null || context.toolExecutionRequest() == null
+                            ? null : context.toolExecutionRequest().name(),
+                    context == null ? null : context.memoryId(),
+                    loopAbort.getMessage());
+            throw loopAbort;
+        }
         // 非停止类错误：保留默认行为（回执给模型自纠），日志口径同默认 handler（warn）
         String text = error == null ? "工具执行失败" : error.getMessage();
         log.warn("工具 [{}] 执行失败，错误信息回给模型: {}",
@@ -67,5 +81,24 @@ public final class UserStopPropagatingErrorHandler implements ToolExecutionError
             }
         }
         return false;
+    }
+
+    /**
+     * 在 cause 链里找重复调用熔断 Error（{@code ToolLoopAbortedError}）。匹配口径同
+     * {@link #isUserStop}：类名后缀 + cause 链（并发执行下它被包装成
+     * {@code RuntimeException(cause=Error)}，必须把原始 Error 取回来抛）。
+     *
+     * @return 命中的 Error；未命中返回 null
+     */
+    private static Error loopAbortError(Throwable err) {
+        for (Throwable t = err; t != null; t = t.getCause()) {
+            if (t instanceof Error e && t.getClass().getName().endsWith("ToolLoopAbortedError")) {
+                return e;
+            }
+            if (t.getCause() == t) {
+                break;
+            }
+        }
+        return null;
     }
 }

@@ -93,6 +93,28 @@ class UserStopPropagatingErrorHandlerTest {
     }
 
     @Test
+    void 重复调用熔断Error原样上抛而非变成工具回执() {
+        ToolLoopAbortedError abort = new ToolLoopAbortedError("executeCommand", 12);
+
+        ToolLoopAbortedError thrown = assertThrows(ToolLoopAbortedError.class,
+                () -> handler.handle(abort, ctx("executeCommand")));
+        assertSame(abort, thrown, "应原样抛出同一个 Error 实例");
+    }
+
+    @Test
+    void 并发执行下被RuntimeException包装的熔断Error仍能穿透() {
+        // executeToolsConcurrently 路径：CompletableFuture.get → ExecutionException →
+        // ToolService 把非 RuntimeException 的 cause 包成 RuntimeException(cause=Error)。
+        // 不还原成 Error 抛出就会被当成普通工具错误喂回模型，熔断硬终止失效。
+        ToolLoopAbortedError abort = new ToolLoopAbortedError("writeFile", 9);
+        RuntimeException wrapped = new RuntimeException("wrapped", abort);
+
+        ToolLoopAbortedError thrown = assertThrows(ToolLoopAbortedError.class,
+                () -> handler.handle(wrapped, ctx("writeFile")));
+        assertSame(abort, thrown, "应抛出 cause 链里的原始熔断 Error，而非包装后的 RuntimeException");
+    }
+
+    @Test
     void 普通错误消息为空时给稳定回执() {
         var result = handler.handle(new RuntimeException(), ctx("readFile"));
 
