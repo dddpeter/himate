@@ -1,29 +1,50 @@
 import type { TurnSegment } from '../types'
 
 /**
- * 从正文里剥掉已进时间线的旁白前缀（PLAN-CHAT-PROCESS-UI §4.1）。
+ * 从正文里剥掉已进时间线的旁白（PLAN-CHAT-PROCESS-UI §4.1）。
  *
- * 背景：useSSE.flushNarration 在工具调用到达时把「上一工具到本工具之间」的正文切成
- * text 段落进时间线，但正文 content 保留全文——同一段话在过程区旁白行和气泡正文各
- * 显示一次。这里在渲染层按时间线顺序把旁白从正文**开头**逐段剥掉。
+ * 背景：useSSE 在工具调用到达时把「上一工具到本工具之间」的正文切成 text 段落进
+ * 时间线，但正文 content 保留全文——同一段话在过程区旁白行和气泡正文各显示一次。
+ * 这里在渲染层把旁白从正文里去掉，旁白只在过程区显示一次。
  *
- * 保守口径（宁可重复不丢内容）：
- * - 只做前缀匹配，不做全局替换；某段匹配不上立即停止，返回剩余部分
- * - timeline 为空或一段都没剥掉 → 原样返回（老消息/换浏览器后 timeline 丢失时行为不变）
- * - 剥完只剩空白 → 返回 ''（上层据此判定「无最终正文」）
+ * 口径（2026-12-25 修正，回归：气泡又显示旁白）：
+ * - 早期实现是「前缀推进」：每段旁白必须正好接在上一段之后，任一段对不上就整段放弃。
+ *   多轮/续跑场景下正文里各轮的文本会与时间线段**错位**（时间线按到达顺序，正文按
+ *   实际写入顺序，两者不再一一对应），前缀法在第一处错位就 break，结果整条正文原样
+ *   落进气泡——旁白又显示出来了（真实回归：一条 8.3k 正文的气泡里回满旁白）。
+ * - 现在改为「按位置定点删除」：每段旁白在正文里就地找到并删除，位置无关。
+ * - 长段先删（短段常是长段的子串，先删短的会把长段拆成两半再也匹配不上）。
+ * - 保守口径（宁可重复不丢内容）：
+ *   - 每段只删**第一次**出现：正文重复了旁白句时，正文里的那份保留
+ *   - 某段在正文里找不到 → 跳过（该轮正文已被丢弃/改写），不牵连其它段
+ *   - timeline 为空或一段都没剥掉 → 原样返回（老消息/换浏览器后 timeline 丢失时行为不变）
+ *   - 剥完只剩空白 → 返回 ''（上层据此判定「无最终正文」）
  */
 export function stripNarration(content: string, timeline?: TurnSegment[]): string {
   if (!content || !timeline?.length) return content ?? ''
+  const narrations = dedupeById(timeline)
+    .filter((seg) => seg.kind === 'text')
+    .map((seg) => seg.text?.trim() ?? '')
+    .filter((text) => text.length > 0)
+    .sort((a, b) => b.length - a.length)
+  if (!narrations.length) return content ?? ''
   let rest = content
   let stripped = false
-  for (const seg of timeline) {
-    if (seg.kind !== 'text') continue
-    const narration = seg.text?.trim()
-    if (!narration) continue
-    const head = rest.trimStart()
-    if (!head.startsWith(narration)) break
-    rest = head.slice(narration.length)
+  for (const narration of narrations) {
+    const at = rest.indexOf(narration)
+    if (at < 0) continue
+    rest = rest.slice(0, at) + rest.slice(at + narration.length)
     stripped = true
   }
   return stripped ? rest.trim() : content
+}
+
+/** 同一 id 的段只留一条（时间线写入侧已按 id 幂等，这里兜住库内历史脏数据） */
+function dedupeById(timeline: TurnSegment[]): TurnSegment[] {
+  const seen = new Set<string>()
+  return timeline.filter((seg) => {
+    if (seen.has(seg.id)) return false
+    seen.add(seg.id)
+    return true
+  })
 }
