@@ -1203,12 +1203,13 @@ public class HiMateService {
     private void notifyObserver(String sessionId, java.util.function.Consumer<StreamCardObserver> action) {
         StreamCardObserver obs = streamObservers.get(sessionId);
         if (obs == null) {
+            log.info("观察者缺席，跳过通知: sessionId={}", sessionId);
             return;
         }
         try {
             action.accept(obs);
         } catch (Exception e) {
-            log.debug("流式观察者回调异常（忽略）: sessionId={} {}", sessionId, e.getMessage());
+            log.warn("流式观察者回调异常（忽略）: sessionId={} {}", sessionId, e.getMessage(), e);
         }
     }
 
@@ -1874,6 +1875,7 @@ public class HiMateService {
                 });
         registry.setShellConfirmNotifier(sessionId,
                 (confirmId, description, kind) -> {
+                    log.info("确认通知已发出（shell）: session={} confirmId={} kind={}", sessionId, confirmId, kind);
                     hub.send(SseEvent.confirmRequired(confirmId, description, kind));
                     notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
                 });

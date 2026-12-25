@@ -226,7 +226,6 @@ public class ShellTools {
             // 使用归一化 grantKey 进行会话级免重复确认
             String id = confirmService.request(sessionId, command, description, "shell", grantKey);
             notifyConfirm(sessionId, id, description, "shell");
-            notifyConfirm(sessionId, id, description, "shell");
             log.info("危险命令等待确认: id={} session={} reason={}", id, sessionId, verdict.reason());
             boolean approved = confirmService.await(id, properties.getConfirmTimeoutSeconds());
             if (!approved) {

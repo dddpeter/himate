@@ -55,6 +55,53 @@ class FeishuCardConfirmActionTest {
         assertTrue(card.contains("等待确认"), "提示行仍在");
     }
 
+    @Test
+    void 按钮text必须是plain_text对象而非裸字符串() throws Exception {
+        // 回归：裸字符串 text 会让飞书以 code=10002（failed to unmarshal for BaseText）整卡拒收，
+        // 表现为确认卡永远弹不出来、用户只能等超时被拒。
+        FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(
+                List.of(), List.of(), null, null, "", false,
+                "⚠ 等待确认：删除文件 build/x", null, List.of(), "sh-12345");
+        String card = FeishuCardJson.refreshCard("思考中", "面板", st, "", false);
+        JsonNode root = MAPPER.readTree(card);
+        JsonNode approve = findButton(root, "批准");
+        assertNotNull(approve, "应存在批准按钮: " + card);
+        JsonNode text = approve.get("text");
+        assertNotNull(text, "按钮需带 text 字段: " + card);
+        assertTrue(text.isObject(), "button.text 必须是对象而非裸字符串: " + card);
+        assertEquals("plain_text", text.path("tag").asText(), "button.text.tag: " + card);
+        assertEquals("批准", text.path("content").asText(), "button.text.content: " + card);
+    }
+
+    /** 在卡片 JSON 树里按按钮文案定位 button 节点。 */
+    private static JsonNode findButton(JsonNode node, String label) {
+        if (node == null || node.isMissingNode()) {
+            return null;
+        }
+        if (node.isObject()) {
+            if ("button".equals(node.path("tag").asText())
+                    && label.equals(node.path("text").path("content").asText())) {
+                return node;
+            }
+        }
+        if (node.isArray()) {
+            for (JsonNode child : node) {
+                JsonNode hit = findButton(child, label);
+                if (hit != null) {
+                    return hit;
+                }
+            }
+        } else if (node.isObject()) {
+            for (java.util.Iterator<JsonNode> it = node.elements(); it.hasNext();) {
+                JsonNode hit = findButton(it.next(), label);
+                if (hit != null) {
+                    return hit;
+                }
+            }
+        }
+        return null;
+    }
+
     // ==================== 回调解析 ====================
 
     @Test
