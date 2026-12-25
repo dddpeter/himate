@@ -8,6 +8,8 @@ import dev.langchain4j.agent.tool.ToolMemoryId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.agent.scout.ScoutService;
+import top.dddpeter.himate.agent.scout.ScoutTools;
 import top.dddpeter.himate.db.TodoStore;
 
 import java.util.ArrayList;
@@ -39,6 +41,12 @@ public class TodoTools {
 
     private final TodoStore store;
     private final ObjectMapper json;
+    /**
+     * 侦察能力（Task 走子代理语义时用）：可选字段注入——不占构造器参数（避免破坏全部测试构造点），
+     * 也打断 TodoTools→ScoutService→AssistantRegistry→TodoTools 的构造环；无 Bean（测试环境）时降级为提示语。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private ScoutService scoutService;
 
     public TodoTools(TodoStore store, ObjectMapper json) {
         this.store = store;
@@ -86,18 +94,74 @@ public class TodoTools {
     }
 
     /**
-     * 工具名别名兜底：模型偶尔会幻觉出一个叫 {@code Task} 的工具（Claude Code / zcode 语境下的
-     * 习惯叫法），直接转调 {@link #todoWrite}，避免整轮中断。zcode 的 TASK_OUTPUT_ALIASES 同思路。
+     * Task 兼容工具（双语义分流，2026-12-25）：模型对「任务工具」有两套肌肉记忆——
+     * 其一是本项目的任务清单（传 todos 数组），其二是 Claude Code 的派生子代理
+     * （传 description/prompt/query + subagent_type）。历史实锤：模型调 Task 传的是
+     * {@code {"description":…,"query":…,"subagent_type":"Explore"}}，落进「todos 必须是 JSON 数组」
+     * 的报错里，整轮白跑。
      *
-     * <p>只做转发，不复制任何校验逻辑——语义与回执和 todoWrite 完全一致。
+     * <p>按入参形态分流：带 todos → 转调 {@link #todoWrite}（校验与落库完全复用）；
+     * 带 description/prompt/query → 派生只读侦察子智能体（等价 {@code spawnReadonlyAgent}）；
+     * 两者皆无 → 回一句用法提示，不炸回合。
      */
-    @Tool(name = "Task", value = "todoWrite 的别名（兼容模型对「任务工具」的习惯叫法），"
-            + "语义与参数完全同 todoWrite：传入完整任务清单 JSON 数组，全量替换当前会话清单。")
+    @Tool(name = "Task", value = "任务工具，按入参形态自动分流到两种语义：\n"
+            + "① 维护当前会话的任务清单：传 todos（完整 JSON 数组字符串，语义与 todoWrite 完全相同）\n"
+            + "② 派生只读侦察子智能体：传 description/prompt/query 描述要查什么"
+            + "（等价 spawnReadonlyAgent，子智能体只有读类工具）")
     public String taskAlias(
-            @P(value = "完整的任务清单 JSON 数组字符串，格式同 todoWrite 的 todos 参数",
-                name = "todos", required = true) String todosJson,
+            @P(value = "完整任务清单 JSON 数组字符串（走清单语义时传）；格式同 todoWrite 的 todos 参数",
+                name = "todos", required = false) String todosJson,
+            @P(value = "侦察任务的一句话描述（走子代理语义时传）",
+                name = "description", required = false) String description,
+            @P(value = "侦察任务的详细指令（走子代理语义时传，可与 description 同传）",
+                name = "prompt", required = false) String prompt,
+            @P(value = "侦察任务的详细指令（走子代理语义时传）",
+                name = "query", required = false) String query,
+            @P(value = "侦察用的模型档案 id（走子代理语义时传，留空跟随默认档案）",
+                name = "profileId", required = false) String profileId,
+            @P(value = "子代理类型（走子代理语义时传；本实现只有只读侦察一种，收下但不区分）",
+                name = "subagent_type", required = false) String subagentType,
+            @P(value = "回复语言偏好（走子代理语义时传；本实现未细分语言，收下但不区分）",
+                name = "response_language", required = false) String responseLanguage,
             @ToolMemoryId Object memoryId) {
-        return todoWrite(todosJson, memoryId);
+        return routeTask(todosJson, description, prompt, query, profileId, memoryId);
+    }
+
+    /**
+     * Task 分流实现（包内可见，便于单测）：先看清单语义，再看侦察语义，都不像就回用法提示。
+     */
+    String routeTask(String todosJson, String description, String prompt, String query,
+                     String profileId, Object memoryId) {
+        if (todosJson != null && !todosJson.isBlank()) {
+            return todoWrite(todosJson, memoryId);
+        }
+        String task = joinTaskText(description, prompt, query);
+        if (task.isBlank()) {
+            return "Task 需要二选一：① todos=完整任务清单 JSON 数组（维护会话清单）"
+                    + " ② description/prompt/query=侦察任务描述（派生只读侦察子智能体）。"
+                    + "本次未带可用参数，未执行任何操作。";
+        }
+        ScoutService scout = this.scoutService;
+        if (scout == null) {
+            return "Task 收到侦察任务，但本实例未启用侦察能力（ScoutService 缺失），未执行。"
+                    + "如要维护任务清单，请改用 todoWrite 传 todos 参数。";
+        }
+        return ScoutTools.format(scout.spawn(task, profileId));
+    }
+
+    /** 侦察任务正文拼接：description/prompt/query 去空后按序拼接（模型常同时给摘要与详述）。 */
+    private static String joinTaskText(String... parts) {
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p == null || p.isBlank()) {
+                continue;
+            }
+            if (sb.length() > 0) {
+                sb.append("\n\n");
+            }
+            sb.append(p.strip());
+        }
+        return sb.toString();
     }
 
     // ==================== 读回与注入（PLAN-DURABLE-IMPROVEMENTS P0-1） ====================

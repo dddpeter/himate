@@ -2469,9 +2469,9 @@ public class HiMateService {
                     }
                     // 任务清单透出（PLAN-TODO-VISUALIZATION）：todoWrite 落库成功后读回全量清单发 todo 事件，
                     // 传 [] 清空时也发；实际注册名是方法名 todoWrite（todo_write 是文档口径，兼容双名；
-                    // Task 是 TodoTools 里的别名薄壳，同样要发事件，否则前端清单不刷新）
+                    // Task 是 TodoTools 里的兼容工具——带 todos 时走清单语义需发事件，走侦察语义则不涉及清单）
                     if ("todoWrite".equals(req.name()) || "todo_write".equals(req.name())
-                            || "Task".equals(req.name())) {
+                            || ("Task".equals(req.name()) && result != null && result.startsWith("任务清单"))) {
                         emitTodoEvent(hub, sessionId);
                     }
                     // 场景信封：工具输出含 {"scene":{...}} 即发 scene 事件（通用协议，

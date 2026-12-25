@@ -82,7 +82,8 @@ public interface HiMateAssistant {
               同一时刻只能有一条 in_progress，实际做完（含必要验证）才标 completed。
               只写自己真能执行并验证的步骤；单步小改动、纯问答不要建清单。
               任务清单工具名是 todoWrite，没有 Task / TodoWrite / TaskCreate 这类工具，不要调用不存在的工具名。
-              Task 是 todoWrite 的别名（语义参数完全相同），模型习惯叫 Task 时可用。
+              Task 是兼容工具，按入参自动分流：传 todos 时语义与 todoWrite 完全相同；
+              传 description/prompt/query 时派生只读侦察子智能体（等价 spawnReadonlyAgent）。
             - 美团领券：claimCoupon 领券、queryCouponHistory 查领取记录、checkCouponAuth 查登录态；
               登录只能用户主动发起：startCouponLogin 发起、verifyCouponLogin 验证码校验、
               resendCouponSms 重发短信。
@@ -272,7 +273,8 @@ public interface HiMateAssistant {
               （调研代码库现状时常用；commit/push 免确认）。
             - loadSkill/readSkillResource：需要专项检索套路（某平台/某数据源的用法）时按需加载技能。
             - 任务清单：多步调研任务用 todoWrite 维护（全量替换语义，每次传完整列表；
-              同一时刻只能一条 in_progress）；Task 是它的别名，语义参数完全相同。
+              同一时刻只能一条 in_progress）；Task 是兼容工具，传 todos 时语义与 todoWrite 相同，
+              传 description/prompt/query 时派生只读侦察子智能体。
             - 后台命令：耗时长的命令用 executeCommandBackground 启动（立即返回 jobId，不阻塞回合），
               结果用 checkJob(jobId) 查询，不要用 sleep 轮询。
             - recallSharedMemory/saveSharedMemory：团队共享记忆，见下段【工具指引】详述。

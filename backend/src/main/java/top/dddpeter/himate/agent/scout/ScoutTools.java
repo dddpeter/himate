@@ -38,7 +38,13 @@ public class ScoutTools {
             @P(value = "侦察用的模型档案 id，留空跟随默认档案（可用便宜模型做侦察）",
                     name = "profileId", required = false) String profileId) {
         log.info("spawnReadonlyAgent: task={}", task == null ? "" : task.substring(0, Math.min(120, task.length())));
-        ScoutService.ScoutRun run = scoutService.spawn(task, profileId);
+        return format(scoutService.spawn(task, profileId));
+    }
+
+    /**
+     * 侦察结果渲染（静态，供 Task 兼容工具复用——Task 走子代理语义时与本工具同一副面孔）。
+     */
+    public static String format(ScoutService.ScoutRun run) {
         if ("done".equals(run.status())) {
             return "侦察完成（" + run.scoutId() + "，耗时 " + (run.durationMs() / 1000) + "s）：\n" + run.summary()
                     + (run.artifactPath() == null ? "" : "\n（原文：" + run.artifactPath() + "）");

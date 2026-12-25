@@ -207,7 +207,7 @@ class TodoToolsTest {
         }
     }
 
-    /** Task 是 todoWrite 的别名薄壳：转发后落库与回执必须与 todoWrite 完全一致。 */
+    /** Task 走清单语义（带 todos）时转发到 todoWrite：落库与回执必须与 todoWrite 完全一致。 */
     @Test
     void Task别名转发到todoWrite() throws Exception {
         java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("todo-alias-test");
@@ -219,13 +219,59 @@ class TodoToolsTest {
             var store = new TodoStore(jdbc, new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
             TodoTools tools = new TodoTools(store, json);
 
-            String receipt = tools.taskAlias("[{\"content\":\"别名任务\",\"status\":\"in_progress\"}]", "s1");
+            String receipt = tools.routeTask("[{\"content\":\"别名任务\",\"status\":\"in_progress\"}]",
+                    null, null, null, null, "s1");
             assertTrue(receipt.contains("别名任务"), "回执含清单内容：" + receipt);
 
             List<TodoStore.TodoItem> back = tools.currentTodos("s1");
             assertEquals(1, back.size(), "别名写入同样落库");
             assertEquals("别名任务", back.get(0).content());
             assertEquals("in_progress", back.get(0).status());
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    // ==================== Task 双语义分流（2026-12-25） ====================
+
+    /**
+     * 模型把 Task 当 Claude Code 的派生子代理调（传 description/prompt/query + subagent_type）——
+     * 实锤事故形态：落进「todos 必须是 JSON 数组字符串」，整轮白跑。
+     * 无 scout 能力时（单测环境无 ScoutService Bean）应回降级提示语，不炸回合、不动清单。
+     */
+    @Test
+    void Task走子代理语义不误伤清单() {
+        TodoTools tools = new TodoTools(null, json);
+        String out = tools.routeTask(null, "复核 DiagramBlock 与测试现状",
+                "只做代码研究不改代码", null, null, "s1");
+        assertTrue(out.contains("侦察"), "应转入侦察语义：" + out);
+        assertTrue(out.contains("todoWrite"), "应给出清单工具的替代指引：" + out);
+    }
+
+    /** 两类参数皆无：回用法提示，不抛异常。 */
+    @Test
+    void Task无参回用法提示() {
+        TodoTools tools = new TodoTools(null, json);
+        String out = tools.routeTask(null, null, null, null, null, "s1");
+        assertTrue(out.contains("todos"), "提示应点明两种入参形态：" + out);
+    }
+
+    /** todos 与 description 同时给：清单语义优先（todos 非空即走清单），不派生侦察。 */
+    @Test
+    void Task清单语义优先于侦察语义() throws Exception {
+        java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("todo-alias-priority");
+        try {
+            var ds = new org.springframework.jdbc.datasource.SimpleDriverDataSource(
+                    new org.sqlite.JDBC(), "jdbc:sqlite:" + tempDir.resolve("t.db"));
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+            top.dddpeter.himate.db.DbConfig.initSchema(jdbc);
+            var store = new TodoStore(jdbc, new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+            TodoTools tools = new TodoTools(store, json);
+
+            String out = tools.routeTask("[{\"content\":\"优先清单\"}]",
+                    "同时带了侦察描述", null, null, null, "s1");
+            assertTrue(out.contains("优先清单"), "todos 非空时走清单语义：" + out);
+            assertEquals(1, tools.currentTodos("s1").size());
         } finally {
             deleteRecursively(tempDir);
         }
