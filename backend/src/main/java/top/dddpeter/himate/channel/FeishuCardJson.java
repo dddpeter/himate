@@ -166,35 +166,6 @@ final class FeishuCardJson {
         return m;
     }
 
-    /**
-     * 确认按钮行：批准 / 拒绝两个 button，value 带 confirmId + action。
-     * 回调侧（FeishuChannel 卡片交互）按 value 解析后调 ConfirmService.settle，
-     * 与桌面端 ConfirmPanel 走同一条审批链路。按钮 width 默认 fill 等分。
-     */
-    private static Map<String, Object> confirmButtons(String confirmId) {
-        // 飞书卡片 schema 2.0：button 的 text 必须是 plain_text 对象，裸字符串会被服务端
-        // 以 code=10002（failed to unmarshal for BaseText）整卡拒收——确认卡弹不出来就是这个。
-        Map<String, Object> approve = new LinkedHashMap<>();
-        approve.put("tag", "button");
-        approve.put("text", Map.of("tag", "plain_text", "content", "批准"));
-        approve.put("type", "primary");
-        approve.put("width", "fill");
-        approve.put("value", Map.of("himateConfirmId", confirmId, "himateConfirmAction", "approve"));
-        Map<String, Object> reject = new LinkedHashMap<>();
-        reject.put("tag", "button");
-        reject.put("text", Map.of("tag", "plain_text", "content", "拒绝"));
-        reject.put("type", "danger");
-        reject.put("width", "fill");
-        reject.put("value", Map.of("himateConfirmId", confirmId, "himateConfirmAction", "reject"));
-        Map<String, Object> row = new LinkedHashMap<>();
-        row.put("tag", "column_set");
-        row.put("flex_mode", "flow");
-        row.put("columns", List.of(
-                Map.of("tag", "column", "width", "weighted", "weight", 1, "elements", List.of(approve)),
-                Map.of("tag", "column", "width", "weighted", "weight", 1, "elements", List.of(reject))));
-        return row;
-    }
-
     /** 时间线标题行：div + 标准图标 + lark_md（图标统一 grey）。 */
     private static Map<String, Object> timelineTitle(String content, String iconToken) {
         Map<String, Object> text = new LinkedHashMap<>();
@@ -427,10 +398,6 @@ final class FeishuCardJson {
         }
         if (state.confirmNote() != null && !state.confirmNote().isBlank()) {
             children.add(notationMd(state.confirmNote()));
-            // 有 confirmId 才给按钮：回执后 confirmId 清空、提示行换成结果文本，按钮随之消失
-            if (state.confirmId() != null && !state.confirmId().isBlank()) {
-                children.add(confirmButtons(state.confirmId()));
-            }
         }
         if (trimmedRounds > 0 || trimmedTools > 0) {
             List<String> parts = new ArrayList<>();

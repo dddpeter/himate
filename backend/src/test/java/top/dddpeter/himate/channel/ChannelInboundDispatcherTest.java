@@ -48,6 +48,45 @@ class ChannelInboundDispatcherTest {
         assertNull(ChannelInboundDispatcher.parseCommand("/stop extra"));
     }
 
+    // ==================== 确认回复（2026-12-25 退化方案：回复「批准/拒绝」文本回执） ====================
+
+    @Test
+    void 确认回复词解析() {
+        assertEquals(Boolean.TRUE, ChannelInboundDispatcher.parseConfirmReply("批准"));
+        assertEquals(Boolean.TRUE, ChannelInboundDispatcher.parseConfirmReply(" 同意 "));
+        assertEquals(Boolean.TRUE, ChannelInboundDispatcher.parseConfirmReply("/approve"));
+        assertEquals(Boolean.TRUE, ChannelInboundDispatcher.parseConfirmReply("YES"));
+        assertEquals(Boolean.FALSE, ChannelInboundDispatcher.parseConfirmReply("拒绝"));
+        assertEquals(Boolean.FALSE, ChannelInboundDispatcher.parseConfirmReply("否决"));
+        assertEquals(Boolean.FALSE, ChannelInboundDispatcher.parseConfirmReply("/reject"));
+        assertEquals(Boolean.FALSE, ChannelInboundDispatcher.parseConfirmReply("No"));
+    }
+
+    @Test
+    void 非确认回复不拦截() {
+        // 含前后文的不算确认回复——否则正常聊天被吞掉，模型收不到
+        assertNull(ChannelInboundDispatcher.parseConfirmReply(null));
+        assertNull(ChannelInboundDispatcher.parseConfirmReply(""));
+        assertNull(ChannelInboundDispatcher.parseConfirmReply("帮我批准这个文件"));
+        assertNull(ChannelInboundDispatcher.parseConfirmReply("批准一下"));
+        assertNull(ChannelInboundDispatcher.parseConfirmReply("我拒绝这个方案"));
+        assertNull(ChannelInboundDispatcher.parseConfirmReply("好的"));
+    }
+
+    @Test
+    void 确认回执白名单与入站同口径() {
+        // 空白名单：只放行单聊；群聊必须配白名单（入站空白名单放行 @我 的群消息，
+        // 此处若也放行，群里任何人 @机器人 发「批准」就能批准 gitCommit）
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_any", "p2p", java.util.Set.of()));
+        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed("ou_any", "group", java.util.Set.of()));
+        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed("ou_any", "group", null));
+        // 配了白名单：按 openId 判（大小写不敏感），单聊群聊一视同仁
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_me", "group", java.util.Set.of("ou_me")));
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("OU_ME", "p2p", java.util.Set.of("ou_me")));
+        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed("ou_other", "p2p", java.util.Set.of("ou_me")));
+        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed(null, "p2p", java.util.Set.of("ou_me")));
+    }
+
     @Test
     void 补投递单条直发不加头部() {
         String batch = ChannelInboundDispatcher.buildCatchUpBatch(List.of(

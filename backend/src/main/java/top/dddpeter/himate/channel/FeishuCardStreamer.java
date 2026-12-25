@@ -433,7 +433,7 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (desc.length() > 80) {
                 desc = desc.substring(0, 80) + "…";
             }
-            confirmNote = "⚠ 等待确认：" + desc + "（点下方按钮批准或拒绝）";
+            confirmNote = "⚠ 等待确认：" + desc + "（回复「批准」或「拒绝」）";
             curConfirmId = confirmId;
             boolean phaseChanged = !PHASE_THINKING.equals(phase);
             if (phaseChanged) {

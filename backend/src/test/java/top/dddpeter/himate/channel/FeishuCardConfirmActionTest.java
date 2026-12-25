@@ -20,9 +20,9 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * 飞书确认卡片交互单测（PLAN 飞书确认按钮）：
- * ①卡片 JSON 在确认提示行下渲染批准/拒绝按钮，value 带 confirmId；
- * ②卡片回调解析 value → settle 审批（与桌面端同一条链路）；
+ * 飞书确认卡片交互单测：
+ * ①卡片确认提示为提问式、不渲染按钮（2026-12-25 退化方案：用户回复「批准/拒绝」文本回执）；
+ * ②卡片回调解析 value → settle 审批（按钮链路防御性保留，与桌面端同一条审批链路）；
  * ③操作者 openId 不在白名单时拒绝回执（防群内他人批准）。
  */
 class FeishuCardConfirmActionTest {
@@ -32,45 +32,27 @@ class FeishuCardConfirmActionTest {
     // ==================== 卡片 JSON ====================
 
     @Test
-    void 确认提示行下渲染批准与拒绝按钮且value带confirmId() throws Exception {
+    void 确认提示为提问式且不渲染按钮() throws Exception {
         FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(
                 List.of(), List.of(), null, null, "", false,
-                "⚠ 等待确认：删除文件 build/x", null, List.of(), "sh-12345");
+                "⚠ 等待确认：删除文件 build/x（回复「批准」或「拒绝」）", null, List.of(), "sh-12345");
         String card = FeishuCardJson.refreshCard("思考中", "面板", st, "", false);
         JsonNode root = MAPPER.readTree(card);
         assertNotNull(root);
-        assertTrue(card.contains("\"himateConfirmId\":\"sh-12345\""), "按钮 value 带 confirmId: " + card);
-        assertTrue(card.contains("\"himateConfirmAction\":\"approve\""), "批准按钮: " + card);
-        assertTrue(card.contains("\"himateConfirmAction\":\"reject\""), "拒绝按钮: " + card);
-        assertTrue(card.contains("批准") && card.contains("拒绝"), "按钮文案");
+        assertFalse(card.contains("himateConfirmId"), "退化方案：卡片不出按钮: " + card);
+        assertNull(findButton(root, "批准"), "不应有批准按钮: " + card);
+        assertNull(findButton(root, "拒绝"), "不应有拒绝按钮: " + card);
+        assertTrue(card.contains("回复「批准」或「拒绝」"), "提示行应为提问式: " + card);
     }
 
     @Test
-    void 无confirmId时不渲染确认按钮() throws Exception {
+    void 无confirmId时提示行仍在() throws Exception {
         FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(
                 List.of(), List.of(), null, null, "", false,
                 "⚠ 等待确认：删除文件 build/x", null, List.of());
         String card = FeishuCardJson.refreshCard("思考中", "面板", st, "", false);
         assertFalse(card.contains("himateConfirmId"), "无 confirmId 不出按钮: " + card);
         assertTrue(card.contains("等待确认"), "提示行仍在");
-    }
-
-    @Test
-    void 按钮text必须是plain_text对象而非裸字符串() throws Exception {
-        // 回归：裸字符串 text 会让飞书以 code=10002（failed to unmarshal for BaseText）整卡拒收，
-        // 表现为确认卡永远弹不出来、用户只能等超时被拒。
-        FeishuCardJson.PanelState st = new FeishuCardJson.PanelState(
-                List.of(), List.of(), null, null, "", false,
-                "⚠ 等待确认：删除文件 build/x", null, List.of(), "sh-12345");
-        String card = FeishuCardJson.refreshCard("思考中", "面板", st, "", false);
-        JsonNode root = MAPPER.readTree(card);
-        JsonNode approve = findButton(root, "批准");
-        assertNotNull(approve, "应存在批准按钮: " + card);
-        JsonNode text = approve.get("text");
-        assertNotNull(text, "按钮需带 text 字段: " + card);
-        assertTrue(text.isObject(), "button.text 必须是对象而非裸字符串: " + card);
-        assertEquals("plain_text", text.path("tag").asText(), "button.text.tag: " + card);
-        assertEquals("批准", text.path("content").asText(), "button.text.content: " + card);
     }
 
     /** 在卡片 JSON 树里按按钮文案定位 button 节点。 */

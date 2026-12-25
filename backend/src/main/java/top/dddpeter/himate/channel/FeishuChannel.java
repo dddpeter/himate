@@ -134,6 +134,20 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         }
     }
 
+    /**
+     * 文本回执后刷新对应卡片（2026-12-25 确认退化方案）：卡片已无按钮，用户在聊天里
+     * 回复「批准/拒绝」，dispatcher 回执 ConfirmService 成功后调此法把卡面提示行换成结果文本。
+     */
+    public void settleCardByChatId(String chatId, boolean approve) {
+        if (chatId == null) {
+            return;
+        }
+        FeishuCardStreamer streamer = activeStreamers.get(chatId);
+        if (streamer != null) {
+            java.util.concurrent.CompletableFuture.runAsync(() -> streamer.onConfirmSettled(approve));
+        }
+    }
+
     @Override
     public String type() {
         return TYPE;

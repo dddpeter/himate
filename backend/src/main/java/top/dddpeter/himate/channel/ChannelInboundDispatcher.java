@@ -60,6 +60,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     private final FileStorageService storage;
     /** 媒体直传（2026-12-12）：出站回复里的 /files/ 链接改飞书原生图片/文件通道送达 */
     private final FeishuMediaForwarder mediaForwarder;
+    /** 审批回执（2026-12-25 确认退化方案）：用户回复「批准/拒绝」文本据此回执。 */
+    private final top.dddpeter.himate.tools.ShellConfirmService confirmService;
     private final ThreadPoolExecutor executor;
 
     public ChannelInboundDispatcher(ChannelManager channels,
@@ -68,7 +70,8 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                                     HiMateService hiMateService,
                                     FeishuChannel feishuChannel,
                                     FileStorageService storage,
-                                    FeishuMediaForwarder mediaForwarder) {
+                                    FeishuMediaForwarder mediaForwarder,
+                                    top.dddpeter.himate.tools.ShellConfirmService confirmService) {
         this.channels = channels;
         this.bindings = bindings;
         this.feishuSettings = feishuSettings;
@@ -76,6 +79,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         this.feishuChannel = feishuChannel;
         this.storage = storage;
         this.mediaForwarder = mediaForwarder;
+        this.confirmService = confirmService;
         this.executor = new ThreadPoolExecutor(2, 2, 60, TimeUnit.SECONDS,
                 new LinkedBlockingQueue<>(MAX_PENDING),
                 r -> {
@@ -573,11 +577,97 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         return text.isEmpty() ? note : text + "\n" + note;
     }
 
+    /**
+     * 确认回复词 → TRUE=批准 / FALSE=拒绝 / null=不是确认回复。
+     * 整条消息（去首尾空白、去斜杠前缀、小写）严格等于确认词才命中，含前后文的不算。
+     */
+    static Boolean parseConfirmReply(String text) {
+        if (text == null) {
+            return null;
+        }
+        String t = text.strip().toLowerCase();
+        if (t.startsWith("/")) {
+            t = t.substring(1).strip();
+        }
+        return switch (t) {
+            case "批准", "同意", "允许", "approve", "allow", "yes", "y" -> Boolean.TRUE;
+            case "拒绝", "否决", "不同意", "reject", "deny", "no", "n" -> Boolean.FALSE;
+            default -> null;
+        };
+    }
+
+    /**
+     * 确认回复能否回执：操作者必须在 allowedSenderIds 白名单内（与入站消息同口径）。
+     * <p>空白名单只放行单聊——入站规则是「空白名单放行 @我 的群消息」（2026-12-10 定案），
+     * 若此处也放行，等于群里任何人 @机器人 发「批准」就能批准 gitCommit 等危险操作。
+     * 文本消息带 chatType，可据此区分单聊/群聊（卡片回调拿不到 chatType，只能一律拒绝）。
+     */
+    static boolean confirmReplyAllowed(String senderId, String chatType, Set<String> allowedSenderIds) {
+        if (allowedSenderIds == null || allowedSenderIds.isEmpty()) {
+            return "p2p".equals(chatType);
+        }
+        return senderId != null && allowedSenderIds.contains(senderId.toLowerCase());
+    }
+
+    /** 该消息所属会话是否有待回执的确认项（无绑定会话视为无）。 */
+    private boolean hasPendingConfirm(InboundMessage msg) {
+        String sessionId = bindings.resolve(msg.channelType(), msg.chatId()).orElse(null);
+        return sessionId != null && !confirmService.pendingFor(sessionId).isEmpty();
+    }
+
+    /**
+     * 文本回执确认项（2026-12-25 确认退化方案）：回执该会话最早的待确认项
+     * （一次性工具调用场景至多一条），settle 成功才刷卡片提示行为结果文本。
+     */
+    private void handleConfirmReply(InboundMessage msg, boolean approve) {
+        try {
+            String sessionId = bindings.resolve(msg.channelType(), msg.chatId()).orElse(null);
+            var pendings = sessionId == null ? List.<Map<String, Object>>of() : confirmService.pendingFor(sessionId);
+            if (pendings.isEmpty()) {
+                sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(),
+                        "当前没有待确认的操作，直接说事就行。"));
+                return;
+            }
+            String id = String.valueOf(pendings.get(0).get("id"));
+            boolean settled = confirmService.settle(id, approve);
+            String reply = settled ? (approve ? "✓ 已批准" : "✗ 已拒绝")
+                    : "该确认项已失效（可能已超时被自动拒绝）。";
+            log.info("飞书文本确认回执: chat={} sessionId={} confirmId={} approve={} settled={}",
+                    msg.chatId(), sessionId, id, approve, settled);
+            sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(), reply));
+            // settle 失败（已超时）不能刷成「已批准」——卡面会与实际结果不一致
+            if (settled) {
+                feishuChannel.settleCardByChatId(msg.chatId(), approve);
+            }
+        } catch (Exception e) {
+            log.warn("飞书文本确认回执失败: chat={} {}", msg.chatId(), e.getMessage());
+        } finally {
+            advanceCursor(msg); // 已消费，推进游标防重启补投递重放
+        }
+    }
+
     private void dispatch(InboundMessage msg) {
         // 白名单已由 onMessage/catchUpOne 前置判定，此处不必再查。
         // 「正在处理」反馈：用户原消息加 Typing 表情回应（飞书无原生 typing API 的通行模拟方案）
         String typingReactionId = feishuChannel.addTypingReaction(msg.messageId());
         try {
+            // 确认回复拦截（2026-12-25 退化方案）：卡片确认改为回复「批准/拒绝」文本。
+            // 必须先查有待确认项再拦截——否则用户正常聊天里的「好的/yes/no」会被吞掉，
+            // 模型收不到这条消息
+            Boolean confirmReply = parseConfirmReply(msg.text());
+            if (confirmReply != null && hasPendingConfirm(msg)) {
+                if (!confirmReplyAllowed(msg.senderId(), msg.chatType(),
+                        lower(feishuSettings.current().allowedSenderIds()))) {
+                    log.warn("飞书文本确认回执被白名单拦截: chat={} chatType={}", msg.chatId(), msg.chatType());
+                    sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(),
+                            "你的飞书账号不在确认白名单内，无法批准或拒绝操作。"));
+                    advanceCursor(msg);
+                    return;
+                }
+                feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
+                handleConfirmReply(msg, confirmReply);
+                return;
+            }
             // 附件（DESIGN-FEISHU-ATTACHMENTS §三）：一条消息的多个附件全部进模型——
             // 逐个下载 → MIME 嗅探 → 保留原名落盘 → 组装 ChatRequest.attachments（不新增请求字段）
             String text = msg.text() == null ? "" : msg.text();
