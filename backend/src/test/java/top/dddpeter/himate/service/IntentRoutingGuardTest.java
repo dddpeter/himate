@@ -276,4 +276,47 @@ class IntentRoutingGuardTest {
                 () -> assertNull(HiMateService.fallbackMediaKind("ppt ".repeat(2000)),
                         "超长文本不兜底（粘贴的分析素材）"));
     }
+
+    // ==================== isProviderConfigRequest（2026-12-25 自定义凭证生图事故） ====================
+
+    @Test
+    void 贴凭证网关与模型名要求生图_属配置请求不算生图意图() {
+        String accident = "sk-hqpk-Z2IrVEs3NER1RW5MUXpBOS9SWWt6VytSOWpjM2JBWFBIc01DTjc2NkFuNWJHb2hjaF"
+                + "VraGFxVithVVpHcEdUeUVsRmFXZERjQlo5T2VuakhLM2ZpSDhaK3BWRmR4bmxJZUVqbVJPb3A4YkFNRE04"
+                + "VXEvcWZnTXBOUkhpd0NZeVk3RkQ2NS81YkNjRnBod2JQSXZpYkJHNVZMNGc0K3RnYU5FUFZrZitUMHBz"
+                + "ZS9VTlJMMGNTMTd0V0RhUGJoZzJUYnZsTDZBPT0=,sensenova/sensenova-u1.6-lite,"
+                + "https://hqai-gw-uat.e-hqins.com/openai/v1 用这个模型生成图片试试";
+        assertTrue(HiMateService.isProviderConfigRequest(accident),
+                "事故原句：贴 Key + 模型名 + 网关要求用它生图，应判配置请求");
+        assertAll(
+                () -> assertTrue(HiMateService.isProviderConfigRequest(
+                                "换成 https://api.example.com/v1 这个网关再生成一张"),
+                        "网关 + 「换成」+ 生成动作"),
+                () -> assertTrue(HiMateService.isProviderConfigRequest(
+                                "用我给的 api_key 和模型名画一张图"),
+                        "配置线索 + 配置动作 + 生成动作"),
+                () -> assertTrue(HiMateService.isProviderConfigRequest(
+                                "接入这个 endpoint 试试生成图片"),
+                        "接入动作 + endpoint"),
+                () -> assertTrue(HiMateService.isProviderConfigRequest(
+                                "用 sensecore-u1.6-lite 生成图片"),
+                        "仅模型名形态 + 生成动作也够（模型名即配置线索）"));
+    }
+
+    @Test
+    void 普通生图请求不被配置否决误伤() {
+        assertAll(
+                () -> assertFalse(HiMateService.isProviderConfigRequest("帮我画一张日落海滩"),
+                        "无配置线索 → 正常生图"),
+                () -> assertFalse(HiMateService.isProviderConfigRequest("生成一张橘猫在月球上的图片"),
+                        "无配置线索 → 正常生图"),
+                () -> assertFalse(HiMateService.isProviderConfigRequest("再来一张，换成蓝色"),
+                        "「换成」是改画面颜色，没有配置线索（密钥/网关/模型名）→ 仍是生图"),
+                () -> assertFalse(HiMateService.isProviderConfigRequest("这个网关是什么原理，讲一下"),
+                        "有配置线索但无生成动作 → 纯问答"),
+                () -> assertFalse(HiMateService.isProviderConfigRequest("token 是什么"),
+                        "技术术语问答，无配置动作无生成动作"),
+                () -> assertFalse(HiMateService.isProviderConfigRequest(null),
+                        "空消息不判配置请求"));
+    }
 }

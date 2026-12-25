@@ -21,6 +21,7 @@ import top.dddpeter.himate.skills.SkillTools;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -747,5 +748,110 @@ class AssistantRegistryTest {
         java.lang.reflect.Method m = AssistantRegistry.class.getDeclaredMethod("cleanupExpiredMemory");
         m.setAccessible(true);
         m.invoke(registry);
+    }
+
+    // ==================== 媒体回合补写会话记忆（2026-12-25 上下文断裂事故） ====================
+
+    /**
+     * 媒体链路不过 LLM、不产生 UserMessage/AiMessage —— 不显式补写，模型下一轮完全看不到
+     * 「刚才生成过图」（实测它答「我这轮没生成任何图片」，然后去翻折叠摘要里的旧事）。
+     */
+    @Test
+    void 媒体回合补写记忆_用户请求与结论都进窗口() throws Exception {
+        AssistantRegistry registry = newRegistry();
+        int written = registry.appendTurnToMemory("s-media",
+                "用这个模型生成图片试试", "已为你生成图片\n\n[image](/files/x.png)");
+        assertEquals(2, written, "一条用户请求 + 一条结论");
+
+        var messages = memoryOf(registry, "s-media").messages();
+        String all = messages.stream()
+                .map(m -> m instanceof dev.langchain4j.data.message.UserMessage u
+                        ? u.singleText()
+                        : m instanceof AiMessage a ? a.text() : "")
+                .reduce("", (x, y) -> x + "\n" + y);
+        assertTrue(all.contains("用这个模型生成图片试试"), "用户请求必须进窗口");
+        assertTrue(all.contains("已为你生成图片"), "结论必须进窗口，否则下轮否认生成过");
+        assertTrue(all.contains("/files/x.png"), "产物链接必须进窗口，否则模型答不出图在哪");
+        assertTrue(all.contains(AssistantRegistry.MEDIA_MEMORY_AI_PREFIX),
+                "结论带系统播报前缀，避免模型把它当自己的自由回复改写");
+    }
+
+    @Test
+    void 媒体回合补写记忆_超长请求与结论按上限截断() throws Exception {
+        AssistantRegistry registry = newRegistry();
+        String longUser = "画".repeat(AssistantRegistry.MEDIA_MEMORY_USER_CHARS + 500);
+        String longAi = "已".repeat(AssistantRegistry.MEDIA_MEMORY_AI_CHARS + 500);
+        registry.appendTurnToMemory("s-long", longUser, longAi);
+
+        var messages = memoryOf(registry, "s-long").messages();
+        var user = messages.stream()
+                .filter(m -> m instanceof dev.langchain4j.data.message.UserMessage)
+                .map(m -> ((dev.langchain4j.data.message.UserMessage) m).singleText())
+                .findFirst().orElseThrow();
+        var ai = messages.stream()
+                .filter(m -> m instanceof AiMessage)
+                .map(m -> ((AiMessage) m).text())
+                .findFirst().orElseThrow();
+        assertTrue(user.length() <= AssistantRegistry.MEDIA_MEMORY_USER_CHARS + 1,
+                "用户请求超上限截断（防长 prompt 撑窗口）");
+        assertTrue(ai.length() <= AssistantRegistry.MEDIA_MEMORY_AI_CHARS
+                        + AssistantRegistry.MEDIA_MEMORY_AI_PREFIX.length() + 1,
+                "结论超上限截断");
+    }
+
+    @Test
+    void 媒体回合补写记忆_空文本与空会话不写() throws Exception {
+        AssistantRegistry registry = newRegistry();
+        assertEquals(0, registry.appendTurnToMemory("s-empty", null, ""), "全空不写");
+        assertEquals(0, registry.appendTurnToMemory(null, "请求", "结论"), "无会话不写");
+        assertEquals(0, registry.appendTurnToMemory("  ", "请求", "结论"), "空白会话不写");
+        assertEquals(0, registry.appendTurnToMemory("s-blank", "   ", "  "), "空白文本不写");
+    }
+
+    @Test
+    void 媒体回合补写记忆_只有结论也能记录() throws Exception {
+        // 用户直发的空消息（如「只传文件不打字」场景的媒体回退）也要让下轮知道发生过生成
+        AssistantRegistry registry = newRegistry();
+        assertEquals(1, registry.appendTurnToMemory("s-only-ai", null, "已为你生成图片"));
+        assertEquals(1, memoryOf(registry, "s-only-ai").messages().size());
+    }
+
+    /**
+     * 记忆窗口每轮重放给上游，明文 Key 落进去等于持续外发——落盘前必须脱敏。
+     * 事故原句（2026-12-25）就是把 sk-hqpk-… 整串贴进对话的。
+     */
+    @Test
+    void 媒体回合补写记忆_明文密钥脱敏后落盘() throws Exception {
+        AssistantRegistry registry = newRegistry();
+        String key = "sk-hqpk-Z2IrVEs3NER1RW5MUXpBOS9SWWt6VytSOWpjM2JBWFBIc01DTjc2";
+        registry.appendTurnToMemory("s-secret",
+                key + " 用这个模型生成图片", "已为你生成图片");
+
+        String stored = memoryOf(registry, "s-secret").messages().stream()
+                .map(m -> m instanceof dev.langchain4j.data.message.UserMessage u
+                        ? u.singleText() : "")
+                .reduce("", String::concat);
+        assertFalse(stored.contains("Z2IrVEs3NER1RW5MUXpBOS9"),
+                "密钥正文不得落进记忆窗口，实际: " + stored);
+        assertTrue(stored.contains("已脱敏"), "替换为脱敏占位");
+        assertTrue(stored.contains("用这个模型生成图片"), "脱敏不损伤语义上下文");
+    }
+
+    @Test
+    void 密钥脱敏_覆盖常见形态且不误伤正常文本() {
+        assertAll(
+                () -> assertFalse(AssistantRegistry.redactSecrets(
+                                "sk-abcdefghijklmnopqrstuvwx").contains("abcdefghij"),
+                        "sk- 形态脱敏"),
+                () -> assertFalse(AssistantRegistry.redactSecrets(
+                                "Authorization: Bearer abcdefghijklmnop123456").contains("abcdefghijklmnop"),
+                        "Bearer 形态脱敏"),
+                () -> assertEquals("帮我画一张日落海滩",
+                        AssistantRegistry.redactSecrets("帮我画一张日落海滩"),
+                        "普通文本不误伤"),
+                () -> assertEquals("skeleton 是骨架屏",
+                        AssistantRegistry.redactSecrets("skeleton 是骨架屏"),
+                        "skeleton 不是密钥（无 sk- 前缀）"),
+                () -> assertEquals("", AssistantRegistry.redactSecrets(null)));
     }
 }

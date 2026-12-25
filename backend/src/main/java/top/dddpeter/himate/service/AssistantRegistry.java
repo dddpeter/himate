@@ -388,6 +388,82 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
     }
 
     /**
+     * 把一对「用户请求 + 助手结论」直接写进会话记忆（媒体回合专用）。
+     *
+     * <p>媒体链路（图片/语音/PPT）不过 LLM、不生成 UserMessage/AiMessage，若不显式补写，
+     * 模型下一轮完全看不到「刚才生成过图」——2026-12-25 实测：用户贴自定义凭证要求用该模型
+     * 生图，系统生成后又问「为什么没用我的配置」，模型答「我这轮没生成任何图片」，因为它手上
+     * 确实没有这条记录，只能去翻折叠摘要里的旧事，表现成上下文断裂。
+     *
+     * @param userText      用户本轮的原始请求（落记忆前做长度钳制，防超长 prompt 撑窗口）
+     * @param assistantText 对外播报的结论文案（「已为你生成图片」+ 产物链接）
+     * @return 写入的消息条数（会话窗口异常时返回 0）
+     */
+    public int appendTurnToMemory(String sessionId, String userText, String assistantText) {
+        if (sessionId == null || sessionId.isBlank()) {
+            return 0;
+        }
+        // 先脱敏再截断：用户常把 API Key/网关地址直接贴进对话（2026-12-25 事故原句就带明文
+        // sk-… Key）——记忆窗口每轮都会重放进上游请求，密钥落进去等于持续外发
+        String user = clampMemoryText(redactSecrets(userText), MEDIA_MEMORY_USER_CHARS);
+        String ai = clampMemoryText(redactSecrets(assistantText), MEDIA_MEMORY_AI_CHARS);
+        if (user.isEmpty() && ai.isEmpty()) {
+            return 0;
+        }
+        try {
+            AutoCompactingChatMemory memory = memoryFor(sessionId, profileIdBySession.get(sessionId));
+            int written = 0;
+            if (!user.isEmpty()) {
+                memory.add(dev.langchain4j.data.message.UserMessage.from(user));
+                written++;
+            }
+            if (!ai.isEmpty()) {
+                // 前缀标明这不是模型自己说的话：避免下一轮模型把媒体结论当自己的自由回复改写
+                memory.add(new dev.langchain4j.data.message.AiMessage(
+                        MEDIA_MEMORY_AI_PREFIX + ai));
+                written++;
+            }
+            return written;
+        } catch (Exception e) {
+            log.warn("媒体回合补写会话记忆失败: sessionId={} error={}", sessionId, e.getMessage());
+            return 0;
+        }
+    }
+
+    /** 媒体回合记忆：用户请求长度上限（超出截断——生图描述本身有用的是前段主体信息）。 */
+    static final int MEDIA_MEMORY_USER_CHARS = 1000;
+    /** 媒体回合记忆：结论文案长度上限（产物链接可能很长，留足）。 */
+    static final int MEDIA_MEMORY_AI_CHARS = 600;
+    /** 媒体回合记忆：结论前缀，标明该条是系统播报而非模型自由回复。 */
+    static final String MEDIA_MEMORY_AI_PREFIX = "（已通过媒体生成链路执行）";
+
+    /** 密钥形态：sk-/ghp_/xoxb- 等常见前缀 + 长串；平台通用而不是绑某家厂商。 */
+    private static final java.util.regex.Pattern SECRET_PATTERN = java.util.regex.Pattern.compile(
+            "\\b(?:sk|pk|rk|ghp|gho|ghs|xox[baprs]|AKIA|AIza)[-_][A-Za-z0-9_\\-]{12,}",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
+    /** Bearer 后跟长串形态。 */
+    private static final java.util.regex.Pattern BEARER_PATTERN = java.util.regex.Pattern.compile(
+            "(?i)(bearer\\s+)[A-Za-z0-9._\\-]{12,}");
+
+    /** 密钥脱敏（包内可见供单测）：记忆窗口每轮重放，明文凭证不能落进去。 */
+    static String redactSecrets(String text) {
+        if (text == null || text.isBlank()) {
+            return text == null ? "" : text;
+        }
+        String masked = SECRET_PATTERN.matcher(text).replaceAll("***已脱敏***");
+        return BEARER_PATTERN.matcher(masked).replaceAll("$1***已脱敏***");
+    }
+
+    private static String clampMemoryText(String text, int max) {
+        if (text == null) {
+            return "";
+        }
+        String t = text.strip();
+        return t.length() <= max ? t : t.substring(0, max) + "…";
+    }
+
+    /**
      * provider 报上下文超限（context_length_exceeded 等）：给会话记忆置强制压缩信号，
      * 该会话下一次请求进来时先折叠再调模型——本地水位一概不估，只有 provider 的拒绝
      * 能暴露真实窗口水位。会话尚无记忆（本回合还没落任何消息）时为空操作。

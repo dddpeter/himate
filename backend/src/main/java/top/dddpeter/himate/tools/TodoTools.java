@@ -179,19 +179,20 @@ public class TodoTools {
      *
      * <p>未知字段忽略；缺失 status 视为 pending；缺失 priority 视为无优先级。
      *
+     * <p>宽容层（2026-12-25 Task 别名报错排查）：模型传参常见五种滑法——裸键对象字面量
+     * {@code [{content:...}]}（JSON5/JS 风格，Jackson 严格模式直接炸）、markdown 围栏包裹、
+     * {@code {"todos":[...]}} 包装、单引号键值、尾逗号——先按标准 JSON 解析，失败则逐层
+     * 降级重试（见 {@link #lenientParse}），全部失败才抛出原始错误。硬校验（content/status/
+     * priority/上限）不受宽容影响：宽容只解决「解析」，不放松「校验」。
+     *
      * @throws IllegalArgumentException JSON 不合法 / 缺 content / status 或 priority 取值非法
      *                                  / 条数或单条内容超限 / in_progress 多于一条
      */
     static List<TodoStore.TodoItem> parse(ObjectMapper mapper, String todosJson) {
-        if (todosJson == null || todosJson.isBlank()) {
+        List<Map<String, Object>> raw = lenientParse(mapper, todosJson);
+        if (raw == null) {
             throw new IllegalArgumentException(
                     "todos 必须是 JSON 数组字符串，例如 [{\"content\":\"第一步\",\"status\":\"pending\"}]");
-        }
-        List<Map<String, Object>> raw;
-        try {
-            raw = mapper.readValue(todosJson, new TypeReference<>() {});
-        } catch (Exception e) {
-            throw new IllegalArgumentException("todos 不是合法的 JSON 数组：" + e.getMessage());
         }
         if (raw.size() > MAX_ITEMS) {
             throw new IllegalArgumentException(
@@ -250,6 +251,97 @@ public class TodoTools {
                     "同一时刻只能有一条 in_progress（当前 " + inProgress + " 条），请把其余改为 pending");
         }
         return items;
+    }
+
+    /**
+     * 宽容解析：标准 JSON 失败时按模型常见滑法逐层降级重试。
+     *
+     * @return 解析出的原始对象列表；各层都失败返回 null（调用方报参数错误）
+     */
+    private static List<Map<String, Object>> lenientParse(ObjectMapper mapper, String todosJson) {
+        if (todosJson == null || todosJson.isBlank()) {
+            return null;
+        }
+        // 层 0：剥掉 markdown 代码围栏（```json … ``` / ``` … ```）
+        String stripped = stripCodeFence(todosJson);
+        // 层 1：标准 JSON 直解
+        List<Map<String, Object>> r = tryRead(mapper, stripped);
+        if (r != null) {
+            return r;
+        }
+        // 层 2：{"todos":[...]} 对象包装（模型把参数名也带上了）
+        try {
+            Map<String, Object> wrapped = mapper.readValue(stripped,
+                    new TypeReference<Map<String, Object>>() {});
+            if (wrapped != null && wrapped.get("todos") instanceof List<?> inner) {
+                @SuppressWarnings("unchecked")
+                List<Map<String, Object>> cast = (List<Map<String, Object>>) (List<?>) inner;
+                return cast;
+            }
+        } catch (Exception ignored) {
+            // 不是对象包装，继续降级
+        }
+        // 层 3：裸键对象字面量 [{content:...}]（JS/JSON5 风格，Task 别名报错的实锤形态）
+        r = tryRead(mapper, quoteBareKeys(stripped));
+        if (r != null) {
+            return r;
+        }
+        // 层 4：单引号键值（JSON 不允许，但模型偶尔从 Python/JS 字面量照抄）。
+        // 叠加裸键修复——裸键与单引号常同时出现（[{content:'x'}]），单独修一样救不了
+        r = tryRead(mapper, singleToDoubleQuotes(quoteBareKeys(stripped)));
+        if (r != null) {
+            return r;
+        }
+        // 层 5：尾逗号（[...,...,] —— Jackson 严格模式拒绝），同样叠加前两层修复
+        r = tryRead(mapper, singleToDoubleQuotes(quoteBareKeys(stripped))
+                .replaceAll(",\\s*([\\]}])", "$1"));
+        return r;
+    }
+
+    /** markdown 代码围栏剥离：```json\n…\n``` 或 ```\n…\n```。 */
+    private static String stripCodeFence(String s) {
+        String t = s.strip();
+        if (t.startsWith("```")) {
+            int firstNl = t.indexOf('\n');
+            if (firstNl >= 0) {
+                t = t.substring(firstNl + 1);
+            } else {
+                return t;
+            }
+            int end = t.lastIndexOf("```");
+            if (end >= 0) {
+                t = t.substring(0, end);
+            }
+        }
+        return t.strip();
+    }
+
+    /**
+     * 裸键加引号：{@code content:} → {@code "content":}。只在「冒号紧随的裸标识符」处补引号，
+     * 值里的已引号字符串不受影响（其冒号在引号内，正则不识别为键位）。
+     * 字符串值本身含 {@code word:} 形态的风险场景（如 content:"步骤:xx"）——该冒号在引号内，
+     * 不匹配裸键模式，安全。
+     */
+    private static String quoteBareKeys(String s) {
+        // 键位 = 行首/逗号/左括号后的空白处，裸标识符 + 冒号
+        return s.replaceAll(
+                "(?m)(^|[\\[{,]\\s*)([A-Za-z_$][\\w$]*)(\\s*:)",
+                "$1\"$2\"$3");
+    }
+
+    /** 单引号键值转双引号：只在 JSON 结构位（键位/冒号后的值）把 ' 换成 "。粗粒度全替，
+     *  内容里含撇号（英文缩写 don't）会误伤——该层只在标准解析已失败后才走到，可接受。 */
+    private static String singleToDoubleQuotes(String s) {
+        return s.replace('\'', '"');
+    }
+
+    /** 尝试按 List<Map> 读 JSON；失败返回 null 不抛。 */
+    private static List<Map<String, Object>> tryRead(ObjectMapper mapper, String s) {
+        try {
+            return mapper.readValue(s, new TypeReference<>() {});
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     /** 渲染写入回执：确认 + 完整清单（带 id，模型可据此在后续更新中回传）。 */

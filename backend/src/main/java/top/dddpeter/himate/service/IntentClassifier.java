@@ -61,6 +61,9 @@ public interface IntentClassifier {
             - "用 python 画个折线图" → chat（代码绘图）
             - "帮我画一张猫" → image
             - "画一张我们软件的架构图/线框图/流程图" → chat（结构图由聊天链路用 SVG/Mermaid 绘制，文生图画不准结构关系）
+            - "sk-xxx / https://某网关/v1 / vendor/model-x 用这个模型生成图片试试" → chat
+              （用户是在指定/更换媒体 provider 配置——provider 只能从「设置 → 媒体」改，
+              对话链路没有改配置的工具；判 image 会用库里旧 provider 烧图，等于骗人）
             - "把刚才那张换成蓝色" → image（延续上文，imagePrompt 需融合上文完整描述）
             - 上一轮助手说"可以把文件挪到某目录，说一声就办"，用户说"移动过去" → chat
               （确认执行文件移动，不是修图；"图片移动过去"同理是挪图片文件——2026-12-06 事故案例）

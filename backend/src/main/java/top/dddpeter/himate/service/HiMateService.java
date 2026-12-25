@@ -504,6 +504,15 @@ public class HiMateService {
                 // 领券场景走 chat 链路（CouponTools 承接），意图仅遥测口径区分
                 case COUPON_CLAIM, COUPON_QUERY -> handleSimpleChat(request, sessionId);
             };
+            // 媒体回合补写会话记忆（与流式链路同口径）：媒体不过 LLM，不补写模型下轮看不到本轮生成
+            if (intent == Intent.MEDIA_GENERATION && response != null) {
+                StringBuilder ai = new StringBuilder(response.getContent() == null ? "" : response.getContent());
+                if (response.getFileUrl() != null) {
+                    ai.append("\n\n[").append(response.getMediaType() == null ? "媒体" : response.getMediaType())
+                            .append("](").append(response.getFileUrl()).append(')');
+                }
+                registry.appendTurnToMemory(sessionId, request.getMessage(), ai.toString());
+            }
             // 同步链路的 plan 存档（PLAN-PLAN-MODE-AUTOSAVE 复评 M1）：流式链路在
             // onCompleteResponse 存档，同步 chat() 此前不存档——API 直调/渠道同步入口
             // 产生的 plan 回合永远不落盘。此处补齐（不广播 SSE：同步链路无观看端）。
@@ -1500,7 +1509,8 @@ public class HiMateService {
                     ChatResponse r = handleMedia(request, sessionId, sseMediaTrace(sessionId, emitter));
                     if (stoppedTurns.remove(sessionId) != null) {
                         // 用户已叫停本媒体回合（cancelStream 已提前放锁）：结果弃用静默收尾。
-                        // 媒体不写会话记忆，早放锁无污染风险——「停止后继续」可即刻开新流
+                        // 叫停不写记忆——用户已明确不要这次结果，写进去会让下一轮模型引用一张
+                        // 被弃用的图；「停止后继续」也无需它（要重来会重新描述）
                         rtMedia.markClosing(); // 终态前置标记
                         drainMediaInterjections(emitter, sessionId);
                         emitter.send(SseEvent.done(sessionId));
@@ -1517,6 +1527,9 @@ public class HiMateService {
                         mediaText = mediaText + "\n\n[" + (r.getMediaType() == null ? "媒体" : r.getMediaType())
                                 + "](" + r.getFileUrl() + ")";
                     }
+                    // 媒体回合补写会话记忆：媒体链路不过 LLM，不补写则模型下一轮看不到本轮生成
+                    // （2026-12-25 实测「我没生成任何图片」的根因）。失败降级不阻断播报
+                    registry.appendTurnToMemory(sessionId, request.getMessage(), mediaText);
                     rtMedia.markClosing(); // 终态前置标记：done 落地后插话即拒，前端落回排队
                     emitter.send(SseEvent.done(sessionId));
                     emitter.complete();
@@ -3181,6 +3194,60 @@ public class HiMateService {
     }
 
     /**
+     * 强配置线索：具体技术标识（密钥形态、URL、字段名），出现即说明用户在指定 provider，
+     * 无需再配动作词。刻意不认「key」裸词——「键盘」「hotkey」会误伤。
+     */
+    private static final List<String> PROVIDER_CONFIG_STRONG_KEYS = List.of(
+            "sk-", "api_key", "api key", "apikey", "bearer", "secret",
+            "https://", "http://", "base_url", "base url", "endpoint");
+
+    /** 弱配置线索：自然语言泛称，单靠它可能是纯问答（「网关是什么原理」），需配动作词。 */
+    private static final List<String> PROVIDER_CONFIG_WEAK_KEYS = List.of(
+            "密钥", "凭证", "凭据", "网关", "接口地址", "模型名");
+
+    /** 生图模型全名形态（vendor/model 或 ␣-…-lite/flash/pro 这类端点名）：属强线索。 */
+    private static final java.util.regex.Pattern MODEL_ID_PATTERN = java.util.regex.Pattern
+            .compile("[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]{2,}"
+                    + "|[a-z0-9][a-z0-9._-]*-(?:lite|flash|pro|plus|turbo|v\\d+[\\d.]*)\\b");
+
+    /** 配置动作词：要系统「改用/配置/接入」某个 provider 的表达。 */
+    private static final List<String> PROVIDER_CONFIG_VERBS = List.of(
+            "用这个", "用我给的", "使用这个", "换成", "改成", "配置", "接入", "接一下",
+            "试试", "试一下", "调用这个");
+
+    /**
+     * 消息里是否在<b>指定媒体 provider 配置</b>（包内可见供单测）。
+     *
+     * <p>事故（2026-12-25）：用户贴出 SenseNova Key、`sensenova/sensenova-u1.6-lite` 与
+     * `https://hqai-gw-uat.e-hqins.com/openai/v1` 说「用这个模型生成图片试试」——语义分类器
+     * 看到「生成图片」判 image，媒体链路拿库里那个默认 provider 烧了一张图，用户给的凭证/网关
+     * 一个字都没进请求。用户真正要的是「让系统切到这个 provider」，而 provider 只能在
+     * 「设置 → 媒体」改，对话里没有任何工具能改它——硬走媒体链路等于骗人。
+     *
+     * <p>判据 = （强线索 OR 弱线索+配置动作词）AND 生成动作。强线索是具体技术标识，
+     * 出现即表明在指定配置；弱线索是泛称，需动作词才能与「网关是什么原理」这类问答区分。
+     */
+    static boolean isProviderConfigRequest(String msg) {
+        if (msg == null || msg.isBlank()) {
+            return false;
+        }
+        String lower = msg.toLowerCase(java.util.Locale.ROOT);
+        boolean strongCue = containsRaw(lower, PROVIDER_CONFIG_STRONG_KEYS)
+                || MODEL_ID_PATTERN.matcher(lower).find();
+        boolean weakCue = !strongCue && containsRaw(lower, PROVIDER_CONFIG_WEAK_KEYS)
+                && containsRaw(lower, PROVIDER_CONFIG_VERBS);
+        if (!strongCue && !weakCue) {
+            return false;
+        }
+        return containsRaw(lower, IMAGE_KEYS) || containsRaw(lower, SPEECH_KEYS)
+                || containsRaw(lower, PPT_KEYS) || containsRaw(lower, GENERATION_VERB_KEYS);
+    }
+
+    /** 生成动作泛词（配置请求里常不写具体媒体类型，只说「生成/出图」）。 */
+    private static final List<String> GENERATION_VERB_KEYS = List.of(
+            "生成", "出图", "画一张", "做一张", "来一张");
+
+    /**
      * 文件操作排除的路径特征：真实文件系统标记（home 前缀/常见根目录/技能目录字样）。
      * 刻意不放「桌面」等泛化词——「在桌面放一张海报」是生成请求，不该被排除。
      */
@@ -3463,6 +3530,13 @@ public class HiMateService {
         if (isFileOperationRequest(msg)) {
             intentTelemetry.recordIntent("chat(文件操作排除)");
             log.info("[trace] intent=chat reason=文件操作排除 sessionId={}", request.getSessionId());
+            return Intent.SIMPLE_CHAT;
+        }
+        // provider 配置排除：贴 Key/网关/模型名要求「用这个生成」= 要改媒体配置，而配置入口只有
+        // 「设置 → 媒体」，对话链路改不了。走 chat 由模型如实说明，不能拿默认 provider 烧图充数
+        if (isProviderConfigRequest(msg)) {
+            intentTelemetry.recordIntent("chat(provider配置排除)");
+            log.info("[trace] intent=chat reason=provider配置排除 sessionId={}", request.getSessionId());
             return Intent.SIMPLE_CHAT;
         }
         // 无明确否决：交给语义分类器理解自然语言（含图片/语音/PPT/调研/领券全部场景）

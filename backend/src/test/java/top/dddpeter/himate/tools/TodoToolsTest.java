@@ -50,6 +50,63 @@ class TodoToolsTest {
         assertThrows(IllegalArgumentException.class, () -> parse(null));
     }
 
+    // ==================== 宽容解析（2026-12-25 Task 别名报错：裸键对象字面量） ====================
+
+    /**
+     * 事故样例：模型传了 [{content:...}]（裸键，非标准 JSON）——Jackson 严格模式在
+     * column 3（裸 c）直接炸出「todos 必须是 JSON 数组字符串」。宽容层应将其解析成功。
+     */
+    @Test
+    void 裸键对象字面量宽容解析() {
+        List<TodoStore.TodoItem> items = parse(
+                "[{content:'第一步', status:'pending'}, {content:'第二步'}]");
+        assertEquals(2, items.size());
+        assertEquals("第一步", items.get(0).content());
+        assertEquals("pending", items.get(0).status());
+        assertEquals("第二步", items.get(1).content());
+        assertEquals("pending", items.get(1).status());
+    }
+
+    @Test
+    void markdown围栏与todos包装宽容解析() {
+        // 层 0 + 层 2：围栏包裹 + {"todos":[...]} 对象包装
+        List<TodoStore.TodoItem> wrapped = parse("""
+                {"todos":[{"content":"排查透传校验","status":"in_progress"}]}""");
+        assertEquals(1, wrapped.size());
+        assertEquals("排查透传校验", wrapped.get(0).content());
+        assertEquals("in_progress", wrapped.get(0).status());
+
+        // 围栏 + 标准 JSON
+        List<TodoStore.TodoItem> fenced = parse("```json\n[{\"content\":\"写单测\"}]\n```");
+        assertEquals(1, fenced.size());
+        assertEquals("写单测", fenced.get(0).content());
+    }
+
+    @Test
+    void 尾逗号宽容解析() {
+        List<TodoStore.TodoItem> items = parse(
+                "[{\"content\":\"a\",\"status\":\"pending\",},{\"content\":\"b\",}]");
+        assertEquals(2, items.size());
+    }
+
+    @Test
+    void 宽容解析不放松硬校验() {
+        // 裸键形态解析成功后，content/status 校验仍然生效
+        assertThrows(IllegalArgumentException.class,
+                () -> parse("[{content:'a', status:'doing'}]"),
+                "宽容只解决解析，非法 status 照样拒");
+        assertThrows(IllegalArgumentException.class,
+                () -> parse("[{status:'pending'}]"),
+                "宽容后缺 content 照样拒");
+    }
+
+    @Test
+    void 全部降级失败仍报参数错误() {
+        assertThrows(IllegalArgumentException.class,
+                () -> parse("[{content: 第一步}]"),
+                "裸值（未加引号的中文字符串）各层都救不了，维持报错让模型自纠");
+    }
+
     @Test
     void 缺content或空content拒绝() {
         assertThrows(IllegalArgumentException.class, () -> parse("[{\"status\":\"pending\"}]"));
