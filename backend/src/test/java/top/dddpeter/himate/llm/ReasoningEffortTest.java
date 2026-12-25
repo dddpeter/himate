@@ -51,6 +51,32 @@ class ReasoningEffortTest {
         assertEquals("high", ReasoningEffort.forModel("high", "claude-sonnet-4-5"));
     }
 
+    /** MiniMax M3.1 Flash：思考关不掉（错误码 2013），none/minimal 映射为 low；其余档透传。 */
+    @Test
+    void minimaxM31FlashNoneAndMinimalDegradeToLow() {
+        assertEquals("low", ReasoningEffort.forModel("none", "MiniMax-M3.1-Flash"));
+        assertEquals("low", ReasoningEffort.forModel("none", "minimax-m3.1-flash-preview"));
+        assertEquals("low", ReasoningEffort.forModel("none", "gw/minimax-m3.1-flash"));
+        assertEquals("low", ReasoningEffort.forModel("minimal", "MiniMax-M3.1-Flash"));
+    }
+
+    /** MiniMax M3.1 Flash：low~high 有效档透传。 */
+    @Test
+    void minimaxM31FlashValidEffortsPassThrough() {
+        assertEquals("low", ReasoningEffort.forModel("low", "minimax-m3.1-flash"));
+        assertEquals("medium", ReasoningEffort.forModel("medium", "minimax-m3.1-flash"));
+        assertEquals("high", ReasoningEffort.forModel("high", "minimax-m3.1-flash"));
+    }
+
+    /** MiniMax M3 及非 MiniMax 模型不受影响——M3 支持关闭思考，none 不该被改写。 */
+    @Test
+    void minimaxM3AndOtherModelsUnaffected() {
+        assertEquals("none", ReasoningEffort.forModel("none", "MiniMax-M3"));
+        assertEquals("none", ReasoningEffort.forModel("none", "minimax-m2.5"));
+        assertEquals("minimal", ReasoningEffort.forModel("minimal", "gpt-5.2"));
+        assertEquals("high", ReasoningEffort.forModel("high", "minimax-m3.1-flash"));
+    }
+
     /** P2-2 扩展：GLM 5.3 及以上无关闭档，none 降级为 low；5.2 及更早认 none，透传。 */
     @Test
     void glm53AndAboveNoneDegradesToLow() {

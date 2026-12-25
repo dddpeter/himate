@@ -45,6 +45,10 @@ public final class ReasoningEffort {
      * 优于发送未知值被上游拒绝。
      * GLM 版本 ≥5.3（模型名含 {@code glm-<版本>}）：5.3 起取值域仅 low/high/max、无关闭档，
      * none 档降级为 low（关思考的最低档）；GLM-5.2 及更早版本认 none，透传不动。
+     * MiniMax M3.1 Flash（模型名含 minimax + m3.1）：思考无法关闭（错误码 2013），
+     * 取值域 low/medium/high/xhigh/max，{@code none}/{@code minimal} 直接 HTTP 400；
+     * 且省略 effort 默认 max（最重档），故不能降级为不发送——none/minimal 一律映射为
+     * low（最低档）。M3 及更早型号支持 adaptive/disabled，不匹配、透传不动。
      */
     public static String forModel(String effort, String modelName) {
         if (effort == null || modelName == null) {
@@ -59,7 +63,19 @@ public final class ReasoningEffort {
                 return "low";
             }
         }
+        if (isMiniMaxM31Flash(m) && ("none".equals(effort) || "minimal".equals(effort))) {
+            return "low";
+        }
         return effort;
+    }
+
+    /**
+     * 模型名是否为 MiniMax M3.1 Flash（大小写已归一）。
+     * 匹配 {@code minimax-m3.1-flash} / {@code minimax-m3.1-flash-preview} 等写法（含网关前缀）；
+     * 只认 m3.1——M3 支持关闭思考，不命中不误伤。
+     */
+    private static boolean isMiniMaxM31Flash(String lowerName) {
+        return lowerName.contains("minimax") && lowerName.matches(".*m3\\.1.*");
     }
 
     /**
