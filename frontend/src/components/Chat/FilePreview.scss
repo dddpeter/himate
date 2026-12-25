@@ -35,15 +35,16 @@
   to { transform: scale(1); opacity: 1; }
 }
 
-/* 头部：文件名 + 下载/关闭 */
+/* 头部：文件名 + 下载/关闭
+   与底部工具条同一档（surface），比正文区（bg）亮一档：
+   面板内三层「工具条亮 - 正文暗 - 工具条亮」，层次靠色差而不是靠画线 */
 .file-preview__head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-3, 12px);
   padding: 10px 14px;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface-2);
+  background: var(--color-surface);
   flex: 0 0 auto;
 }
 
@@ -95,15 +96,16 @@
 }
 
 /* 底部工具条（非浮层，占自己的一行，绝不遮挡内容）：
-   左侧源码态工具（复制/换行），右侧分段切换（渲染/源码）*/
+   左侧源码态工具（复制/换行），右侧分段切换（渲染/源码）
+   底色比正文区亮一档（surface），和中间的正文区（bg）拉开层次：
+   「工具条 - 正文 - 工具条」两头亮中间暗，一眼能看出内容被框在中间 */
 .file-preview__bar {
   flex: 0 0 auto;
   display: flex;
   align-items: center;
   gap: 6px;
   padding: 5px 12px;
-  border-top: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-surface) 60%, transparent);
+  background: var(--color-surface);
 }
 
 /* 另存为/下载按钮槽位：推到工具条右端（左侧工具与切换组之后） */
@@ -168,6 +170,8 @@
   flex: 1 1 auto;
   min-height: 0;
   overflow: auto;
+  /* 正文区压在两头亮色之下：用 bg 底色，与头部/底栏的 surface-2 拉开一档 */
+  background: var(--color-bg);
 }
 
 /* markdown：复用消息气泡排版（.message-text 样式随主题），加内边距；行距略放大 */
@@ -258,7 +262,6 @@
   font-size: var(--text-xs);
   color: var(--color-warning);
   background: var(--color-surface-2);
-  border-bottom: 1px solid var(--color-border);
 }
 
 /* 目录清单：可点击行 = 图标 + 名称 + 大小 */

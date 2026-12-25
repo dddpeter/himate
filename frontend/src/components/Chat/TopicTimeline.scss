@@ -327,19 +327,17 @@
 .topic-node__jump {
   margin-left: auto;
   padding: 1px 8px;
-  border: 1px solid transparent;
   border-radius: var(--radius-full);
-  background: transparent;
+  background: color-mix(in srgb, var(--color-primary) 10%, transparent);
   font: inherit;
   font-size: var(--text-xs);
   color: var(--color-primary);
   cursor: pointer;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.15s ease;
 }
 
 .topic-node__jump:hover {
-  background: var(--color-primary-light);
-  border-color: color-mix(in oklab, var(--color-primary) 30%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 20%, transparent);
 }
 
 .topic-node__jump:focus-visible {
@@ -550,10 +548,13 @@
   background: none;
 }
 
-/* 顶部与底部说明在窄栏里字号已够小，去掉页面级左右内边距，与 dock 边缘对齐 */
+/* 顶部与底部说明在窄栏里字号已够小，去掉页面级左右内边距，与 dock 边缘对齐
+   顶部统计条用 surface-2 掺主色提亮一档代替 border-bottom，与下方时间轴正文断开
+   （掺主色而非纯灰：亮色主题下 surface-2 与 bg 明度只差 0.015，纯灰看不出层次） */
 .topic-dock .topic-stats {
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--color-border);
+  background: color-mix(in oklab, var(--color-surface-2) 88%, var(--color-primary));
+  border-bottom: none;
 }
 
 .topic-dock .topic-drawer__body {

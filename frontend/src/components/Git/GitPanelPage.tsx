@@ -61,6 +61,38 @@ function baseName(path: string): string {
   return i >= 0 ? path.slice(i + 1) : path
 }
 
+/**
+ * git 的 `%ar` 是英文相对时间（"2 days ago" / "3 weeks ago"），直接塞进 300px 的窄栏
+ * 会吃掉大半个标题。这里压成中文短格式，长度稳定在 2-5 个字。
+ *
+ * 只做展示压缩，排序与语义仍由 git 决定；无法识别的输入原样返回，不猜。
+ */
+function shortWhen(when: string): string {
+  const m = when.trim().match(/^(\d+)\s+(second|minute|hour|day|week|month|year)s?\s+ago$/i)
+  if (!m) {
+    // 特例：git 对刚提交的显示 "now"
+    if (/^now$/i.test(when.trim())) return '刚刚'
+    return when
+  }
+  const n = Number(m[1])
+  switch (m[2].toLowerCase()) {
+    case 'second':
+      return '刚刚'
+    case 'minute':
+      return `${n} 分钟前`
+    case 'hour':
+      return `${n} 小时前`
+    case 'day':
+      return `${n} 天前`
+    case 'week':
+      return `${n} 周前`
+    case 'month':
+      return `${n} 个月前`
+    default:
+      return `${n} 年前`
+  }
+}
+
 /** 取文件所在目录（末尾带 /），根目录文件返回空串。 */
 function dirName(path: string): string {
   const i = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'))
@@ -646,12 +678,14 @@ export default function GitPanelPage({
                   ) : (
                     <ul className="git-commits">
                       {panel.commits.map((c) => (
-                        <li key={c.sha} className="git-commit">
+                        <li key={c.sha} className="git-commit" title={`${c.sha} · ${c.author} · ${c.when}\n${c.subject}`}>
+                          {/* 一行四项：sha 芯片 → 标题 → 作者 → 时间。
+                              分区靠颜色而不是靠换行：sha 用主色芯片、标题用正文色、
+                              作者用柔和色、时间用最弱的色，扫视时先抓标题、再定位是谁/多早。 */}
                           <code className="git-commit__sha">{c.sha}</code>
-                          <div className="git-commit__body">
-                            <span className="git-commit__subject" title={c.subject}>{c.subject}</span>
-                            <span className="git-commit__meta">{c.author} · {c.when}</span>
-                          </div>
+                          <span className="git-commit__subject">{c.subject}</span>
+                          <span className="git-commit__author">{c.author}</span>
+                          <span className="git-commit__when">{shortWhen(c.when)}</span>
                         </li>
                       ))}
                     </ul>

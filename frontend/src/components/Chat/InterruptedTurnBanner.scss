@@ -71,9 +71,9 @@
 
 .interrupted-banner__action {
   padding: var(--space-1) var(--space-4);
-  border: 1px solid var(--color-border);
   border-radius: var(--radius-full);
-  background: transparent;
+  /* 无底色只靠描边的按钮观感偏虚：改淡色实底 */
+  background: color-mix(in srgb, var(--color-text) 8%, transparent);
   color: var(--color-text);
   font-size: var(--text-xs);
   cursor: pointer;
@@ -81,7 +81,7 @@
 }
 
 .interrupted-banner__action:hover {
-  background: var(--color-hover);
+  background: color-mix(in srgb, var(--color-text) 14%, transparent);
 }
 
 /* 「从断点继续」主推进钮（coworker 同款）：实心圆形箭头钮——家族标识件 */

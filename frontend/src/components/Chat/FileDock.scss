@@ -11,18 +11,27 @@
   min-width: 280px;
   min-height: 0;
   background: var(--color-bg);
+  /* 与聊天区的分界：这条竖线是 dock 的「外墙」，必须留着——
+     两侧底色接近（全靠底色深浅表达分界在低对比主题上会糊成一片），
+     面板两侧一眼要能分清是两块区域，而不是同一片背景 */
   border-left: 1px solid var(--color-border);
 }
 
 /* right 模式：占满 flow 高度，宽度由 resizer/store 控制 */
 .file-dock--right {
   width: 460px;
+  /* 兜底：存下来的宽度可能超过当前窗口可用空间（小窗 / 侧栏展开 + 宽 dock）。
+     固定宽度 + flex-shrink:0 会把整行顶出右边界，所以给个上限：
+     父容器（.chat-dock-layout）宽度减去聊天区保底的 360px。
+     拖拽仍在钳制区间内按像素生效，只是不会把聊天流挤没 */
+  max-width: calc(100% - 360px);
 }
 
 /* bottom 模式：横向面板，与 flow 纵向堆叠（布局容器切列方向） */
 .file-dock--bottom {
   width: 100%;
   height: 380px;
+  /* 横向面板靠上边框分界，左边框会画一道竖线在窗口最左边，无意义 */
   border-left: none;
   border-top: 1px solid var(--color-border);
 }
@@ -49,13 +58,15 @@
   width: 100%;
 }
 
-/* ===== chrome：视图切换段（上）+ 文件 tab 条（下，仅 files 视图） ===== */
+/* ===== chrome：视图切换段（上）+ 文件 tab 条（下，仅 files 视图） =====
+ * 面板内部不再画分隔线，改用底色深浅分层：
+ * chrome（工具条）用 surface 提亮，body（内容区）回到 bg 底色，
+ * 两段之间靠一档色差就能断开，不需要再画一条 border-bottom。 */
 .file-dock__chrome {
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
-  border-bottom: 1px solid var(--color-border);
-  background: color-mix(in srgb, var(--color-surface) 60%, transparent);
+  background: var(--color-surface);
 }
 
 /* 视图切换行：左三段切换 + 右动作按钮 */
@@ -93,8 +104,10 @@
   color: var(--color-text);
 }
 
+/* 激活项：比工具条底色（surface）再亮一档（hover 档），在同色工具条上「浮起来」。
+   不能用 surface——chrome 本身就是 surface，同色等于没画 */
 .file-dock__view-btn--active {
-  background: var(--color-surface);
+  background: var(--color-hover);
   color: var(--color-primary);
   font-weight: 500;
   box-shadow: 0 1px 2px color-mix(in oklab, black 10%, transparent);
@@ -221,12 +234,15 @@
   color: var(--color-text);
 }
 
-/* ===== body：keep-alive 页叠放，激活页铺满 ===== */
+/* ===== body：keep-alive 页叠放，激活页铺满 =====
+ * 内容区用 bg 底色，与上方 chrome（surface）形成一档色差，
+ * 这是 dock 内部分层的基准面：所有视图内容都坐在这一层上 */
 .file-dock__body {
   position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;
+  background: var(--color-bg);
 }
 
 /* 视图层：三视图各自铺满 body，靠 display 切换（keep-alive） */
@@ -265,9 +281,13 @@
     top: 0;
     bottom: 0;
     width: min(92vw, 460px);
+    /* 覆盖层脱离文档流，桌面态那条「父容器宽度 - 360px」的兜底在这里会把面板压扁，
+       窄屏有自己的 92vw 钳制，重置掉 */
+    max-width: none;
     height: 100vh;
     z-index: 60;
     box-shadow: -8px 0 24px rgb(0 0 0 / 25%);
+    /* 浮层压在聊天流之上：左边框照旧留着，阴影负责「浮起」的立体感 */
     border-left: 1px solid var(--color-border);
     border-top: none;
   }

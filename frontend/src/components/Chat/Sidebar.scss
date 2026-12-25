@@ -28,7 +28,7 @@
       color-mix(in oklab, var(--color-sidebar) 94%, white) 30%,
       var(--color-sidebar) 68%
     );
-  border-right: 1px solid var(--color-border);
+  /* 侧栏与聊天区的分界靠底色深浅 + 内高光表达，不再画边框 */
   /* 右缘内侧细高光 + 顶部内发光：与边框一明一暗夹出面板厚度，玻璃质感 */
   box-shadow:
     inset -1px 0 0 color-mix(in oklab, white 5%, transparent),

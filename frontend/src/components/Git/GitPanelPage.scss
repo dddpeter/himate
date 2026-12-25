@@ -489,13 +489,16 @@
   padding: 0;
 }
 
+/* 一条提交 = 一行四项（sha · 标题 · 作者 · 时间）。
+   分区靠颜色与字重，不靠换行：窄栏里换行会让每条占两行、一屏看不到几条。 */
 .git-commit {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-2);
-  padding: 7px var(--space-3);
+  align-items: baseline;
+  gap: 6px;
+  padding: 6px var(--space-3);
   border-bottom: 1px solid var(--color-border);
   font-size: var(--text-sm);
+  line-height: 1.5;
 }
 
 .git-commit:last-child {
@@ -506,37 +509,48 @@
   background: var(--color-surface-2);
 }
 
-/* sha 做成小芯片：与标题拉开层次，扫视时先看到提交标题 */
+/* sha：主色芯片，最小字号。固定不压缩——7 位短哈希一旦被截断就失去辨识价值 */
 .git-commit__sha {
-  margin-top: 2px;
-  flex-shrink: 0;
+  flex: 0 0 auto;
   font-family: var(--font-mono);
   font-size: var(--text-xs);
   color: var(--color-primary);
   padding: 0 5px;
   border-radius: var(--radius-sm);
-  background: color-mix(in oklab, var(--color-primary) 10%, transparent);
+  background: color-mix(in oklab, var(--color-primary) 12%, transparent);
 }
 
-.git-commit__body {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
+/* 标题：正文色、可让位。它是这一行的主角，但空间不够时先牺牲它（作者/时间信息量更小，
+   截断后仍可读；标题有 title 提示兜底） */
 .git-commit__subject {
+  flex: 1 1 auto;
+  min-width: 40px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--color-text);
 }
 
-.git-commit__meta {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
+/* 作者：柔和色，与标题区分开但又不抢眼。也允许让位——窄栏里标题比作者名重要，
+   作者名截断成 "dddp…" 仍能认人，标题截断就完全不知道提交干了什么 */
+.git-commit__author {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 72px;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+}
+
+/* 时间：小一号、更弱的色 + 等宽数字，让一列时间能顺着扫下来。
+   用 muted 而非 faint：faint 在部分主题下贴背景太近，短时间串反而不好读 */
+.git-commit__when {
+  flex: 0 0 auto;
+  font-size: var(--text-xs);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
 
@@ -757,10 +771,13 @@
   gap: 0;
 }
 
+/* embedded 形态在 dock 内：顶栏与 dock 自己的 chrome 是同一层，
+   不再画分隔线，靠底色与内容区拉开 */
 .git-page--embedded .git-page__header {
   padding: var(--space-2) var(--space-3);
   gap: var(--space-2);
-  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+  border-bottom: none;
 }
 
 .git-page--embedded .git-page__embedded-label {
@@ -779,13 +796,15 @@
   gap: var(--space-2);
 }
 
-/* 仓库概览：窄栏里只留数字，路径让位（hover 看 title） */
+/* 仓库概览：窄栏里只留数字，路径让位（hover 看 title）
+   底色提亮一档代替 border-bottom 与内容区分界。
+   混一点主色：亮色主题下 surface-2 与 bg 的明度差只有 0.015，纯灰几乎看不出，
+   掺主色后色相变化比明度变化更容易被眼睛捕捉 */
 .git-page--embedded .git-overview {
-  padding: var(--space-2);
+  padding: var(--space-2) var(--space-3);
   border-radius: 0;
-  background: none;
+  background: color-mix(in oklab, var(--color-surface-2) 88%, var(--color-primary));
   border: none;
-  border-bottom: 1px solid var(--color-border);
   gap: var(--space-1);
 }
 
@@ -793,12 +812,13 @@
   display: none;
 }
 
-/* 分组：去卡化，退化成分隔的区块 */
+/* 分组：去卡化，退化成分隔的区块
+   用底色分层代替 border-bottom：分组标题行提亮（surface-2 掺主色），
+   下方内容保持 bg，两段一深一浅即可断开 */
 .git-page--embedded .git-section {
   border-radius: 0;
   background: none;
   border: none;
-  border-bottom: 1px solid var(--color-border);
   margin: 0;
 }
 
@@ -807,8 +827,10 @@
 }
 
 .git-page--embedded .git-section__head {
-  padding: var(--space-2) 0;
-  background: none;
+  /* 左右留 12px：本行有提亮底色，padding 为 0 会让标题与操作按钮压在色块边缘，
+     也对不上下方文件行的 12px 左内距 */
+  padding: var(--space-2) var(--space-3);
+  background: color-mix(in oklab, var(--color-surface-2) 88%, var(--color-primary));
   border-bottom: none;
 }
 
@@ -816,5 +838,13 @@
 .git-page--embedded .git-diff {
   border-radius: var(--radius-sm);
   max-height: 42vh;
+}
+
+/* 提交历史一行四项：dock 极窄时优先保住标题，作者让位到靠 hover 看。
+   （窄到连作者名都放不下时留它反而是半截乱码，不如干脆不显示） */
+@container (max-width: 340px) {
+  .git-commit__author {
+    display: none;
+  }
 }
 
