@@ -70,10 +70,18 @@ public class ScoutService {
 
     /** scout 记忆 id 前缀：FileChatMemoryStore 按 id 分目录，与主会话天然隔离。 */
     static final String MEMORY_ID_PREFIX = "scout-";
+    /** worker（可写档）记忆 id 前缀：同样独立目录，与 scout 也不混。 */
+    static final String WORKER_MEMORY_ID_PREFIX = "worker-";
     /** 摘要字符上限：超限首尾保留（错误信息通常在尾部，与前端 truncateToolOutput 口径一致）。 */
     static final int SUMMARY_MAX_CHARS = 2000;
-    /** 默认并发上限（执行池大小）。 */
+    /** 可写档报告字符上限：worker 要报改动清单 + 验证结果，比只读摘要宽。 */
+    static final int WORKER_REPORT_MAX_CHARS = 4000;
+    /** 默认并发上限（只读档执行池大小）。 */
     static final int DEFAULT_MAX_CONCURRENT = 4;
+    /** 可写档默认并发上限（2026-12-25 师兄拍板 3 路）。 */
+    static final int DEFAULT_WRITABLE_MAX_CONCURRENT = 3;
+    /** 可写档默认单路超时秒（2026-12-25 师兄拍板 500s：写文件 + 跑构建比读文件慢）。 */
+    static final int DEFAULT_WRITABLE_TIMEOUT_SECONDS = 500;
     /** 已完成记录保留上限：超限清最早的，防无界增长。 */
     static final int MAX_FINISHED = 100;
     /** 产物目录：默认 ~/.himate/scout，可用环境变量 HIMATE_SCOUT_DIR 覆盖。 */
@@ -84,6 +92,31 @@ public class ScoutService {
      * 违背 plan §2.1「不给 write_file/edit_file/executeCommand」契约——这里在 schema 层过滤掉。
      */
     static final java.util.Set<String> READONLY_FILE_TOOLS = java.util.Set.of("readFile", "listDir", "grep");
+    /**
+     * 可写档可见的 FileTools 方法白名单：只读三件套 + 三个写工具。
+     * 写工具在 schema 层就给出去——不给才是「有能耐但不使」的假约束。
+     */
+    static final java.util.Set<String> WRITABLE_FILE_TOOLS = java.util.Set.of(
+            "readFile", "listDir", "grep", "writeFile", "editFile", "editFileBatch");
+    /**
+     * 可写档可见的 ShellTools 方法白名单：同步命令 + 后台命令 + 结果查询。
+     * 危险命令仍走 ShellTools 自身的黑名单门与人工确认（memoryId = 主会话 id，门照旧生效）。
+     */
+    static final java.util.Set<String> WRITABLE_SHELL_TOOLS = java.util.Set.of(
+            "executeCommand", "executeCommandBackground", "checkJob");
+
+    /**
+     * 子代理档位。
+     *
+     * <p>{@link #READONLY} 只读侦察（既有）；{@link #WRITABLE} 可写执行档——
+     * 工具面含写文件与本地命令，但确认卡/只读模式门/停止信号仍按主会话判定。
+     */
+    public enum Tier {
+        /** 只读侦察：查代码、读文档、搜网页，不改任何东西。 */
+        READONLY,
+        /** 可写执行：改文件、跑命令并自验。 */
+        WRITABLE
+    }
 
     private final ModelFactory modelFactory;
     private final ModelProfileCatalog profileCatalog;
@@ -119,9 +152,13 @@ public class ScoutService {
             return null;
         }
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"));
-        Path file = dir.resolve("scout-" + stamp + "-" + scoutId.substring(MEMORY_ID_PREFIX.length()) + ".md");
-        String body = "# Scout 侦察原文\n\n- 时间：" + LocalDateTime.now()
-                + "\n- scoutId：" + scoutId + "\n\n## 任务\n\n" + task + "\n\n## 结果\n\n" + summary + "\n";
+        // 文件名前缀跟 id 前缀走（scout-/worker-），后缀剥掉前缀只留 uuid 段
+        String prefix = scoutId.startsWith(WORKER_MEMORY_ID_PREFIX)
+                ? WORKER_MEMORY_ID_PREFIX : MEMORY_ID_PREFIX;
+        Path file = dir.resolve(prefix + stamp + "-" + scoutId.substring(prefix.length()) + ".md");
+        String title = prefix.equals(WORKER_MEMORY_ID_PREFIX) ? "Worker 执行报告" : "Scout 侦察原文";
+        String body = "# " + title + "\n\n- 时间：" + LocalDateTime.now()
+                + "\n- 子代理 id：" + scoutId + "\n\n## 任务\n\n" + task + "\n\n## 结果\n\n" + summary + "\n";
         try {
             Files.writeString(file, body, StandardCharsets.UTF_8);
             return file.toString();
@@ -131,8 +168,10 @@ public class ScoutService {
         }
     }
 
-    /** 在途并发计数。 */
+    /** 在途并发计数（只读档）。 */
     private final AtomicInteger running = new AtomicInteger();
+    /** 在途并发计数（可写档）——与只读档分开算：可写档并发改文件风险更高，闸门独立。 */
+    private final AtomicInteger writableRunning = new AtomicInteger();
     /** 已完成的最近记录（供 status 查询；容量有界）。 */
     private final Map<String, ScoutRun> finished = new ConcurrentHashMap<>();
     /** 执行池：daemon 线程，应用退出即消亡。 */
@@ -141,6 +180,33 @@ public class ScoutService {
         t.setDaemon(true);
         return t;
     });
+    /**
+     * 可写档执行池：与只读档分开，避免可写任务把侦察位占满（反之亦然）。
+     *
+     * <p>池大小按 db 可配上限（16）铺，实际并发闸另算（默认 3）——线程按需创建，
+     * 铺大只是留出余量，避免 db 把闸门调高时撞到池满被拒（那会让「并发上限」形同虚设）。
+     */
+    private final ExecutorService writablePool = Executors.newFixedThreadPool(16, r -> {
+        Thread t = new Thread(r, "subagent-writer");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * 本地命令工具（可写档用）。字段注入：不占构造器参数（保持既有构造点与测试兼容）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.tools.ShellTools shellTools;
+    /**
+     * 对话模式服务（可写档派发前查主会话是否只读档）。字段注入同上。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /**
+     * 工具调用统计（可写档的写操作必须留审计痕迹）。字段注入同上；缺失时不做统计。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.db.LlmUsageStatsStore usageStatsStore;
 
     public ScoutService(ModelFactory modelFactory,
                         ModelProfileCatalog profileCatalog,
@@ -216,6 +282,106 @@ public class ScoutService {
         }
     }
 
+    /**
+     * 派生一路可写执行子智能体并阻塞等结果（PLAN-WRITABLE-SUBAGENT）。
+     *
+     * <p><b>身份语义（与只读档的关键差异）</b>：
+     * <ul>
+     *   <li><b>工具 memoryId = 主会话 sessionId</b>——框架把 @MemoryId 形参当 chatMemoryId，
+     *       而 @ToolMemoryId 注入的就是 chatMemoryId，故工具侧拿到的是主会话 id：
+     *       确认卡挂主会话、只读模式门查主会话、相对路径按主会话项目解析、停止信号可中断。</li>
+     *   <li><b>记忆窗口 id = worker-&lt;uuid&gt;</b>——chatMemoryProvider 是闭包，
+     *       <b>忽略框架传入的 id</b>、自己返回独立记忆窗口：子 agent 的中间过程不进主上下文、
+     *       不落 messages 表。</li>
+     * </ul>
+     *
+     * @param task      执行任务描述（主 agent 写的自然语言）
+     * @param profileId 模型档案 id（null/空 = 跟随默认档案）
+     * @param sessionId 主会话 id（工具侧身份来源；null = 无会话上下文，工具门按无会话放行）
+     * @return 结果记录（status: done/timeout/failed/rejected）
+     */
+    public ScoutRun spawnWritable(String task, String profileId, String sessionId) {
+        // 派发前先查主会话模式：只读档（ask/plan）下派可写子代理必被工具层逐个拦回，
+        // 早拒省一次模型调用 + 一份落空的报告
+        String modeDenial = writableModeDenial(sessionId);
+        if (modeDenial != null) {
+            return new ScoutRun(null, task, "rejected", null, 0, modeDenial, null);
+        }
+        int limit = writableLimit();
+        if (writableRunning.get() >= limit) {
+            return new ScoutRun(null, task, "rejected", null, 0,
+                    "可写子代理并发已达上限 " + limit + "，请等待在途任务完成或合并任务后再派发", null);
+        }
+        String workerId = WORKER_MEMORY_ID_PREFIX + UUID.randomUUID();
+        writableRunning.incrementAndGet();
+        long start = System.currentTimeMillis();
+        try {
+            WorkerAssistant assistant = buildWritableAssistant(profileId, workerId);
+            Callable<String> call = () -> assistant.work(sessionId, task);
+            Future<String> future = writablePool.submit(call);
+            int timeoutSec = writableTimeoutSeconds();
+            String report;
+            try {
+                report = future.get(timeoutSec, TimeUnit.SECONDS);
+            } catch (TimeoutException e) {
+                future.cancel(true);
+                return finish(new ScoutRun(workerId, task, "timeout", null,
+                        System.currentTimeMillis() - start, "可写子代理超时（" + timeoutSec + "s）", null));
+            } catch (ExecutionException e) {
+                Throwable cause = e.getCause() == null ? e : e.getCause();
+                return finish(new ScoutRun(workerId, task, "failed", null,
+                        System.currentTimeMillis() - start, String.valueOf(cause.getMessage()), null));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                future.cancel(true);
+                return finish(new ScoutRun(workerId, task, "failed", null,
+                        System.currentTimeMillis() - start, "被中断", null));
+            }
+            return finish(new ScoutRun(workerId, task, "done", truncateReport(report),
+                    System.currentTimeMillis() - start, null, writeArtifact(workerId, task, report)));
+        } catch (RejectedExecutionException e) {
+            return finish(new ScoutRun(workerId, task, "rejected", null, 0, "执行池已满", null));
+        } finally {
+            writableRunning.decrementAndGet();
+        }
+    }
+
+    /** 可写档并发上限（db 可配，默认 3）。 */
+    int writableLimit() {
+        return tuningSettings.workerMaxConcurrentOrDefault();
+    }
+
+    /** 可写档单路超时秒（db 可配，默认 500）。 */
+    int writableTimeoutSeconds() {
+        return tuningSettings.workerTimeoutSecondsOrDefault();
+    }
+
+    /** 可写档在途数（包内可见供单测）。 */
+    int writableRunningCount() {
+        return writableRunning.get();
+    }
+
+    /**
+     * 测试入口：注入 ShellTools（生产走 Spring 字段注入；单测直接 new 时不经过容器）。
+     */
+    void shellToolsForTest(top.dddpeter.himate.tools.ShellTools tools) {
+        this.shellTools = tools;
+    }
+
+    /**
+     * 主会话处于只读档（ask/plan）时拒绝派发可写子代理。
+     * 无会话上下文（sessionId=null）或模式服务缺失时放行——工具层逐次判定仍生效。
+     */
+    private String writableModeDenial(String sessionId) {
+        if (sessionId == null || sessionId.isBlank() || chatModeService == null) {
+            return null;
+        }
+        if (!chatModeService.readOnly(sessionId)) {
+            return null;
+        }
+        return chatModeService.denial(sessionId, "派发可写子代理（改文件/跑命令）");
+    }
+
     /** 查询一路侦察的状态（scoutId 为 null 或未知时返回 null）。 */
     public ScoutRun statusOf(String scoutId) {
         return scoutId == null ? null : finished.get(scoutId);
@@ -247,10 +413,10 @@ public class ScoutService {
                 finished.keySet().stream().limit(finished.size() - MAX_FINISHED).forEach(finished::remove);
             }
         }
-        // 一次性侦察：产物已落盘、摘要已回主 agent，记忆窗口无复用价值——
-        // 不删则每次派生都留一个 memory/scout-<uuid>.json，磁盘只增不减
+        // 一次性子代理：产物已落盘、报告已回主 agent，记忆窗口无复用价值——
+        // 不删则每次派生都留一个 memory/<scout|worker>-<uuid>.json，磁盘只增不减
         discardMemory(run.scoutId());
-        log.info("scout 完成: id={} status={} duration={}ms", run.scoutId(), run.status(), run.durationMs());
+        log.info("子代理完成: id={} status={} duration={}ms", run.scoutId(), run.status(), run.durationMs());
         return run;
     }
 
@@ -296,6 +462,109 @@ public class ScoutService {
         return ToolService.findTools(fileTools).stream()
                 .filter(t -> READONLY_FILE_TOOLS.contains(t.name()))
                 .toList();
+    }
+
+    /**
+     * 构建可写档 assistant：独立 AiServices 实例，写工具 + 命令工具，独立轮数预算。
+     *
+     * <p><b>身份解耦的落点</b>：{@code chatMemoryProvider} 忽略框架传入的 id
+     * （框架把它当 chatMemoryId，会传主会话 id），闭包内直接返回 workerId 对应的
+     * 独立记忆窗口——于是「工具 memoryId = 主会话 id」与「记忆窗口 = 独立目录」两件事
+     * 各归各位，不需要复制 FileTools/ShellTools。
+     */
+    private WorkerAssistant buildWritableAssistant(String profileId, String workerId) {
+        ModelProfile profile = profileId == null || profileId.isBlank()
+                ? null : profileCatalog.findById(profileId);
+        var builder = AiServices.builder(WorkerAssistant.class)
+                .chatModel(modelFactory.chatModelOf(profile != null ? profile : defaultProfile()))
+                // 闭包忽略入参：框架传主会话 id，这里要 worker 独立记忆窗口
+                .chatMemoryProvider(id -> assistantRegistry.scoutMemoryFor(workerId, profileId));
+        List<Object> tools = new ArrayList<>();
+        WebFetchTools webFetch = webFetchToolsProvider.getIfAvailable();
+        if (webFetch != null) {
+            tools.add(webFetch);
+        }
+        // 写工具走白名单 ToolProvider：整 bean 注入会把 FileTools 里其余方法一并放进来
+        List<AiServiceTool> writableFiles = writableFileTools();
+        ToolProvider fileProvider = request -> ToolProviderResult.builder()
+                .addAll(writableFiles).build();
+        builder.toolProvider(fileProvider);
+        // 本地命令工具（可写档才有）：ShellTools 自身的安全门照旧生效——
+        // 工具 memoryId 是主会话 id，黑名单门/危险命令人工确认/只读模式门查的都是主会话
+        List<AiServiceTool> shellToolsList = writableShellTools();
+        if (!shellToolsList.isEmpty()) {
+            builder.toolProvider(request -> ToolProviderResult.builder()
+                    .addAll(shellToolsList).build());
+        }
+        builder.tools(tools.toArray())
+                .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("worker"));
+        return builder.build();
+    }
+
+    /** 从 FileTools bean 解析出可写档方法（按 {@link #WRITABLE_FILE_TOOLS} 过滤）。 */
+    List<AiServiceTool> writableFileTools() {
+        return ToolService.findTools(fileTools).stream()
+                .filter(t -> WRITABLE_FILE_TOOLS.contains(t.name()))
+                .map(this::withStats)
+                .toList();
+    }
+
+    /**
+     * 从 ShellTools bean 解析出可写档命令方法（按 {@link #WRITABLE_SHELL_TOOLS} 过滤）。
+     * ShellTools bean 缺失时返回空列表（降级：可写档仍能改文件，只是不能跑命令）。
+     */
+    List<AiServiceTool> writableShellTools() {
+        if (shellTools == null) {
+            return List.of();
+        }
+        return ToolService.findTools(shellTools).stream()
+                .filter(t -> WRITABLE_SHELL_TOOLS.contains(t.name()))
+                .map(this::withStats)
+                .toList();
+    }
+
+    /**
+     * 给工具套上调用统计（PLAN-WRITABLE-SUBAGENT §3.7）。
+     *
+     * <p>只读档的 scout 工具面直挂 {@code tools()}、不走 McpFirstToolProvider，
+     * 因此<b>不落 tool_call_stats</b>——只读侦察无副作用，不落可接受。
+     * 可写档不一样：子 agent 改文件、跑命令是<b>有副作用的写操作</b>，
+     * 没有审计痕迹就无法回答「它到底改了什么、跑过什么」。
+     *
+     * <p>统计里的 session_id 取工具的 memoryId（= 主会话 id），因此可写子代理的写操作
+     * 与主会话的写操作落在同一条会话时间线上——查「这个会话都被谁改过」时能看到。
+     */
+    private AiServiceTool withStats(AiServiceTool tool) {
+        if (usageStatsStore == null) {
+            return tool;
+        }
+        try {
+            return tool.toBuilder()
+                    .toolExecutor(new top.dddpeter.himate.config.ToolCallStatsExecutor(
+                            tool.name(), null, tool.toolExecutor(), usageStatsStore))
+                    .build();
+        } catch (RuntimeException e) {
+            // 统计是旁路观测：套不上就原样放行，绝不因审计拖累写操作
+            log.warn("子代理工具统计包装失败（放行）: tool={} {}", tool.name(), e.getMessage());
+            return tool;
+        }
+    }
+
+    /**
+     * 可写档报告截断：超 {@link #WORKER_REPORT_MAX_CHARS} 字符首尾各留一半。
+     * 与只读摘要同一口径（首尾保留——错误信息通常在尾部）。
+     */
+    static String truncateReport(String report) {
+        if (report == null) {
+            return "";
+        }
+        if (report.length() <= WORKER_REPORT_MAX_CHARS) {
+            return report;
+        }
+        int head = WORKER_REPORT_MAX_CHARS / 2;
+        int tail = WORKER_REPORT_MAX_CHARS - head;
+        return report.substring(0, head) + "\n…（中间已截断）\n"
+                + report.substring(report.length() - tail);
     }
 
     private ModelProfile defaultProfile() {

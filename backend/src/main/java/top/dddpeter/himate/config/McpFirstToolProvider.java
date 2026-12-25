@@ -15,6 +15,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -67,6 +68,17 @@ public class McpFirstToolProvider implements ToolProvider {
     /** 工具级超时毫秒（P1-3）：≤0 表示不设超时。 */
     private final long toolTimeoutMs;
 
+    /**
+     * 按工具名的超时覆盖（毫秒）：值为 null/≤0 时不覆盖，用全局 {@link #toolTimeoutMs}。
+     *
+     * <p>存在的理由（PLAN-WRITABLE-SUBAGENT 实机验证）：子代理派生类工具（Task /
+     * spawnReadonlyAgent / spawnWritableAgent）内部自带更长的单路预算
+     * （可写档 500s），而全局工具超时默认 120s——外层先把调用掐断，
+     * 子代理的预算根本用不到（表现为「派子代理必超时」）。
+     * 这是「内层预算 vs 外层包装」的层级问题：外层必须 ≥ 内层，否则内层预算形同虚设。
+     */
+    private final java.util.Map<String, Long> toolTimeoutOverrides;
+
     /** schema 遥测限频：memoryId → 上次汇总时间戳（毫秒）。 */
     private final java.util.concurrent.ConcurrentHashMap<Object, Long> lastSchemaLogAt =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -102,18 +114,28 @@ public class McpFirstToolProvider implements ToolProvider {
     public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
             Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
             LessonObservationRecorder lessonRecorder, HookService hookService, long toolTimeoutMs) {
+        this(manager, builtinToolObjects, protectedBuiltinNames, usageStatsStore, lessonRecorder,
+                hookService, toolTimeoutMs, Map.of());
+    }
+
+    public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
+            Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
+            LessonObservationRecorder lessonRecorder, HookService hookService, long toolTimeoutMs,
+            Map<String, Long> toolTimeoutOverrides) {
         this.manager = manager;
         this.protectedBuiltinNames = Set.copyOf(protectedBuiltinNames);
         this.usageStatsStore = usageStatsStore;
         this.lessonRecorder = lessonRecorder;
         this.toolTimeoutMs = toolTimeoutMs;
         this.hookService = hookService;
+        this.toolTimeoutOverrides = toolTimeoutOverrides == null ? Map.of() : Map.copyOf(toolTimeoutOverrides);
         this.builtinTools = builtinToolObjects.stream()
                 .map(ToolService::findTools)
                 .flatMap(List::stream)
                 .toList();
-        log.info("MCP 优先工具合并器就绪：内置工具 {} 个，保护名单 {}",
-                builtinTools.size(), protectedBuiltinNames.isEmpty() ? "空" : protectedBuiltinNames);
+        log.info("MCP 优先工具合并器就绪：内置工具 {} 个，保护名单 {}，超时覆盖 {} 项",
+                builtinTools.size(), protectedBuiltinNames.isEmpty() ? "空" : protectedBuiltinNames,
+                this.toolTimeoutOverrides.size());
     }
 
     @Override
@@ -246,6 +268,21 @@ public class McpFirstToolProvider implements ToolProvider {
 
     /** P1-3 工具级超时：最内层包一层，超时改写成带换路指引的结构化错误（统计/熔断仍可见）。 */
     private ToolExecutor timed(String name, ToolExecutor raw) {
-        return new ToolTimeoutExecutor(name, raw, toolTimeoutMs);
+        return new ToolTimeoutExecutor(name, raw, timeoutFor(name));
+    }
+
+    /**
+     * 取某工具的超时预算：优先用按名覆盖（子代理派生类工具要留足内层预算），
+     * 否则用全局值。
+     *
+     * <p>覆盖值必须<b>大于</b>全局值才生效——覆盖的本意是「给这个工具更长时间」，
+     * 传更小的值是配置错误，按全局值处理（不静默把工具掐得更短）。
+     */
+    long timeoutFor(String toolName) {
+        Long override = toolTimeoutOverrides.get(toolName);
+        if (override == null || override <= 0 || override <= toolTimeoutMs) {
+            return toolTimeoutMs;
+        }
+        return override;
     }
 }

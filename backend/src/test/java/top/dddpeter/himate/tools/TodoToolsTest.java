@@ -6,7 +6,9 @@ import top.dddpeter.himate.db.TodoStore;
 
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -270,6 +272,58 @@ class TodoToolsTest {
 
             String out = tools.routeTask("[{\"content\":\"优先清单\"}]",
                     "同时带了侦察描述", null, null, null, "s1");
+            assertTrue(out.contains("优先清单"), "todos 非空时走清单语义：" + out);
+            assertEquals(1, tools.currentTodos("s1").size());
+        } finally {
+            deleteRecursively(tempDir);
+        }
+    }
+
+    /**
+     * 可写档（general-purpose）在无子代理能力时应给出降级提示，不炸回合、不动清单。
+     * 提示语须点明可写档与 todoWrite 两个出口。
+     */
+    @Test
+    void Task可写档无能力时降级不炸回合() {
+        TodoTools tools = new TodoTools(null, json);
+        String out = tools.routeTask(null, "把 Foo.java 改成新实现并跑测试",
+                null, null, null, "general-purpose", "s1");
+        assertTrue(out.contains("todoWrite"), "应给出清单工具的替代指引：" + out);
+        assertTrue(out.contains("未执行"), "应明确未执行：" + out);
+    }
+
+    /** 未知 subagent_type 不得被当成可写档——默认最保守（猜错时给只读能力）。 */
+    @Test
+    void Task未知档位不误判为可写档() {
+        assertAll(
+                () -> assertFalse(TodoTools.isWritableTier("Explore")),
+                () -> assertFalse(TodoTools.isWritableTier("explore")),
+                () -> assertFalse(TodoTools.isWritableTier("Plan")),
+                () -> assertFalse(TodoTools.isWritableTier(null)),
+                () -> assertFalse(TodoTools.isWritableTier("")),
+                () -> assertFalse(TodoTools.isWritableTier("   ")),
+                () -> assertFalse(TodoTools.isWritableTier("随便")),
+                () -> assertTrue(TodoTools.isWritableTier("general-purpose")),
+                () -> assertTrue(TodoTools.isWritableTier("general_purpose")),
+                () -> assertTrue(TodoTools.isWritableTier("generalPurpose")),
+                () -> assertTrue(TodoTools.isWritableTier("worker")),
+                () -> assertTrue(TodoTools.isWritableTier("GENERAL-PURPOSE")));
+    }
+
+    /** 带 subagent_type 的分流：todos 非空时仍然优先走清单语义，不因档位而改道。 */
+    @Test
+    void Task清单语义优先于可写档() throws Exception {
+        java.nio.file.Path tempDir = java.nio.file.Files.createTempDirectory("todo-alias-writable");
+        try {
+            var ds = new org.springframework.jdbc.datasource.SimpleDriverDataSource(
+                    new org.sqlite.JDBC(), "jdbc:sqlite:" + tempDir.resolve("t.db"));
+            var jdbc = new org.springframework.jdbc.core.JdbcTemplate(ds);
+            top.dddpeter.himate.db.DbConfig.initSchema(jdbc);
+            var store = new TodoStore(jdbc, new org.springframework.jdbc.datasource.DataSourceTransactionManager(ds));
+            TodoTools tools = new TodoTools(store, json);
+
+            String out = tools.routeTask("[{\"content\":\"优先清单\"}]",
+                    "同时带了执行描述", null, null, null, "general-purpose", "s1");
             assertTrue(out.contains("优先清单"), "todos 非空时走清单语义：" + out);
             assertEquals(1, tools.currentTodos("s1").size());
         } finally {

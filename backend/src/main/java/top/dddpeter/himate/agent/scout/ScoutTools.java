@@ -2,6 +2,7 @@ package top.dddpeter.himate.agent.scout;
 
 import dev.langchain4j.agent.tool.P;
 import dev.langchain4j.agent.tool.Tool;
+import dev.langchain4j.agent.tool.ToolMemoryId;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
@@ -51,5 +52,41 @@ public class ScoutTools {
         }
         return "侦察未完成（status=" + run.status() + "）："
                 + (run.error() == null ? "无附加信息" : run.error());
+    }
+
+    /**
+     * 可写档结果渲染（静态，供 Task 兼容工具复用）。
+     *
+     * <p>与只读档分开口径：可写档的产物是「改了什么 + 验证结果」，
+     * 措辞上要明确告诉主 agent 事情已经落地了（可写档真的改了文件）。
+     */
+    public static String formatWorker(ScoutService.ScoutRun run) {
+        if ("done".equals(run.status())) {
+            return "执行子代理完成（" + run.scoutId() + "，耗时 " + (run.durationMs() / 1000) + "s）：\n"
+                    + run.summary()
+                    + (run.artifactPath() == null ? "" : "\n（完整报告：" + run.artifactPath() + "）");
+        }
+        return "执行子代理未完成（status=" + run.status() + "）："
+                + (run.error() == null ? "无附加信息" : run.error());
+    }
+
+    /**
+     * 派生一路可写执行子智能体（PLAN-WRITABLE-SUBAGENT）。
+     *
+     * <p>与 {@link #spawnReadonlyAgent} 平级：只读档收集信息，可写档改文件、跑命令并自验。
+     * 写操作走主会话既有的确认与模式门（子代理不绕过审批）。
+     */
+    @Tool("派生一个可写执行子智能体完成独立的多步实现任务（改文件、跑命令、自验），"
+            + "返回执行报告（做了什么 + 验证结果）。适合把「改一批文件并跑测试」这类"
+            + "会塞满主上下文的活儿从主对话剥离。子智能体有写权限，会弹确认卡等用户拍板；"
+            + "在只读模式（ask/plan）下会被拒绝。")
+    public String spawnWritableAgent(
+            @P(value = "执行任务描述：要改什么、去哪改、怎么验证", name = "task", required = true) String task,
+            @P(value = "子代理用的模型档案 id，留空跟随默认档案",
+                    name = "profileId", required = false) String profileId,
+            @ToolMemoryId Object memoryId) {
+        log.info("spawnWritableAgent: task={}", task == null ? "" : task.substring(0, Math.min(120, task.length())));
+        String sessionId = memoryId == null ? null : memoryId.toString();
+        return formatWorker(scoutService.spawnWritable(task, profileId, sessionId));
     }
 }

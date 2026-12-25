@@ -662,7 +662,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 HallucinatedToolRecovery.registerKnownNames(chatToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
                         MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault()))
+                tuningSettings.toolTimeoutMsOrDefault(),
+                        tuningSettings.subagentToolTimeoutOverrides()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
             }
@@ -672,7 +673,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 HallucinatedToolRecovery.registerKnownNames(researchToolNames);
                 builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
                         MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault()))
+                tuningSettings.toolTimeoutMsOrDefault(),
+                        tuningSettings.subagentToolTimeoutOverrides()))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -696,7 +698,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             HallucinatedToolRecovery.registerKnownNames(researchToolNames);
             builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
                         MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault()))
+                tuningSettings.toolTimeoutMsOrDefault(),
+                        tuningSettings.subagentToolTimeoutOverrides()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -709,7 +712,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             HallucinatedToolRecovery.registerKnownNames(chatToolNames);
             builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
                         MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault()))
+                tuningSettings.toolTimeoutMsOrDefault(),
+                        tuningSettings.subagentToolTimeoutOverrides()))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"));
         }

@@ -106,47 +106,81 @@ public class TodoTools {
      */
     @Tool(name = "Task", value = "任务工具，按入参形态自动分流到两种语义：\n"
             + "① 维护当前会话的任务清单：传 todos（完整 JSON 数组字符串，语义与 todoWrite 完全相同）\n"
-            + "② 派生只读侦察子智能体：传 description/prompt/query 描述要查什么"
-            + "（等价 spawnReadonlyAgent，子智能体只有读类工具）")
+            + "② 派生子智能体：传 description/prompt/query 描述要做什么，"
+            + "并用 subagent_type 选档位——general-purpose 可改文件、跑命令（适合实现类任务）；"
+            + "Explore 或不传 = 只读侦察（适合查代码、读文档、搜网页）")
     public String taskAlias(
             @P(value = "完整任务清单 JSON 数组字符串（走清单语义时传）；格式同 todoWrite 的 todos 参数",
                 name = "todos", required = false) String todosJson,
-            @P(value = "侦察任务的一句话描述（走子代理语义时传）",
+            @P(value = "子代理任务的一句话描述（走子代理语义时传）",
                 name = "description", required = false) String description,
-            @P(value = "侦察任务的详细指令（走子代理语义时传，可与 description 同传）",
+            @P(value = "子代理任务的详细指令（走子代理语义时传，可与 description 同传）",
                 name = "prompt", required = false) String prompt,
-            @P(value = "侦察任务的详细指令（走子代理语义时传）",
+            @P(value = "子代理任务的详细指令（走子代理语义时传）",
                 name = "query", required = false) String query,
-            @P(value = "侦察用的模型档案 id（走子代理语义时传，留空跟随默认档案）",
+            @P(value = "子代理用的模型档案 id（走子代理语义时传，留空跟随默认档案）",
                 name = "profileId", required = false) String profileId,
-            @P(value = "子代理类型（走子代理语义时传；本实现只有只读侦察一种，收下但不区分）",
+            @P(value = "子代理类型（走子代理语义时传）：general-purpose=可写档（改文件、跑命令）；"
+                + "Explore=只读侦察档（默认）；其他值按只读处理",
                 name = "subagent_type", required = false) String subagentType,
             @P(value = "回复语言偏好（走子代理语义时传；本实现未细分语言，收下但不区分）",
                 name = "response_language", required = false) String responseLanguage,
             @ToolMemoryId Object memoryId) {
-        return routeTask(todosJson, description, prompt, query, profileId, memoryId);
+        return routeTask(todosJson, description, prompt, query, profileId, subagentType, memoryId);
     }
 
     /**
-     * Task 分流实现（包内可见，便于单测）：先看清单语义，再看侦察语义，都不像就回用法提示。
+     * Task 分流实现（包内可见，便于单测）：先看清单语义，再看子代理语义，都不像就回用法提示。
+     *
+     * <p>子代理语义下再按 {@code subagent_type} 分档（PLAN-WRITABLE-SUBAGENT）：
+     * 可写档（general-purpose/worker）派生能改文件跑命令的执行子代理；
+     * 其余（含空值）走只读侦察档——保持既有默认行为不变。
      */
     String routeTask(String todosJson, String description, String prompt, String query,
                      String profileId, Object memoryId) {
+        return routeTask(todosJson, description, prompt, query, profileId, null, memoryId);
+    }
+
+    /** 带 subagent_type 的 Task 分流（供模型走子代理语义时按档位派发）。 */
+    String routeTask(String todosJson, String description, String prompt, String query,
+                     String profileId, String subagentType, Object memoryId) {
         if (todosJson != null && !todosJson.isBlank()) {
             return todoWrite(todosJson, memoryId);
         }
         String task = joinTaskText(description, prompt, query);
         if (task.isBlank()) {
             return "Task 需要二选一：① todos=完整任务清单 JSON 数组（维护会话清单）"
-                    + " ② description/prompt/query=侦察任务描述（派生只读侦察子智能体）。"
+                    + " ② description/prompt/query=子代理任务描述（派生子智能体）。"
                     + "本次未带可用参数，未执行任何操作。";
         }
         ScoutService scout = this.scoutService;
         if (scout == null) {
-            return "Task 收到侦察任务，但本实例未启用侦察能力（ScoutService 缺失），未执行。"
+            return "Task 收到子代理任务（侦察档或执行档），但本实例未启用子代理能力"
+                    + "（ScoutService 缺失），未执行。"
                     + "如要维护任务清单，请改用 todoWrite 传 todos 参数。";
         }
+        if (isWritableTier(subagentType)) {
+            String sessionId = memoryId == null ? null : memoryId.toString();
+            return ScoutTools.formatWorker(scout.spawnWritable(task, profileId, sessionId));
+        }
         return ScoutTools.format(scout.spawn(task, profileId));
+    }
+
+    /**
+     * 是否为可写档 subagent_type（PLAN-WRITABLE-SUBAGENT）。
+     *
+     * <p>对齐 Claude Code 的类型名：{@code general-purpose} 是可写档（All tools），
+     * {@code Explore} 是只读档。额外接受 {@code worker} 作为本项目自造档的别名。
+     * 未知类型一律回落只读档——<b>默认最保守</b>：猜错类型时给只读能力，
+     * 好过误给写能力。
+     */
+    static boolean isWritableTier(String subagentType) {
+        if (subagentType == null || subagentType.isBlank()) {
+            return false;
+        }
+        String t = subagentType.strip().toLowerCase(Locale.ROOT);
+        return "general-purpose".equals(t) || "general_purpose".equals(t)
+                || "generalpurpose".equals(t) || "worker".equals(t);
     }
 
     /** 侦察任务正文拼接：description/prompt/query 去空后按序拼接（模型常同时给摘要与详述）。 */

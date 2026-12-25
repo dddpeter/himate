@@ -95,6 +95,9 @@ public class AgentTuningSettings {
         this.scoutRoundTrips = parseInt(store.getConfig(KEY_TOOL_SCOUT_ROUND_TRIPS), 1, 999);
         this.scoutMaxConcurrent = parseInt(store.getConfig(KEY_SCOUT_MAX_CONCURRENT), 1, 16);
         this.scoutTimeoutSeconds = parseInt(store.getConfig(KEY_SCOUT_TIMEOUT_SECONDS), 10, 3600);
+        this.workerRoundTrips = parseInt(store.getConfig(KEY_TOOL_WORKER_ROUND_TRIPS), 1, 999);
+        this.workerMaxConcurrent = parseInt(store.getConfig(KEY_WORKER_MAX_CONCURRENT), 1, 16);
+        this.workerTimeoutSeconds = parseInt(store.getConfig(KEY_WORKER_TIMEOUT_SECONDS), 10, 3600);
         this.toolTimeoutMs = parseInt(store.getConfig(KEY_TOOL_TIMEOUT_MS), 1000, 3_600_000);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
@@ -204,6 +207,9 @@ public class AgentTuningSettings {
         if ("scout".equalsIgnoreCase(family)) {
             return roundTripsForScout();
         }
+        if ("worker".equalsIgnoreCase(family)) {
+            return roundTripsForWorker();
+        }
         if ("research".equalsIgnoreCase(family)) {
             Integer v = researchRoundTrips;
             return v != null ? v : envResearchRoundTrips;
@@ -234,10 +240,19 @@ public class AgentTuningSettings {
     public static final String KEY_SCOUT_MAX_CONCURRENT = "agent.scout.max-concurrent";
     /** scout 单路超时秒（db 键；空 = 用默认 180）。 */
     public static final String KEY_SCOUT_TIMEOUT_SECONDS = "agent.scout.timeout-seconds";
+    /** 可写子代理并发上限（db 键；空 = 用默认 3）。 */
+    public static final String KEY_WORKER_MAX_CONCURRENT = "agent.worker.max-concurrent";
+    /** 可写子代理单路超时秒（db 键；空 = 用默认 500）。 */
+    public static final String KEY_WORKER_TIMEOUT_SECONDS = "agent.worker.timeout-seconds";
+    /** 可写子代理工具轮数预算（db 键；空 = 用默认 60）。 */
+    public static final String KEY_TOOL_WORKER_ROUND_TRIPS = "agent.tool.worker-round-trips";
 
     private volatile Integer scoutRoundTrips;
     private volatile Integer scoutMaxConcurrent;
     private volatile Integer scoutTimeoutSeconds;
+    private volatile Integer workerMaxConcurrent;
+    private volatile Integer workerTimeoutSeconds;
+    private volatile Integer workerRoundTrips;
     private volatile Integer toolTimeoutMs;
 
     /** scout 工具轮数预算：独立于主链路（侦察任务窄而深，40 轮足够）。 */
@@ -256,12 +271,59 @@ public class AgentTuningSettings {
         return v != null ? Math.max(10, v) : 180;
     }
 
+    // ==================== 可写子代理（PLAN-WRITABLE-SUBAGENT） ====================
+
+    /**
+     * 可写子代理并发上限（db 可配；默认 3）。
+     *
+     * <p>与只读档分开计数：可写档并发改文件/跑命令，风险比只读侦察高一档，
+     * 且两者不该互相挤占执行位（可写任务排队时仍应能派只读侦察）。
+     */
+    public int workerMaxConcurrentOrDefault() {
+        Integer v = workerMaxConcurrent;
+        return v != null ? Math.max(1, v) : 3;
+    }
+
+    /**
+     * 可写子代理单路超时秒（db 可配；默认 500）。
+     *
+     * <p>比只读档（180s）宽：可写档典型动作是「改代码 + 跑构建/测试」，
+     * 180s 常常不够跑完一次全量构建就被砍，产出半截报告反而更坑。
+     */
+    public int workerTimeoutSecondsOrDefault() {
+        Integer v = workerTimeoutSeconds;
+        return v != null ? Math.max(10, v) : 500;
+    }
+
+    /** 可写子代理工具轮数预算（独立于主链路；默认 60——比只读档宽，任务本身更碎）。 */
+    public int roundTripsForWorker() {
+        Integer v = workerRoundTrips;
+        return v != null ? v : 60;
+    }
+
     /** 工具级超时毫秒（db 键 agent.tool.timeout-ms；空 = 默认 120000）。 */
     public static final String KEY_TOOL_TIMEOUT_MS = "agent.tool.timeout-ms";
 
     public int toolTimeoutMsOrDefault() {
         Integer v = toolTimeoutMs;
         return v != null ? Math.max(1000, v) : 120_000;
+    }
+
+    /**
+     * 子代理派生类工具的超时覆盖（毫秒，按工具名）。
+     *
+     * <p>为什么需要：全局工具超时默认 120s，而子代理工具内部自带更长的单路预算
+     * （可写档 500s、只读档 180s）。外层包装若比内层短，子代理的预算根本用不到——
+     * 表现为「派子代理必超时」，且内层任务其实还在跑，白烧钱。
+     * 因此外层必须 ≥ 内层：可写档给 500s+余量，只读档给 180s+余量。
+     */
+    public java.util.Map<String, Long> subagentToolTimeoutOverrides() {
+        long writable = (workerTimeoutSecondsOrDefault() + 60L) * 1000L;
+        long readonly = (scoutTimeoutSecondsOrDefault() + 60L) * 1000L;
+        return java.util.Map.of(
+                "spawnWritableAgent", writable,
+                "spawnReadonlyAgent", readonly,
+                "Task", writable);
     }
 
     // ==================== 采样惩罚（frequency/presence penalty，pi/agentscope 同款采样预防） ====================
