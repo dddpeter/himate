@@ -28,10 +28,10 @@ import java.util.Map;
  *   <li>{@code POST /git/push}——推送当前分支。</li>
  * </ul>
  *
- * <p><b>为什么面板可以写而 Agent 工具要弹确认卡</b>：Agent 的 {@code gitCommit} 是模型自主发起、
- * 人不在环里，所以必须弹确认；面板是用户看到文件清单与提交信息后亲手点按钮。同一件事不需要
- * 同一个人确认两次。<b>但硬拒条件一条不少</b>：敏感文件（凭证/密钥）、超 5MB 大文件、二进制、
- * 空暂存区，以及路径穿越——全在 {@link GitPanelService} 里拦。
+ * <p><b>面板与 Agent 工具同口径免确认（2026-12-25 定案）</b>：Agent 的 {@code gitCommit} 与面板
+ * 的提交按钮都不再弹确认卡——面板的「按钮即确认闸」，工具侧靠提示词纪律与可回退性（本地提交可
+ * revert、推送可回退）约束。<b>但硬拒条件一条不少</b>：敏感文件（凭证/密钥）、超 5MB 大文件、
+ * 二进制、空暂存区，以及路径穿越——全在 {@link GitPanelService} 里拦。
  *
  * <p>鉴权由 {@code LocalOnlyFilter}（回环来源）与 JWT 过滤器统一承担，与其它 controller 一致。
  */

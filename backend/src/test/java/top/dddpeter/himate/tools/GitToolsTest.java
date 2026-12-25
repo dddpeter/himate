@@ -20,7 +20,6 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -41,7 +40,7 @@ class GitToolsTest {
     @BeforeEach
     void setUp() throws Exception {
         props = props(true, "auto");
-        tools = new GitTools(settings(props), new SubprocessEnv(), confirmService());
+        tools = new GitTools(settings(props), new SubprocessEnv());
         repo = tempDir.resolve("repo");
         Files.createDirectories(repo);
         git(repo, "init", "-q", "-b", "main");
@@ -55,7 +54,7 @@ class GitToolsTest {
     @Test
     void gateBlocksWhenToolDisabled() throws Exception {
         ShellProperties off = props(false, "auto");
-        GitTools disabled = new GitTools(settings(off), new SubprocessEnv(), confirmService());
+        GitTools disabled = new GitTools(settings(off), new SubprocessEnv());
         String out = disabled.gitStatus(repo.toString(), null, null, "s1");
         assertTrue(out.contains("本地工具能力未开启"), out);
     }
@@ -63,7 +62,7 @@ class GitToolsTest {
     @Test
     void gateBlocksWhenModeIsOff() throws Exception {
         ShellProperties off = props(true, "off");
-        GitTools disabled = new GitTools(settings(off), new SubprocessEnv(), confirmService());
+        GitTools disabled = new GitTools(settings(off), new SubprocessEnv());
         String out = disabled.gitStatus(repo.toString(), null, null, "s1");
         assertTrue(out.contains("本地工具能力未开启"), out);
     }
@@ -83,7 +82,7 @@ class GitToolsTest {
             props.setCwd(plain.toString());
             ShellSettings wide = new ShellSettings(memoryStore(), emptyProjects(), props, storagePaths());
             wide.setDirs(List.of(tempDir.toString(), plain.toString()));
-            GitTools wideTools = new GitTools(wide, new SubprocessEnv(), confirmService());
+            GitTools wideTools = new GitTools(wide, new SubprocessEnv());
             String out = wideTools.gitStatus(plain.toString(), null, null, "s1");
             assertTrue(out.startsWith("不是 git 仓库"), out);
         } finally {
@@ -420,30 +419,6 @@ class GitToolsTest {
     }
 
     @Test
-    void commitRejectedWhenUserDenies() throws Exception {
-        commitFile("a.txt", "1\n", "init");
-        write(repo.resolve("b.txt"), "b\n");
-        String before = gitOut(repo, "rev-parse", "HEAD").strip();
-
-        confirmApproved = false;
-        String out = tools.gitCommit("feat: denied", "b.txt", repo.toString(), "s1");
-
-        assertTrue(out.contains("用户未允许"), out);
-        assertEquals(before, gitOut(repo, "rev-parse", "HEAD").strip(), "拒绝后不得产生提交");
-    }
-
-    @Test
-    void commitConfirmationShowsMessageAndFileList() throws Exception {
-        commitFile("a.txt", "1\n", "init");
-        write(repo.resolve("b.txt"), "b\n");
-
-        tools.gitCommit("fix(tools): 修正超时", "b.txt", repo.toString(), "s1");
-
-        assertTrue(lastConfirmDescription.contains("fix(tools): 修正超时"), lastConfirmDescription);
-        assertTrue(lastConfirmDescription.contains("b.txt"), lastConfirmDescription);
-    }
-
-    @Test
     void commitRejectsSensitivePath() throws Exception {
         commitFile("a.txt", "1\n", "init");
         write(repo.resolve("id_rsa"), "key\n");
@@ -550,11 +525,10 @@ class GitToolsTest {
     void pushDoesNotNeedConfirmation() throws Exception {
         initBareRemote();
         commitFile("a.txt", "1\n", "init");
-        lastConfirmDescription = null;
 
-        tools.gitPush(null, repo.toString(), "s1");
+        String out = tools.gitPush(null, repo.toString(), "s1");
 
-        assertNull(lastConfirmDescription, "push 免确认，不该弹确认卡: " + lastConfirmDescription);
+        assertTrue(out.startsWith("已推送"), "push 免确认直接执行: " + out);
     }
 
     @Test
@@ -590,7 +564,7 @@ class GitToolsTest {
     @Test
     void pushIsGatedWhenToolDisabled() throws Exception {
         ShellProperties off = props(false, "auto");
-        GitTools disabled = new GitTools(settings(off), new SubprocessEnv(), confirmService());
+        GitTools disabled = new GitTools(settings(off), new SubprocessEnv());
         String out = disabled.gitPush(null, repo.toString(), "s1");
         assertTrue(out.contains("本地工具能力未开启"), out);
     }
@@ -665,41 +639,6 @@ class GitToolsTest {
         s.setDirs(List.of(tempDir.toString()));
         return s;
     }
-
-    /**
-     * 自动放行的确认服务桩：确认卡的真实交互由 ShellConfirmServiceTest 覆盖，
-     * 这里只关心“提交前确实问了一次”与“拒绝时真的不提交”。
-     */
-    private ShellConfirmService confirmService() {
-        return new ShellConfirmService(null) {
-            @Override
-            public boolean hasGrant(String sessionId, String grantKey) {
-                return false;
-            }
-
-            @Override
-            public boolean roundAllowAll(String sessionId) {
-                return false;
-            }
-
-            @Override
-            public String request(String sessionId, String command, String description, String kind,
-                                  String grantKey) {
-                lastConfirmDescription = description;
-                return super.request(sessionId, command, description, kind, null);
-            }
-
-            @Override
-            public boolean await(String id, long timeoutSeconds) {
-                return confirmApproved;
-            }
-        };
-    }
-
-    /** 最近一次确认请求的描述（断言确认卡里包含提交信息与文件清单）。 */
-    private String lastConfirmDescription;
-    /** 确认结果开关。 */
-    private boolean confirmApproved = true;
 
     private JdbcTemplate jdbc() throws Exception {
         SimpleDriverDataSource ds = new SimpleDriverDataSource();

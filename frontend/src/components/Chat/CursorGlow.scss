@@ -1,0 +1,119 @@
+/* ============================================================
+ * 跟随光标的环境光斑（CursorGlow）
+ *
+ * 两个伪元素，同一坐标（--glow-x / --glow-y，像素值由 JS 写入）驱动：
+ *   ① ::before —— 柔和径向光斑本体，跟随光标整团移动
+ *   ② ::after  —— 边缘局部提亮：只在光标附近的边框留下亮线
+ *
+ * ②的做法（关键）：四条 2px 细带各占一层 background，每层的
+ * background-size 只覆盖一条边、background-position 贴到该边，层内用径向渐变
+ * 以光标坐标为圆心 —— 光标靠近哪条边，那条边在对应位置就亮一段，其余透明。
+ * 不用 box-shadow / border-image（那是整圈一起亮），也不用 mask-composite
+ * （多值 mask 的 Chrome/Safari 语义差异是坑），纯 background 分层最稳。
+ *
+ * 层级：z-index 55 —— 必须高于 .sidebar(50)、.sidebar__flyout/.move-menu(41)、
+ * .chat-header(30) 才能在整个 app 内部（含侧栏、浮层）看到光斑；必须低于
+ * FileDock(60)/PromptTemplates(61)/scenes(70) 与各类对话框(200/220/1000/9999)，
+ * 避免糊住面板与弹窗内容。
+ * pointer-events: none —— 纯装饰，不吃点击也不挡 hover。
+ * ============================================================ */
+.cursor-glow {
+  position: fixed;
+  inset: 0;
+  z-index: 55;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 260ms ease;
+  --glow-x: 50%;
+  --glow-y: 50%;
+  /* 光斑半径：跟着视口走，窄窗口不至于糊满屏 */
+  --glow-r: clamp(180px, 26vw, 360px);
+  /* 边框提亮的色带厚度 */
+  --glow-edge: 2px;
+}
+
+.cursor-glow--on {
+  opacity: 1;
+}
+
+/* ① 柔和径向光斑本体 */
+.cursor-glow::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  /* 多段色标本身就是柔和衰减，不需要 filter:blur——全屏元素加 filter 会强制整层
+     离屏合成，指针每帧移动都重算，代价与收益不成比例 */
+  background: radial-gradient(
+    circle var(--glow-r) at var(--glow-x) var(--glow-y),
+    color-mix(in oklab, var(--color-primary) 12%, transparent) 0%,
+    color-mix(in oklab, var(--color-primary) 8%, transparent) 22%,
+    color-mix(in oklab, var(--color-primary) 3%, transparent) 48%,
+    transparent 72%
+  );
+}
+
+/*
+ * ② 边缘局部提亮：四条边带，每层径向渐变圆心锚在光标位置。
+ * 顺序：上 / 下 / 左 / 右（background 多值层从前往后叠，四层互不重叠，顺序无副作用）。
+ */
+.cursor-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image:
+    /* 上边：圆心贴顶边（层内 y=2px） */
+    radial-gradient(circle var(--glow-r) at var(--glow-x) 2px,
+      color-mix(in oklab, var(--color-primary) 74%, transparent) 0%,
+      color-mix(in oklab, var(--color-primary) 30%, transparent) 34%,
+      transparent 62%),
+    /* 下边：圆心贴底边 */
+    radial-gradient(circle var(--glow-r) at var(--glow-x) calc(100% - 2px),
+      color-mix(in oklab, var(--color-primary) 74%, transparent) 0%,
+      color-mix(in oklab, var(--color-primary) 30%, transparent) 34%,
+      transparent 62%),
+    /* 左边：圆心贴左边（层内 x=2px） */
+    radial-gradient(circle var(--glow-r) at 2px var(--glow-y),
+      color-mix(in oklab, var(--color-primary) 74%, transparent) 0%,
+      color-mix(in oklab, var(--color-primary) 30%, transparent) 34%,
+      transparent 62%),
+    /* 右边：圆心贴右边 */
+    radial-gradient(circle var(--glow-r) at calc(100% - 2px) var(--glow-y),
+      color-mix(in oklab, var(--color-primary) 74%, transparent) 0%,
+      color-mix(in oklab, var(--color-primary) 30%, transparent) 34%,
+      transparent 62%);
+  background-size:
+    100% var(--glow-edge),
+    100% var(--glow-edge),
+    var(--glow-edge) 100%,
+    var(--glow-edge) 100%;
+  background-position:
+    0 0,
+    0 100%,
+    0 0,
+    100% 0;
+  background-repeat: no-repeat;
+}
+
+/* 高对比主题下主色偏亮：收敛浓度，避免糊白内容与过曝边框 */
+@media (prefers-contrast: more) {
+  .cursor-glow::before {
+    opacity: 0.6;
+  }
+  .cursor-glow::after {
+    opacity: 0.55;
+  }
+}
+
+/* 系统要求减弱动效：整层不显示（JS 侧同步不挂监听，双保险） */
+@media (prefers-reduced-motion: reduce) {
+  .cursor-glow {
+    display: none;
+  }
+}
+
+/* 触摸设备没有常驻光标：不显示（避免点按后残留到最后位置） */
+@media (hover: none) {
+  .cursor-glow {
+    display: none;
+  }
+}

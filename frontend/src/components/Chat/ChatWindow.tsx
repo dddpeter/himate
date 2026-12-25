@@ -23,6 +23,7 @@ import { PromptTemplateDialogs } from './PromptTemplates'
 import FileDock from './FileDock'
 import TerminalPanel from './TerminalPanel'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
+import CursorGlow from './CursorGlow'
 import PanelErrorBoundary from './PanelErrorBoundary'
 import { openDockView, openFilePreview, usePreviewStore } from '../../stores/previewStore'
 import { useSSE } from '../../hooks/useSSE'
@@ -378,6 +379,8 @@ export default function ChatWindow() {
 
   return (
     <div className="app-layout">
+      {/* 跟随光标的环境光斑（纯装饰层，fixed + pointer-events:none，不吃点击） */}
+      <CursorGlow />
       {isNarrow && !collapsed && (
         <div className="sidebar-backdrop" onClick={() => setCollapsed(true)} />
       )}

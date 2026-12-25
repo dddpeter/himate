@@ -35,7 +35,8 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li>总闸跟随 {@link ShellSettings#enabled()}，不设 Git 专属开关；</li>
  *   <li>仓库校验走 {@code rev-parse --show-toplevel}，以 toplevel 为 cwd，避免在上级目录扫全盘；</li>
  *   <li>允许目录复用 {@link ShellSettings#resolveCwd(String, String)}；</li>
- *   <li>只有 {@code gitCommit} 弹确认卡（唯一产生提交历史的动作）；stage/push 按定案免确认；</li>
+ *   <li>commit/push 均免确认（2026-12-25 定案）：与 GitPanelService「按钮即确认闸」同口径，
+ *       硬拒条件（敏感文件/大文件/二进制/空暂存区）保留；</li>
  *   <li>敏感文件（凭证/密钥类）在 stage 与 commit 都硬拒；</li>
  *   <li>{@code --force} / {@code --hard} / {@code --amend} 不进参数面。</li>
  * </ul>
@@ -63,14 +64,12 @@ public class GitTools {
 
     private final ShellSettings settings;
     private final SubprocessEnv subprocessEnv;
-    private final ShellConfirmService confirmService;
     /** 仓库级互斥锁（key=toplevel 绝对路径）：stage 与 commit 都会改真实索引。 */
     private final ConcurrentHashMap<String, ReentrantLock> repolocks = new ConcurrentHashMap<>();
 
-    public GitTools(ShellSettings settings, SubprocessEnv subprocessEnv, ShellConfirmService confirmService) {
+    public GitTools(ShellSettings settings, SubprocessEnv subprocessEnv) {
         this.settings = settings;
         this.subprocessEnv = subprocessEnv;
-        this.confirmService = confirmService;
     }
 
     // ==================== 写 ====================
@@ -127,7 +126,7 @@ public class GitTools {
             + "（内部用隔离索引，用户自己 git add 过的东西不会被带走，也不会被清掉）。"
             + "提交后自动把真实索引里这些路径的暂存状态清掉（未暂存的改动保持未暂存）。\n"
             + "【通道 B】不传 paths：提交当前暂存区（先 gitStage 挑选后的内容），暂存区为空则拒绝。\n"
-            + "提交前会弹确认卡给用户看提交信息与文件清单；**本轮全部放行**是危险面的最后一道人工闸。\n"
+            + "免确认直接提交（2026-12-25 定案，与 Git 面板同口径）；"
             + "会自动排除敏感文件（.env / 密钥 / 凭证类）与超过 5MB 的文件。")
     public String gitCommit(
             @P(value = "提交信息（中文 conventional commits，如 \"fix(tools): 修正超时强杀\"）",
@@ -157,16 +156,12 @@ public class GitTools {
             ReentrantLock lock = lockOf(repo);
             lock.lock();
             try {
-                // 先把要提交的内容和文件清单算出来，供确认卡展示；两通道探测口径不同
+                // 预检（原确认卡展示用，现只作硬拒口径）：空暂存区/无变更/大文件/二进制在提交前拦下
                 String plan = pathspecs.length > 0
                         ? previewByPaths(repo, pathspecs)
                         : previewStaged(repo);
                 if (plan.startsWith(REJECT_PREFIX)) {
                     return plan.substring(REJECT_PREFIX.length());
-                }
-                String confirmDenied = confirmCommit(memoryId, commitMessage, plan);
-                if (confirmDenied != null) {
-                    return confirmDenied;
                 }
                 return pathspecs.length > 0
                         ? commitByPaths(repo, commitMessage, pathspecs)
@@ -421,9 +416,6 @@ public class GitTools {
     /** 预览被拒时用这个前缀标记「不是预览内容，而是拒绝原因」。 */
     private static final String REJECT_PREFIX = "\u0000REJECT\u0000";
 
-    /** 确认卡描述里展示的文件清单上限：太多刷屏反而看不清重点。 */
-    private static final int CONFIRM_FILE_LIST_LIMIT = 30;
-
     private ReentrantLock lockOf(Repo repo) {
         return repolocks.computeIfAbsent(repo.toplevel().toString(), k -> new ReentrantLock());
     }
@@ -446,8 +438,8 @@ public class GitTools {
     }
 
     /**
-     * 通道 A 预览：用隔离索引算出「如果只提交这些 paths 会包含哪些文件、多少改动」。
-     * 同时把硬拒条件（无变更/大文件/二进制）提前讲明，避免用户点了确认再失败。
+     * 通道 A 预检：用隔离索引算出「如果只提交这些 paths 会包含哪些文件、多少改动」。
+     * 同时把硬拒条件（无变更/大文件/二进制）提前拦下，避免提交到一半才失败。
      */
     private String previewByPaths(Repo repo, String[] pathspecs) throws IOException, InterruptedException {
         Path indexFile = isolatedIndex(repo, pathspecs, true);
@@ -458,7 +450,11 @@ public class GitTools {
         }
     }
 
-    /** 通道 B 预览：真实暂存区相对 HEAD 的差异；为空则拒。 */
+    /**
+     * 通道 B 预检：真实暂存区相对 HEAD 的差异；为空则拒。
+     * （确认卡移除后预检仍保留：commitStaged/commitByPaths 依赖同一套硬拒口径，
+     * 空暂存区在入口即报错并给出两条出路，而不是让 git 命令裸失败。）
+     */
     private String previewStaged(Repo repo) throws IOException, InterruptedException {
         CmdResult result = exec(repo, List.of("diff", "--cached", "--name-status"), LOCAL_TIMEOUT_SECONDS);
         String out = result.stdout().strip();
@@ -719,48 +715,6 @@ public class GitTools {
         CmdResult result = exec(repo, List.of("show", "--stat", "--oneline", "-n", "1"),
                 LOCAL_TIMEOUT_SECONDS);
         return result.exitCode() == 0 ? result.stdout().strip() : "";
-    }
-
-    /**
-     * 弹确认卡：提交是唯一产生历史的动作，用户必须看见提交信息与文件清单。
-     * 与 FileTools 同款会话级 grantKey——同会话批准过一次同类提交后免重复弹卡。
-     */
-    private String confirmCommit(Object memoryId, String message, String plan) {
-        String sid = memoryId == null ? null : memoryId.toString();
-        String description = "git 提交：" + message + "\n" + trimForConfirm(plan);
-        String grantKey = "git_commit:" + (memoryId == null ? "" : memoryId) + ":" + message;
-        if (confirmService.hasGrant(sid, grantKey)) {
-            log.debug("git 提交免重复确认: session={} message={}", sid, message);
-            return null;
-        }
-        if (confirmService.roundAllowAll(sid)) {
-            String autoId = confirmService.request(sid, description, description, "git_commit", grantKey);
-            confirmService.settle(autoId, true);
-            log.info("git 提交自动放行（本轮全部放行）: session={} message={}", sid, message);
-            return null;
-        }
-        String id = confirmService.request(sid, description, description, "git_commit", grantKey);
-        int timeout = 60;
-        boolean approved = confirmService.await(id, timeout);
-        if (!approved) {
-            return "用户未允许这次提交（" + message + "）。不要换别的方式达成同一件事，"
-                    + "本轮内也不要重试；请向用户说明并等待指示。";
-        }
-        return null;
-    }
-
-    /** 确认卡描述截断：文件多时只列前 N 行 + 总数。 */
-    private static String trimForConfirm(String plan) {
-        String[] lines = plan.split("\n");
-        if (lines.length <= CONFIRM_FILE_LIST_LIMIT) {
-            return plan;
-        }
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < CONFIRM_FILE_LIST_LIMIT; i++) {
-            sb.append(lines[i]).append('\n');
-        }
-        sb.append("…（共 ").append(lines.length).append(" 行，已截断）");
-        return sb.toString();
     }
 
     // ==================== 内部：仓库与执行 ====================

@@ -25,8 +25,8 @@ import java.util.concurrent.TimeUnit;
  * <p><b>读</b>：工作区状态、提交历史、单文件 diff，都是结构化 JSON。
  *
  * <p><b>写</b>：{@link #stage} / {@link #commit} / {@link #push} 三条通道，由用户在界面模态窗口里
- * 亲手触发。<b>为什么不弹确认卡</b>：Agent 的 {@code gitCommit} 要确认是因为模型自主发起、人不在环里；
- * 面板那条路的「按钮」就是确认闸，同一件事不该让同一个人确认两次。但硬拒条件一条不少——
+ * 亲手触发。<b>为什么不弹确认卡</b>：面板那条路的「按钮」就是确认闸；Agent 侧的
+ * {@code gitCommit} 也已同口径免确认（2026-12-25 定案）。但硬拒条件一条不少——
  * 敏感文件、超 5MB、二进制、空暂存区、路径穿越都在这里拦。
  *
  * <p>为什么不直接复用 {@code GitTools}：那是个 1093 行的 LangChain4j 工具类，方法签名带
@@ -274,10 +274,10 @@ public class GitPanelService {
     /**
      * 提交暂存区。
      *
-     * <p><b>确认闸在哪</b>：Agent 的 {@code gitCommit} 弹确认卡是因为模型自主决定提交、人不在环里。
-     * 面板这条路是用户在模态窗口里看到文件清单与提交信息后亲手点的提交按钮——按钮就是确认闸，
-     * 再叠一层确认卡只是让同一个人点两次。所以这里不再弹卡，但保留全部硬拒条件：
-     * 敏感文件、大文件、二进制、空暂存区。
+     * <p><b>确认口径（2026-12-25 定案）</b>：面板与 Agent 工具的 {@code gitCommit} 均免确认——
+     * 面板的提交按钮就是确认闸（用户看到文件清单与提交信息后亲手点），工具侧靠提示词纪律与
+     * 可回退性（本地提交可 revert）约束。这里保留全部硬拒条件：敏感文件、大文件、二进制、
+     * 空暂存区。
      */
     public Map<String, Object> commit(String path, String sessionId, String message) {
         String gate = gate();

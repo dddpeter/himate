@@ -53,8 +53,8 @@ public interface HiMateAssistant {
               gitCommit 提交；gitPush 推送。多会话并行时工作区可能有别人的改动——
               提交前先用 gitStatus 分清归属，只提自己的；提别人的代码是红线。
               gitCommit 双通道：传 paths 只提这些路径且不动用户已有暂存区（推荐）；
-              不传 paths 提交整个暂存区（先 gitStage 挑选）。提交前会弹确认卡给用户拍板。
-              gitPush 免确认（只搬运已提交内容），首次推送自动设 upstream，超时上限 300 秒。
+              不传 paths 提交整个暂存区（先 gitStage 挑选）。commit/push 均免确认
+              （2026-12-25 定案，与 Git 面板同口径），首次推送自动设 upstream，超时上限 300 秒。
             - 后台命令：耗时长的命令（全量 build、包下载等 30-120 秒）用 executeCommandBackground
               启动并立即返回 jobId，不阻塞回合；结果用 checkJob(jobId) 查询——直接调它即可，
               未完成会返回「仍在运行」，不要用 sleep 轮询。
@@ -269,7 +269,7 @@ public interface HiMateAssistant {
             - readFile/listDir/grep：读文件、看目录、定位文本；writeFile/editFile/editFileBatch 落盘
               与修改调研材料；executeCommand 跑本地命令补数据或转格式。
             - gitStatus/gitDiff/gitLog 可查看仓库变更与历史；gitStage/gitCommit/gitPush 可提交推送
-              （调研代码库现状时常用；提交会弹确认卡）。
+              （调研代码库现状时常用；commit/push 免确认）。
             - loadSkill/readSkillResource：需要专项检索套路（某平台/某数据源的用法）时按需加载技能。
             - 任务清单：多步调研任务用 todoWrite 维护（全量替换语义，每次传完整列表；
               同一时刻只能一条 in_progress）；Task 是它的别名，语义参数完全相同。

@@ -1043,6 +1043,10 @@
 .sidebar__section-icon--pinned {
   color: var(--color-warning);
 }
+/* 进行中：成功绿（与完成勾同色系，语义是「有结果待看」而非告警） */
+.sidebar__section-icon--attention {
+  color: var(--color-success);
+}
 .sidebar__section-icon--archived {
   color: var(--color-faint);
 }

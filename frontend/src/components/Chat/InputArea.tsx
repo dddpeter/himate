@@ -309,8 +309,7 @@ export default function InputArea() {
     return () => { cancelled = true }
   }, [slashQuery])
 
-  /** 执行一条斜杠命令的客户端动作（新命令只需后端目录加条目 + 这里加一个 case）。 */
-  const runSlashCommand = (c: SlashCommand) => {
+  /** 执行一条斜杠命令的客户端动作（新命令只需后端目录加条目 + 这里加一个 case）。 */  const runSlashCommand = (c: SlashCommand) => {
     setText('')
     setSlashOpen(false)
     textareaRef.current?.focus()

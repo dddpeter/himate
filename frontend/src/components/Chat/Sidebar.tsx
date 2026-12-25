@@ -4,6 +4,7 @@ import { useChatStore, getSessionMessageStats, visibleActiveStreams, type Sessio
 import { useUiStore, SIDEBAR_WIDTH_MAX, SIDEBAR_WIDTH_MIN } from '../../stores/uiStore'
 import { health, fetchAppVersion, compactSession, type ProjectDto, getConfig, putConfig } from '../../api/client'
 import { sortSessionsByCreated } from '../../utils/sessionOrder'
+import { attentionSessionIds, hidesAttentionFromGroups } from './attentionGroup'
 import ProjectDialog from './ProjectDialog'
 import AboutDialog from './AboutDialog'
 import './Sidebar.scss';
@@ -273,6 +274,12 @@ const Icon = {
   Hourglass: () => (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <path d="M5 22h14" /><path d="M5 2h14" /><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22" /><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2" />
+    </svg>
+  ),
+  /** 活动脉冲（lucide activity）：侧栏「进行中」分区头——运行中/待看的会话聚合 */
+  Activity: () => (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M22 12h-4l-3 9L9 3l-3 9H2" />
     </svg>
   ),
   /** 地球：联网 */
@@ -712,6 +719,8 @@ const PINNED_ID = '__pinned__'
 const ARCHIVED_ID = '__archived__'
 /** 已归档项目分组在折叠集合中的哨兵 id（同上） */
 const ARCHIVED_PROJECTS_ID = '__archived_projects__'
+/** 「进行中」分区在折叠集合中的哨兵 id（同上）：运行中 + 完成未读的会话单独成组 */
+const ATTENTION_ID = '__attention__'
 /** 飞书渠道会话分区在折叠集合中的哨兵 id（来源会话单独成组） */
 const FEISHU_ID = '__feishu__'
 /** A2A 会话分区在折叠集合中的哨兵 id（同上） */
@@ -883,6 +892,45 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
     ...visibleActiveStreams({ activeStreams, dismissedStreams }).map((s) => s.sessionId),
   ])
 
+  // ---- 「进行中」分区（2026-12-25）----
+  // 用户口径（原话）：显示正在运行、或完成后没有点击的会话；完成的会话后来被点进去了，
+  // 要等 active 离开该会话才移出分组——点进那一刻不移出（正在看的行从组里消失会让人
+  // 以为会话丢了）。
+  // 成员 = 运行中 ∪ 完成未读，全部推导，只保留一个「看过并离开」的集合：
+  //   运行中                    → 必在组内（正在跑就是要看）
+  //   完成 且 未「看过并离开」   → 在组内
+  //   会话重新跑起来            → 清其「看过并离开」记录（下一轮完成还能再进组）
+  const [attentionLeft, setAttentionLeft] = useState<Set<string>>(() => new Set())
+  const prevActiveRef = useRef<string | null>(null)
+  // 离开检测：sessionId 从 A 变 B 时，把 A 记为「看过并离开」。
+  // 用 effect 而非渲染期写 ref——StrictMode 下渲染可能被丢弃/重放，副作用必须留在 effect。
+  useEffect(() => {
+    const prev = prevActiveRef.current
+    prevActiveRef.current = sessionId
+    if (!prev || prev === sessionId) return
+    setAttentionLeft((p) => (p.has(prev) ? p : new Set(p).add(prev)))
+  }, [sessionId])
+  // 会话重新 live：清掉「看过并离开」，否则它跑完这一轮也进不了组。
+  // 同时剪掉已不在列表里的 id——否则长跑进程里这个集合只增不减（每个会话最多一条）。
+  const liveKey = [...liveSessionIds].sort().join(',')
+  const sessionIdKey = sessions.map((s) => s.id).join(',')
+  useEffect(() => {
+    setAttentionLeft((p) => {
+      if (p.size === 0) return p
+      const known = new Set(sessionIdKey ? sessionIdKey.split(',') : [])
+      const liveNow = new Set(liveKey ? liveKey.split(',') : [])
+      let next: Set<string> | null = null
+      for (const id of p) {
+        // 会话已删除/归档出列表，或重新跑起来了：都该从记录里移除
+        if (!known.has(id) || liveNow.has(id)) {
+          next = next ?? new Set(p)
+          next.delete(id)
+        }
+      }
+      return next ?? p
+    })
+  }, [liveKey, sessionIdKey])
+
   // 完成勾 = 「完成且未看过」标记（评审 2026-12-08 定稿语义）：会话从 live 变非 live
   // 即显示成功勾，看过后即消，没看过就一直留着（未读完成信息不丢）。隐去触发器：
   // ① 完成时正在查看 → 留 4 秒（完成反馈需要被注意到）再消；
@@ -911,6 +959,24 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
     if (dismissedDone.current.has(id)) continue
     doneSessionIds.add(id)
   }
+  /**
+   * 「本轮已跑完」的事实集合（与上面的完成勾不同，这里不看是否已被看过）：
+   * 勾的集合含「切进去即消」语义，若拿它算分区成员，点进会话那一刻就会被移出分组——
+   * 与「点进去后要等 active 离开才移出」正好相反。分区成员只认事实 + 离开记录。
+   */
+  const finishedIds = new Set<string>()
+  for (const id of recentlyLive.current) {
+    if (liveSessionIds.has(id)) continue
+    finishedIds.add(id)
+  }
+  /** 「进行中」分区成员：运行中 ∪ 完成未读（看过并离开的已排除、置顶的不进） */
+  const attentionIds = new Set(attentionSessionIds({
+    liveIds: liveSessionIds,
+    doneIds: finishedIds,
+    leftIds: attentionLeft,
+    sessions,
+    pinnedOnly: true,
+  }))
 
   // 勾的隐去定时器：完成时正在查看 → 4s 后隐去（计时锚定首次出现，集合抖动不重置时钟）；
   // 切进已勾会话 → effect 因 sessionId 变化重跑，switchedIn 分支立即隐去
@@ -1051,12 +1117,20 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
   for (const s of sortedSessions) (s.archived ? archivedSessions : visibleSessions).push(s)
   /** 置顶分区：只在置顶区出现一次（从原分组移出），顺序同源（创建日期倒序） */
   const pinnedSessions = visibleSessions.filter((s) => s.pinned)
+  /** 「进行中」分区：运行中 + 完成未读；非置顶才进（置顶已有常驻入口，不重复占两处）。
+   *  分区折叠时这些会话回落到各自原分组——否则折叠一下会话就从列表里消失，等于藏东西 */
+  /** 「进行中」分区折叠态：成员是否从原分组隐去依赖它，故须先于分桶声明 */
+  const attentionCollapsed = collapsedProjects.has(ATTENTION_ID)
+  const attentionSessions = visibleSessions.filter((s) => attentionIds.has(s.id) && !s.pinned)
+  const hideAttentionFromGroups = hidesAttentionFromGroups(attentionSessions.length, attentionCollapsed)
   const byProject = new Map<string, SessionMeta[]>()
   const ungrouped: SessionMeta[] = []
   const feishuSessions: SessionMeta[] = []
   const a2aSessions: SessionMeta[] = []
   for (const s of visibleSessions) {
     if (s.pinned) continue
+    // 已进「进行中」分区的不再进下方分组：同一会话两处出现会让人分不清哪个是主入口
+    if (hideAttentionFromGroups && attentionIds.has(s.id)) continue
     if (s.projectId && projects.some((p) => p.id === s.projectId)) {
       const list = byProject.get(s.projectId!) ?? []
       list.push(s)
@@ -1518,6 +1592,30 @@ export default function Sidebar({ collapsed, rail, onExpand, resizable = false }
               </button>
             )}
           </div>
+
+          {/* 进行中分区（2026-12-25）：运行中 + 完成未读的会话聚合到顶部，静置于此不干扰
+              下方项目/未分组的创建时间排序；点进去看过并离开后自动移出 */}
+          {!searchActive && attentionSessions.length > 0 && (
+            <div className="sidebar__attention">
+              <button
+                type="button"
+                className="sidebar__section-bar"
+                data-tip={attentionCollapsed ? '展开' : '折叠'}
+                aria-expanded={!attentionCollapsed}
+                onClick={() => toggleProjectCollapse(ATTENTION_ID)}
+              >
+                <span className="sidebar__nav-title">
+                  <span className="sidebar__section-icon sidebar__section-icon--attention" aria-hidden="true"><Icon.Activity /></span>
+                  进行中
+                  <span className="sidebar__section-count">{attentionSessions.length}</span>
+                </span>
+                <span className={`sidebar__project-chevron ${attentionCollapsed ? '' : 'sidebar__project-chevron--open'}`}>
+                  <Icon.Chevron />
+                </span>
+              </button>
+              {!attentionCollapsed && attentionSessions.map(renderSession)}
+            </div>
+          )}
 
           {/* 置顶分区（搜索态不参与：平铺结果里置顶会话自然在列）——全量渲染不做
               「最近 N 条 + 更早会话」切分：置顶本身就是要常驻可见 */}
