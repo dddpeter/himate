@@ -234,6 +234,13 @@ public class ScoutService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.hooks.HookService hookService;
 
+    /**
+     * 子代理过程事件桥工厂（PLAN-SUBAGENT-VISUAL）：把子代理的 turns 与工具调用
+     * 转发到主会话 SSE，前端渲染成独立折叠组。缺失时不做转发（照旧只落库审计）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.service.SubagentEventBridgeFactory bridgeFactory;
+
     public ScoutService(ModelFactory modelFactory,
                         ModelProfileCatalog profileCatalog,
                         AgentTuningSettings tuningSettings,
@@ -269,6 +276,15 @@ public class ScoutService {
      * @return 结果记录（status: done/timeout/failed/rejected）
      */
     public ScoutRun spawn(String task, String profileId) {
+        return spawn(task, profileId, null);
+    }
+
+    /**
+     * 派生只读侦察（带主会话 id，用于过程事件转发）。
+     *
+     * @param sessionId 主会话 id；null 时不做 SSE 转发（只落库审计）
+     */
+    public ScoutRun spawn(String task, String profileId, String sessionId) {
         int limit = tuningSettings.scoutMaxConcurrentOrDefault();
         if (!admit(limit)) {
             return new ScoutRun(null, task, "rejected", null, 0,
@@ -277,8 +293,12 @@ public class ScoutService {
         String scoutId = MEMORY_ID_PREFIX + UUID.randomUUID();
         running.incrementAndGet();
         long start = System.currentTimeMillis();
+        // 事件桥在此建（而非 buildAssistant 内）：终态事件要在 finish 时发，得拿得到引用
+        var bridge = bridgeFactory == null ? null
+                : bridgeFactory.bridgeFor(sessionId, scoutId,
+                        top.dddpeter.himate.service.SubagentEventBridge.TIER_SCOUT);
         try {
-            ScoutAssistant assistant = buildAssistant(profileId);
+            ScoutAssistant assistant = buildAssistant(profileId, scoutId, bridge);
             Callable<String> call = () -> assistant.scout(scoutId, task);
             Future<String> future = pool.submit(call);
             int timeoutSec = tuningSettings.scoutTimeoutSecondsOrDefault();
@@ -287,22 +307,22 @@ public class ScoutService {
                 summary = future.get(timeoutSec, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
                 future.cancel(true);
-                return finish(new ScoutRun(scoutId, task, "timeout", null,
+                return finish(bridge, new ScoutRun(scoutId, task, "timeout", null,
                         System.currentTimeMillis() - start, "侦察超时（" + timeoutSec + "s）", null));
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause() == null ? e : e.getCause();
-                return finish(new ScoutRun(scoutId, task, "failed", null,
+                return finish(bridge, new ScoutRun(scoutId, task, "failed", null,
                         System.currentTimeMillis() - start, String.valueOf(cause.getMessage()), null));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 future.cancel(true);
-                return finish(new ScoutRun(scoutId, task, "failed", null,
+                return finish(bridge, new ScoutRun(scoutId, task, "failed", null,
                         System.currentTimeMillis() - start, "被中断", null));
             }
-            return finish(new ScoutRun(scoutId, task, "done", truncateSummary(summary),
+            return finish(bridge, new ScoutRun(scoutId, task, "done", truncateSummary(summary),
                     System.currentTimeMillis() - start, null, writeArtifact(scoutId, task, summary)));
         } catch (RejectedExecutionException e) {
-            return finish(new ScoutRun(scoutId, task, "rejected", null, 0, "执行池已满", null));
+            return finish(bridge, new ScoutRun(scoutId, task, "rejected", null, 0, "执行池已满", null));
         } finally {
             running.decrementAndGet();
         }
@@ -341,8 +361,12 @@ public class ScoutService {
         String workerId = WORKER_MEMORY_ID_PREFIX + UUID.randomUUID();
         writableRunning.incrementAndGet();
         long start = System.currentTimeMillis();
+        // 事件桥在此建：终态事件要在收尾时发，得拿得到引用
+        var bridge = bridgeFactory == null ? null
+                : bridgeFactory.bridgeFor(sessionId, workerId,
+                        top.dddpeter.himate.service.SubagentEventBridge.TIER_WORKER);
         try {
-            WorkerAssistant assistant = buildWritableAssistant(profileId, workerId);
+            WorkerAssistant assistant = buildWritableAssistant(profileId, workerId, bridge);
             Callable<String> call = () -> assistant.work(sessionId, task);
             Future<String> future = writablePool.submit(call);
             int timeoutSec = writableTimeoutSeconds();
@@ -351,7 +375,7 @@ public class ScoutService {
                 report = future.get(timeoutSec, TimeUnit.SECONDS);
             } catch (TimeoutException e) {
                 cancelWorker(workerId, future);
-                return finish(new ScoutRun(workerId, task, "timeout", null,
+                return finish(bridge, new ScoutRun(workerId, task, "timeout", null,
                         System.currentTimeMillis() - start, "可写子代理超时（" + timeoutSec + "s）", null));
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause() == null ? e : e.getCause();
@@ -359,22 +383,22 @@ public class ScoutService {
                 // 但到了子代理这里被 Future.get 包成 ExecutionException——穿透机制失效。
                 // 不单列的话，主模型拿到的只是「失败：工具重复调用…」文本，分不清死循环与普通失败。
                 if (isLoopAborted(cause)) {
-                    return finish(new ScoutRun(workerId, task, "loop_aborted", null,
+                    return finish(bridge, new ScoutRun(workerId, task, "loop_aborted", null,
                             System.currentTimeMillis() - start,
                             "子代理工具重复调用死循环，已熔断终止（" + cause.getMessage() + "）", null));
                 }
-                return finish(new ScoutRun(workerId, task, "failed", null,
+                return finish(bridge, new ScoutRun(workerId, task, "failed", null,
                         System.currentTimeMillis() - start, String.valueOf(cause.getMessage()), null));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 cancelWorker(workerId, future);
-                return finish(new ScoutRun(workerId, task, "failed", null,
+                return finish(bridge, new ScoutRun(workerId, task, "failed", null,
                         System.currentTimeMillis() - start, "被中断", null));
             }
-            return finish(new ScoutRun(workerId, task, "done", truncateReport(report),
+            return finish(bridge, new ScoutRun(workerId, task, "done", truncateReport(report),
                     System.currentTimeMillis() - start, null, writeArtifact(workerId, task, report)));
         } catch (RejectedExecutionException e) {
-            return finish(new ScoutRun(workerId, task, "rejected", null, 0, "执行池已满", null));
+            return finish(bridge, new ScoutRun(workerId, task, "rejected", null, 0, "执行池已满", null));
         } finally {
             writableRunning.decrementAndGet();
         }
@@ -518,6 +542,23 @@ public class ScoutService {
         return run;
     }
 
+    /**
+     * 收尾：先发子代理终态事件（前端折叠组切到终态），再走常规收尾。
+     *
+     * <p>事件在常规收尾<b>之前</b>发：常规收尾会删记忆窗口，若顺序反了，
+     * 终态事件发出时子代理已被判定结束，用户看不到「完成」只看到「运行中」。
+     */
+    private ScoutRun finish(top.dddpeter.himate.service.SubagentEventBridge bridge, ScoutRun run) {
+        if (bridge != null) {
+            try {
+                bridge.finalEvent(run.status());
+            } catch (Exception e) {
+                log.warn("子代理终态事件发送失败（忽略）: id={} {}", run.scoutId(), e.getMessage());
+            }
+        }
+        return finish(run);
+    }
+
     /** 清理 scout 记忆（内存窗口 + 磁盘文件）；失败不影响 scout 结果。 */
     private void discardMemory(String scoutId) {
         if (scoutId == null) {
@@ -535,10 +576,23 @@ public class ScoutService {
      * 记忆由 {@link AssistantRegistry#scoutMemoryFor} 按 scoutId 建（与主会话分目录）。
      */
     private ScoutAssistant buildAssistant(String profileId) {
+        return buildAssistant(profileId, null, null);
+    }
+    /**
+     * 构建 scout assistant：独立 AiServices 实例，只读工具面，独立轮数预算。
+     *
+     * <p>{@code sessionId} 非空时挂子代理过程事件桥（PLAN-SUBAGENT-VISUAL）——
+     * turns 与只读工具调用转发到主会话 SSE，前端渲染成独立折叠组。
+     */
+    private ScoutAssistant buildAssistant(String profileId, String scoutId,
+                                          top.dddpeter.himate.service.SubagentEventBridge bridge) {
         ModelProfile profile = profileId == null || profileId.isBlank()
                 ? null : profileCatalog.findById(profileId);
         var builder = AiServices.builder(ScoutAssistant.class)
-                .chatModel(modelFactory.chatModelOf(profile != null ? profile : defaultProfile()))
+                .chatModel(bridge == null
+                        ? modelFactory.chatModelOf(profile != null ? profile : defaultProfile())
+                        : modelFactory.chatModelWith(profile != null ? profile : defaultProfile(),
+                                List.of(bridge.turnListener())))
                 .chatMemoryProvider(id -> assistantRegistry.scoutMemoryFor(id.toString(), profileId));
         List<Object> tools = new ArrayList<>();
         WebFetchTools webFetch = webFetchToolsProvider.getIfAvailable();
@@ -546,7 +600,7 @@ public class ScoutService {
             tools.add(webFetch);
         }
         // FileTools 走白名单 ToolProvider 而非整 bean 注入：写类工具在 schema 层就不出现
-        List<AiServiceTool> readonlyFiles = readonlyFileTools();
+        List<AiServiceTool> readonlyFiles = readonlyFileTools(bridge);
         ToolProvider readonlyFileProvider = request -> ToolProviderResult.builder()
                 .addAll(readonlyFiles).build();
         builder.tools(tools.toArray())
@@ -557,9 +611,31 @@ public class ScoutService {
 
     /** 从 FileTools bean 解析出只读方法（按 {@link #READONLY_FILE_TOOLS} 过滤）。 */
     List<AiServiceTool> readonlyFileTools() {
+        return readonlyFileTools(null);
+    }
+
+    /** 带事件桥的重载：只读工具调用也转发到主会话 SSE（PLAN-SUBAGENT-VISUAL）。 */
+    List<AiServiceTool> readonlyFileTools(top.dddpeter.himate.service.SubagentEventBridge bridge) {
         return ToolService.findTools(fileTools).stream()
                 .filter(t -> READONLY_FILE_TOOLS.contains(t.name()))
+                .map(t -> withForward(t, bridge))
                 .toList();
+    }
+
+    /**
+     * 只给工具面套 SSE 转发（不加 Hook/守卫/统计——只读档无写操作，也不过主链路的策略闸）。
+     */
+    private AiServiceTool withForward(AiServiceTool tool,
+                                      top.dddpeter.himate.service.SubagentEventBridge bridge) {
+        if (bridge == null) {
+            return tool;
+        }
+        try {
+            return tool.toBuilder().toolExecutor(bridge.forward(tool.toolExecutor())).build();
+        } catch (RuntimeException e) {
+            log.warn("只读工具事件转发包装失败（放行）: tool={} {}", tool.name(), e.getMessage());
+            return tool;
+        }
     }
 
     /**
@@ -570,11 +646,16 @@ public class ScoutService {
      * 独立记忆窗口——于是「工具 memoryId = 主会话 id」与「记忆窗口 = 独立目录」两件事
      * 各归各位，不需要复制 FileTools/ShellTools。
      */
-    private WorkerAssistant buildWritableAssistant(String profileId, String workerId) {
+    private WorkerAssistant buildWritableAssistant(String profileId, String workerId,
+                                                   top.dddpeter.himate.service.SubagentEventBridge bridge) {
         ModelProfile profile = profileId == null || profileId.isBlank()
                 ? null : profileCatalog.findById(profileId);
         var builder = AiServices.builder(WorkerAssistant.class)
-                .chatModel(modelFactory.chatModelOf(profile != null ? profile : defaultProfile()))
+                // 带轮次监听器的模型：每轮模型输出转发出去（子代理的「turns」）
+                .chatModel(bridge == null
+                        ? modelFactory.chatModelOf(profile != null ? profile : defaultProfile())
+                        : modelFactory.chatModelWith(profile != null ? profile : defaultProfile(),
+                                List.of(bridge.turnListener())))
                 // 闭包忽略入参：框架传主会话 id，这里要 worker 独立记忆窗口
                 .chatMemoryProvider(id -> assistantRegistry.scoutMemoryFor(workerId, profileId));
         List<Object> tools = new ArrayList<>();
@@ -584,13 +665,13 @@ public class ScoutService {
         }
         // 写工具走白名单 ToolProvider：整 bean 注入会把 FileTools 里其余方法一并放进来。
         // 带 workerId 构建：工具面据此套幽灵守卫（派发方超时后子代理下一次工具调用即自杀）
-        List<AiServiceTool> writableFiles = writableFileTools(workerId);
+        List<AiServiceTool> writableFiles = writableFileTools(workerId, bridge);
         ToolProvider fileProvider = request -> ToolProviderResult.builder()
                 .addAll(writableFiles).build();
         builder.toolProvider(fileProvider);
         // 本地命令工具（可写档才有）：ShellTools 自身的安全门照旧生效——
         // 工具 memoryId 是主会话 id，黑名单门/危险命令人工确认/只读模式门查的都是主会话
-        List<AiServiceTool> shellToolsList = writableShellTools(workerId);
+        List<AiServiceTool> shellToolsList = writableShellTools(workerId, bridge);
         if (!shellToolsList.isEmpty()) {
             builder.toolProvider(request -> ToolProviderResult.builder()
                     .addAll(shellToolsList).build());
@@ -607,9 +688,15 @@ public class ScoutService {
 
     /** 带 workerId 的重载：工具面套幽灵守卫（B1）+ Hook 闸与熔断（B4）+ 统计。 */
     List<AiServiceTool> writableFileTools(String workerId) {
+        return writableFileTools(workerId, null);
+    }
+
+    /** 带 workerId + 事件桥的重载：额外套 SSE 转发（PLAN-SUBAGENT-VISUAL）。 */
+    List<AiServiceTool> writableFileTools(String workerId,
+                                           top.dddpeter.himate.service.SubagentEventBridge bridge) {
         return ToolService.findTools(fileTools).stream()
                 .filter(t -> WRITABLE_FILE_TOOLS.contains(t.name()))
-                .map(t -> withGuards(t, workerId))
+                .map(t -> withGuards(t, workerId, bridge))
                 .toList();
     }
 
@@ -622,20 +709,28 @@ public class ScoutService {
     }
 
     List<AiServiceTool> writableShellTools(String workerId) {
+        return writableShellTools(workerId, null);
+    }
+
+    /** 带 workerId + 事件桥的重载：额外套 SSE 转发（PLAN-SUBAGENT-VISUAL）。 */
+    List<AiServiceTool> writableShellTools(String workerId,
+                                            top.dddpeter.himate.service.SubagentEventBridge bridge) {
         if (shellTools == null) {
             return List.of();
         }
         return ToolService.findTools(shellTools).stream()
                 .filter(t -> WRITABLE_SHELL_TOOLS.contains(t.name()))
-                .map(t -> withGuards(t, workerId))
+                .map(t -> withGuards(t, workerId, bridge))
                 .toList();
     }
 
     /**
-     * 可写档工具面的统一包装（外→内）：Hook 策略闸 → 幽灵守卫 → 重复调用熔断 → 统计。
+     * 可写档工具面的统一包装（外→内）：SSE 转发 → Hook 闸 → 幽灵守卫 → 重复调用熔断 → 统计。
      *
      * <p>与主链路 {@code McpFirstToolProvider.wrapBuiltin} 同口径，少一层都留缺口：
      * <ul>
+     *   <li><b>SSE 转发</b>（PLAN-SUBAGENT-VISUAL）：子代理的工具调用转发到主会话流，
+     *       前端渲染成独立折叠组；无活动流时不挂（照旧只落库审计）；</li>
      *   <li><b>Hook 闸</b>（B4）：用户配的 PreToolUse 策略（如「禁止写 .env」）必须对子代理生效，
      *       否则可写档成了绕过策略闸的后门；</li>
      *   <li><b>幽灵守卫</b>（B1）：派发方超时/中断后，子代理下一次工具调用即自杀——
@@ -645,13 +740,17 @@ public class ScoutService {
      * </ul>
      * 统计在熔断内层：被熔断拦截的调用不产生真实执行，不计数。
      */
-    private AiServiceTool withGuards(AiServiceTool tool, String workerId) {
+    private AiServiceTool withGuards(AiServiceTool tool, String workerId,
+                                      top.dddpeter.himate.service.SubagentEventBridge bridge) {
         ToolExecutor inner = withStats(tool).toolExecutor();
         inner = new ToolRepetitionGuard(inner);
         if (workerId != null) {
             inner = new WorkerStopGuard(workerId, this, inner);
         }
         inner = HookToolExecutor.over(hookService, inner);
+        if (bridge != null) {
+            inner = bridge.forward(inner);
+        }
         try {
             return tool.toBuilder().toolExecutor(inner).build();
         } catch (RuntimeException e) {

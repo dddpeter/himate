@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import type { ChatRequest, CompactionNotice, ConfirmRequest, InterjectionTicket, LessonCandidate, Message, TodoBatch, ToolCall, TurnSegment } from '../types'
+import type { ChatRequest, CompactionNotice, ConfirmRequest, InterjectionTicket, LessonCandidate, Message, SubagentRun, TodoBatch, ToolCall, TurnSegment } from '../types'
 import { splitThink } from '../utils/splitThink'
 import {
   archiveProject as archiveProjectApi,
@@ -385,9 +385,10 @@ interface ChatState {
   /** 按 id 摘掉一个时间线段：旁白直播段在流收尾时移除（此时该段实为最终回答正文，
    *  留在气泡渲染即可）。不单独落盘——所有调用点紧随 updateMessage 持久化。 */
   removeTimelineSegment: (messageId: string, segId: string, targetSessionId?: string) => void
+  /** 写入子代理过程明细（PLAN-SUBAGENT-VISUAL）：按子代理 id 合并 turns/tools。 */
+  upsertSubagent: (messageId: string, run: SubagentRun, targetSessionId?: string) => void
   /** 回复时间线追加思考增量：末段是 thinking 就追加文本，否则新起一段（两条思考通道共用） */
-  appendTimelineThinking: (messageId: string, delta: string, targetSessionId?: string) => void
-  /** 合并写入消息的已加载技能名（去重；skill 事件与 loadSkill 工具调用时写入） */
+  appendTimelineThinking: (messageId: string, delta: string, targetSessionId?: string) => void  /** 合并写入消息的已加载技能名（去重；skill 事件与 loadSkill 工具调用时写入） */
   mergeSkillsLoaded: (messageId: string, names: string[], targetSessionId?: string) => void
   setProcessing: (v: boolean, targetSessionId?: string) => void
   /** 标记/清除某会话的"生成中"状态（跨标签页可见） */
@@ -552,6 +553,21 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
     if (better.skillsLoaded == null && other.skillsLoaded != null) patch.skillsLoaded = other.skillsLoaded
     if (!better.toolCalls?.length && other.toolCalls?.length) patch.toolCalls = other.toolCalls
     if (!better.timeline?.length && other.timeline?.length) patch.timeline = other.timeline
+    // 子代理明细：按子代理 id 合并（两副本可能各持一部分轮次/工具调用）
+    if (other.subagents && Object.keys(other.subagents).length) {
+      patch.subagents = { ...(better.subagents ?? {}) }
+      for (const [wid, run] of Object.entries(other.subagents)) {
+        const prev = patch.subagents[wid]
+        patch.subagents[wid] = prev
+          ? {
+              ...prev,
+              ...run,
+              turns: mergeByRound(prev.turns, run.turns),
+              tools: mergeByToolId(prev.tools, run.tools),
+            }
+          : run
+      }
+    }
     if (!better.roundStats?.length && other.roundStats?.length) patch.roundStats = other.roundStats
     if (better.scene == null && other.scene != null) patch.scene = other.scene
     if (better.fileUrl == null && other.fileUrl != null) patch.fileUrl = other.fileUrl
@@ -580,6 +596,7 @@ function mergeMessages(a: Message[], b: Message[]): Message[] {
       skillsLoaded: better.skillsLoaded ?? other.skillsLoaded,
       toolCalls: better.toolCalls?.length ? better.toolCalls : other.toolCalls,
       timeline: better.timeline?.length ? better.timeline : other.timeline,
+    subagents: mergeSubagentMaps(better.subagents, other.subagents),
       roundStats: better.roundStats?.length ? better.roundStats : other.roundStats,
       scene: better.scene ?? other.scene,
       fileUrl: better.fileUrl ?? other.fileUrl,
@@ -1385,6 +1402,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         timestamp: msg.timestamp ?? Date.now(),
         toolCalls: msg.toolCalls,
         timeline: msg.timeline,
+        // 子代理明细：同 timeline 口径随消息落盘，刷新后折叠组仍可展开（PLAN-SUBAGENT-VISUAL）
+        subagents: msg.subagents,
         skills: msg.skills,
         skillsLoaded: msg.skillsLoaded,
         isStreaming: msg.isStreaming,
@@ -1507,8 +1526,37 @@ export const useChatStore = create<ChatState>((set, get) => {
       if (seg.kind !== 'text') persistAndSync(sid, next)
     },
 
-    upsertTimelineText: (messageId, seg, targetSessionId) => {
+    /**
+     * 写入子代理过程明细（PLAN-SUBAGENT-VISUAL）：按子代理 id 合并，不整段替换。
+     *
+     * <p>子代理事件是增量的（每轮 turn、每次 tool 调用一条），必须合并进既有分组——
+     * 直接覆盖会把已收到的轮次/工具调用抹掉。
+     */
+    upsertSubagent: (messageId: string, run: SubagentRun, targetSessionId?: string) => {
       const sid = targetSessionId ?? get().sessionId
+      const inCurrent = sid === get().sessionId
+      const source = messagesOf(sid)
+      const next = source.map((m) => {
+        if (m.id !== messageId) return m
+        const prev = m.subagents?.[run.id]
+        const merged: SubagentRun = {
+          ...prev,
+          ...run,
+          turns: mergeByRound(prev?.turns, run.turns),
+          tools: mergeByToolId(prev?.tools, run.tools),
+        }
+        return { ...m, subagents: { ...(m.subagents ?? {}), [run.id]: merged } }
+      })
+      if (inCurrent) {
+        set({ messages: next })
+      } else {
+        set({ messagesBySession: { ...get().messagesBySession, [sid]: next } })
+      }
+      // 不单独落盘（同 upsertTimelineText 口径）：子代理事件密集（十几轮），
+      // 每次都同步写库会把 IO 打满；明细随时间线占位段或流末 updateMessage 兜底落盘
+    },
+
+    upsertTimelineText: (messageId, seg, targetSessionId) => {      const sid = targetSessionId ?? get().sessionId
       const inCurrent = sid === get().sessionId
       const source = messagesOf(sid)
       const next = source.map((m) => {
@@ -1837,6 +1885,81 @@ export const useChatStore = create<ChatState>((set, get) => {
 })
 
 export { uid }
+
+/**
+ * 合并两个子代理明细表（按子代理 id 合并，同 id 合并 turns/tools）。
+ */
+function mergeSubagentMaps(
+  a: Record<string, SubagentRun> | undefined,
+  b: Record<string, SubagentRun> | undefined,
+): Record<string, SubagentRun> | undefined {
+  if (!a || !Object.keys(a).length) return b
+  if (!b || !Object.keys(b).length) return a
+  const out: Record<string, SubagentRun> = { ...a }
+  for (const [wid, run] of Object.entries(b)) {
+    const prev = out[wid]
+    out[wid] = prev
+      ? {
+          ...prev,
+          ...run,
+          turns: mergeByRound(prev.turns, run.turns),
+          tools: mergeByToolId(prev.tools, run.tools),
+        }
+      : run
+  }
+  return out
+}
+
+/**
+ * 合并子代理轮次（按 round 号覆盖，保留先到者的顺序）。
+ *
+ * <p>子代理轮次事件是增量的；同一 round 可能因重连重放再次到达——按 round 覆盖
+ * 而不是追加，避免同一轮显示两遍。
+ */
+function mergeByRound(
+  prev: { round: number; text: string }[] | undefined,
+  incoming: { round: number; text: string }[] | undefined,
+): { round: number; text: string }[] | undefined {
+  if (!incoming?.length) return prev
+  const base = prev ? [...prev] : []
+  for (const t of incoming) {
+    const idx = base.findIndex((x) => x.round === t.round)
+    if (idx >= 0) base[idx] = t
+    else base.push(t)
+  }
+  return base.sort((a, b) => a.round - b.round)
+}
+
+/**
+ * 合并子代理工具调用（按 toolId 覆盖）。
+ *
+ * <p>工具调用分「开始」与「结束」两条事件：开始带 input，结束带 output/duration。
+ * 同一 toolId 的后一条补齐前一条的缺失字段，不清空已有内容。
+ */
+function mergeByToolId(
+  prev: { toolId: string; toolName: string; input?: string; output?: string; durationMs?: number; done?: boolean }[] | undefined,
+  incoming: { toolId: string; toolName: string; input?: string; output?: string; durationMs?: number; done?: boolean }[] | undefined,
+): { toolId: string; toolName: string; input?: string; output?: string; durationMs?: number; done?: boolean }[] | undefined {
+  if (!incoming?.length) return prev
+  const base = prev ? [...prev] : []
+  for (const t of incoming) {
+    const idx = base.findIndex((x) => x.toolId === t.toolId)
+    if (idx >= 0) {
+      const old = base[idx]
+      base[idx] = {
+        ...old,
+        ...t,
+        input: t.input ?? old.input,
+        output: t.output ?? old.output,
+        durationMs: t.durationMs ?? old.durationMs,
+        done: t.done ?? old.done,
+      }
+    } else {
+      base.push(t)
+    }
+  }
+  return base
+}
 
 /** 取某会话的消息：当前会话走 messages，其余走 messagesBySession，未缓存才回落 localStorage。
  *  调用方均为同步 action，helper 内每次读 getState() 与既有 get() 等价。 */

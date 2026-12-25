@@ -2033,6 +2033,22 @@ public class HiMateService {
      * 「LLM 尾流卡死」的最后兑底。stoppedTurns 让窗口内撞锁重发走 blockedByStopped。
      * 幂等；无进行中的流时仍置停止信号（可能只杀到插话前的空窗），媒体回合照旧立即放锁。
      */
+    /**
+     * 取会话当前的活动流广播器（子代理过程事件转发用，PLAN-SUBAGENT-VISUAL）。
+     *
+     * <p>子代理在<b>自己的线程</b>里跑，要让前端看到它的 turns 与工具调用，就得把事件
+     * 投到主会话正在运行的那条流上。工具的 memoryId 就是主会话 id，故路由天然正确。
+     *
+     * <p>无活动流（同步链路/流已收尾）返回 null——子代理此时不转发事件（照旧只落库审计），
+     * 绝不因可视化拖慢或打断子代理。
+     */
+    StreamHub hubForSession(String sessionId) {
+        if (sessionId == null) {
+            return null;
+        }
+        return streamHubs.get(sessionId);
+    }
+
     public void cancelStream(String sessionId) {
         if (sessionId == null) {
             return;

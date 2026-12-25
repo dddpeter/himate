@@ -133,13 +133,42 @@ export interface CompactionNotice {
  * 正文游标切出），只进时间线不覆盖最终回答——正文气泡仍保留全文，最终回答也不进时间线。
  */
 export interface TurnSegment {
-  kind: 'thinking' | 'text' | 'tool' | 'skill'
-  /** thinking/text/skill 段自身 id；tool 段为 toolCall id */
+  kind: 'thinking' | 'text' | 'tool' | 'skill' | 'subagent'
+  /** thinking/text/skill 段自身 id；tool 段为 toolCall id；subagent 段为子代理 id */
   id: string
   /** thinking 段累积文本 / text 段本次旁白原文 */
   text?: string
   /** tool 段冗余工具名 / skill 段技能名（渲染免回查） */
   name?: string
+  /** subagent 段：子代理 id（= id，冗余以便渲染层直接查详情） */
+  workerId?: string
+}
+
+/**
+ * 子代理过程明细（PLAN-SUBAGENT-VISUAL）。
+ *
+ * <p>子代理在自己的线程里跑，工具调用与模型轮次经后端桥转发到主会话 SSE。
+ * 数据按子代理分组存放，主会话时间线只放一个 `kind='subagent'` 段占位——
+ * 展开后看 turns（模型每轮输出）与 tools（工具调用明细）。
+ */
+export interface SubagentRun {
+  /** 子代理 id（scout-/worker- 前缀） */
+  id: string
+  /** 档位：scout=只读侦察，worker=可写执行 */
+  tier: string
+  /** running=进行中，done/failed/timeout=终态 */
+  status: string
+  /** 模型轮次输出（按轮次序号） */
+  turns?: { round: number; text: string }[]
+  /** 工具调用明细 */
+  tools?: {
+    toolId: string
+    toolName: string
+    input?: string
+    output?: string
+    durationMs?: number
+    done?: boolean
+  }[]
 }
 
 /** 插话票据（interjection_undelivered 事件载荷项）：id 与 interjected 事件同源，前端按 id 对账 */
@@ -165,6 +194,8 @@ export interface Message {
   thinking?: ThinkingStep[]
   /** 回复过程时间线（思考/工具/技能按时序交替；useSSE 事件到达时写入，随消息持久化） */
   timeline?: TurnSegment[]
+  /** 子代理过程明细（PLAN-SUBAGENT-VISUAL）：按子代理 id 分组，展开折叠组时读取 */
+  subagents?: Record<string, SubagentRun>
   isStreaming?: boolean
   /** 本轮 token 用量（done 前由 usage 事件写入，气泡头部行尾展示） */
   usage?: UsageInfo
@@ -410,6 +441,22 @@ export interface SsePayload {
   rounds?: number
   /** round 事件：agent 循环进入第 N 轮 LLM 调用 */
   round?: number
+  /** subagent 事件：子代理 id（scout-/worker- 前缀） */
+  workerId?: string
+  /** subagent 事件：档位（scout=只读侦察，worker=可写执行） */
+  tier?: string
+  /** subagent 事件：事件种类（turn=模型轮次输出，tool=工具调用，final=终态） */
+  subKind?: string
+  /** subagent 事件：子代理 id 内的轮次序号（与 round 同字段，语义为子代理内轮次） */
+  subRound?: number
+  /** subagent 事件：工具调用 id（call/result 两条事件同 id 配对） */
+  toolId?: string
+  /** subagent 事件：工具名 */
+  toolName?: string
+  /** subagent 事件：工具调用是否已结束 */
+  done?: boolean
+  /** subagent 事件：终态（done/failed/timeout） */
+  status?: string
   /** tool_result / usage 事件：耗时毫秒（工具执行 / 整条流总耗时） */
   durationMs?: number
   /** progress 事件：搜索/抓取预算进度（-1 = 不生效）；round_stat 复用上方 inputTokens/outputTokens */

@@ -163,7 +163,9 @@ public class TodoTools {
             String sessionId = memoryId == null ? null : memoryId.toString();
             return ScoutTools.formatWorker(scout.spawnWritable(task, profileId, sessionId));
         }
-        return ScoutTools.format(scout.spawn(task, profileId));
+        // 只读档同样转发过程事件到主会话 SSE（PLAN-SUBAGENT-VISUAL）
+        String sessionId = memoryId == null ? null : memoryId.toString();
+        return ScoutTools.format(scout.spawn(task, profileId, sessionId));
     }
 
     /**

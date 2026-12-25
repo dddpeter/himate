@@ -172,6 +172,44 @@ public final class SseEvent {
         return of("plan_saved", Map.of("planPath", path));
     }
 
+    /**
+     * 子代理过程事件（{@code subagent}）：子代理（scout/worker）的工具调用与轮次输出转发。
+     *
+     * <p>载荷 {@code {workerId,tier,subRound,subKind,text?,toolId?,toolName?,input?,output?,durationMs?,done?,status?}}：
+     * <ul>
+     *   <li>{@code kind=tool} —— 一次工具调用（{@code toolId} 配对 call/result，{@code done} 标记是否结束）；</li>
+     *   <li>{@code kind=turn} —— 子代理某一轮的模型输出（{@code text}，轮次号 {@code subRound}）；</li>
+     *   <li>{@code kind=final} —— 子代理终态（{@code status} 为 done/failed/timeout）。</li>
+     * </ul>
+     *
+     * <p>轮次号用 {@code subRound} 而非 {@code round}：{@code round} 在本项目已是主链路
+     * agent 轮次的字段名（usage/round 事件共用），混用会让前端分不清是主会话还是子代理的轮次。
+     *
+     * <p>前端据此把子代理过程渲染成<b>独立折叠组</b>（默认收起）——子代理动辄十几轮，
+     * 混进主会话时间线会淹没主会话自己的推理脉络。
+     */
+    public static SseEmitter.SseEventBuilder subagent(String workerId, String tier, Integer round, String kind,
+                                                      Map<String, Object> extra) {
+        return of("subagent", subagentPayload(workerId, tier, round, kind, extra));
+    }
+
+    /**
+     * 子代理事件载荷（可测形态）：{@link #subagent} 的载荷部分单独暴露，
+     * 便于单测直接断言字段（{@code SseEventBuilder} 不暴露 data 内容，只能靠实发验证）。
+     */
+    public static Map<String, Object> subagentPayload(String workerId, String tier, Integer round, String kind,
+                                                       Map<String, Object> extra) {
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        data.put("workerId", workerId == null ? "" : workerId);
+        data.put("tier", tier == null ? "" : tier);
+        data.put("subRound", round == null ? 0 : round);
+        data.put("subKind", kind == null ? "" : kind);
+        if (extra != null) {
+            data.putAll(extra);
+        }
+        return data;
+    }
+
     public static SseEmitter.SseEventBuilder media(String type, String fileUrl) {
         return of("media", Map.of("type", type, "fileUrl", fileUrl));
     }

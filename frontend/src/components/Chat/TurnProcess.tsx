@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import type { Message, ToolCall, TurnSegment } from '../../types'
+import type { Message, SubagentRun, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall, toolDisplayName } from '../../utils/toolSummary'
 import { openFilePreview } from '../../stores/previewStore'
 import { CollapsibleIO, EditDiff, editDiffPairsOf, GitDiffView, hasGitDiffOutput, previewablePathOf } from './ToolCallParts'
@@ -115,6 +115,17 @@ function renderSegments(
   let i = 0
   while (i < segments.length) {
     const seg = segments[i]
+    if (seg.kind === 'subagent') {
+      out.push(
+        <SubagentBlock
+          key={seg.id}
+          seg={seg}
+          run={message.subagents?.[seg.workerId ?? seg.id]}
+        />,
+      )
+      i++
+      continue
+    }
     if (seg.kind !== 'tool') {
       const live = streaming && i === segments.length - 1
       if (seg.kind === 'thinking') out.push(<ThinkingBlock key={seg.id} seg={seg} live={live} />)
@@ -200,6 +211,89 @@ const ToolGroup = memo(function ToolGroup({
           toolCall={tcById.get(seg.id)}
         />
       ))}
+    </div>
+  )
+})
+
+/**
+ * 子代理折叠组（PLAN-SUBAGENT-VISUAL）。
+ *
+ * <p>子代理动辄十几轮工具调用，混进主会话时间线会淹没主会话自己的推理脉络——
+ * 故独立成一个折叠组：<b>默认收起</b>，收起时只显示「档位 · N 轮 · M 次工具调用 · 状态」，
+ * 展开后看模型每轮输出与工具调用明细。
+ *
+ * <p>子代理在独立线程跑，用户此前只能黑盒等待（实测 14s/71s/最坏 500s），
+ * 且子代理内的确认卡是自动放行的（见 WorkerAutoApprove）——折叠组让这些过程可见，
+ * 用户才能判断「它在干什么、该不该继续等」。
+ */
+const SubagentBlock = memo(function SubagentBlock({ seg, run }: { seg: TurnSegment; run?: SubagentRun }) {
+  // 默认收起：子代理是旁路过程，主会话的推理脉络优先
+  const [open, setOpen] = useState(false)
+  const tier = run?.tier ?? (seg.name?.includes('只读') ? 'scout' : 'worker')
+  const label = tier === 'scout' ? '只读侦察子代理' : '可写执行子代理'
+  const turns = run?.turns ?? []
+  const tools = run?.tools ?? []
+  const status = run?.status ?? 'running'
+  const statusText = status === 'running' ? '运行中' : status === 'done' ? '已完成'
+    : status === 'timeout' ? '超时' : status === 'failed' ? '失败' : status
+  return (
+    <div className={`turn-process__subagent${open ? ' turn-process__subagent--open' : ''}`}>
+      <button
+        type="button"
+        className="turn-process__subagent-head"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
+        <span className="turn-process__row-icon turn-process__row-icon--subagent" aria-hidden>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+            <circle cx="12" cy="5" r="2.5" />
+            <circle cx="5" cy="19" r="2.5" />
+            <circle cx="19" cy="19" r="2.5" />
+            <path d="M12 7.5v4M12 11.5H5v5M12 11.5h7v5" />
+          </svg>
+        </span>
+        <span className="turn-process__subagent-title">{label}</span>
+        <span className="turn-process__subagent-meta">
+          {turns.length > 0 && `${turns.length} 轮`}
+          {turns.length > 0 && tools.length > 0 && ' · '}
+          {tools.length > 0 && `${tools.length} 次工具调用`}
+          {turns.length === 0 && tools.length === 0 && ' 等待中…'}
+        </span>
+        <span className={`turn-process__subagent-status turn-process__subagent-status--${status}`}>
+          {statusText}
+        </span>
+        <span className={`turn-process__row-arrow ${open ? 'open' : ''}`} aria-hidden><Icon.ChevronDown /></span>
+      </button>
+      {open && (
+        <div className="turn-process__subagent-body">
+          {turns.length === 0 && tools.length === 0 && (
+            <div className="turn-process__subagent-empty">子代理尚未产出可展示的过程</div>
+          )}
+          {tools.map((t) => (
+            <div key={t.toolId} className="turn-process__subagent-tool">
+              <div className="turn-process__subagent-tool-head">
+                <span className="turn-process__subagent-tool-name">{t.toolName}</span>
+                {t.durationMs != null && (
+                  <span className="turn-process__subagent-tool-meta">{formatToolDuration(t.durationMs)}</span>
+                )}
+                {!t.done && <span className="turn-process__subagent-tool-meta">执行中…</span>}
+              </div>
+              {t.input && (
+                <pre className="turn-process__subagent-code">{t.input}</pre>
+              )}
+              {t.output && (
+                <pre className="turn-process__subagent-code turn-process__subagent-code--out">{t.output}</pre>
+              )}
+            </div>
+          ))}
+          {turns.map((t) => (
+            <div key={t.round} className="turn-process__subagent-turn">
+              <div className="turn-process__subagent-turn-head">第 {t.round} 轮</div>
+              {t.text && <MarkdownContent text={t.text} />}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   )
 })

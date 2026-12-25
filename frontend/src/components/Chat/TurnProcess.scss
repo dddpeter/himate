@@ -144,6 +144,127 @@
   padding-left: 14px;
 }
 
+/* ===== 子代理折叠组（PLAN-SUBAGENT-VISUAL） ===== */
+
+.turn-process__subagent {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  /* 子代理是旁路过程，缩进体现层级（与工具行同档） */
+  padding-left: 14px;
+}
+
+.turn-process__subagent-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 5px 4px;
+  color: var(--color-primary);
+  font-size: inherit;
+  text-align: left;
+}
+
+.turn-process__subagent-head:hover {
+  color: var(--color-text);
+}
+
+.turn-process__subagent-title {
+  flex: 0 0 auto;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.turn-process__subagent-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--color-muted);
+  font-size: inherit;
+}
+
+.turn-process__subagent-status {
+  flex-shrink: 0;
+  color: var(--color-muted);
+  font-size: inherit;
+}
+
+.turn-process__subagent-status--running {
+  color: var(--color-primary);
+}
+
+.turn-process__subagent-status--failed,
+.turn-process__subagent-status--timeout {
+  color: var(--color-error);
+}
+
+.turn-process__subagent-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 0 6px 6px;
+}
+
+.turn-process__subagent-empty {
+  color: var(--color-muted);
+  font-size: inherit;
+}
+
+.turn-process__subagent-tool {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  border-left: 2px solid var(--color-border);
+  padding-left: 8px;
+}
+
+.turn-process__subagent-tool-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.turn-process__subagent-tool-name {
+  font-family: var(--font-mono);
+  font-weight: 500;
+}
+
+.turn-process__subagent-tool-meta {
+  color: var(--color-muted);
+  font-size: inherit;
+}
+
+.turn-process__subagent-code {
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 4px;
+  background: var(--color-codeblock-bg);
+  color: var(--color-codeblock-text, var(--color-text));
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 220px;
+  overflow: auto;
+}
+
+.turn-process__subagent-code--out {
+  opacity: 0.85;
+}
+
+.turn-process__subagent-turn {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.turn-process__subagent-turn-head {
+  color: var(--color-muted);
+  font-size: inherit;
+}
+
 /* ===== 工具折叠组（连续 ≥3 个工具段收成一行摘要，2026-12-18） ===== */
 
 .turn-process__group {

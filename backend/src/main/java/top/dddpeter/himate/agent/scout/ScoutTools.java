@@ -37,9 +37,13 @@ public class ScoutTools {
     public String spawnReadonlyAgent(
             @P(value = "侦察任务描述：要查什么、在哪查、期望得到什么结论", name = "task", required = true) String task,
             @P(value = "侦察用的模型档案 id，留空跟随默认档案（可用便宜模型做侦察）",
-                    name = "profileId", required = false) String profileId) {
+                    name = "profileId", required = false) String profileId,
+            @ToolMemoryId Object memoryId) {
         log.info("spawnReadonlyAgent: task={}", task == null ? "" : task.substring(0, Math.min(120, task.length())));
-        return format(scoutService.spawn(task, profileId));
+        // memoryId = 主会话 id：子代理过程事件（turns/工具调用）转发到主会话的 SSE 流，
+        // 前端据此渲染独立折叠组（PLAN-SUBAGENT-VISUAL）。拿不到就不转发（只落库审计）。
+        String sessionId = memoryId == null ? null : memoryId.toString();
+        return format(scoutService.spawn(task, profileId, sessionId));
     }
 
     /**

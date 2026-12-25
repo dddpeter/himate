@@ -87,6 +87,65 @@ public class ModelFactory {
     }
 
     /**
+     * 按档案构建同步模型，追加额外监听器（PLAN-SUBAGENT-VISUAL）。
+     *
+     * <p>子代理用它挂轮次监听器，把每轮模型输出转发到主会话 SSE——不改流式链路，
+     * 不动 langchain4j 的 TokenStream 结构，只是多一个旁路观察者。
+     *
+     * @param extraListeners 追加监听器；null/空则不加
+     */
+    public ChatModel chatModelWith(ModelProfile p, List<ChatModelListener> extraListeners) {
+        if (extraListeners == null || extraListeners.isEmpty()) {
+            return chatModelOf(p, (String) null);
+        }
+        List<ChatModelListener> merged = new java.util.ArrayList<>(callLogListeners(p));
+        merged.addAll(extraListeners);
+        return chatModelWithListeners(p, merged);
+    }
+
+    /** 按档案构建同步模型（指定监听器集合）。 */
+    private ChatModel chatModelWithListeners(ModelProfile p, List<ChatModelListener> listeners) {
+        double temperature = aiConfig.temperatureOf("chat");
+        return heal( switch (protocolOf(p)) {
+            case ModelProfile.PROTOCOL_OPENAI -> {
+                var builder = OpenAiChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(temperature)
+                        .maxTokens(openAiMaxTokens(p))
+                        .returnThinking(true)
+                        .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
+                        .timeout(DEFAULT_TIMEOUT)
+                        .listeners(listeners);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                applySampling(builder);
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_ANTHROPIC -> {
+                var builder = AnthropicChatModel.builder()
+                        .apiKey(p.getApiKey())
+                        .modelName(p.getModel())
+                        .temperature(temperature)
+                        .maxTokens(p.getMaxTokens() != null ? p.getMaxTokens() : ANTHROPIC_DEFAULT_MAX_TOKENS)
+                        .returnThinking(true)
+                        .httpClientBuilder(new StopCapableHttpClientBuilder(llmCancellation))
+                        .timeout(DEFAULT_TIMEOUT)
+                        .listeners(listeners);
+                if (hasText(p.getBaseUrl())) {
+                    builder.baseUrl(p.getBaseUrl());
+                }
+                yield builder.build();
+            }
+            case ModelProfile.PROTOCOL_HQAI -> hqaiChatModel(p, temperature, DEFAULT_TIMEOUT,
+                    listeners, null);
+            case ModelProfile.PROTOCOL_DEMO -> aiConfig.demoChatModel();
+            default -> throw new IllegalArgumentException("未知协议: " + p.getProtocol());
+        }, p);
+    }
+
+    /**
      * 按档案构建同步模型，可指定推理强度（仅 OpenAI 兼容协议生效）。
      *
      * <p>用于意图分类器这类「无工具单轮小请求」：沿用主模型档案，但关掉/压低思考——

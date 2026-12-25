@@ -42,6 +42,7 @@ export function useSSE() {
     appendTimelineSegment,
     appendTimelineThinking,
     upsertTimelineText,
+    upsertSubagent,
     removeTimelineSegment,
     mergeSkillsLoaded,
     setProcessing,
@@ -127,6 +128,9 @@ export function useSSE() {
     let errored = false
     let hasMedia = false
     let hasScene = false
+  // 已出现过的子代理 id（PLAN-SUBAGENT-VISUAL）：时间线占位段只在首次追加，
+  // 避免每条子代理事件都触发一次时间线写入与落盘
+  const subagentSeen = new Set<string>()
     /**
      * 断线续传自愈（网络闪断 → 断管 → 3s 自动 join 接回）：owner 端流被掐断时
      * streamChat 的 catch 会给气泡打 error/errorCode=INTERNAL，接回后 stream 又把
@@ -264,6 +268,57 @@ export function useSSE() {
             } catch {
               // input 非 JSON 时忽略，工具细节仍在工具调用轨迹里可见
             }
+          }
+          break
+        }
+        case 'subagent': {
+          // 子代理过程事件（PLAN-SUBAGENT-VISUAL）：子代理在自己的线程里跑，
+          // 事件经后端桥转发到主会话流。写入按子代理 id 分组的明细，
+          // 时间线只放一个 subagent 段占位——展开后看 turns 与工具调用。
+          if (!ids.assistantId) break
+          const workerId = payload.workerId
+          if (!workerId) break
+          const kind = payload.subKind ?? ''
+          const tier = payload.tier ?? 'worker'
+          if (kind === 'turn') {
+            upsertSubagent(ids.assistantId, {
+              id: workerId,
+              tier,
+              status: 'running',
+              turns: [{ round: payload.subRound ?? payload.round ?? 0, text: payload.text ?? '' }],
+            }, sid)
+          } else if (kind === 'tool') {
+            upsertSubagent(ids.assistantId, {
+              id: workerId,
+              tier,
+              status: 'running',
+              tools: [{
+                toolId: payload.toolId ?? `${workerId}-tool`,
+                toolName: payload.toolName ?? 'unknown',
+                input: payload.input,
+                output: payload.output,
+                durationMs: payload.durationMs,
+                done: payload.done === true,
+              }],
+            }, sid)
+          } else if (kind === 'final') {
+            upsertSubagent(ids.assistantId, {
+              id: workerId,
+              tier,
+              status: payload.status ?? 'done',
+            }, sid)
+          }
+          // 时间线占位段：只在子代理首次出现时追加（同 id 幂等，重复调用不重排位置）。
+          // 子代理事件密集（十几轮），每次都写一次时间线会让落盘 IO 打满——
+          // 占位段本身幂等，故用「已出现过则跳过」避开重复持久化。
+          if (!subagentSeen.has(workerId)) {
+            subagentSeen.add(workerId)
+            appendTimelineSegment(ids.assistantId, {
+              kind: 'subagent',
+              id: workerId,
+              workerId,
+              name: tier === 'scout' ? '只读侦察子代理' : '可写执行子代理',
+            }, sid)
           }
           break
         }
