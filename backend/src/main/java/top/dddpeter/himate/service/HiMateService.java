@@ -1365,9 +1365,10 @@ public class HiMateService {
      * 生成中插话（不打断）：把用户补充指示挂到活跃流的会话队列上，chatRequestTransformer
      * 在**每一轮**出站请求里携带（追加在消息尾部，流收尾清理）——不走 ChatMemory，避开
      * langchain4j replaceLast（出站请求最后一条 UserMessage 被换回原始消息）吞掉插话的问题。
-     * 模型从下一轮起看到插话；**本轮已进入最终作答轮（没有下一轮）时插话不会到达模型**，
-     * 也从不写入记忆——这种未送达插话由流收尾器经 {@code interjection_undelivered} 事件
-     * 下发（见 streamToken 收尾段），前端把气泡标记未送达并转正式消息自动补发。
+     * 模型从下一轮起看到插话；插话经 transformer 注入出站请求的同时写入会话记忆（方案 A），
+     * 后续每轮可见、压缩按正常消息折叠。最终作答轮到达的插话由收尾闸强制续跑一段消化
+     * （方案 C）；续跑段再遇未消化插话才走 {@code interjection_undelivered} 事件下发，
+     * 前端把气泡标记未送达并转正式消息自动补发。
      * 流结束（含超时摘除）时队列清空；预算耗尽场景 detach 条件保留，随「继续」续跑注入。
      *
      * @return ok=false 且 error=NO_ACTIVE_STREAM 表示当前没有进行中的流（前端回退普通发送）
@@ -2259,6 +2260,15 @@ public class HiMateService {
     }
 
     /**
+     * 插话续跑闸（方案 C，PLAN-INTERJECT-MEMORY-PERSIST，纯函数便于单测）：
+     * 首段（autoResumeSegment == null）且存在未消化插话时才续跑——续跑段再遇未消化插话
+     * 不接力，照旧走 undelivered，防无限续跑烧钱。
+     */
+    static boolean interjectionResumeGateApplies(Integer autoResumeSegment, boolean hasUnconsumed) {
+        return autoResumeSegment == null && hasUnconsumed;
+    }
+
+    /**
      * 流式完成收口（onCompleteResponse 抽出，streamToken 控制行数）。
      * 输出截断收口（PLAN-OUTPUT-TRUNCATED-RESUME）：finishReason=LENGTH 且正文非空——
      * 回复被 maxTokens 硬截，文本已落记忆但回合到此为止。同 BUDGET_EXHAUSTED 口径：
@@ -2300,6 +2310,23 @@ public class HiMateService {
                 hub.send(SseEvent.error(msg, "OUTPUT_TRUNCATED", null));
             } catch (Exception ignored) {}
             notifyObserverFinal(sessionId, null, "OUTPUT_TRUNCATED", msg);
+            self.run();
+            return;
+        }
+        // 方案 C（PLAN-INTERJECT-MEMORY-PERSIST）：插话未消化不许收尾——对齐 deepseek-harness
+        // 「队列非空不许结束回合」。最终作答轮到达的插话此前走 undelivered→前端补发新回合，
+        // 打断当前任务流；改为后端直接续跑一段把插话消化掉（复用 OUTPUT_TRUNCATED 的续跑链路：
+        // 段数上限 + claimAutoResume 原子互斥 + 用户叫停作废）。只在首段触发——续跑段再遇
+        // 未消化插话不接力，照旧走 undelivered，防无限续跑烧钱。
+        if (interjectionResumeGateApplies(autoResumeSegment, registry.hasUnconsumedInterjections(sessionId))) {
+            keepInterjections.set(true);
+            String msg = "你刚才的插话还没被处理，正在自动继续。";
+            log.info("插话未消化，强制续跑一段: sessionId={} turnId={}", sessionId, turnId);
+            // 与 OUTPUT_TRUNCATED 同款：发 error 带 autoResumeExtras——前端在线时先手解除 busy
+            // 并自动续跑；后端 scheduleBackendAutoResume 延迟兜底（前端不在线时接管）
+            hub.send(SseEvent.error(msg, "INTERJECTION_PENDING", null, autoResumeExtras(turnId)));
+            notifyObserverFinal(sessionId, null, "INTERJECTION_PENDING", msg);
+            scheduleBackendAutoResume(sessionId, turnId, "chat", autoResumeSegment);
             self.run();
             return;
         }

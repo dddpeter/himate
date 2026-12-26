@@ -575,12 +575,16 @@ export function useSSE() {
             onAutoResumeClaimed?.()
             break
           }
-          updateMessage(ids.assistantId, {
-            isStreaming: false,
-            error: payload.message ?? '未知错误',
-            errorCode: payload.code ?? 'INTERNAL',
-            errorDetail: payload.detail,
-          }, sid)
+          // INTERJECTION_PENDING（方案 C，PLAN-INTERJECT-MEMORY-PERSIST）：插话未消化触发
+          // 自动续跑——是正常流转不是错误，不往气泡写错误标记，续跑逻辑照走
+          if (payload.code !== 'INTERJECTION_PENDING') {
+            updateMessage(ids.assistantId, {
+              isStreaming: false,
+              error: payload.message ?? '未知错误',
+              errorCode: payload.code ?? 'INTERNAL',
+              errorDetail: payload.detail,
+            }, sid)
+          }
           // 长任务自动续跑（PLAN-LONG-TASK + PLAN-CONTEXT-ANCHOR L4）：预算耗尽且开关开启时
           // 自动补发「继续当前任务：<resumeGoal>」，记忆里进度全在（超限检查在循环顶部），
           // 等效分段执行。UPSTREAM_TRANSIENT（超时/断连等瞬态故障）同链路，但上限压到 3 段：
@@ -597,7 +601,8 @@ export function useSSE() {
           const errAt = Date.now()
           if (!watching
               && (payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
-              || payload.code === 'CONTEXT_OVERFLOW' || payload.code === 'OUTPUT_TRUNCATED')
+              || payload.code === 'CONTEXT_OVERFLOW' || payload.code === 'OUTPUT_TRUNCATED'
+              || payload.code === 'INTERJECTION_PENDING')
               && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
             // 分段上限（计数持久化，刷新页面不清零）：预算耗尽 20 段（×单段预算 200 轮=
@@ -609,7 +614,8 @@ export function useSSE() {
               // 评审 A1：按段数指数退避（1s/2s/4s…封顶 30s）——上游持续 5xx 时固定 800ms
               // 会在数秒内连发 20 段失败风暴；评审 A2：事件带 sid，续跑必须落回原会话
               // （长任务正是用户切走会话的高发场景，无 sid 会错投进当前浏览的会话）
-              if (!goal) return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
+              // INTERJECTION_PENDING 无 goal 也续：插话本身就是明确的续跑理由
+              if (!goal && payload.code !== 'INTERJECTION_PENDING') return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
               const delayMs = Math.min(30_000, 1000 * 2 ** (seg - 1))
               setTimeout(() => {
                 window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt, turnId } }))
