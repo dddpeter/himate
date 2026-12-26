@@ -299,7 +299,15 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
 
         /** 退避后原样重试：退避在回调线程同步 sleep——本仓库各流式实现（JDK HttpClient /
          *  HqaiHttpClient）的解析与回调都在调用方线程上执行，与正常调用同线程族，无死锁风险；
-         *  退避中被中断则放弃重试、以该中断异常收尾。 */
+         *  退避中被中断则放弃重试、以该中断异常收尾。
+         *
+         *  <p>退避与读空闲看门狗的关系（2026-12-27 评审 P2-2 核验，勿再重查）：<b>重试跳不登记
+         *  看门狗、也轮不到它掐</b>——三重依据：①退避最长 = 封顶 30s ×（1+10% 抖动）≈ 33s，
+         *  远小于看门狗 90s 空闲阈值，单跳退避期内不可能触发；②首跳失败即回调 onError，
+         *  {@code StopCapableHttpClient} 的 settled CAS 已把 InFlight 出表、看门狗随之取消，
+         *  退避期间根本没有在看的流；③重试跳经 {@link #dropStaleSession()} 后 wrap() 拿不到
+         *  归属（consumeArmed 落空），走 AttributionListener 纯透传、不登记新看门狗——
+         *  重试请求由模型客户端自身的读超时兜底，与正常请求同一防线。 */
         private void retryAfter(long backoffMs, ChatRequest request) {
             try {
                 sleepBackoff(backoffMs);

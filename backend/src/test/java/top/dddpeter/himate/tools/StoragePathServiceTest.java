@@ -179,6 +179,55 @@ class StoragePathServiceTest {
         }
     }
 
+    // ---------- Windows 兜底名单（2026-12-27 评审 P2-1：env 丢失时不放行系统目录）----------
+
+    /** 环境变量全丢（git-bash 继承启动）时，盘根+目录名的兜底名单仍命中系统目录与其子目录。 */
+    @Test
+    void env缺失时Windows兜底名单仍拦系统目录() {
+        // 模拟「C:\Program Files」形态：盘根 + 名单内目录名，不看任何环境变量
+        java.util.List<Path> roots = java.util.List.of(Path.of("C:\\").toAbsolutePath().normalize());
+        Path files = Path.of("C:\\Program Files").toAbsolutePath().normalize();
+        Path nested = Path.of("C:\\Program Files\\Himate\\files").toAbsolutePath().normalize();
+        assertTrue(StoragePathService.hitsWindowsFallback(files, roots), "系统目录本身");
+        assertTrue(StoragePathService.hitsWindowsFallback(nested, roots), "系统目录子路径");
+        assertTrue(StoragePathService.hitsWindowsFallback(
+                Path.of("C:\\Windows").toAbsolutePath().normalize(), roots), "Windows 目录");
+        assertTrue(StoragePathService.hitsWindowsFallback(
+                Path.of("C:\\ProgramData\\himate").toAbsolutePath().normalize(), roots), "ProgramData 子路径");
+    }
+
+    /** 兜底名单不误伤合法数据盘路径；盘根集合为空（无 user.home/无 env）时天然放行。 */
+    @Test
+    void 兜底名单不误伤合法目录() {
+        java.util.List<Path> roots = java.util.List.of(Path.of("C:\\").toAbsolutePath().normalize());
+        assertFalse(StoragePathService.hitsWindowsFallback(
+                Path.of("C:\\data\\files").toAbsolutePath().normalize(), roots), "普通数据目录");
+        assertFalse(StoragePathService.hitsWindowsFallback(
+                Path.of("C:\\Users\\me\\media").toAbsolutePath().normalize(), roots), "用户目录");
+        assertFalse(StoragePathService.hitsWindowsFallback(
+                Path.of("D:\\apps\\himate").toAbsolutePath().normalize(), roots), "另一块盘的普通目录");
+        assertFalse(StoragePathService.hitsWindowsFallback(
+                Path.of("C:\\ProgramFilez").toAbsolutePath().normalize(), roots), "名单目录名的近亲不算命中");
+        assertFalse(StoragePathService.hitsWindowsFallback(
+                Path.of("C:\\data").toAbsolutePath().normalize(), java.util.List.of()), "空盘根集合=无法判定=放行");
+    }
+
+    /** 全路径判定（validateRoot 真跑）：本机 Windows 上 env 在与否，系统目录都拦得住。 */
+    @Test
+    void validateRoot全路径Windows兜底生效() {
+        org.junit.jupiter.api.Assumptions.assumeTrue(WINDOWS, "仅 Windows 本机跑全路径判定");
+        java.util.List<Path> roots = StoragePathService.windowsSystemRootsFallback();
+        org.junit.jupiter.api.Assumptions.assumeTrue(!roots.isEmpty(), "取不到盘根");
+        for (Path root : roots) {
+            for (String name : StoragePathService.WINDOWS_SYSTEM_DIR_NAMES) {
+                Path sys = root.resolve(name).toAbsolutePath().normalize();
+                IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                        () -> StoragePathService.validateRoot(sys), sys.toString());
+                assertTrue(e.getMessage().contains("系统目录"), sys + " -> " + e.getMessage());
+            }
+        }
+    }
+
     @Test
     void 合规目录照常切换() {
         SessionMetaStore store = mock(SessionMetaStore.class);

@@ -81,6 +81,43 @@ public class StoragePathService {
             List.of("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "PUBLIC");
 
     /**
+     * Windows 系统目录名兜底（不依赖环境变量）：某些启动方式（git-bash 继承）会丢
+     * {@code ProgramFiles} 等变量，env 名单全部落空——{@code LogDirSettings.systemDirs} 的
+     * Windows 分支早有此坑注释，本类此前没跟上。兜底按「user.home 所在盘根 + 目录名」直判
+     * （口径与 LogDirSettings 完全一致），与 env 命中取并集：env 拿到的是任意盘的真实位置
+     * （系统可装 D 盘）与 Users 下的 Public，兜底只覆盖默认 C 盘布局——互补，不重复不遗漏。
+     */
+    static final List<String> WINDOWS_SYSTEM_DIR_NAMES =
+            List.of("Windows", "Program Files", "Program Files (x86)", "ProgramData");
+
+    /**
+     * Windows 兜底名单的候选盘根：user.home 的根 + env 可得的系统盘（WINDIR/SystemRoot 所在盘）。
+     * 两者通常同为 C:\；home 在 D 盘（开发者常见）时 D 盘的 Program Files 也拦（虽属误伤风险
+     * 极低的保守面，存储根本就不该设进任何盘的这些目录）。
+     */
+    static List<Path> windowsSystemRootsFallback() {
+        java.util.ArrayList<Path> roots = new java.util.ArrayList<>();
+        Path homeRoot = homeDir() == null ? null : homeDir().getRoot();
+        if (homeRoot != null) {
+            roots.add(homeRoot);
+        }
+        for (String env : List.of("WINDIR", "SystemRoot")) {
+            String v = System.getenv(env);
+            if (v != null && !v.isBlank()) {
+                try {
+                    Path r = Paths.get(v).toAbsolutePath().normalize().getRoot();
+                    if (r != null && !roots.contains(r)) {
+                        roots.add(r);
+                    }
+                } catch (java.nio.file.InvalidPathException ignored) {
+                    // 值非法（含未展开引用等）：跳过，home 盘根兜底仍在
+                }
+            }
+        }
+        return roots;
+    }
+
+    /**
      * 校验存储根合法性，不合规抛 {@link IllegalArgumentException}（文案可直接回给设置页）。
      *
      * <p>按真实路径比对：符号链接指向敏感目录时同样被拒（词法 normalize 防不住）。
@@ -113,7 +150,31 @@ public class StoragePathService {
                 throw new IllegalArgumentException("存储目录不能位于系统目录内：" + real);
             }
         }
+        // 兜底（env 丢失场景）：Windows 上按盘根 + 目录名直判，与 env 名单取并集。
+        // 非 Windows 平台 user.home 盘根为 "/"，这些目录名都不会撞上，天然空转。
+        if (hitsWindowsFallback(real, windowsSystemRootsFallback())) {
+            throw new IllegalArgumentException("存储目录不能位于系统目录内：" + real);
+        }
         return real;
+    }
+
+    /**
+     * 兜底判定的纯函数形态（单测用）：给定候选盘根集合，验证路径是否落在任一「盘根+系统目录名」内。
+     * 与 {@link #validateRoot} 内联判定同一份名单 {@link #WINDOWS_SYSTEM_DIR_NAMES}。
+     */
+    static boolean hitsWindowsFallback(Path real, List<Path> systemRoots) {
+        for (Path root : systemRoots) {
+            if (root == null) {
+                continue;
+            }
+            for (String name : WINDOWS_SYSTEM_DIR_NAMES) {
+                Path sensitive = root.resolve(name);
+                if (real.equals(sensitive) || real.startsWith(sensitive)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
