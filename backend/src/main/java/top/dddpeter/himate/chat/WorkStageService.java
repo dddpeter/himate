@@ -86,6 +86,15 @@ public class WorkStageService {
     static final String AUTO_HINT = "【动手前先掂量】会改动多处、步骤在 3 步以上或需求有歧义时，"
             + "先只读调研并调用 submitPlan 提交计划再动手；琐碎任务直接做。";
 
+    /**
+     * 委派指引（吸收自 deepseek-harness 的子代理使用指引）。只说同批派发、不承诺并行：
+     * 子代理工具调用在当前链路里是一条接一条执行的，同批派发省的是模型往返轮次。
+     */
+    static final String DELEGATION_GUIDANCE = "清单里相互独立、主要是阅读检索或成块实现的条目，在同一条回复里一起派给子代理"
+            + "（Task / spawnReadonlyAgent / spawnWritableAgent），一次派完比逐条往返省轮次；"
+            + "条目之间有依赖或要改同一处代码时不要同批派。"
+            + "主线程留给需要上下文连续性的决策和最终集成，负责集成的一方要复核 diff 并跑相关测试。";
+
     /** 清单未做完就收尾的出口（执行阶段指引与闸门续跑消息共用同一句话）。 */
     static final String BLOCKED_EXIT = "剩余项需要我决定或确实受阻时，把该项内容改写为以「" + BLOCKED_MARK
             + "」开头的说明（或从清单删除）再收尾。";
@@ -213,7 +222,7 @@ public class WorkStageService {
     static String executeGuidance(String planPath) {
         String where = planPath == null || planPath.isBlank() ? "（本次提交的计划）" : planPath;
         return "【执行计划】" + where + "（已批准）。按清单逐项执行：开工标 in_progress，"
-                + "完成并验证后标 completed。\n" + BLOCKED_EXIT;
+                + "完成并验证后标 completed。\n" + DELEGATION_GUIDANCE + "\n" + BLOCKED_EXIT;
     }
 
     /**

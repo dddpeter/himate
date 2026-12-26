@@ -125,10 +125,30 @@ class TodoToolsTest {
     }
 
     @Test
-    void 多条in_progress拒绝() {
-        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> parse("""
-                [{"content":"a","status":"in_progress"},{"content":"b","status":"in_progress"}]"""));
-        assertTrue(e.getMessage().contains("in_progress"), "错误信息指明原因");
+    void 进行中条数超上限拒绝且上限可配() {
+        // 默认上限 4（PLAN-AUTO-PLAN-EXECUTE T5）：执行阶段同批派给子代理的条目可同时进行中
+        String two = """
+                [{"content":"a","status":"in_progress"},{"content":"b","status":"in_progress"}]""";
+        assertEquals(2, parse(two).size(), "默认上限内通过");
+
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
+                () -> TodoTools.parse(json, two, 1));
+        assertTrue(e.getMessage().contains("最多 1 条 in_progress"), e.getMessage());
+        assertTrue(e.getMessage().contains("当前 2 条"), "错误信息指明原因与条数");
+
+        String five = """
+                [{"content":"a","status":"in_progress"},{"content":"b","status":"in_progress"},
+                 {"content":"c","status":"in_progress"},{"content":"d","status":"in_progress"},
+                 {"content":"e","status":"in_progress"}]""";
+        IllegalArgumentException over = assertThrows(IllegalArgumentException.class, () -> parse(five));
+        assertTrue(over.getMessage().contains("最多 4 条 in_progress"), over.getMessage());
+    }
+
+    @Test
+    void 进行中上限无设置Bean时取默认值() {
+        TodoTools tools = new TodoTools(null, json);
+        assertEquals(top.dddpeter.himate.config.AgentTuningSettings.DEFAULT_TODO_MAX_IN_PROGRESS,
+                tools.maxInProgress());
     }
 
     @Test

@@ -10,6 +10,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.agent.scout.ScoutService;
 import top.dddpeter.himate.agent.scout.ScoutTools;
+import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.db.TodoStore;
 
 import java.util.ArrayList;
@@ -48,6 +49,13 @@ public class TodoTools {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private ScoutService scoutService;
 
+    /**
+     * 「同时进行中」上限的设置来源（PLAN-AUTO-PLAN-EXECUTE T5）：可选字段注入，理由同上；
+     * 无 Bean（测试环境）时用默认值。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private AgentTuningSettings tuningSettings;
+
     public TodoTools(TodoStore store, ObjectMapper json) {
         this.store = store;
         this.json = json;
@@ -58,14 +66,15 @@ public class TodoTools {
             + "## 何时使用\n"
             + "- 任务有 3 个以上不同步骤，需要规划和进度跟踪\n"
             + "- 用户一次给出多个任务（编号或并列），或要求列任务清单\n"
-            + "- 收到新指令先补进清单；开始做某项前把该项标为 in_progress（同一时刻只能有一条 in_progress）；"
-            + "该项真正做完（含必要验证）后才标 completed\n"
+            + "- 收到新指令先补进清单；开始做某项前把该项标为 in_progress（同时进行中的条目有数量上限，"
+            + "默认 4 条，超限会报错提示）；该项真正做完（含必要验证）后才标 completed\n"
             + "## 何时不用\n"
             + "- 单一简单步骤（少于 3 个琐碎步骤）、纯问答/闲聊\n"
             + "## 规则\n"
             + "- 实时更新状态，不要攒到最后批量补\n"
             + "- 只有实际完成（包括验证）才标 completed，绝不凭意图标记\n"
-            + "- 被阻塞或部分完成时保持 in_progress，并补一条描述阻塞点的跟进任务\n"
+            + "- 被阻塞或部分完成时保持 in_progress，并补一条描述阻塞点的跟进任务；"
+            + "确实做不了、要等用户决定的条目，把内容改写为以「[受阻]」开头\n"
             + "- 内容要具体可执行，大任务拆成小步骤\n"
             + "- 更新清单时原样回传每项的 id 字段，保持任务连续性；新任务不带 id")
     public String todoWrite(
@@ -79,7 +88,7 @@ public class TodoTools {
         StopCheck.throwIfStopped(memoryId);
         List<TodoStore.TodoItem> items;
         try {
-            items = parse(json, todosJson);
+            items = parse(json, todosJson, maxInProgress());
         } catch (IllegalArgumentException e) {
             return "参数错误：" + e.getMessage();
         }
@@ -286,9 +295,20 @@ public class TodoTools {
      * priority/上限）不受宽容影响：宽容只解决「解析」，不放松「校验」。
      *
      * @throws IllegalArgumentException JSON 不合法 / 缺 content / status 或 priority 取值非法
-     *                                  / 条数或单条内容超限 / in_progress 多于一条
+     *                                  / 条数或单条内容超限 / in_progress 超过上限
      */
     static List<TodoStore.TodoItem> parse(ObjectMapper mapper, String todosJson) {
+        return parse(mapper, todosJson, AgentTuningSettings.DEFAULT_TODO_MAX_IN_PROGRESS);
+    }
+
+    /** 同时进行中的条目上限：设置项 agent.todo.max-in-progress 可配，缺省取默认值。 */
+    int maxInProgress() {
+        return tuningSettings == null ? AgentTuningSettings.DEFAULT_TODO_MAX_IN_PROGRESS
+                : tuningSettings.todoMaxInProgress();
+    }
+
+    /** 带进行中上限的解析（PLAN-AUTO-PLAN-EXECUTE T5：执行阶段同批派给子代理的条目可同时进行中）。 */
+    static List<TodoStore.TodoItem> parse(ObjectMapper mapper, String todosJson, int maxInProgress) {
         List<Map<String, Object>> raw = lenientParse(mapper, todosJson);
         if (raw == null) {
             throw new IllegalArgumentException(
@@ -346,9 +366,9 @@ public class TodoTools {
             items.add(new TodoStore.TodoItem(content, status, priority,
                     id, null, null, null, null, null));
         }
-        if (inProgress > 1) {
-            throw new IllegalArgumentException(
-                    "同一时刻只能有一条 in_progress（当前 " + inProgress + " 条），请把其余改为 pending");
+        if (inProgress > maxInProgress) {
+            throw new IllegalArgumentException("同一时刻最多 " + maxInProgress + " 条 in_progress（当前 " + inProgress
+                    + " 条），请把暂不做的改为 pending");
         }
         return items;
     }

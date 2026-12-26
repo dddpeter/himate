@@ -146,6 +146,10 @@ class WorkStageServiceTest {
         String guidance = WorkStageService.executeGuidance(null);
         assertFalse(guidance.isEmpty());
         assertTrue(guidance.contains("in_progress"));
+        assertTrue(guidance.contains("spawnReadonlyAgent"), "委派指引点名子代理工具");
+        assertTrue(guidance.contains("复核 diff"), "集成方要复核 diff 并跑测试");
+        assertTrue(guidance.contains(WorkStageService.BLOCKED_MARK), "受阻出口写进执行阶段指引");
+        assertFalse(guidance.contains("并行"), "子代理调用顺序执行，指引不承诺并行");
         assertTrue(WorkStageService.keepPlanning("哪个方案？"));
         assertTrue(WorkStageService.keepPlanning("A or B?"));
         assertFalse(WorkStageService.keepPlanning("好的。"));

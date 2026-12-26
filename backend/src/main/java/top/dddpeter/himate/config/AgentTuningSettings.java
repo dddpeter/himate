@@ -107,6 +107,7 @@ public class AgentTuningSettings {
         this.planRequireApproval = parseBool(store.getConfig(KEY_PLAN_REQUIRE_APPROVAL));
         this.planCompletionGate = parseBool(store.getConfig(KEY_PLAN_COMPLETION_GATE));
         this.planGateMaxContinuations = parseInt(store.getConfig(KEY_PLAN_GATE_MAX_CONTINUATIONS), 0, 20);
+        this.todoMaxInProgress = parseInt(store.getConfig(KEY_TODO_MAX_IN_PROGRESS), 1, 16);
         this.samplingFrequency = parseSampling(store.getConfig(KEY_SAMPLING_FREQUENCY));
         this.samplingPresence = parseSampling(store.getConfig(KEY_SAMPLING_PRESENCE));
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
@@ -583,6 +584,24 @@ public class AgentTuningSettings {
     public int planGateMaxContinuations() {
         Integer v = planGateMaxContinuations;
         return v == null ? DEFAULT_PLAN_GATE_MAX_CONTINUATIONS : v;
+    }
+
+    // ==================== 任务清单（PLAN-AUTO-PLAN-EXECUTE T5） ====================
+
+    /** 任务清单同时进行中的条目上限（db 键；空 = 默认 4）。 */
+    public static final String KEY_TODO_MAX_IN_PROGRESS = "agent.todo.max-in-progress";
+    /** 进行中上限的默认值（db 未设置时）。 */
+    public static final int DEFAULT_TODO_MAX_IN_PROGRESS = 4;
+
+    private volatile Integer todoMaxInProgress;
+
+    /**
+     * 任务清单同时进行中的条目上限（db 优先，默认 4）。执行阶段把相互独立的条目同批派给子代理时，
+     * 这些条目同时在办——上限为 1 会和委派指引自相矛盾。
+     */
+    public int todoMaxInProgress() {
+        Integer v = todoMaxInProgress;
+        return v == null ? DEFAULT_TODO_MAX_IN_PROGRESS : v;
     }
 
     /** 保存自动续跑开关。先落库后改内存。 */

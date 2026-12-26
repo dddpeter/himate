@@ -153,4 +153,15 @@ class AgentTuningSettingsTest {
         when(outOfRange.getConfig(AgentTuningSettings.KEY_PLAN_GATE_MAX_CONTINUATIONS)).thenReturn("99");
         assertEquals(5, newSettings(outOfRange).planGateMaxContinuations(), "越界记录（手改库）视为未设置");
     }
+
+    @Test
+    void 清单进行中上限默认四条且db覆盖生效() {
+        assertEquals(4, newSettings(mock(SessionMetaStore.class)).todoMaxInProgress());
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_TODO_MAX_IN_PROGRESS)).thenReturn("2");
+        assertEquals(2, newSettings(store).todoMaxInProgress());
+        SessionMetaStore zero = mock(SessionMetaStore.class);
+        when(zero.getConfig(AgentTuningSettings.KEY_TODO_MAX_IN_PROGRESS)).thenReturn("0");
+        assertEquals(4, newSettings(zero).todoMaxInProgress(), "越界记录（手改库）视为未设置");
+    }
 }
