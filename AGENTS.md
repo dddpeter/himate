@@ -53,6 +53,7 @@
 - **【评审报告输出纪律】**：收尾阶段 token 涨满时输出会混入占位符残渣（finding2/发现修复等），必须重出干净版并把未实测项降级标注「推断」。2026-12-17 评审遗留低危：ConfirmPanel footer 窄卡长文案换行挤压（建议 flex-wrap）、`--shadow-card` 暗色 0.25 与 4 亮色 0.05 覆写并存（一致性选择）、200px 窄卡下 batch-meta 进度条可能折行、确认面板家族 SCSS 未做三主题实机回归（发版前抽查）
 - **XlsxView 固定浅色（师兄明令）**：表格固定浅色纸面（#fff 底 / #f1f3f5 表头 / #24292f 字），不随主题变深、不用 `--color-*` 令牌——这是「组件样式不硬编码颜色」约定的**显式例外**；此前误用不存在的 `--border-color`（暗色发白）又改 `--color-codeblock-bg` 深底，两次都不对。列头按行最大列数补全（原只渲染 1 个 A 列）
 - 安全敏感面（ShellTools / ShellGuard / LocalOnlyFilter / 日志目录）改动必须跑对应单测，并在提交说明里讲清威胁模型
+- **危险判定按破坏范围分级（2026-12-26，PLAN-SHELL-GUARD-SEVERITY）**：FATAL（根/整盘/家目录级不可逆破坏）硬拒无放行通道，GUARDED 弹卡可放行；删除族/chmod/find 按 `ShellPathAnchor` 路径锚点判级。验收基线是 `backend/src/test/resources/shell-guard-matrix.tsv`（326 条 × 两平台参数化）——改判定逻辑先改表再跑测试，不手抄断言。坑：cmd 的 `/x` 旗标只对 `del/erase/rd/rmdir` 生效，Git Bash 的 `/c/Users/…` 是路径不是旗标；`/usr/local/…` 更深是 SUBPATH（卸全局 npm 包），`/usr/{bin,lib}` 下层才是 SYSTEM；`sudo X` 与 X 同判（X 不在规则表时放行，如 `sudo tee /etc/passwd`——候选规则见 plan §九）
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
 - 本机 shellCommand 包装为 pwsh 7（PowerShell），无 heredoc；写多行文件用 writeFile 工具或 bash -c 配合 printf 逐行拼接
 - 不提交：logs/、dist/、*.log、.zcode/（.gitignore 已覆盖，别手动 git add）
