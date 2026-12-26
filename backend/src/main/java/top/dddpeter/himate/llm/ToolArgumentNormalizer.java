@@ -74,13 +74,12 @@ public final class ToolArgumentNormalizer {
         return current.equals(arguments) ? arguments : current;
     }
 
-    /** 廉价可疑特征：含单引号、或去尾空白后以 ,} / ,] 结尾（顶层尾逗号）。都不命中则视为无需修复。 */
+    /** 廉价可疑特征：含单引号，或字符串之外存在「逗号后紧跟右括号」（尾逗号，任意嵌套层）。都不命中则视为无需修复。 */
     private static boolean looksLikeNeedsRepair(String s) {
         if (s.indexOf('\'') >= 0) {
             return true;
         }
-        String t = s.strip();
-        return t.endsWith(",}") || t.endsWith(",]");
+        return trailingCommaIndex(s) >= 0;
     }
 
     private static boolean isValidJson(String s) {
@@ -98,30 +97,58 @@ public final class ToolArgumentNormalizer {
     /**
      * 无语义歧义的 JSON 语法修补；修不好返回 null。
      *
-     * <p>只做两类：①<b>顶层结构末尾</b>的尾逗号（{@code {"a":1,}} / {@code [1,2,]}）——只看
-     * 最后一个非空白字符前是否紧邻逗号，不碰字符串值内部的 {@code ,}} / {@code ,]}
-     * （那是内容，改了就是语义篡改）；②单引号包裹的键与字符串值（仅当串内不含双引号，
+     * <p>只做两类：①<b>尾逗号</b>（{@code {"a":1,}} / {@code [1,2,]}，任意嵌套层）——只删字符串
+     * 之外、后面紧跟 {@code }} 或 {@code ]} 的逗号，字符串值内部的 {@code ,}} / {@code ,]}
+     * 是内容，不碰（改了就是语义篡改）；②单引号包裹的键与字符串值（仅当串内不含双引号，
      * 避免破坏内容）。<b>不补缺失逗号</b>——{@code {"a": 1 "b": 2}} 补在哪有歧义，
      * 宁可让模型重发也不冒语义篡改风险。
      */
     static String repairSyntax(String s) {
         String t = s.strip();
-        // ① 顶层尾逗号：最后一个非空白字符是 } 或 ]，且它前面（跳过空白）紧邻逗号
-        char last = t.charAt(t.length() - 1);
-        if (last == '}' || last == ']') {
-            int i = t.length() - 2;
-            while (i >= 0 && Character.isWhitespace(t.charAt(i))) {
-                i--;
-            }
-            if (i >= 0 && t.charAt(i) == ',') {
-                t = t.substring(0, i) + last;
-            }
+        // ① 尾逗号：从后往前逐个删（删前面的不影响已找到的后面位置的下标）
+        for (int i = trailingCommaIndex(t); i >= 0; i = trailingCommaIndex(t)) {
+            t = t.substring(0, i) + t.substring(i + 1);
         }
         // ② 单引号 → 双引号：仅当整串不含双引号时才安全（否则可能破坏已正确转义的内容）
         if (t.indexOf('"') < 0 && t.indexOf('\'') >= 0) {
             t = t.replace('\'', '"');
         }
         return isValidJson(t) ? t : null;
+    }
+
+    /**
+     * 找出最后一个尾逗号的下标（字符串之外、其后跳过空白紧跟 {@code }} 或 {@code ]} 的逗号）；
+     * 没有返回 -1。只在整串不合法时被调用，调用方负责最终用 {@link #isValidJson} 复核。
+     */
+    private static int trailingCommaIndex(String s) {
+        boolean inString = false;
+        boolean escaped = false;
+        int last = -1;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (inString) {
+                if (escaped) {
+                    escaped = false;
+                } else if (c == '\\') {
+                    escaped = true;
+                } else if (c == '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (c == '"') {
+                inString = true;
+            } else if (c == ',') {
+                int j = i + 1;
+                while (j < s.length() && Character.isWhitespace(s.charAt(j))) {
+                    j++;
+                }
+                if (j < s.length() && (s.charAt(j) == '}' || s.charAt(j) == ']')) {
+                    last = i;
+                }
+            }
+        }
+        return last;
     }
 
     /** 归一化响应内全部工具调用的工具名与参数（幻觉名经 {@link HallucinatedToolRecovery} 归一改写）；无修正时返回原引用。 */

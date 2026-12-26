@@ -100,6 +100,27 @@ class ToolArgumentNormalizerTest {
         assertEquals("{\"a\": {\"b\": 1}}", ToolArgumentNormalizer.normalizeArguments("{\"a\": {\"b\": 1,}}"));
     }
 
+    @Test
+    void 多层嵌套的尾逗号一次全部修掉() {
+        // 相邻两层都是尾逗号；逗号与右括号之间允许空白
+        assertEquals("{\"a\": [[1, 2], {\"b\": []}]}",
+                ToolArgumentNormalizer.normalizeArguments("{\"a\": [[1, 2,], {\"b\": [,]}]}"));
+        // 逗号与右括号之间允许空白；只删逗号，空白原样保留（不做无关的格式改写）
+        assertEquals("{\"a\": [1, 2 \n ]}",
+                ToolArgumentNormalizer.normalizeArguments("{\"a\": [1, 2 ,\n ]}"));
+    }
+
+    @Test
+    void 嵌套层里字符串内的逗号右括号不被误伤() {
+        // 合法参数：字符串内容里的 ,} 与转义引号后的 ,] 都是真实内容
+        String content = "{\"code\": \"a,}\", \"re\": \"x\\\", ]\"}";
+        assertSame(content, ToolArgumentNormalizer.normalizeArguments(content),
+                "合法参数里任意深度的 ,} ,] 都不能被当尾逗号吃掉");
+        // 非法参数（嵌套层有尾逗号）且字符串里也有 ,}：只删字符串外的那一个
+        assertEquals("{\"code\": \"a,}\", \"list\": [1]}",
+                ToolArgumentNormalizer.normalizeArguments("{\"code\": \"a,}\", \"list\": [1,],}"));
+    }
+
     // ==================== normalizeResponse ====================
 
     private static ChatResponse responseOf(FinishReason finishReason, ToolExecutionRequest... reqs) {
