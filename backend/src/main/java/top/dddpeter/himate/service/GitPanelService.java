@@ -431,7 +431,10 @@ public class GitPanelService {
         }
         String f = file.trim();
         Path p = Path.of(f);
-        if (p.isAbsolute()) {
+        // 判据是「带根」而不是 isAbsolute()：Windows 上 /etc/passwd、\etc\passwd（当前盘符根）、
+        // D:foo（指定盘符）的 isAbsolute() 都是 false，会被当成仓库内相对路径放行到 git，
+        // 本该在启动子进程之前就拒绝。合法的仓库相对路径不带任何根。
+        if (p.isAbsolute() || p.getRoot() != null) {
             return "拒绝操作：" + f + " 是绝对路径，面板只接受仓库内相对路径";
         }
         for (Path seg : p) {

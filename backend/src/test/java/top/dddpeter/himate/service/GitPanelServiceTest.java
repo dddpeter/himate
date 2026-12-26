@@ -362,6 +362,41 @@ class GitPanelServiceTest {
         assertTrue(String.valueOf(absolute.get("error")).contains("绝对路径"), absolute.toString());
     }
 
+    @Test
+    void 带根但isAbsolute为假的路径同样被拒() {
+        // Windows 上这几种写法 isAbsolute() 都是 false，此前被当成仓库内相对路径放行到 git。
+        // 两个平台上都应在校验层拒绝：合法的仓库相对路径不带任何根。
+        for (String rooted : List.of("/etc/passwd", "\\etc\\passwd", "C:/etc/passwd", "C:\\etc\\passwd",
+                "D:foo", "//server/share/x", "\\\\server\\share\\x")) {
+            Map<String, Object> staged = service.stage(repo.toString(), null, List.of(rooted), true);
+            assertEquals(false, staged.get("ok"), rooted);
+            assertTrue(String.valueOf(staged.get("error")).contains("绝对路径"), rooted + " -> " + staged);
+
+            Map<String, Object> diff = service.diff(repo.toString(), null, "unstaged", rooted);
+            assertEquals(false, diff.get("ok"), rooted);
+            assertTrue(String.valueOf(diff.get("error")).contains("绝对路径"), rooted + " -> " + diff);
+        }
+    }
+
+    @Test
+    void 仓库内相对路径不受根路径校验影响() throws Exception {
+        // 反向断言：不误拦。子目录、点开头的文件名、带 ./ 前缀都是合法的仓库内路径
+        write(repo.resolve("a.txt"), "x\n");
+        Files.createDirectories(repo.resolve("sub"));
+        write(repo.resolve("sub/.dotfile"), "y\n");
+        write(repo.resolve(".hidden"), "z\n");
+        for (String ok : List.of("a.txt", "sub/.dotfile", ".hidden", "./a.txt")) {
+            Map<String, Object> out = service.stage(repo.toString(), null, List.of(ok), true);
+            assertEquals(true, out.get("ok"), ok + " -> " + out);
+            assertEquals(false, String.valueOf(out.get("error")).contains("绝对路径"), ok);
+        }
+        // 含 .. 的路径即使最终落在仓库内（sub/../a.txt）也照旧拒绝：这是既有口径——
+        // 面板传来的路径本不该带 ..，逐段拒绝比规范化后判断更不易出错，本次不放宽
+        Map<String, Object> folded = service.stage(repo.toString(), null, List.of("sub/../a.txt"), true);
+        assertEquals(false, folded.get("ok"));
+        assertTrue(String.valueOf(folded.get("error")).contains("穿越"), folded.toString());
+    }
+
     // ==================== 写：commit ====================
 
     @Test
