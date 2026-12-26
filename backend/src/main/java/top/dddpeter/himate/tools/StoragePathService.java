@@ -74,6 +74,13 @@ public class StoragePathService {
             List.of("/etc", "/root", "/proc", "/sys", "/dev", "/boot", "/var/lib", "/usr", "/bin", "/sbin");
 
     /**
+     * Windows 系统目录的环境变量名：值即目录真实位置（不写死盘符——系统可装在任意盘）。
+     * {@code SYSTEM_ROOTS} 是 Linux 名单，Windows 上一个都对不上，系统目录此前完全不被拦截。
+     */
+    static final List<String> WINDOWS_SYSTEM_DIR_ENVS =
+            List.of("WINDIR", "ProgramFiles", "ProgramFiles(x86)", "ProgramW6432", "ProgramData", "PUBLIC");
+
+    /**
      * 校验存储根合法性，不合规抛 {@link IllegalArgumentException}（文案可直接回给设置页）。
      *
      * <p>按真实路径比对：符号链接指向敏感目录时同样被拒（词法 normalize 防不住）。
@@ -100,7 +107,41 @@ public class StoragePathService {
                 throw new IllegalArgumentException("存储目录不能位于系统目录内：" + real);
             }
         }
+        for (String env : WINDOWS_SYSTEM_DIR_ENVS) {
+            Path sensitive = systemDirFromEnv(env);
+            if (sensitive != null && (real.equals(sensitive) || real.startsWith(sensitive))) {
+                throw new IllegalArgumentException("存储目录不能位于系统目录内：" + real);
+            }
+        }
         return real;
+    }
+
+    /**
+     * 读环境变量指向的系统目录（真实路径）；变量缺失或值非法返回 null，跳过该项。
+     * 值里的环境变量引用（如 {@code %SystemRoot%}）先展开。
+     */
+    private static Path systemDirFromEnv(String env) {
+        String raw = System.getenv(env);
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        try {
+            return realOf(Paths.get(expandEnvRefs(raw)).toAbsolutePath().normalize());
+        } catch (java.nio.file.InvalidPathException e) {
+            return null;
+        }
+    }
+
+    /** 展开 {@code %VAR%} 形式的引用（Windows 环境变量的值里常这么写）。 */
+    private static String expandEnvRefs(String value) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("%([A-Za-z0-9_()]+)%").matcher(value);
+        StringBuilder sb = new StringBuilder();
+        while (m.find()) {
+            String resolved = System.getenv(m.group(1));
+            m.appendReplacement(sb, java.util.regex.Matcher.quoteReplacement(resolved == null ? "" : resolved));
+        }
+        m.appendTail(sb);
+        return sb.toString();
     }
 
     /** 家目录的真实路径（解析失败或缺失时返回 null，由调用方跳过家目录相关判定）。 */

@@ -19,11 +19,34 @@ import static org.mockito.Mockito.when;
 /**
  * 存储根运行时可变配置（2026-12-11 设置页热切）：app_config 优先于 yml 兜底、
  * set 校验（空值/同目录拒绝+持久化+volatile 生效）、恢复默认清定制值回退 yml/env。
+ *
+ * <p>系统目录的拦截按平台各验各的：Linux 的 {@code /etc} 等在 Windows 上会被解析成
+ * {@code <盘符>:\etc}——那是个普通目录，被接受是对的。所以 Windows 上不能拿 {@code /etc}
+ * 当「系统目录」的样例，而要用该平台真实的系统目录（由环境变量取，不写死盘符）。
  */
 class StoragePathServiceTest {
 
     @TempDir
     Path tmp;
+
+    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
+            .contains("win");
+
+    /** 本平台的系统目录样例（至少一个；取不到环境变量时返回空列表，相关断言跳过）。 */
+    private static java.util.List<String> systemDirSamples() {
+        if (!WINDOWS) {
+            return java.util.List.of("/etc", "/etc/himate-files", "/proc/self");
+        }
+        java.util.List<String> out = new java.util.ArrayList<>();
+        for (String env : StoragePathService.WINDOWS_SYSTEM_DIR_ENVS) {
+            String v = System.getenv(env);
+            if (v != null && !v.isBlank()) {
+                out.add(v);
+                out.add(v + "\\himate-files");
+            }
+        }
+        return out;
+    }
 
     private StoragePathService newService(SessionMetaStore store, String fallback) {
         return new StoragePathService(store, fallback);
@@ -137,9 +160,23 @@ class StoragePathServiceTest {
     void 拒绝系统目录() {
         SessionMetaStore store = mock(SessionMetaStore.class);
         StoragePathService s = newService(store, tmp.resolve("fb").toString());
-        assertThrows(IllegalArgumentException.class, () -> s.set("/etc"));
-        assertThrows(IllegalArgumentException.class, () -> s.set("/etc/himate-files"));
-        assertThrows(IllegalArgumentException.class, () -> s.set("/proc/self"));
+        java.util.List<String> samples = systemDirSamples();
+        org.junit.jupiter.api.Assumptions.assumeTrue(!samples.isEmpty(), "本平台取不到系统目录位置");
+        for (String sys : samples) {
+            IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> s.set(sys), sys);
+            assertTrue(e.getMessage().contains("系统目录"), sys + " -> " + e.getMessage());
+        }
+    }
+
+    @Test
+    void 系统目录及其子目录在校验层即被拒() {
+        // 直接验校验函数（不经 set 的「目录会被创建」副作用）：系统目录本身与其下任意子路径都拒
+        java.util.List<String> samples = systemDirSamples();
+        org.junit.jupiter.api.Assumptions.assumeTrue(!samples.isEmpty(), "本平台取不到系统目录位置");
+        for (String sys : samples) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> StoragePathService.validateRoot(Path.of(sys).toAbsolutePath().normalize()), sys);
+        }
     }
 
     @Test
@@ -156,8 +193,11 @@ class StoragePathServiceTest {
     void 启动时历史违规定制值回退兜底而不阻断启动() throws Exception {
         SessionMetaStore store = mock(SessionMetaStore.class);
         Path fallback = tmp.resolve("fb");
-        // 历史版本可能已把根存成 /etc；重启不能因此起不来
-        when(store.getConfig(StoragePathService.CONFIG_KEY)).thenReturn("/etc");
+        // 历史版本可能已把根存成系统目录；重启不能因此起不来。
+        // 样例取本平台的系统目录：Windows 上 "/etc" 只是普通目录，验不出这条回退路径
+        java.util.List<String> samples = systemDirSamples();
+        org.junit.jupiter.api.Assumptions.assumeTrue(!samples.isEmpty(), "本平台取不到系统目录位置");
+        when(store.getConfig(StoragePathService.CONFIG_KEY)).thenReturn(samples.get(0));
         StoragePathService s = newService(store, fallback.toString());
         assertEquals(fallback, s.root());
         assertFalse(s.customized(), "违规值视同未定制");
