@@ -61,7 +61,67 @@ public final class ToolArgumentNormalizer {
                 // 不是字符串字面量或内层非 JSON：保持原样
             }
         }
+        // ③ 语法修复：形状归一后仍不是合法 JSON → 只做无语义歧义的机械修补
+        // （尾逗号 / 单引号）。修不好原样放行，由 ToolArgumentsRecoveryHandler 兜底转回执。
+        // 先用廉价特征筛一遍：合法参数是绝大多数，不必每次都 readTree。
+        if (looksLikeNeedsRepair(current) && !isValidJson(current)) {
+            String repaired = repairSyntax(current);
+            if (repaired != null) {
+                log.info("工具参数语法修复: {} 字符 → {} 字符", current.length(), repaired.length());
+                current = repaired;
+            }
+        }
         return current.equals(arguments) ? arguments : current;
+    }
+
+    /** 廉价可疑特征：含单引号、或去尾空白后以 ,} / ,] 结尾（顶层尾逗号）。都不命中则视为无需修复。 */
+    private static boolean looksLikeNeedsRepair(String s) {
+        if (s.indexOf('\'') >= 0) {
+            return true;
+        }
+        String t = s.strip();
+        return t.endsWith(",}") || t.endsWith(",]");
+    }
+
+    private static boolean isValidJson(String s) {
+        if (s == null || s.isBlank()) {
+            return true;
+        }
+        try {
+            MAPPER.readTree(s);
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /**
+     * 无语义歧义的 JSON 语法修补；修不好返回 null。
+     *
+     * <p>只做两类：①<b>顶层结构末尾</b>的尾逗号（{@code {"a":1,}} / {@code [1,2,]}）——只看
+     * 最后一个非空白字符前是否紧邻逗号，不碰字符串值内部的 {@code ,}} / {@code ,]}
+     * （那是内容，改了就是语义篡改）；②单引号包裹的键与字符串值（仅当串内不含双引号，
+     * 避免破坏内容）。<b>不补缺失逗号</b>——{@code {"a": 1 "b": 2}} 补在哪有歧义，
+     * 宁可让模型重发也不冒语义篡改风险。
+     */
+    static String repairSyntax(String s) {
+        String t = s.strip();
+        // ① 顶层尾逗号：最后一个非空白字符是 } 或 ]，且它前面（跳过空白）紧邻逗号
+        char last = t.charAt(t.length() - 1);
+        if (last == '}' || last == ']') {
+            int i = t.length() - 2;
+            while (i >= 0 && Character.isWhitespace(t.charAt(i))) {
+                i--;
+            }
+            if (i >= 0 && t.charAt(i) == ',') {
+                t = t.substring(0, i) + last;
+            }
+        }
+        // ② 单引号 → 双引号：仅当整串不含双引号时才安全（否则可能破坏已正确转义的内容）
+        if (t.indexOf('"') < 0 && t.indexOf('\'') >= 0) {
+            t = t.replace('\'', '"');
+        }
+        return isValidJson(t) ? t : null;
     }
 
     /** 归一化响应内全部工具调用的工具名与参数（幻觉名经 {@link HallucinatedToolRecovery} 归一改写）；无修正时返回原引用。 */

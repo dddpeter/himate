@@ -53,6 +53,53 @@ class ToolArgumentNormalizerTest {
         assertSame(plain, ToolArgumentNormalizer.normalizeArguments(plain));
     }
 
+    // ==================== 语法修复 ====================
+
+    @Test
+    void 尾逗号被修复() {
+        assertEquals("{\"a\": 1}", ToolArgumentNormalizer.normalizeArguments("{\"a\": 1,}"));
+        assertEquals("{\"a\": [1, 2]}", ToolArgumentNormalizer.normalizeArguments("{\"a\": [1, 2,],}"));
+    }
+
+    @Test
+    void 单引号被修复() {
+        assertEquals("{\"a\": \"hi\"}", ToolArgumentNormalizer.normalizeArguments("{'a': 'hi'}"));
+    }
+
+    @Test
+    void 串内含双引号时不做单引号转换() {
+        // 内容里的撇号是真实语义，不能被改写
+        String apostrophe = "{\"a\": \"it's\", 'b': 1}";
+        assertSame(apostrophe, ToolArgumentNormalizer.normalizeArguments(apostrophe),
+                "修不好必须原样返回，不能造出语义不同的参数");
+    }
+
+    @Test
+    void 缺逗号不补() {
+        // 补在哪有歧义：{"a": 1 "b": 2} 可能是缺逗号也可能是键名写错
+        String missing = "{\"a\": 1 \"b\": 2}";
+        assertSame(missing, ToolArgumentNormalizer.normalizeArguments(missing));
+    }
+
+    @Test
+    void 修复后仍非法则原样返回() {
+        String garbage = "{not json at all";
+        assertSame(garbage, ToolArgumentNormalizer.normalizeArguments(garbage));
+    }
+
+    @Test
+    void 字符串值内部的逗号右括号不被误伤() {
+        // 内容里的 ,} 是真实语义（代码片段/正则），只有顶层末尾的尾逗号才可修
+        String content = "{\"code\": \"if (x) {a,}\"}";
+        assertSame(content, ToolArgumentNormalizer.normalizeArguments(content),
+                "合法参数里的 ,} 不能被当尾逗号吃掉");
+    }
+
+    @Test
+    void 嵌套对象末尾的尾逗号被修复() {
+        assertEquals("{\"a\": {\"b\": 1}}", ToolArgumentNormalizer.normalizeArguments("{\"a\": {\"b\": 1,}}"));
+    }
+
     // ==================== normalizeResponse ====================
 
     private static ChatResponse responseOf(FinishReason finishReason, ToolExecutionRequest... reqs) {
