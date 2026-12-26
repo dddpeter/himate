@@ -103,6 +103,8 @@ public class AgentTuningSettings {
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
+        this.planAutoFirst = parseBool(store.getConfig(KEY_PLAN_AUTO_PLAN_FIRST));
+        this.planRequireApproval = parseBool(store.getConfig(KEY_PLAN_REQUIRE_APPROVAL));
         this.samplingFrequency = parseSampling(store.getConfig(KEY_SAMPLING_FREQUENCY));
         this.samplingPresence = parseSampling(store.getConfig(KEY_SAMPLING_PRESENCE));
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
@@ -536,6 +538,28 @@ public class AgentTuningSettings {
         throw new IllegalArgumentException("未知链路：" + family);
     }
 
+    // ==================== 自动规划执行（PLAN-AUTO-PLAN-EXECUTE） ====================
+
+    /** 规则判定复杂任务先规划后执行（db 键；空 = 默认开）。 */
+    public static final String KEY_PLAN_AUTO_PLAN_FIRST = "agent.plan.auto-plan-first";
+    /** 计划提交后需用户确认才执行（db 键；空 = 默认自动放行）。 */
+    public static final String KEY_PLAN_REQUIRE_APPROVAL = "agent.plan.require-approval";
+
+    /** db 值；null = 未设置走默认。volatile：设置页写、请求线程读。 */
+    private volatile Boolean planAutoFirst;
+    private volatile Boolean planRequireApproval;
+
+    /** 是否启用「复杂任务先规划后执行」的规则判定（db 优先，默认开）。 */
+    public boolean planAutoFirstEnabled() {
+        Boolean v = planAutoFirst;
+        return v == null || v;
+    }
+
+    /** 计划提交后是否需要用户确认（db 优先，默认自动放行）。 */
+    public boolean planRequireApproval() {
+        return Boolean.TRUE.equals(planRequireApproval);
+    }
+
     /** 保存自动续跑开关。先落库后改内存。 */
     public void saveAutoResume(boolean value) {
         persist(KEY_TOOL_AUTO_RESUME, String.valueOf(value));
@@ -563,6 +587,11 @@ public class AgentTuningSettings {
         } catch (NumberFormatException e) {
             return null;
         }
+    }
+
+    /** db 布尔值解析：null/空白 → null（未设置）。 */
+    private static Boolean parseBool(String raw) {
+        return raw == null || raw.isBlank() ? null : Boolean.parseBoolean(raw.strip());
     }
 
     private static Integer parseInt(String raw, int min, int max) {

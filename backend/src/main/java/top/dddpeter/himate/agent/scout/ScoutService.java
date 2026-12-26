@@ -223,6 +223,11 @@ public class ScoutService {
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.chat.ChatModeService chatModeService;
     /**
+     * 回合级工作阶段（可写档派发前查主会话是否处于规划阶段）。字段注入同上。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.WorkStageService workStageService;
+    /**
      * 工具调用统计（可写档的写操作必须留审计痕迹）。字段注入同上；缺失时不做统计。
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
@@ -513,14 +518,20 @@ public class ScoutService {
     }
 
     /**
-     * 主会话处于只读档（ask/plan）时拒绝派发可写子代理。
-     * 无会话上下文（sessionId=null）或模式服务缺失时放行——工具层逐次判定仍生效。
+     * 主会话处于只读档（ask/plan）或规划阶段（先规划后执行）时拒绝派发可写子代理。
+     * 无会话上下文（sessionId=null）或相关服务缺失时放行——工具层逐次判定仍生效。
      */
     private String writableModeDenial(String sessionId) {
-        if (sessionId == null || sessionId.isBlank() || chatModeService == null) {
+        if (sessionId == null || sessionId.isBlank()) {
             return null;
         }
-        if (!chatModeService.readOnly(sessionId)) {
+        if (workStageService != null) {
+            String stageDenial = workStageService.planDenial(sessionId, "派发可写子代理（改文件/跑命令）");
+            if (stageDenial != null) {
+                return stageDenial;
+            }
+        }
+        if (chatModeService == null || !chatModeService.readOnly(sessionId)) {
             return null;
         }
         return chatModeService.denial(sessionId, "派发可写子代理（改文件/跑命令）");

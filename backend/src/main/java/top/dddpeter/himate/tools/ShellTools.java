@@ -53,6 +53,9 @@ public class ShellTools {
     private final SubprocessEnv subprocessEnv;
     /** 会话级对话模式（ask/plan 档拒绝执行命令；null=单测等无装配场景不拦）。 */
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /** 回合级工作阶段（PLAN-AUTO-PLAN-EXECUTE）：规划阶段拒绝执行命令；null=单测等无装配场景不拦。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.WorkStageService workStageService;
     /** 确认请求的监听（流式链路据此往聊天窗口推确认卡），按会话持有（对齐 FileTools 同款机制）。 */
     private final java.util.concurrent.ConcurrentHashMap<String, ConfirmNotifier> notifiers =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -113,12 +116,20 @@ public class ShellTools {
     }
 
     /**
-     * 会话处于只读档（ask/plan）时拒绝执行命令。命令执行是典型的「动手」，
+     * 会话处于只读档（ask/plan）或规划阶段（先规划后执行）时拒绝执行命令。命令执行是典型的「动手」，
      * 对话模式在能力面上收窄（与 HITL 审批正交）。无会话上下文（memoryId=null）放行：
      * 同步重载等内部调用不走该门。
      */
     private String chatModeDenial(String sessionId, String command) {
-        if (sessionId == null || chatModeService == null || !chatModeService.readOnly(sessionId)) {
+        if (sessionId == null) {
+            return null;
+        }
+        String stageDenial = workStageService == null ? null : workStageService.planDenial(sessionId, "执行命令");
+        if (stageDenial != null) {
+            history.append(command, "readonly", -1, 0, false, "规划阶段拦截");
+            return stageDenial;
+        }
+        if (chatModeService == null || !chatModeService.readOnly(sessionId)) {
             return null;
         }
         history.append(command, "readonly", -1, 0, false, "对话模式只读档拦截");

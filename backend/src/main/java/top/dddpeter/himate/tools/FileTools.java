@@ -139,6 +139,9 @@ public class FileTools {
 
     /** 会话级对话模式（ask/plan 档拒绝写文件；null=单测等无装配场景不拦）。 */
     private final top.dddpeter.himate.chat.ChatModeService chatModeService;
+    /** 回合级工作阶段（PLAN-AUTO-PLAN-EXECUTE）：规划阶段拒绝写文件；null=单测等无装配场景不拦。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.WorkStageService workStageService;
 
     public FileTools(ShellSettings settings,
                      ShellConfirmService confirmService,
@@ -153,12 +156,19 @@ public class FileTools {
     }
 
     /**
-     * 只读档（ask/plan）写类工具统一入口门：拒绝即返回给模型的说明。
+     * 写类工具统一入口门：规划阶段（先规划后执行）与只读档（ask/plan）都拒绝，拒绝即返回给模型的说明。
      * 读类工具（read/list_dir/grep）不经过此门。无会话上下文（memoryId=null）放行。
      */
     private String chatModeDenial(Object memoryId, String toolBrief) {
         String sid = memoryId == null ? null : memoryId.toString();
-        if (sid == null || chatModeService == null || !chatModeService.readOnly(sid)) {
+        if (sid == null) {
+            return null;
+        }
+        String stageDenial = workStageService == null ? null : workStageService.planDenial(sid, toolBrief);
+        if (stageDenial != null) {
+            return stageDenial;
+        }
+        if (chatModeService == null || !chatModeService.readOnly(sid)) {
             return null;
         }
         return chatModeService.denial(sid, toolBrief);
