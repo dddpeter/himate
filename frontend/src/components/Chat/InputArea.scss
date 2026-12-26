@@ -175,6 +175,15 @@
   color: var(--color-faint);
 }
 
+/* 聚焦描边交给 .input-area__box:focus-within（外框整体变色 + 光环），
+   文本框自身不叠第二圈。全局 :focus-visible 兜底与上面的 outline:none 同权重，
+   且打包后排在组件样式之后，会把它盖掉——必须用更高权重的规则显式关掉。
+   文本框属「始终匹配 :focus-visible」的元素，鼠标点进来也会命中，所以是 :focus 也关。 */
+.input-area__textarea:focus,
+.input-area__textarea:focus-visible {
+  outline: none;
+}
+
 .input-area__textarea::selection {
   background: color-mix(in srgb, var(--color-primary) 28%, transparent);
 }
