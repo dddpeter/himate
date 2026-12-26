@@ -367,6 +367,15 @@ class MessageSanitizerTest {
         assertTrue(MessageSanitizer.isTransientError(wrapper));
     }
 
+    /** 读空闲看门狗掐断的挂死流是故障不是用户意图：必须走瞬态分流（有产出则自动续跑），不走 INTERRUPTED 收口。 */
+    @Test
+    void transientErrorDetectsStreamIdleTimeout() {
+        assertTrue(MessageSanitizer.isTransientError(new StreamIdleTimeoutException(90_000L)),
+                "挂死掐断必须判瞬态，否则自动续跑不触发");
+        assertTrue(MessageSanitizer.isTransientError(
+                new RuntimeException("wrapped", new StreamIdleTimeoutException(90_000L))), "嵌套在 cause 链里也要认");
+    }
+
     @Test
     void transientErrorRejectsNonTransient() {
         assertFalse(MessageSanitizer.isTransientError(new RuntimeException("余额不足")));

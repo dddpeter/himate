@@ -3,10 +3,15 @@ package top.dddpeter.himate.llm;
 import dev.langchain4j.http.client.sse.ServerSentEventParsingHandle;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
+import top.dddpeter.himate.config.AgentTuningSettings;
 
 import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 /**
  * 在途 LLM 流的会话归属登记与物理取消——真停止的执行层（与其并行的两道防线：停止信号
@@ -37,6 +42,94 @@ public class LlmStreamCancellation {
     /** 会话 → 在途流登记表（会话锁保证单会话同时至多一个回合，条目通常 0/1 个）。 */
     private final ConcurrentHashMap<String, CopyOnWriteArrayList<InFlight>> inFlight =
             new ConcurrentHashMap<>();
+
+    /**
+     * 读空闲看门狗调度器（PLAN-LLM-STREAM-IDLE-WATCHDOG）：单线程守护，检查是纯内存比较无 IO。
+     * 持有者是本 Spring 单例——装饰器 {@link StopCapableHttpClient} 随 assistant 缓存反复重建，
+     * 不该各自持线程池。
+     */
+    private final ScheduledExecutorService idleWatchdog = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "llm-idle-watchdog");
+        t.setDaemon(true);
+        return t;
+    });
+
+    /** 读空闲阈值（毫秒）；≤0 关闭看门狗。volatile：运行时配置可变。 */
+    private volatile long streamIdleTimeoutMs = DEFAULT_STREAM_IDLE_TIMEOUT_MS;
+
+    /** 缺省读空闲阈值：思考模型长思考可能数十秒无输出，正常 token 间隔在毫秒级。 */
+    public static final long DEFAULT_STREAM_IDLE_TIMEOUT_MS = 90_000L;
+    /** 看门狗检查周期：阈值的 1/4，保证触发时刻误差不超过阈值/4。 */
+    private static final long IDLE_CHECK_INTERVAL_DIVISOR = 4L;
+
+    /** 测试/非 Spring 场景：默认阈值。 */
+    public LlmStreamCancellation() {
+        this(DEFAULT_STREAM_IDLE_TIMEOUT_MS);
+    }
+
+    /** Spring 注入：阈值取运行时配置（db 键 agent.llm.stream-idle-timeout-ms）。 */
+    @org.springframework.beans.factory.annotation.Autowired
+    public LlmStreamCancellation(AgentTuningSettings tuningSettings) {
+        this(tuningSettings.llmStreamIdleTimeoutMsOrDefault());
+    }
+
+    private LlmStreamCancellation(long idleTimeoutMs) {
+        this.streamIdleTimeoutMs = idleTimeoutMs;
+    }
+
+    public void setStreamIdleTimeoutMs(long ms) {
+        this.streamIdleTimeoutMs = ms;
+    }
+
+    public long streamIdleTimeoutMs() {
+        return streamIdleTimeoutMs;
+    }
+
+    /**
+     * 为在途流登记读空闲看门狗：固定周期检查，超阈值无事件即置挂死标记并掐断。
+     * 阈值 ≤0 或登记失败（调度器已关闭）静默跳过——看门狗是加速兜底，不是正确性依赖。
+     */
+    void scheduleIdleWatch(String sessionId, InFlight flight) {
+        long timeout = streamIdleTimeoutMs;
+        if (timeout <= 0) {
+            return;
+        }
+        try {
+            long interval = Math.max(50L, timeout / IDLE_CHECK_INTERVAL_DIVISOR);
+            ScheduledFuture<?> future = idleWatchdog.scheduleWithFixedDelay(() -> {
+                if (flight.settled) {
+                    return;
+                }
+                if (!flight.isIdleTimedOut()) {
+                    if (!flight.isIdle(timeout)) {
+                        return;
+                    }
+                    log.warn("LLM 流读空闲超时（{}ms 无事件），判定上游挂死并掐断: sessionId={}", timeout, sessionId);
+                    flight.markIdleTimedOut();
+                    flight.cancelHandle();
+                    return;
+                }
+                // 已掐断一个周期仍无终态（cancel 没能关掉流 / 句柄未捕获）：看门狗自己驱动收口，
+                // 否则只能等 5 分钟租约收割。settled CAS 在监听器侧保证终态只到一次。
+                Runnable driver = flight.terminalDriver;
+                if (driver != null) {
+                    log.warn("LLM 流掐断后解析器未收口，看门狗驱动终态: sessionId={}", sessionId);
+                    driver.run();
+                }
+            }, timeout, interval, TimeUnit.MILLISECONDS);
+            flight.idleWatch = future;
+        } catch (Exception e) {
+            log.warn("读空闲看门狗登记失败（跳过）: sessionId={} error={}", sessionId, e.getMessage());
+        }
+    }
+
+    /** 流收口取消看门狗任务（幂等）。 */
+    void cancelIdleWatch(InFlight flight) {
+        ScheduledFuture<?> f = flight.idleWatch;
+        if (f != null) {
+            f.cancel(false);
+        }
+    }
 
     /**
      * 出站请求构建时登记本轮归属（chatRequestTransformer 每轮调用；memoryId=sessionId）。
@@ -121,10 +214,30 @@ public class LlmStreamCancellation {
 
         private volatile ServerSentEventParsingHandle handle;
         private volatile boolean cancelledByUser;
+        /** 读空闲看门狗置位：上游静默挂死（与用户停止严格区分，终态翻译不同）。 */
+        private volatile boolean idleTimedOut;
+        /** 最近事件时刻（续租锚点）；登记即视为有活动，首事件前的窗口不计空闲。 */
+        private volatile long lastEventAt = System.currentTimeMillis();
+        /** 看门狗任务引用（收口取消用；由调度器单线程与收尾线程访问，volatile 足够）。 */
+        private volatile ScheduledFuture<?> idleWatch;
+        /** 流是否已收口（看门狗检查短路用，避免收口后误报）。 */
+        volatile boolean settled;
+        /** 终态驱动回调（看门狗 cancel 后解析器仍不收口时的兜底；settled CAS 保证只到一次）。 */
+        volatile Runnable terminalDriver;
 
         /** 首个事件捕获解析句柄（同一流的句柄实例恒定，仅首帧绑定）。 */
         void bind(ServerSentEventParsingHandle handle) {
             this.handle = handle;
+        }
+
+        /** 收到事件续租（每个 SSE 事件调用一次）。 */
+        void touch() {
+            lastEventAt = System.currentTimeMillis();
+        }
+
+        /** 是否读空闲超阈值（无事件时长 > idleMs）。 */
+        boolean isIdle(long idleMs) {
+            return System.currentTimeMillis() - lastEventAt > idleMs;
         }
 
         void markCancelled() {
@@ -133,6 +246,14 @@ public class LlmStreamCancellation {
 
         boolean isCancelledByUser() {
             return cancelledByUser;
+        }
+
+        void markIdleTimedOut() {
+            idleTimedOut = true;
+        }
+
+        boolean isIdleTimedOut() {
+            return idleTimedOut;
         }
 
         /** 执行句柄取消（未捕获返回 false；取消异常吞掉——读循环会随流关闭兜底收口）。 */

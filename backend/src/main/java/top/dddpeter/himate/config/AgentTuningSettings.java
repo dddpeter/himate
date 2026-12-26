@@ -99,6 +99,7 @@ public class AgentTuningSettings {
         this.workerMaxConcurrent = parseInt(store.getConfig(KEY_WORKER_MAX_CONCURRENT), 1, 16);
         this.workerTimeoutSeconds = parseInt(store.getConfig(KEY_WORKER_TIMEOUT_SECONDS), 10, 3600);
         this.toolTimeoutMs = parseInt(store.getConfig(KEY_TOOL_TIMEOUT_MS), 1000, 3_600_000);
+        this.llmStreamIdleTimeoutMs = parseInt(store.getConfig(KEY_LLM_STREAM_IDLE_TIMEOUT_MS), -1, 3_600_000);
         String rawAutoResume = store.getConfig(KEY_TOOL_AUTO_RESUME);
         this.autoResume = rawAutoResume == null || rawAutoResume.isBlank() ? null
                 : Boolean.parseBoolean(rawAutoResume.strip());
@@ -246,6 +247,8 @@ public class AgentTuningSettings {
     public static final String KEY_WORKER_TIMEOUT_SECONDS = "agent.worker.timeout-seconds";
     /** 可写子代理工具轮数预算（db 键；空 = 用默认 60）。 */
     public static final String KEY_TOOL_WORKER_ROUND_TRIPS = "agent.tool.worker-round-trips";
+    /** LLM 流式读空闲阈值毫秒（db 键；空 = 默认 90000，≤0 关闭看门狗）。 */
+    public static final String KEY_LLM_STREAM_IDLE_TIMEOUT_MS = "agent.llm.stream-idle-timeout-ms";
 
     private volatile Integer scoutRoundTrips;
     private volatile Integer scoutMaxConcurrent;
@@ -254,6 +257,7 @@ public class AgentTuningSettings {
     private volatile Integer workerTimeoutSeconds;
     private volatile Integer workerRoundTrips;
     private volatile Integer toolTimeoutMs;
+    private volatile Integer llmStreamIdleTimeoutMs;
 
     /** scout 工具轮数预算：独立于主链路（侦察任务窄而深，40 轮足够）。 */
     public int roundTripsForScout() {
@@ -307,6 +311,12 @@ public class AgentTuningSettings {
     public int toolTimeoutMsOrDefault() {
         Integer v = toolTimeoutMs;
         return v != null ? Math.max(1000, v) : 120_000;
+    }
+
+    /** LLM 流式读空闲阈值毫秒（db 键 agent.llm.stream-idle-timeout-ms；空 = 默认 90000，≤0 关闭看门狗）。 */
+    public long llmStreamIdleTimeoutMsOrDefault() {
+        Integer v = llmStreamIdleTimeoutMs;
+        return v != null ? v : 90_000L;
     }
 
     /**

@@ -141,17 +141,30 @@ public class StopCapableHttpClient implements HttpClient {
             // P1-2 归因：onOpen 跑在 sendAsync 完成线程上，与 SSE 事件回调线程（listener 所在线程）
             // 不同——先存实例字段，等首个事件/终态回调（与 ChatModelListener 同链同线程）再发布
             capturedHeaders = LlmResponseHeaders.extract(response.headers());
+            // 读空闲看门狗（PLAN-LLM-STREAM-IDLE-WATCHDOG）：响应头到达即登记——
+            // JDK HttpClient 的 readTimeout 是整请求超时，头到了就不管流式读取，上游静默挂死
+            // 只能靠这里掐断。空闲计时从响应头到达起算（连接建立耗时不吃空闲预算）。
+            flight.touch();
+            flight.terminalDriver = this::onErrorByWatchdog;
+            cancellation.scheduleIdleWatch(sessionId, flight);
             delegate.onOpen(response);
+        }
+
+        /** 看门狗兜底收口入口：cancel 后解析器仍不报终态时由看门狗线程调用（settled CAS 保证只到一次）。 */
+        private void onErrorByWatchdog() {
+            onError(new StreamIdleTimeoutException(cancellation.streamIdleTimeoutMs()));
         }
 
         @Override
         public void onEvent(ServerSentEvent event, ServerSentEventContext context) {
             publishOnce();
+            // 续租：每个事件刷新空闲计时（思考模型的 onPartialThinking 也走这里，天然算有活动）
+            flight.touch();
             if (context != null && context.parsingHandle() != null && !handleBound) {
                 handleBound = true;
                 flight.bind(context.parsingHandle());
-                if (flight.isCancelledByUser()) {
-                    // 叫停落在首事件前的窗口（标记在 execute 期登记后即被置位）：
+                if (flight.isCancelledByUser() || flight.isIdleTimedOut()) {
+                    // 叫停/挂死落在首事件前的窗口（标记在 execute 期或看门狗置位后）：
                     // 此刻才拿到句柄，立即补刀掐断，事件不再转发
                     flight.cancelHandle();
                     return;
@@ -166,10 +179,15 @@ public class StopCapableHttpClient implements HttpClient {
             if (!settled.compareAndSet(false, true)) {
                 return;
             }
+            flight.settled = true;
+            cancellation.cancelIdleWatch(flight);
             cancellation.deregister(sessionId, flight);
             if (flight.isCancelledByUser()) {
                 // 取消引发的提前收口绝不能走正常完成路径——半截思考/正文会被当完整轮落库
                 delegate.onError(new UserStoppedException());
+            } else if (flight.isIdleTimedOut()) {
+                // 上游挂死掐断：故障不是用户意图，走瞬态错误分流（有产出则自动续跑）
+                delegate.onError(new StreamIdleTimeoutException(cancellation.streamIdleTimeoutMs()));
             } else {
                 delegate.onClose();
             }
@@ -181,8 +199,13 @@ public class StopCapableHttpClient implements HttpClient {
             if (!settled.compareAndSet(false, true)) {
                 return;
             }
+            flight.settled = true;
+            cancellation.cancelIdleWatch(flight);
             cancellation.deregister(sessionId, flight);
-            delegate.onError(flight.isCancelledByUser() ? new UserStoppedException() : error);
+            // 翻译优先级：用户停止 > 挂死 > 原样透传（用户先点停止、看门狗后触发时以用户意图为准）
+            delegate.onError(flight.isCancelledByUser() ? new UserStoppedException()
+                    : flight.isIdleTimedOut() ? new StreamIdleTimeoutException(cancellation.streamIdleTimeoutMs())
+                    : error);
         }
 
         /** 归因对一次性发布到当前线程（与 ChatModelListener 回调同链同线程）。 */

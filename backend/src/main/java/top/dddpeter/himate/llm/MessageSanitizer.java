@@ -286,7 +286,8 @@ public final class MessageSanitizer {
             String name = t.getClass().getName();
             if (name.endsWith("TimeoutException") || name.endsWith("ConnectException")
                     || name.endsWith("HttpTimeoutException") || name.endsWith("ClosedChannelException")
-                    || name.endsWith("SocketException") || name.endsWith("EOFException")) {
+                    || name.endsWith("SocketException") || name.endsWith("EOFException")
+                    || name.endsWith("StreamIdleTimeoutException")) {
                 return true;
             }
             String msg = t.getMessage();

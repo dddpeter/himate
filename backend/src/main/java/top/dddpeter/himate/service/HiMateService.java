@@ -1203,7 +1203,6 @@ public class HiMateService {
     private void notifyObserver(String sessionId, java.util.function.Consumer<StreamCardObserver> action) {
         StreamCardObserver obs = streamObservers.get(sessionId);
         if (obs == null) {
-            log.info("观察者缺席，跳过通知: sessionId={}", sessionId);
             return;
         }
         try {
