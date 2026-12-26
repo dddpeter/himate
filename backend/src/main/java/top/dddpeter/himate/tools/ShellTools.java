@@ -335,8 +335,7 @@ public class ShellTools {
             evictOldJobsIfNeeded();
             backgroundJobs.put(jobId, job);
 
-            int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
-                    timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
+            int limit = effectiveLimit(timeoutSeconds);
             int cap = properties.getMaxOutputBytes();
             // 后台线程等进程结束并落结果（不阻塞调用方）
             CompletableFuture.runAsync(() -> {
@@ -421,10 +420,31 @@ public class ShellTools {
                 .ifPresent(e -> backgroundJobs.remove(e.getKey()));
     }
 
+    /**
+     * 有效执行上限秒：请求参数与运行时上限取小（请求不能突破上限，上限也不能被请求抬高）。
+     *
+     * <p>上限来自 {@link ShellSettings#maxTimeoutSeconds()}（db 可配，yml 兜底），
+     * 运行时可改，下一轮命令即生效。
+     */
+    int effectiveLimit(Integer timeoutSeconds) {
+        int cap = effectiveMaxTimeoutSeconds();
+        int requested = timeoutSeconds == null ? cap : timeoutSeconds;
+        return Math.max(1, Math.min(cap, requested));
+    }
+
+    /**
+     * 当前生效的单次执行上限秒（运行时值）。
+     *
+     * <p>外层工具预算（{@code ToolTimeoutExecutor}）必须 ≥ 本值，否则外层先把调用掐断、
+     * 内层预算形同虚设——被强杀的前台进程还会继续跑成孤儿。
+     */
+    public int effectiveMaxTimeoutSeconds() {
+        return Math.max(1, settings.maxTimeoutSeconds());
+    }
+
     private String run(String command, Integer timeoutSeconds, String mode, Path workDir,
                        Map<String, String> extraEnv, String stopSessionId, String charsetName) {
-        int limit = Math.max(1, Math.min(properties.getMaxTimeoutSeconds(),
-                timeoutSeconds == null ? properties.getMaxTimeoutSeconds() : timeoutSeconds));
+        int limit = effectiveLimit(timeoutSeconds);
         long started = System.currentTimeMillis();
         Process process = null;
         try {
@@ -511,7 +531,9 @@ public class ShellTools {
             throw stop;
         } catch (Exception e) {
             if (process != null && process.isAlive()) {
-                process.destroyForcibly();
+                // 杀整棵树而非只杀父进程：Windows 上 cmd.exe 被杀后子进程（Maven 等）会继续持管道，
+                // 表现为「工具调用已被掐断，但脱离的 Maven 还在跑」——孤儿进程仍在消耗 CPU/IO。
+                killTree(process);
             }
             String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
             log.warn("本地命令执行失败: command={} error={}", command, msg);

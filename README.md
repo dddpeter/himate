@@ -22,7 +22,7 @@
 | MCP 管理 | mcp.json 热重载、粘贴导入/启停/删除、可用性指示与工具清单；配置文件损坏（非法 JSON / 顶层非对象）时拒绝写入并保留原文件 | MCP 服务（可选） |
 | Hooks 策略闸 | Claude Code 兼容 `hooks.json`（用户级 `~/.himate` + 项目级 `.himate/`，热重载）：5 事件（SessionStart/UserPromptSubmit/PreToolUse/PostToolUse/Stop）子进程执行；deny 拦截工具调用、ask 弹确认卡、additionalContext 注入对话上下文；配置损坏降级为 0 hook 不阻断启动；`updatedInput` 改写生效（`himate.hooks.rewrite-enabled` 默认关闭：关闭=解析+告警，开启=仅内置 shell 家族工具按改写后参数执行，模型历史/SSE 工具卡同步生效参数）；`/hooks/test` 单事件干跑；设置 → Hooks 面板提供状态回读/热重载/干跑 | 无（未配置零开销直通） |
 | Skill 管理 | 启停、重扫、.zip/SKILL.md 上传安装（覆盖安装先拷贝再原子替换，失败不丢旧版）、附带文件按需读取（.env / *.pem / *.key 等密钥类文件拒绝读取） | — |
-| 本地命令 | 三层安全门（总闸/模式/危险判定）+ 危险命令人工确认 + 执行历史；危险判定按破坏范围分档（2026-12-26）：FATAL（`rm -rf /`、格式化、覆盖块设备等根/整盘/家目录级破坏）**直接硬拒不提供放行通道**，GUARDED（关机/账户变更/注册表等）弹确认浮卡由用户拍板（多条待确认时胶囊切换，回执即消失），未确认 60 秒自动拒绝；删除族/chmod/find 按目标路径判级，清 build 目录、`sudo systemctl restart` 等日常操作不再误弹卡；解析不清的命令退回旧黑名单口径弹卡；`fatal-patterns` 自定义硬拒规则、`fatal-hard-block=false` 调试逃生阀；ssh 远端载荷不参与本机判定；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切） | 需 `agent.shell.allowed=true` |
+| 本地命令 | 三层安全门（总闸/模式/危险判定）+ 危险命令人工确认 + 执行历史；危险判定按破坏范围分档（2026-12-26）：FATAL（`rm -rf /`、格式化、覆盖块设备等根/整盘/家目录级破坏）**直接硬拒不提供放行通道**，GUARDED（关机/账户变更/注册表等）弹确认浮卡由用户拍板（多条待确认时胶囊切换，回执即消失），未确认 60 秒自动拒绝；删除族/chmod/find 按目标路径判级，清 build 目录、`sudo systemctl restart` 等日常操作不再误弹卡；解析不清的命令退回旧黑名单口径弹卡；`fatal-patterns` 自定义硬拒规则、`fatal-hard-block=false` 调试逃生阀；ssh 远端载荷不参与本机判定；Windows shell 可选（默认 auto：bash → PowerShell → cmd 探测，WSL bash 排除；设置 → 本地工具可切）；**单次执行上限运行时可配**（设置 → 本地工具，1~3600 秒，默认 120），且工具调用的等待上限恒 ≥ 该值——长任务不会在跑完前被掐断，超时强杀时连子进程一并清理不留孤儿 | 需 `agent.shell.allowed=true` |
 | 文件操作 | `read_file` / `write_file` / `edit_file` / `list_dir` / `grep` 内置工具，不经 shell、无需转义；限定在允许目录内（悬空符号链接拒绝写入，grep 跳过符号链接文件）；覆盖/修改前须先读；单次读/改 ≤8MB；read_file 默认分段（600 行/次，可用 start_line 续读）；grep 带深度限制与 10 秒正则超时；只有敏感文件（密钥、构建清单、可执行脚本等）写入才弹确认，确认按会话推送给发起会话的窗口 | 与本地命令共用总闸与允许目录 |
 | Git 工程 | `gitStatus` / `gitDiff` / `gitLog` / `gitStage` / `gitCommit` / `gitPush` 六个工具，直接调 git 可执行文件（不经 shell，免转义与注入面）；仓库用 `rev-parse --show-toplevel` 定位、路径限定在允许目录内；`gitCommit` 传 paths 时走**隔离索引**只提这些路径、全程不碰用户真实暂存区（他人 staged 内容逐字节保留），不传 paths 才提交整个暂存区；敏感文件（`.env*`、密钥、证书）与二进制拒绝提交；`gitStage`/`gitCommit` 按仓库加锁防并发污染；commit/push 均免确认（2026-12-25 定案，与 Git 面板「按钮即确认闸」同口径），首次推送自动设 upstream、超时上限 300 秒；不接受 `--force`/`--hard`/`--amend` 等破坏性参数（不进参数面） | 与本地命令共用总闸与允许目录 |
 | 会话管理 | 多会话切换/删除（SQLite 收口 + localStorage 双轨）；记忆增量折叠（旧轮次摘要成折叠块累积，每次只折上次折叠后新增的原文，单次摘要输入恒小；被折原文归档检查点、模型可回溯）；会话级并发互斥；StreamHub 多窗口同步观看 | 无 |
@@ -177,6 +177,7 @@ services:
 | PUT | `/api/v1/himate/tools/shell/dirs` | 整体替换允许工作目录（默认 `~/.himate` + 用户目录，路径须已存在） |
 | PUT | `/api/v1/himate/tools/shell/mode` | 切换模式 off/auto |
 | PUT | `/api/v1/himate/tools/shell/shell` | 切换 Windows shell：auto/bash/powershell/cmd/自定义路径（SQLite，下一轮命令生效） |
+| PUT | `/api/v1/himate/tools/shell/max-timeout-seconds` | 修改单次执行上限秒数（1~3600，SQLite，下一轮命令生效；工具调用等待上限随之联动） |
 | POST | `/api/v1/himate/tools/shell/{confirmId}` | 危险命令/敏感写入确认回执（放行/拒绝） |
 | GET | `/api/v1/himate/tools/shell/history` | 本地命令执行历史 |
 | GET | `/api/v1/himate/memories` | 共享记忆检索代理（OpenViking，query 为空只查启用状态；开关走配置非启动期） |

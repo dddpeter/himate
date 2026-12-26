@@ -281,6 +281,42 @@ class ShellSettingsTest {
         assertEquals("bash", s.shell(), "关键字应大小写归一");
     }
 
+    /**
+     * 单次执行上限运行时可配且持久化（2026-12-26 孤儿进程事故）。
+     *
+     * <p>上限必须能超过 120s：外层工具预算跟着它走，否则长任务被外层先掐断、
+     * 内层进程继续跑成孤儿。
+     */
+    @Test
+    void 单次执行上限可运行时调高且持久化() {
+        ShellSettings s = settings(tempDir);
+        assertEquals(120, s.maxTimeoutSeconds(), "未设置时取 yml 默认 120");
+        s.setMaxTimeoutSeconds(600);
+        assertEquals(600, s.maxTimeoutSeconds());
+        assertEquals("600", kv.get(ShellSettings.KEY_MAX_TIMEOUT_SECONDS));
+
+        ShellSettings reloaded = new ShellSettings(store(), emptyProjects(),
+                props(false, "confirm", tempDir), storagePaths());
+        assertEquals(600, reloaded.maxTimeoutSeconds(), "重建后应从库里读回");
+    }
+
+    @Test
+    void 单次执行上限越界被拒() {
+        ShellSettings s = settings(tempDir);
+        assertThrows(IllegalArgumentException.class, () -> s.setMaxTimeoutSeconds(0));
+        assertThrows(IllegalArgumentException.class, () -> s.setMaxTimeoutSeconds(-1));
+        assertThrows(IllegalArgumentException.class, () -> s.setMaxTimeoutSeconds(3601));
+        assertEquals(120, s.maxTimeoutSeconds(), "非法值不应改内存值");
+    }
+
+    @Test
+    void 单次执行上限落库损坏时回落默认值() {
+        kv.put(ShellSettings.KEY_MAX_TIMEOUT_SECONDS, "abc");
+        ShellSettings s = new ShellSettings(store(), emptyProjects(),
+                props(false, "confirm", tempDir), storagePaths());
+        assertEquals(120, s.maxTimeoutSeconds(), "损坏值应回落默认，不应让上限变成 0");
+    }
+
     @Test
     void shell非法关键字与不可用自定义路径被拒() throws Exception {
         ShellSettings s = settings(tempDir);

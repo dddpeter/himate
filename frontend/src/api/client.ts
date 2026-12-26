@@ -1152,9 +1152,23 @@ export async function setShellChoice(shell: string): Promise<ShellResult> {
   }
 }
 
-/** 开关本地命令总闸（即时生效）；不抛错 */
-export async function setShellEnabled(enabled: boolean): Promise<ShellResult> {
+/**
+ * 修改本地命令单次执行上限秒数（运行时可配，下一轮即生效）；不抛错。
+ *
+ * 长任务（全量构建/全量测试）常超 120s，上限与外层工具预算联动：
+ * 上限太小会在命令跑完前被掐断。
+ */
+export async function setShellMaxTimeoutSeconds(maxTimeoutSeconds: number): Promise<ShellResult> {
   try {
+    const { data } = await http.put<ShellResult>('/tools/shell/max-timeout-seconds', { maxTimeoutSeconds })
+    return data
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : '保存失败' }
+  }
+}
+
+/** 开关本地命令总闸（即时生效）；不抛错 */
+export async function setShellEnabled(enabled: boolean): Promise<ShellResult> {  try {
     const { data } = await http.put<ShellResult>('/tools/shell/enabled', { enabled })
     return data
   } catch (e) {

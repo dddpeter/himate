@@ -67,7 +67,7 @@ public class ShellController {
                 .filter(d -> !settings.dirs().contains(d))
                 .map(Path::toString).toList());
         m.put("defaultDirs", defaultDirHints());
-        m.put("maxTimeoutSeconds", properties.getMaxTimeoutSeconds());
+        m.put("maxTimeoutSeconds", shellTools.effectiveMaxTimeoutSeconds());
         m.put("confirmTimeoutSeconds", properties.getConfirmTimeoutSeconds());
         m.put("maxOutputBytes", properties.getMaxOutputBytes());
         m.put("shell", settings.shell());
@@ -151,6 +151,33 @@ public class ShellController {
         try {
             String mode = settings.setMode(String.valueOf(raw));
             return Map.of("ok", true, "mode", mode, "message", "已切换为 " + mode);
+        } catch (IllegalArgumentException e) {
+            return Map.of("ok", false, "error", e.getMessage());
+        }
+    }
+
+    /**
+     * 修改单次执行上限秒数（运行时可配，下一轮命令即生效）。
+     *
+     * <p>为什么要暴露：长任务（全量构建/全量测试）常超 120s，而外层工具预算会跟着本值走，
+     * 避免「外层先掐断、内层还在跑」的孤儿进程。改动落库（{@code tools.shell.max-timeout-seconds}）。
+     */
+    @PutMapping("/tools/shell/max-timeout-seconds")
+    public Map<String, Object> setMaxTimeoutSeconds(@RequestBody Map<String, Object> body) {
+        Object raw = body == null ? null : body.get("maxTimeoutSeconds");
+        if (raw == null) {
+            return Map.of("ok", false, "error", "缺少 maxTimeoutSeconds 参数");
+        }
+        int next;
+        try {
+            next = Integer.parseInt(String.valueOf(raw).trim());
+        } catch (NumberFormatException e) {
+            return Map.of("ok", false, "error", "maxTimeoutSeconds 必须是整数秒");
+        }
+        try {
+            int saved = settings.setMaxTimeoutSeconds(next);
+            return Map.of("ok", true, "maxTimeoutSeconds", saved,
+                    "message", "单次执行上限已设为 " + saved + "s");
         } catch (IllegalArgumentException e) {
             return Map.of("ok", false, "error", e.getMessage());
         }

@@ -39,6 +39,8 @@
 
 ## 红线与坑（前人踩过）
 
+- **【超时层级纪律（2026-12-26 实机实证）】工具内部自带长预算时，**外层超时包装必须 ≥ 内层预算**，否则内层预算形同虚设：表现为「派子代理必超时」「全量测试监视被掐断但脱离的 Maven 仍在跑」且白烧钱。本项目实例：全局工具超时 120s（ToolTimeoutExecutor）< 可写子代理内部 500s，首轮 Task 调用必被掐断。修法：McpFirstToolProvider 加按工具名超时覆盖（timeoutFor，覆盖值须**大于**全局值才生效，覆盖本意是给更长时间）、AgentTuningSettings.subagentToolTimeoutOverrides() 供给（可写 500+60s、只读 180+60s）、AssistantRegistry 四处 provider 构造点注入。shell 家族上限运行时可配（ShellSettings，db 键 tools.shell.max-timeout-seconds），故外层预算必须**动态求值**（resolver），不能构造时算死——否则用户改了上限外层仍是旧值。超时强杀必须杀整棵进程树（killTree），只杀父进程会留孤儿（Maven 之类仍持管道继续跑）。
+
 - **飞书通道硬约束（picoclaw 对比实证）**：
   - Java SDK 2.5.3 的 `com.lark.oapi.ws.Client` 只有 `start()`，**无 close/stop/shutdown**（javap 实锤）。`FeishuChannel.stop()` 把 `wsClient` 置 null 是该版本下唯一选择，不是偷懒。将来 SDK 升级后才可能换优雅关闭。
   - **Token 失效不自动恢复**：飞书 tenant_access_token 被吊销（密钥轮转 / 偶发失效，错误码 `99991663`）时，SDK 内置 token 缓存**不会自动清**。所有出站 API（发消息、卡片更新、reaction、附件下载）持续失败直到自然刷新 token（~2h）。修法：检测到 99991663 就置 `apiClient = null`，下次 `api()` 自动重建 Client 拿新鲜 token。`FeishuChannel.java` 的 API 方法已有统一处理，新增 API 必须保持同等处理。

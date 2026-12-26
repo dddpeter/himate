@@ -336,6 +336,47 @@ public class AgentTuningSettings {
                 "Task", writable);
     }
 
+    /**
+     * 内置工具的内层超时预算（毫秒，按工具名）——外层包装必须 ≥ 本值。
+     *
+     * <p>内层预算来源：
+     * <ul>
+     *   <li>shell 家族：运行时可配的单次执行上限（{@code ShellSettings.maxTimeoutSeconds()}），
+     *       由调用方以动态解析器注入（这里只声明工具名清单）；</li>
+     *   <li>gitPush：推送自身预算 300s（实测走代理时 120s 不够）。</li>
+     * </ul>
+     *
+     * <p>外层 <b>小于</b> 内层时，外层先把调用掐断、内层预算形同虚设，
+     * 被强杀的前台进程还会继续跑成孤儿（2026-12-26 实机事故）。
+     */
+    public static final java.util.Set<String> SHELL_FAMILY_TOOLS = java.util.Set.of(
+            "executeCommand", "executeCommandBackground", "checkJob");
+
+    /** gitPush 内层预算（秒）：与 {@code GitTools.PUSH_TIMEOUT_SECONDS} 同口径。 */
+    public static final int GIT_PUSH_TIMEOUT_SECONDS = 300;
+
+    /**
+     * 内置工具的静态超时覆盖（毫秒，按工具名）：gitPush 给 300s+余量。
+     *
+     * <p>shell 家族不在此表——它们的上限运行时可配，由动态解析器实时求值。
+     */
+    public java.util.Map<String, Long> builtinToolTimeoutOverrides() {
+        long push = (GIT_PUSH_TIMEOUT_SECONDS + 60L) * 1000L;
+        return java.util.Map.of("gitPush", push);
+    }
+
+    /**
+     * 合并后的超时覆盖表（静态子代理覆盖 + 内置工具覆盖）。
+     *
+     * <p>供 {@code AssistantRegistry} 装配 provider 时使用——原先只传子代理覆盖表，
+     * gitPush 这类「内层预算 > 全局值」的工具仍被外层 120s 掐断。
+     */
+    public java.util.Map<String, Long> mergedToolTimeoutOverrides() {
+        java.util.Map<String, Long> merged = new java.util.HashMap<>(subagentToolTimeoutOverrides());
+        merged.putAll(builtinToolTimeoutOverrides());
+        return java.util.Map.copyOf(merged);
+    }
+
     // ==================== 采样惩罚（frequency/presence penalty，pi/agentscope 同款采样预防） ====================
 
     /** frequency penalty（-2.0~2.0；null = 未设置不透传，走上游默认）。模型构建期读取。 */

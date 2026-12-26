@@ -64,4 +64,63 @@ class McpFirstToolProviderTimeoutTest {
         assertTrue(overrides.get("spawnWritableAgent") > global, "可写档外层预算必须大于全局工具超时");
         assertTrue(overrides.get("spawnReadonlyAgent") > global, "只读档外层预算必须大于全局工具超时");
     }
+
+    /**
+     * 动态解析器优先于静态覆盖表（2026-12-26 孤儿进程事故）。
+     *
+     * <p>shell 上限运行时可配，外层预算必须跟着走——外层比内层短时，
+     * 外层先把调用掐断、内层进程继续跑成孤儿（工具调用已失败但 Maven 仍在后台跑）。
+     */
+    @Test
+    void 动态解析器优先于静态覆盖() {
+        McpFirstToolProvider provider = new McpFirstToolProvider(null, java.util.List.of(),
+                java.util.Set.of(), null, null, null, 120_000L,
+                Map.of("executeCommand", 300_000L),
+                name -> "executeCommand".equals(name) ? 480_000L : null);
+        assertEquals(480_000L, provider.timeoutFor("executeCommand"));
+        // 解析器返回 null 的工具走静态覆盖 / 全局
+        assertEquals(120_000L, provider.timeoutFor("writeFile"));
+    }
+
+    @Test
+    void 动态解析器可给低于全局值的预算() {
+        // 内层真的变短了（用户把 shell 上限调小），外层跟着变短是合理的
+        McpFirstToolProvider provider = new McpFirstToolProvider(null, java.util.List.of(),
+                java.util.Set.of(), null, null, null, 120_000L,
+                Map.of(), name -> "executeCommand".equals(name) ? 30_000L : null);
+        assertEquals(30_000L, provider.timeoutFor("executeCommand"));
+    }
+
+    @Test
+    void 非正动态值被忽略回落静态表() {
+        McpFirstToolProvider provider = new McpFirstToolProvider(null, java.util.List.of(),
+                java.util.Set.of(), null, null, null, 120_000L,
+                Map.of("executeCommand", 300_000L),
+                name -> "executeCommand".equals(name) ? 0L : null);
+        assertEquals(300_000L, provider.timeoutFor("executeCommand"));
+    }
+
+    /**
+     * 合并后的覆盖表含 gitPush（内层 300s 推送预算不能被外层 120s 掐断）。
+     */
+    @Test
+    void 合并覆盖表含gitPush且高于全局值() {
+        AgentTuningSettings settings = new AgentTuningSettings(
+                org.mockito.Mockito.mock(top.dddpeter.himate.db.SessionMetaStore.class),
+                0.5, 0.2, 0.2, 0.0, 8, 200, 300, true);
+        Map<String, Long> merged = settings.mergedToolTimeoutOverrides();
+        long global = settings.toolTimeoutMsOrDefault();
+        assertTrue(merged.containsKey("gitPush"), "gitPush 内层 300s 预算必须在覆盖表里");
+        assertTrue(merged.get("gitPush") > global, "gitPush 外层预算必须大于全局工具超时");
+        assertTrue(merged.containsKey("Task"), "合并表须保留子代理覆盖");
+        assertTrue(merged.containsKey("spawnWritableAgent"));
+    }
+
+    /** shell 家族工具名清单：外层预算跟着运行时上限走的三件套。 */
+    @Test
+    void shell家族工具名清单完整() {
+        assertTrue(AgentTuningSettings.SHELL_FAMILY_TOOLS.contains("executeCommand"));
+        assertTrue(AgentTuningSettings.SHELL_FAMILY_TOOLS.contains("executeCommandBackground"));
+        assertTrue(AgentTuningSettings.SHELL_FAMILY_TOOLS.contains("checkJob"));
+    }
 }

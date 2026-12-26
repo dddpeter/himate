@@ -79,6 +79,15 @@ public class McpFirstToolProvider implements ToolProvider {
      */
     private final java.util.Map<String, Long> toolTimeoutOverrides;
 
+    /**
+     * 动态超时解析器（按工具名求外层预算毫秒）：优先于 {@link #toolTimeoutOverrides}。
+     *
+     * <p>为什么要动态：shell 单次执行上限是运行时可配的（{@code ShellSettings}，设置页改完下一轮即生效）。
+     * 若把预算在 provider 构造时算死，用户改了上限但外层仍是旧值——「外层 < 内层」的老矛盾照旧，
+     * 表现为工具调用被无端掐断、进程成孤儿继续跑。
+     */
+    private java.util.function.Function<String, Long> timeoutResolver;
+
     /** schema 遥测限频：memoryId → 上次汇总时间戳（毫秒）。 */
     private final java.util.concurrent.ConcurrentHashMap<Object, Long> lastSchemaLogAt =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -129,6 +138,7 @@ public class McpFirstToolProvider implements ToolProvider {
         this.toolTimeoutMs = toolTimeoutMs;
         this.hookService = hookService;
         this.toolTimeoutOverrides = toolTimeoutOverrides == null ? Map.of() : Map.copyOf(toolTimeoutOverrides);
+        this.timeoutResolver = name -> null;
         this.builtinTools = builtinToolObjects.stream()
                 .map(ToolService::findTools)
                 .flatMap(List::stream)
@@ -136,6 +146,21 @@ public class McpFirstToolProvider implements ToolProvider {
         log.info("MCP 优先工具合并器就绪：内置工具 {} 个，保护名单 {}，超时覆盖 {} 项",
                 builtinTools.size(), protectedBuiltinNames.isEmpty() ? "空" : protectedBuiltinNames,
                 this.toolTimeoutOverrides.size());
+    }
+
+    /**
+     * 带动态超时解析器的构造器：解析器按工具名实时给外层预算（可随时反映运行时配置变化）。
+     *
+     * <p>解析器返回 null 表示该工具走静态覆盖表 / 全局值。
+     */
+    public McpFirstToolProvider(McpManager manager, List<Object> builtinToolObjects,
+            Set<String> protectedBuiltinNames, LlmUsageStatsStore usageStatsStore,
+            LessonObservationRecorder lessonRecorder, HookService hookService, long toolTimeoutMs,
+            Map<String, Long> toolTimeoutOverrides,
+            java.util.function.Function<String, Long> timeoutResolver) {
+        this(manager, builtinToolObjects, protectedBuiltinNames, usageStatsStore, lessonRecorder,
+                hookService, toolTimeoutMs, toolTimeoutOverrides);
+        this.timeoutResolver = timeoutResolver == null ? name -> null : timeoutResolver;
     }
 
     @Override
@@ -272,13 +297,20 @@ public class McpFirstToolProvider implements ToolProvider {
     }
 
     /**
-     * 取某工具的超时预算：优先用按名覆盖（子代理派生类工具要留足内层预算），
-     * 否则用全局值。
+     * 取某工具的外层超时预算（毫秒）。
      *
-     * <p>覆盖值必须<b>大于</b>全局值才生效——覆盖的本意是「给这个工具更长时间」，
+     * <p>优先级：① 动态解析器（运行时可配的内层预算，如 shell 上限——外层必须 ≥ 它）；
+     * ② 按名静态覆盖（子代理派生类工具要留足内层预算）；③ 全局值。
+     *
+     * <p>静态覆盖值必须<b>大于</b>全局值才生效——覆盖的本意是「给这个工具更长时间」，
      * 传更小的值是配置错误，按全局值处理（不静默把工具掐得更短）。
+     * 动态解析器是「跟着内层走」，取值即最终外层预算（可小于全局值：那正是内层真的变短了）。
      */
     long timeoutFor(String toolName) {
+        Long dynamic = timeoutResolver.apply(toolName);
+        if (dynamic != null && dynamic > 0) {
+            return dynamic;
+        }
         Long override = toolTimeoutOverrides.get(toolName);
         if (override == null || override <= 0 || override <= toolTimeoutMs) {
             return toolTimeoutMs;

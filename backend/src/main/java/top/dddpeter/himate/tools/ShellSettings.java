@@ -40,8 +40,14 @@ public class ShellSettings {
     public static final String KEY_MODE = "tools.shell.mode";
     public static final String KEY_DIRS = "tools.shell.dirs";
     public static final String KEY_SHELL = "tools.shell.shell";
+    /** 单次执行上限秒（db 键；空 = 用 yml 的 agent.shell.max-timeout-seconds 兜底）。 */
+    public static final String KEY_MAX_TIMEOUT_SECONDS = "tools.shell.max-timeout-seconds";
+    /** 上限下限（秒）：低于 1s 无意义，且会让「超时」与「立即失败」混淆。 */
+    public static final int MIN_MAX_TIMEOUT_SECONDS = 1;
+    /** 上限上限（秒）：1 小时——再长就改用后台命令轮询，别把回合焊死。 */
+    public static final int MAX_MAX_TIMEOUT_SECONDS = 3600;
 
-    /** 运行模式：off（一律拒绝）/ auto（过黑名单即执行）；命令确认链路已下线。 */
+    /** 运行模式：off（一律拒绝）/ auto（过判定层即执行）；模式层已下线 confirm 模式，判定层确认链路仍在。 */
     public static final Set<String> MODES = Set.of("off", "auto");
     public static final String DEFAULT_MODE = "auto";
     /** Windows shell 选择：auto 探测（bash→PowerShell→cmd）/ 关键字直选 / 自定义可执行文件路径。 */
@@ -62,6 +68,8 @@ public class ShellSettings {
     private volatile String mode;
     private volatile List<Path> dirs;
     private volatile String shell;
+    /** 单次执行上限秒（运行时可配，db 优先；yml 只作首次默认值）。 */
+    private volatile int maxTimeoutSeconds;
 
     public ShellSettings(SessionMetaStore store, ProjectStore projectStore,
                          ShellProperties properties, StoragePathService storagePaths) {
@@ -71,6 +79,10 @@ public class ShellSettings {
         this.enabled = Boolean.parseBoolean(readStored(KEY_ENABLED, String.valueOf(properties.isAllowed())));
         this.mode = normalizeMode(readStored(KEY_MODE, properties.getMode()));
         this.shell = normalizeShell(readStored(KEY_SHELL, properties.getShell()));
+        // 单次执行上限：db 优先（运行时可调），yml 只作首次默认值。
+        // 上限要能超过外层工具预算，否则「内层给 300s、外层 120s 先掐断」的老问题照旧。
+        this.maxTimeoutSeconds = clampMaxTimeoutSeconds(
+                readStored(KEY_MAX_TIMEOUT_SECONDS, String.valueOf(properties.getMaxTimeoutSeconds())));
         // 显式配置的 agent.shell.cwd 定型（用户明确指定，不随存储根热切漂移）；
         // 未配置时 defaultCwd() 动态读存储根（热切跟随，2026-12-11）
         Path resolved = resolveExplicitDefaultCwd(properties);
@@ -136,6 +148,45 @@ public class ShellSettings {
     }
 
     // ==================== 运行模式 ====================
+
+    /**
+     * 单次执行上限秒（有效值）：db 优先，yml 兜底。
+     *
+     * <p>这是内层预算。外层 {@code ToolTimeoutExecutor} 的预算必须 ≥ 本值，
+     * 否则外层先把调用掐断、内层预算形同虚设（进程还会成孤儿继续跑）。
+     */
+    public int maxTimeoutSeconds() {
+        return maxTimeoutSeconds;
+    }
+
+    /**
+     * 修改单次执行上限并持久化，下一轮命令即生效（无需重启）。
+     *
+     * @throws IllegalArgumentException 超出 {@value #MIN_MAX_TIMEOUT_SECONDS}~{@value #MAX_MAX_TIMEOUT_SECONDS} 秒
+     */
+    public int setMaxTimeoutSeconds(int next) {
+        if (next < MIN_MAX_TIMEOUT_SECONDS || next > MAX_MAX_TIMEOUT_SECONDS) {
+            throw new IllegalArgumentException("单次执行上限须为 "
+                    + MIN_MAX_TIMEOUT_SECONDS + "~" + MAX_MAX_TIMEOUT_SECONDS + " 秒的整数");
+        }
+        this.maxTimeoutSeconds = next;
+        persist(KEY_MAX_TIMEOUT_SECONDS, String.valueOf(next));
+        log.info("本地命令单次执行上限切换为: {}s", next);
+        return next;
+    }
+
+    /** 上限钳制：非法值回落到 yml 默认（不因手改库把执行上限变成 0 或天文数字）。 */
+    private static int clampMaxTimeoutSeconds(String raw) {
+        try {
+            int v = Integer.parseInt(raw.trim());
+            if (v >= MIN_MAX_TIMEOUT_SECONDS && v <= MAX_MAX_TIMEOUT_SECONDS) {
+                return v;
+            }
+        } catch (NumberFormatException e) {
+            // 落库值非法 → 用默认值
+        }
+        return 120;
+    }
 
     public String mode() {
         return mode;
@@ -454,7 +505,7 @@ public class ShellSettings {
         if (v.isEmpty()) {
             return DEFAULT_MODE;
         }
-        // 命令确认链路已下线：存量 confirm 一律迁移为 auto（黑名单/目录/超时约束不变）
+        // 模式层已下线 confirm 模式：存量 confirm 一律迁移为 auto（判定层 GUARDED 档与敏感写入确认链路不受影响）
         return "confirm".equals(v) ? "auto" : v;
     }
 

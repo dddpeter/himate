@@ -111,6 +111,37 @@ class ShellToolsTest {
         return "echo " + text;
     }
 
+    // ==================== 单次执行上限（2026-12-26 孤儿进程事故） ====================
+
+    /**
+     * 生效上限取运行时值（db 可配），不是 yml 死值。
+     *
+     * <p>外层工具预算跟着本值走——上限小于外层时，长任务会在跑完前被掐断。
+     */
+    @Test
+    void 生效上限跟随运行时配置() throws Exception {
+        ShellProperties p = new ShellProperties();
+        p.setAllowed(true);
+        ShellSettings s = settings(p);
+        ShellTools tools = tools(p, s);
+        assertEquals(120, tools.effectiveMaxTimeoutSeconds(), "默认取 yml 的 120");
+
+        s.setMaxTimeoutSeconds(900);
+        assertEquals(900, tools.effectiveMaxTimeoutSeconds(), "改配置后立即生效，无需重启");
+    }
+
+    @Test
+    void 请求超时不得突破生效上限() throws Exception {
+        ShellProperties p = new ShellProperties();
+        p.setAllowed(true);
+        ShellSettings s = settings(p);
+        ShellTools tools = tools(p, s);
+        s.setMaxTimeoutSeconds(30);
+        assertEquals(30, tools.effectiveLimit(null), "未指定时用上限");
+        assertEquals(30, tools.effectiveLimit(600), "请求值不能突破上限");
+        assertEquals(10, tools.effectiveLimit(10), "请求值更小时取请求值");
+    }
+
     private static boolean isWindows() {
         return System.getProperty("os.name", "").toLowerCase().contains("win");
     }

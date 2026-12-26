@@ -7,6 +7,7 @@ import {
   setShellChoice,
   setShellDirs,
   setShellEnabled,
+  setShellMaxTimeoutSeconds,
   setShellMode,
   setTerminalEnabled,
 } from '../../api/client'
@@ -55,6 +56,8 @@ export default function SettingsShellTab() {
   const [dirInput, setDirInput] = useState('')
   // 自定义 shell 路径的输入态（与关键字选择互不干扰：填写后点「使用该路径」）
   const [shellPath, setShellPath] = useState('')
+  // 单次执行上限（秒）的输入态：运行时可配，长任务需要超过 120s
+  const [timeoutDraft, setTimeoutDraft] = useState('120')
 
   /** 统一的草稿写入：state + ref 同步（ref 给 load() 的脏判断用） */
   const applyDraft = (v: string[]) => {
@@ -76,6 +79,9 @@ export default function SettingsShellTab() {
     }
     dirBaselineRef.current = s.dirs
     setDirBaseline(s.dirs)
+    // 上限输入态跟随服务端值（用户编辑中不覆盖：用 draft 与 baseline 差异判断太绕，
+    // 这里只在 load 触发时同步——保存后自己会 load 一次，值相同不会打断输入）
+    setTimeoutDraft(String(s.maxTimeoutSeconds ?? 120))
   }, [])
 
   const loadHistory = useCallback(async () => {
@@ -164,6 +170,29 @@ export default function SettingsShellTab() {
       return
     }
     flash(r.message || '已切换')
+    await load()
+  }
+
+  /**
+   * 保存单次执行上限（秒）。
+   *
+   * <p>上限与外层工具预算联动：调高后长任务（全量构建/全量测试）不会在命令跑完前被掐断。
+   */
+  const saveTimeout = async () => {
+    if (busy) return
+    const n = Number(timeoutDraft.trim())
+    if (!Number.isFinite(n) || !Number.isInteger(n) || n < 1 || n > 3600) {
+      fail('单次执行上限须为 1~3600 之间的整数秒')
+      return
+    }
+    setBusy(true)
+    const r = await setShellMaxTimeoutSeconds(n)
+    setBusy(false)
+    if (!r.ok) {
+      fail(r.error || '保存失败')
+      return
+    }
+    flash(r.message || '已保存')
     await load()
   }
 
@@ -292,6 +321,46 @@ export default function SettingsShellTab() {
               关闭 = 一律拒绝；自动 = 普通命令直接执行，真正危险的命令（删除/格式化/关机等黑名单命中）
               会在聊天输入框上方弹确认卡由你拍板（多条待确认时胶囊切换），未确认 60 秒自动拒绝。
               黑名单是辅助拦截而非沙箱，不是第一道门；ssh 远端载荷不在本机黑名单管辖内。
+            </p>
+          </div>
+
+          <div className="settings-memory__card">
+            <div className="settings-memory__head">
+              <span className="settings-memory__title">单次执行上限（秒）</span>
+              <span className="settings-memory__meta">
+                当前 {status.maxTimeoutSeconds}s 强杀
+              </span>
+            </div>
+            <div className="settings-shell__dir-input">
+              <label className="settings-field">
+                <span>上限秒数</span>
+                <input
+                  type="number"
+                  min={1}
+                  max={3600}
+                  value={timeoutDraft}
+                  onChange={(e) => setTimeoutDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                      e.preventDefault()
+                      void saveTimeout()
+                    }
+                  }}
+                />
+              </label>
+              <button
+                type="button"
+                className="settings-btn settings-btn--primary"
+                disabled={busy}
+                onClick={() => void saveTimeout()}
+              >
+                保存上限
+              </button>
+            </div>
+            <p className="settings-hint">
+              单条命令最长执行多久后强杀（1~3600 秒，默认 120）。全量构建、全量测试这类长任务
+              需要调高，否则会在跑完前被掐断——命令被掐断后子进程可能仍在后台跑。
+              本值同时决定工具调用的等待上限，调高后长任务可一次跑完。
             </p>
           </div>
 

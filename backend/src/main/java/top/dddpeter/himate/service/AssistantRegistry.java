@@ -68,6 +68,36 @@ public class AssistantRegistry {
      */
     static final Set<String> MCP_MERGE_PROTECTED_BUILTIN_TOOLS = Set.of("webSearch");
 
+    /**
+     * 外层工具超时预算解析器：按工具名实时求外层预算（毫秒）。
+     *
+     * <p>核心不变量：<b>外层预算 ≥ 内层预算</b>。外层（{@code ToolTimeoutExecutor}）比内层短时，
+     * 会先把调用掐断——内层自带的长预算形同虚设，被强杀的前台进程还会继续跑成孤儿
+     * （2026-12-26 实机事故：全量测试监视被掐断、Maven 仍在后台跑）。
+     *
+     * <p>shell 家族的上限是运行时可配的（{@code ShellSettings}，设置页改完下一轮即生效），
+     * 故必须动态求值，不能在 provider 构造时算死。
+     */
+    private java.util.function.Function<String, Long> toolTimeoutResolver() {
+        return toolName -> {
+            if (!AgentTuningSettings.SHELL_FAMILY_TOOLS.contains(toolName)) {
+                return null;
+            }
+            // 外层 = 内层上限 + 60s 余量（内层自己掐断才是权威，外层只兜底防挂死）
+            long inner = shellTools.effectiveMaxTimeoutSeconds() * 1000L;
+            return inner + 60_000L;
+        };
+    }
+
+    /** 构造带动态超时解析器的 provider（四处链路共用同一装配口径）。 */
+    private McpFirstToolProvider toolProvider(List<Object> tools) {
+        return new McpFirstToolProvider(mcpManager, tools,
+                MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
+                tuningSettings.toolTimeoutMsOrDefault(),
+                tuningSettings.mergedToolTimeoutOverrides(),
+                toolTimeoutResolver());
+    }
+
     private static final int MAX_CACHE_SIZE = 32;
     private static final long MEMORY_TTL_MINUTES = 30;
 
@@ -687,10 +717,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 Set<String> chatToolNames = builtinToolNames(chatTools);
                 // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
                 HallucinatedToolRecovery.registerKnownNames(chatToolNames);
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault(),
-                        tuningSettings.subagentToolTimeoutOverrides()))
+                builder.toolProvider(toolProvider(chatTools))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"))
                         // 同轮多个独立工具调用并发执行（同轮两个 Task 不再串行相加）
@@ -700,10 +727,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
                 Set<String> researchToolNames = builtinToolNames(researchTools);
                 HallucinatedToolRecovery.registerKnownNames(researchToolNames);
-                builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault(),
-                        tuningSettings.subagentToolTimeoutOverrides()))
+                builder.toolProvider(toolProvider(researchTools))
                         .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                         .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                         .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -727,10 +751,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             List<Object> researchTools = builtinToolsFor(Family.RESEARCH);
             Set<String> researchToolNames = builtinToolNames(researchTools);
             HallucinatedToolRecovery.registerKnownNames(researchToolNames);
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, researchTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault(),
-                        tuningSettings.subagentToolTimeoutOverrides()))
+            builder.toolProvider(toolProvider(researchTools))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(researchToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("research"))
                     .chatRequestTransformer(roundCounting(researchTransformers()));
@@ -741,10 +762,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             Set<String> chatToolNames = builtinToolNames(chatTools);
             // 出站垫片按目录把幻觉工具名（write_file→writeFile）直接归一执行；策略钩子兜底
             HallucinatedToolRecovery.registerKnownNames(chatToolNames);
-            builder.toolProvider(new McpFirstToolProvider(mcpManager, chatTools,
-                        MCP_MERGE_PROTECTED_BUILTIN_TOOLS, usageStatsStore, lessonRecorder, hookService,
-                tuningSettings.toolTimeoutMsOrDefault(),
-                        tuningSettings.subagentToolTimeoutOverrides()))
+            builder.toolProvider(toolProvider(chatTools))
                     .hallucinatedToolNameStrategy(HallucinatedToolRecovery.strategy(chatToolNames))
                     .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("chat"))
                     // 同轮多个独立工具调用并发执行（同轮两个 Task 不再串行相加）
