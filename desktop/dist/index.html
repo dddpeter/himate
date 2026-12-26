@@ -98,24 +98,26 @@
      色值直接取自 index.scss 各 [data-theme] 块（OKLCH 原值，不转 hex，避免往返色偏）。 */
   (function () {
     var THEMES = {
-      'dark-klein':   { bg: 'oklch(0.19 0.048 262)', text: 'oklch(0.95 0.008 260)', muted: 'oklch(0.68 0.018 262)', primary: 'oklch(0.63 0.205 262)', scheme: 'dark'  },
-      'dark-warm':    { bg: 'oklch(0.19 0.045 50)',  text: 'oklch(0.95 0.01 45)',   muted: 'oklch(0.68 0.02 50)',   primary: 'oklch(0.67 0.19 45)',  scheme: 'dark'  },
-      'dark-green':   { bg: 'oklch(0.19 0.045 162)', text: 'oklch(0.95 0.01 162)',  muted: 'oklch(0.68 0.02 162)',  primary: 'oklch(0.7 0.17 162)',  scheme: 'dark'  },
-      'dark-pink':    { bg: 'oklch(0.19 0.045 350)', text: 'oklch(0.95 0.012 350)', muted: 'oklch(0.68 0.02 350)',  primary: 'oklch(0.67 0.2 355)',  scheme: 'dark'  },
-      'dark-purple':  { bg: 'oklch(0.19 0.048 300)', text: 'oklch(0.95 0.012 300)', muted: 'oklch(0.68 0.02 300)',  primary: 'oklch(0.66 0.19 300)', scheme: 'dark'  },
-      'light-klein':  { bg: 'oklch(0.87 0.022 262)', text: 'oklch(0.18 0.02 262)',  muted: 'oklch(0.36 0.02 262)',  primary: 'oklch(0.38 0.2 262)',  scheme: 'light' },
-      'light-warm':   { bg: 'oklch(0.87 0.024 60)',  text: 'oklch(0.18 0.02 45)',   muted: 'oklch(0.36 0.02 50)',   primary: 'oklch(0.38 0.19 45)',  scheme: 'light' },
-      'light-green':  { bg: 'oklch(0.87 0.022 162)', text: 'oklch(0.18 0.02 162)',  muted: 'oklch(0.36 0.02 162)',  primary: 'oklch(0.38 0.14 162)', scheme: 'light' },
-      'light-pink':   { bg: 'oklch(0.87 0.024 350)', text: 'oklch(0.18 0.02 350)',  muted: 'oklch(0.36 0.02 350)',  primary: 'oklch(0.36 0.2 355)',  scheme: 'light' },
-      'light-purple': { bg: 'oklch(0.87 0.022 300)', text: 'oklch(0.18 0.02 300)',  muted: 'oklch(0.36 0.02 300)',  primary: 'oklch(0.34 0.18 300)', scheme: 'light' }
-      'light-klein':  { bg: 'oklch(0.87 0.007 262)', text: 'oklch(0.18 0.02 262)',  muted: 'oklch(0.36 0.02 262)',  primary: 'oklch(0.38 0.2 262)',  scheme: 'light' },
-      'light-warm':   { bg: 'oklch(0.87 0.008 60)',  text: 'oklch(0.18 0.02 45)',   muted: 'oklch(0.36 0.02 50)',   primary: 'oklch(0.38 0.19 45)',  scheme: 'light' },
-      'light-green':  { bg: 'oklch(0.87 0.007 162)', text: 'oklch(0.18 0.02 162)',  muted: 'oklch(0.36 0.02 162)',  primary: 'oklch(0.38 0.14 162)', scheme: 'light' },
-      'light-pink':   { bg: 'oklch(0.87 0.008 350)', text: 'oklch(0.18 0.02 350)',  muted: 'oklch(0.36 0.02 350)',  primary: 'oklch(0.36 0.2 355)',  scheme: 'light' },
-      'light-purple': { bg: 'oklch(0.87 0.007 300)', text: 'oklch(0.18 0.02 300)',  muted: 'oklch(0.36 0.02 300)',  primary: 'oklch(0.34 0.18 300)', scheme: 'light' }
+      'dark-klein':   { bg: 'oklch(0.155 0.008 262)', text: 'oklch(0.95 0.005 260)', muted: 'oklch(0.68 0.01 262)', primary: 'oklch(0.62 0.16 262)', scheme: 'dark' },
+      'dark-warm':    { bg: 'oklch(0.155 0.008 50)', text: 'oklch(0.95 0.005 45)', muted: 'oklch(0.68 0.01 50)', primary: 'oklch(0.66 0.15 45)', scheme: 'dark' },
+      'dark-green':   { bg: 'oklch(0.155 0.008 162)', text: 'oklch(0.95 0.005 162)', muted: 'oklch(0.68 0.01 162)', primary: 'oklch(0.68 0.135 162)', scheme: 'dark' },
+      'dark-pink':    { bg: 'oklch(0.155 0.008 350)', text: 'oklch(0.95 0.005 350)', muted: 'oklch(0.68 0.01 350)', primary: 'oklch(0.66 0.155 355)', scheme: 'dark' },
+      'dark-purple':  { bg: 'oklch(0.155 0.008 300)', text: 'oklch(0.95 0.005 300)', muted: 'oklch(0.68 0.01 300)', primary: 'oklch(0.65 0.15 300)', scheme: 'dark' },
+      'light-klein':  { bg: 'oklch(0.975 0.003 262)', text: 'oklch(0.21 0.012 262)', muted: 'oklch(0.42 0.012 262)', primary: 'oklch(0.45 0.15 262)', scheme: 'light' },
+      'light-warm':   { bg: 'oklch(0.975 0.003 60)', text: 'oklch(0.21 0.012 45)', muted: 'oklch(0.42 0.012 50)', primary: 'oklch(0.45 0.145 45)', scheme: 'light' },
+      'light-green':  { bg: 'oklch(0.975 0.003 162)', text: 'oklch(0.21 0.012 162)', muted: 'oklch(0.42 0.012 162)', primary: 'oklch(0.44 0.12 162)', scheme: 'light' },
+      'light-pink':   { bg: 'oklch(0.975 0.003 350)', text: 'oklch(0.21 0.012 350)', muted: 'oklch(0.42 0.012 350)', primary: 'oklch(0.44 0.15 355)', scheme: 'light' },
+      'light-purple': { bg: 'oklch(0.975 0.003 300)', text: 'oklch(0.21 0.012 300)', muted: 'oklch(0.42 0.012 300)', primary: 'oklch(0.42 0.14 300)', scheme: 'light' }
     };
     try {
-      var pref = localStorage.getItem('himate-theme');
+      var raw = localStorage.getItem('himate-theme');
+      /* themeStore 存的是 JSON 字符串（JSON.stringify 的结果，含引号），
+         早期版本存的是裸字符串。两种都认，否则首帧永远是默认主题。 */
+      var pref = raw;
+      try {
+        var parsed = JSON.parse(raw);
+        if (typeof parsed === 'string') pref = parsed;
+      } catch (e) { /* 裸字符串：按原值用 */ }
       /* system 档：跟随系统深浅色，落到 klein 系 */
       if (!pref || pref === 'system') {
         pref = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches
