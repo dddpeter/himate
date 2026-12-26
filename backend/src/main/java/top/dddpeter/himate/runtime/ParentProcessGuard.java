@@ -27,9 +27,14 @@ import java.util.concurrent.TimeUnit;
  * 依赖它会让守卫静默失效；单线程调度器自洽、启动即生效、不牵连全局配置。
  *
  * <p>退出走 {@link System#exit} 触发 JVM shutdown hook：Spring 上下文正常关闭、
- * SQLite 落盘、端口释放——比被 SIGKILL 安全。判据是父进程「不再可用」：{@code /proc/<ppid>}
- * 消失、或变成僵尸、或 pid 已被别的进程复用（starttime 不符）。不看 ppid 是否变成 1：
+ * SQLite 落盘、端口释放——比被 SIGKILL 安全。判据是父进程「不再可用」：进程消失、
+ * 或变成僵尸、或 pid 已被别的进程复用（starttime 不符）。不看 ppid 是否变成 1：
  * 壳死后本进程可能被 init/subreaper 收养，那一刻就是要退出的信号。
+ *
+ * <p>探测手段按平台：有 {@code /proc}（Linux）读 {@code /proc/<pid>/stat}——能识破僵尸进程；
+ * 没有 {@code /proc} 的平台（Windows，桌面版的主要运行环境）用 JDK 的 {@link ProcessHandle}，
+ * 同样拿得到存活状态与启动时间。桌面壳在 Windows 上同样会注入父 pid，此前这一侧探测不到，
+ * 壳被强杀后后端照样残留。
  */
 @Component
 public class ParentProcessGuard implements ApplicationRunner {
@@ -41,6 +46,15 @@ public class ParentProcessGuard implements ApplicationRunner {
 
     /** 巡检间隔：秒级足够，孤儿占端口的影响以「下次启动顺延」体现，不必毫秒级纠偏。 */
     private static final long CHECK_INTERVAL_SECONDS = 5L;
+
+    /**
+     * 是否按 {@code /proc} 探测（仅 Linux），否则走 {@link ProcessHandle}。
+     * 按操作系统判定而不是看目录是否存在：Windows 上 {@code Path.of("/proc")} 解析到当前盘符
+     * 根目录（如 {@code D:\proc}），该目录一旦存在就会被误认成 procfs，随后读不到任何
+     * {@code <pid>/stat}，把活着的父进程判成已消失。
+     */
+    private static final boolean USE_PROC = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT)
+            .startsWith("linux");
 
     private final boolean enabled;
     private final long parentPid;
@@ -116,8 +130,7 @@ public class ParentProcessGuard implements ApplicationRunner {
     }
 
     /**
-     * 父进程是否仍存活（可服务）。非 Linux 平台或无法判定时返回 {@code true}（宁可不动，
-     * 不能误杀正在服务的进程）。
+     * 父进程是否仍存活（可服务）。无法判定时返回 {@code true}（宁可不动，不能误杀正在服务的进程）。
      */
     boolean parentAlive() {
         if (!parentPidExists(parentPid)) {
@@ -145,24 +158,37 @@ public class ParentProcessGuard implements ApplicationRunner {
         return recordedParentStartTime;
     }
 
-    /** {@code /proc/<pid>} 目录存在即视为存活；读不到 /proc 的平台一律当存活。 */
+    /** 是否按 {@code /proc} 探测（仅 Linux）；否则走 {@link ProcessHandle}。 */
+    static boolean hasProc() {
+        return USE_PROC;
+    }
+
+    /**
+     * 父进程是否存在。读不到探测手段时一律当存在（无法判定时保守，绝不误退正在服务的进程）。
+     *
+     * <p>{@code pid<=0} 视为存在：没有有效父 pid 时守卫本就不激活，这里只是兜底。
+     */
     static boolean parentPidExists(long pid) {
         if (pid <= 0) {
             return true; // 无法判定时保守视为存活，绝不误退正在服务的进程
         }
-        Path proc = Path.of("/proc");
-        if (!Files.isDirectory(proc)) {
-            return true; // macOS/Windows 没有 /proc：无法判定，保守视为存活
+        if (hasProc()) {
+            return Files.exists(Path.of("/proc", Long.toString(pid)));
         }
-        return Files.exists(proc.resolve(Long.toString(pid)));
+        return ProcessHandle.of(pid).map(ProcessHandle::isAlive).orElse(false);
     }
 
     /**
-     * 读取某 pid 的内核启动时间（starttime，/proc/<pid>/stat 第 22 字段）。读不到返回 null。
+     * 读取某 pid 的进程启动时间，用于识破 pid 被复用。读不到返回 null。
      *
-     * <p>comm 字段可能含空格与括号，故从最后一个 {@code ')'} 之后切分。
+     * <p>Linux 读内核 starttime（{@code /proc/<pid>/stat} 第 22 字段）；其他平台取
+     * {@link ProcessHandle} 的启动时刻（epoch 毫秒）。两个口径各自内部一致即可——它只与
+     * 本进程启动时记下的同一个 pid 的值比较，不跨平台比较。
      */
     static Long startTimeOf(long pid) {
+        if (!hasProc()) {
+            return processHandleStartTime(pid);
+        }
         String[] fields = statFields(pid);
         if (fields == null || fields.length <= 19) {
             return null;
@@ -174,8 +200,22 @@ public class ParentProcessGuard implements ApplicationRunner {
         }
     }
 
+    /** {@link ProcessHandle} 口径的启动时间（epoch 毫秒）；进程不存在或读不到返回 null。 */
+    private static Long processHandleStartTime(long pid) {
+        if (pid <= 0) {
+            return null;
+        }
+        return ProcessHandle.of(pid)
+                .flatMap(h -> h.info().startInstant())
+                .map(i -> i.toEpochMilli())
+                .orElse(null);
+    }
+
     /** pid 是否为僵尸（state=Z）——进程已死但尚未被父进程回收。无法判定按 false。 */
     static boolean isZombie(long pid) {
+        if (!hasProc()) {
+            return false; // 无 /proc 的平台没有可读的进程状态；已退出的进程在存活探测那里就会暴露
+        }
         String[] fields = statFields(pid);
         return fields != null && fields.length > 0 && "Z".equals(fields[0]);
     }
