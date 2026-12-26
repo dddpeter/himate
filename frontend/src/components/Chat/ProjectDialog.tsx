@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useChatStore } from '../../stores/chatStore'
-import type { ProjectDto } from '../../api/client'
+import { setProjectTrusted, type ProjectDto } from '../../api/client'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
 import { Icon } from './Sidebar'
 import './ProjectDialog.scss';
@@ -35,6 +35,8 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
   const [advanced, setAdvanced] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  /** 仓库信任门：编辑模式从 project 读初值，保存时与 name/dirs 一起落 */
+  const [trusted, setTrusted] = useState(true)
 
   // 同 DirectoryPickerDialog：onClose/pickerOpen 身份不稳定（内联箭头 + 状态），
   // 进依赖会让父组件每次重渲染都重跑本 effect，把用户正在编辑的表单打回初始值。
@@ -54,6 +56,7 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
     setDirInput('')
     setEnvRows(Object.entries(project?.env ?? {}).map(([key, value]) => ({ key, value })))
     setAdvanced(!!project && Object.keys(project.env ?? {}).length > 0)
+    setTrusted(project?.trusted !== false)
     setError(null)
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && !pickerOpenRef.current) onCloseRef.current()
@@ -92,6 +95,10 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
           dirs: dirs.length ? dirs : null,
           env,
         })
+        // 信任门独立端点（不改项目主体结构）；仅在切换时才发请求
+        if (trusted !== (project.trusted !== false)) {
+          await setProjectTrusted(project.id, trusted)
+        }
       } else {
         await createProject(trimmed, dirs.length ? dirs : undefined,
           Object.keys(env).length ? env : undefined)
@@ -167,6 +174,22 @@ export default function ProjectDialog({ open, project, onClose }: Props) {
           </div>
           <em>目录必须已存在；所有目录自动进入本地工具的允许目录，第一个为主目录（默认工作目录）。</em>
         </div>
+
+        {project && (
+          <label className="project-dialog__field project-dialog__trust">
+            <span>信任此仓库</span>
+            <input
+              type="checkbox"
+              checked={trusted}
+              onChange={(e) => setTrusted(e.target.checked)}
+            />
+            <em>
+              {trusted
+                ? '已信任：AGENTS.md 等约定文件、项目记忆与教训照常注入对话上下文。'
+                : '已收紧：约定文件（README 除外）、项目记忆与教训不再注入，README 仅作参考；下一条消息起生效。'}
+            </em>
+          </label>
+        )}
 
         <button type="button" className="project-dialog__advanced-toggle" onClick={() => setAdvanced((v) => !v)}>
           {advanced ? <Icon.ChevronDown /> : <Icon.ChevronRight />} 环境变量覆盖（高级）

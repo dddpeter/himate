@@ -61,6 +61,19 @@ class ProjectStoreTest {
     }
 
     @Test
+    void 信任门_新建默认信任_可收紧可恢复() throws Exception {
+        ProjectStore store = store();
+        ProjectStore.Project p = store.create("信任项目", null, null);
+        assertTrue(store.isTrusted(p.id()), "新建项目默认信任（列 DEFAULT 1）");
+
+        store.setTrusted(p.id(), false);
+        assertFalse(store.isTrusted(p.id()), "收紧后未信任");
+
+        store.setTrusted(p.id(), true);
+        assertTrue(store.isTrusted(p.id()), "可重新信任");
+    }
+
+    @Test
     void 多目录校验_归一化去重_主目录为第一个() throws Exception {
         ProjectStore store = store();
         Path d1 = Files.createDirectories(tempDir.resolve("work1"));

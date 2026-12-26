@@ -352,6 +352,8 @@ export interface ProjectDto {
   updatedAt: number
   sessionCount: number
   archived?: boolean
+  /** 仓库信任门（ROADMAP 项 4）：true/缺省=信任，false=收紧（约定/记忆/教训不注入） */
+  trusted?: boolean
 }
 
 /** 项目清单（含会话数）；失败返回空 */
@@ -395,6 +397,11 @@ export async function deleteProject(id: string): Promise<void> {
 /** 归档项目（隐藏不删，其下会话入口随之隐藏；可恢复）；失败抛错 */
 export async function archiveProject(id: string): Promise<void> {
   await http.put(`/projects/${id}/archived`, { archived: true })
+}
+
+/** 信任门开关（收紧后约定/记忆/教训不注入 system message，README 降权）；失败抛错 */
+export async function setProjectTrusted(id: string, trusted: boolean): Promise<void> {
+  await http.put(`/projects/${id}/trusted`, { trusted })
 }
 
 /** 已归档项目摘要（仅 id/name/会话数）；失败返回空 */

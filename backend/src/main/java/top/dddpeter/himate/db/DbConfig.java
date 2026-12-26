@@ -248,6 +248,8 @@ public class DbConfig {
         addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN archived INTEGER NOT NULL DEFAULT 0");
         // 旧库补列：项目多目录（JSON 数组；旧 dir 列保留为主目录兼容读）
         addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN dirs_json TEXT");
+        // 旧库补列：仓库信任门（1=注入约定/记忆/教训；0=只注 README 降权+提示行。默认 1=存量与新项目零感知）
+        addColumnIfMissing(jdbc, "ALTER TABLE projects ADD COLUMN trusted INTEGER NOT NULL DEFAULT 1");
         // 定时任务（PLAN-CAPABILITY-UPGRADES 一）：schedule_spec 形如 cron:<5字段> / interval:<秒> / date:<ISO8601>
         jdbc.execute("""
                 CREATE TABLE IF NOT EXISTS cron_jobs (
@@ -309,31 +311,7 @@ public class DbConfig {
                 )""");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_tool_stats_ts ON tool_call_stats(ts)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_tool_stats_name ON tool_call_stats(tool_name)");
-        // 教训观察（PLAN-LESSON-PIPELINE 阶段 1）：零 LLM 捕获工具报错/用户纠正/测试红信号，
-        // 30 天清理，蒸馏阶段按 session 消费。配对语义在原错误行上打 resolved 标志（不补 RESOLVED 行）。
-        jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS observations (
-                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
-                    ts          INTEGER NOT NULL,           -- 捕获时刻 epoch ms
-                    session_id  TEXT,
-                    turn_id     TEXT,                       -- 阶段 1 暂 NULL（装饰链只见 sessionId；阶段 2 蒸馏从 agent_turns 关联）
-                    kind        TEXT NOT NULL,              -- TOOL_ERROR / USER_CORRECTION / TEST_SIGNAL
-                    tool_name   TEXT,                       -- 工具相关观察填工具名；USER_CORRECTION 为 NULL
-                    signature   TEXT,                       -- 工具名+归一参数（RESOLVED 配对键）
-                    payload_json TEXT NOT NULL,             -- 上下文 JSON（错误类别/摘要/关键参数）
-                    resolved    INTEGER NOT NULL DEFAULT 0, -- 1=同签名后续成功（错误→修复对，蒸馏原材料）
-                    pair_ts     INTEGER                     -- 配对时刻（resolved=1 时有值）
-                )""");
-        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_ts ON observations(ts)");
-        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id, ts)");
-        // 教训候选（PLAN-LESSON-PIPELINE 阶段 2）：收尾蒸馏产出 0-3 条候选等用户确认（阶段 3 确认卡）
-        jdbc.execute("""
-                CREATE TABLE IF NOT EXISTS lessons_pending (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, session_id TEXT NOT NULL,
-                    turn_id TEXT, scope TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
-                    confidence REAL, source_json TEXT, status TEXT NOT NULL DEFAULT 'PENDING'
-                )""");
-        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_lessons_pending_session ON lessons_pending(session_id, status)");
+        initLessonPipelineTables(jdbc);
         // A2A 任务表（PLAN-A2A）：主键即 A2A taskId，session_id 映射 HiMate 会话（= contextId）。
         initA2aTasksTable(jdbc);
         initA2aPeersTable(jdbc);
@@ -500,6 +478,35 @@ public class DbConfig {
 
     private static String text(com.fasterxml.jackson.databind.JsonNode node, String field) {
         return node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    /** 教训管道建段（PLAN-LESSON-PIPELINE）：观察捕获 + 蒸馏候选两张表。 */
+    private static void initLessonPipelineTables(JdbcTemplate jdbc) {
+        // 教训观察（阶段 1）：零 LLM 捕获工具报错/用户纠正/测试红信号，30 天清理，蒸馏阶段按 session 消费。
+        // 配对语义在原错误行上打 resolved 标志（不补 RESOLVED 行）。
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS observations (
+                    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+                    ts          INTEGER NOT NULL,           -- 捕获时刻 epoch ms
+                    session_id  TEXT,
+                    turn_id     TEXT,                       -- 阶段 1 暂 NULL（装饰链只见 sessionId；阶段 2 蒸馏从 agent_turns 关联）
+                    kind        TEXT NOT NULL,              -- TOOL_ERROR / USER_CORRECTION / TEST_SIGNAL
+                    tool_name   TEXT,                       -- 工具相关观察填工具名；USER_CORRECTION 为 NULL
+                    signature   TEXT,                       -- 工具名+归一参数（RESOLVED 配对键）
+                    payload_json TEXT NOT NULL,             -- 上下文 JSON（错误类别/摘要/关键参数）
+                    resolved    INTEGER NOT NULL DEFAULT 0, -- 1=同签名后续成功（错误→修复对，蒸馏原材料）
+                    pair_ts     INTEGER                     -- 配对时刻（resolved=1 时有值）
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_ts ON observations(ts)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_observations_session ON observations(session_id, ts)");
+        // 教训候选（阶段 2）：收尾蒸馏产出 0-3 条候选等用户确认（阶段 3 确认卡）
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS lessons_pending (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, session_id TEXT NOT NULL,
+                    turn_id TEXT, scope TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+                    confidence REAL, source_json TEXT, status TEXT NOT NULL DEFAULT 'PENDING'
+                )""");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_lessons_pending_session ON lessons_pending(session_id, status)");
     }
 
     /** A2A 任务表建段（PLAN-A2A）：主键即 A2A taskId，session_id 映射 HiMate 会话（= contextId）。 */

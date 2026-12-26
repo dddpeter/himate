@@ -225,6 +225,7 @@ OpenViking 客户端错误策略：任何失败不抛异常——search 返回�
 - `DbConfig`：库文件默认 `~/.himate/db/himate.db`（`himate.db.path` 可覆盖，支持 `~` 前缀），`CREATE TABLE IF NOT EXISTS` 幂等建表，开启 WAL + busy_timeout 支撑多线程读写。
 - 表：`sessions`（会话元数据）、`messages`（消息历史）、`app_config`（KV 配置：默认档案指针等）。
 - `SessionMetaStore`：会话/消息/配置的唯一收口，供会话同步端点与模型档案目录使用。
+- `ProjectStore` + `projects` 表（会话分组 + 工作目录 + 环境变量）：`trusted` 列是**仓库信任门**（默认 1=信任）。未信任时 `ProjectDocsReader` 跳过约定文件（README 除外）、项目记忆与教训三类注入，只注 README 降权 + 提示行；开关经 `PUT /projects/{id}/trusted`，每请求实时读，**下一条消息起生效**。
 
 ### 4.8 skills — Agent Skills（目录式）
 

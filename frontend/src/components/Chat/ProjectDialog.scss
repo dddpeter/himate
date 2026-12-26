@@ -67,6 +67,22 @@
 .project-dialog__field input:focus {
   border-color: var(--color-primary);
 }
+/* 信任门开关：复选框不吃输入框样式（否则被 padding/border 撑变形） */
+.project-dialog__trust {
+  flex-direction: row;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.project-dialog__trust input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--color-primary);
+}
+.project-dialog__trust > em {
+  flex-basis: 100%;
+}
 .project-dialog__advanced-toggle {
   background: none;
   border: none;

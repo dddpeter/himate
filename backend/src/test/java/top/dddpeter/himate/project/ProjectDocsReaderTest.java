@@ -163,8 +163,38 @@ class ProjectDocsReaderTest {
         Files.writeString(dir.resolve("AGENTS.md"), "来自主目录");
         when(store.projectOfSession("s3")).thenReturn(new ProjectStore.Project(
                 "p2", "项目", List.of(dir.toString()), Map.of(), 1L, 1L));
+        when(store.isTrusted("p2")).thenReturn(true);
         String section = reader.sectionFor("s3");
         assertTrue(section.contains("来自主目录"));
+    }
+
+    // ==================== 信任门（ROADMAP 项 4） ====================
+
+    @Test
+    void untrustedSessionSkipsConventionMemoryButKeepsReadmeDowngraded() throws Exception {
+        Files.writeString(dir.resolve("AGENTS.md"), "项目约定：必须 Maven 构建");
+        Files.writeString(dir.resolve("README.md"), "# 说明文档");
+        Files.createDirectories(dir.resolve(".agents"));
+        Files.writeString(dir.resolve(".agents/MEMORY.md"), "# 项目记忆\n- 敏感记忆条目");
+        when(store.projectOfSession("s-ux")).thenReturn(new ProjectStore.Project(
+                "pu", "陌生仓库", List.of(dir.toString()), Map.of(), 1L, 1L));
+        when(store.isTrusted("pu")).thenReturn(false);
+
+        String section = reader.sectionFor("s-ux");
+        assertTrue(section.contains("未注入（仓库未受信任）"), "段首提示行必须出现: " + section);
+        assertTrue(section.contains("README.md"), "README 始终注入");
+        assertTrue(section.contains("仅作参考资料"), "README 降权措辞");
+        assertFalse(section.contains("项目约定：必须 Maven 构建"), "AGENTS.md 不得注入");
+        assertFalse(section.contains("敏感记忆条目"), "项目记忆不得注入");
+    }
+
+    @Test
+    void trustedSessionInjectsAsBefore() throws Exception {
+        Files.writeString(dir.resolve("AGENTS.md"), "项目约定：必须 Maven 构建");
+        when(store.projectOfSession("s-tx")).thenReturn(new ProjectStore.Project(
+                "pt", "信任仓库", List.of(dir.toString()), Map.of(), 1L, 1L));
+        when(store.isTrusted("pt")).thenReturn(true);
+        assertTrue(reader.sectionFor("s-tx").contains("项目约定：必须 Maven 构建"));
     }
 
     @Test

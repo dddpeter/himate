@@ -73,7 +73,7 @@ public class ProjectStore {
     /** 全部活跃项目（按创建时间正序），附带会话数。 */
     public List<Map<String, Object>> listWithCount() {
         return jdbc.queryForList("""
-                SELECT p.id, p.name, p.dir, p.dirs_json, p.env_json, p.created_at, p.updated_at, p.archived,
+                SELECT p.id, p.name, p.dir, p.dirs_json, p.env_json, p.created_at, p.updated_at, p.archived, p.trusted,
                        (SELECT COUNT(*) FROM sessions s WHERE s.project_id = p.id) AS session_count
                 FROM projects p WHERE p.archived = 0 ORDER BY p.created_at ASC, p.id ASC""");
     }
@@ -163,6 +163,26 @@ public class ProjectStore {
         jdbc.update("UPDATE projects SET archived = ?, updated_at = ? WHERE id = ?",
                 archived ? 1 : 0, System.currentTimeMillis(), id);
         log.info("项目已{}: {}", archived ? "归档" : "恢复", id);
+    }
+
+    /** 仓库是否受信任（列缺失等异常按信任处理——不因读失败把项目约定静默丢掉）。 */
+    public boolean isTrusted(String id) {
+        checkId(id);
+        try {
+            Integer v = jdbc.queryForObject("SELECT trusted FROM projects WHERE id = ?", Integer.class, id);
+            return v == null || v == 1;
+        } catch (Exception e) {
+            log.warn("读取项目信任标志失败（按信任处理）: id={} {}", id, e.getMessage());
+            return true;
+        }
+    }
+
+    /** 信任/收紧项目（信任门：0 时 ProjectDocsReader 跳过约定/记忆/教训注入，只注 README 降权）。 */
+    public void setTrusted(String id, boolean trusted) {
+        checkId(id);
+        jdbc.update("UPDATE projects SET trusted = ?, updated_at = ? WHERE id = ?",
+                trusted ? 1 : 0, System.currentTimeMillis(), id);
+        log.info("项目信任门已{}: {}", trusted ? "开启" : "收紧", id);
     }
 
     // ==================== 校验 ====================

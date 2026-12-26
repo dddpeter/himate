@@ -69,6 +69,9 @@ public class ProjectController {
             Object archivedRaw = row.get("archived");
             item.put("archived", archivedRaw instanceof Boolean b ? b
                     : archivedRaw instanceof Number n && n.intValue() == 1);
+            Object trustedRaw = row.get("trusted");
+            item.put("trusted", trustedRaw instanceof Boolean b ? b
+                    : !(trustedRaw instanceof Number n && n.intValue() == 0));
             projects.add(item);
         }
         return Map.of("ok", true, "projects", projects);
@@ -145,6 +148,24 @@ public class ProjectController {
         return Map.of("ok", true, "message", archived
                 ? "项目「" + current.name() + "」已归档（可随时恢复）"
                 : "项目「" + current.name() + "」已恢复到项目列表");
+    }
+
+    /**
+     * 信任门开关（ROADMAP 项 4）：收紧后约定文件（README 除外）/项目记忆/教训不再注入
+     * system message，下一条消息起生效；README 降权为参考资料。
+     */
+    @PutMapping("/projects/{id}/trusted")
+    public Map<String, Object> setTrusted(@PathVariable String id, @RequestBody Map<String, Object> body) {
+        ProjectStore.Project current = store.get(id);
+        if (current == null) {
+            throw new IllegalArgumentException("项目不存在：" + id);
+        }
+        boolean trusted = body.get("trusted") instanceof Boolean b && b
+                || body.getOrDefault("trusted", 0) instanceof Number n && n.intValue() == 1;
+        store.setTrusted(id, trusted);
+        return Map.of("ok", true, "message", trusted
+                ? "项目「" + current.name() + "」已信任：约定文件、记忆与教训照常注入"
+                : "项目「" + current.name() + "」已收紧：约定/记忆/教训不再注入（README 仅作参考），下一条消息起生效");
     }
 
     /** 删除项目；其下会话回落未分组。 */
