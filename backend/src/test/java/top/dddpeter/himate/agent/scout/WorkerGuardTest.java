@@ -224,6 +224,40 @@ class WorkerGuardTest {
         assertFalse(service.await(id, 1, "s-main"), "主会话确认不得自动放行");
     }
 
+    /**
+     * 拍板 B：子代理线程里 GUARDED 命令直接拒绝，不再走自动放行——主会话阻塞在 Task 上，
+     * 用户看不到卡也无从回执，早失败让主会话接手比静默执行安全。
+     */
+    @Test
+    void 子代理内guarded命令硬拒不自动放行() {
+        var registry = new top.dddpeter.himate.service.StopSignalRegistry();
+        top.dddpeter.himate.tools.StopCheck.bind(registry);
+        try {
+            top.dddpeter.himate.tools.ShellProperties props = new top.dddpeter.himate.tools.ShellProperties();
+            props.setAllowed(true);
+            props.setMode("auto");
+            props.setBlockedPatterns(java.util.List.of("(?i)himate-guard-probe"));
+            top.dddpeter.himate.tools.ShellConfirmService confirms =
+                    new top.dddpeter.himate.tools.ShellConfirmService(null);
+            top.dddpeter.himate.tools.ShellSettings shellSettings =
+                    org.mockito.Mockito.mock(top.dddpeter.himate.tools.ShellSettings.class);
+            org.mockito.Mockito.when(shellSettings.enabled()).thenReturn(true);
+            org.mockito.Mockito.when(shellSettings.mode()).thenReturn("auto");
+            top.dddpeter.himate.tools.ShellTools tools = new top.dddpeter.himate.tools.ShellTools(props,
+                    new top.dddpeter.himate.tools.ShellGuard(props), confirms,
+                    shellSettings,
+                    org.mockito.Mockito.mock(top.dddpeter.himate.tools.ShellHistoryStore.class),
+                    new top.dddpeter.himate.runtime.SubprocessEnv(), null, registry);
+            String out = WorkerAutoApprove.call(() ->
+                    tools.executeCommand("echo himate-guard-probe", 3, null, "sess-worker"));
+            assertTrue(out.contains("子代理不可执行"), "子代理内 guarded 应被拒: " + out);
+            assertFalse(out.contains("exitCode"), "不得真的执行");
+            assertTrue(confirms.pending().isEmpty(), "不应登记确认项");
+        } finally {
+            top.dddpeter.himate.tools.StopCheck.bind(null);
+        }
+    }
+
     /** 构造带 mock 依赖的 ScoutService。 */
     private static ScoutService newScoutService() {
         @SuppressWarnings("unchecked")

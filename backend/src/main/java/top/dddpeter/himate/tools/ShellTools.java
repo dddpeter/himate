@@ -209,6 +209,13 @@ public class ShellTools {
                         + "。该操作破坏范围不可逆，不提供放行通道。"
                         + "请改用范围更小的等价方案（如指定具体子目录/文件）。";
             }
+            // 子代理线程里 GUARDED 不自动放行：主会话阻塞在 Task 上，用户看不到卡也无从回执；
+            // 早失败让主会话接手，比静默执行安全（PLAN-SHELL-GUARD-SEVERITY §3.10 拍板 B）
+            if (top.dddpeter.himate.agent.scout.WorkerAutoApprove.active()) {
+                history.append(command, mode, -1, 0, false, "子代理内需确认的命令已拒绝：" + verdict.reason());
+                return "该命令需要用户确认（命中：" + verdict.reason() + "），子代理不可执行。"
+                        + "请回报主会话，由用户确认后执行；不要原样重试或换写法绕过。";
+            }
             // GUARDED：登记确认→推卡→等人回执（个人代理拍板：权限开放，危险面留人）。
             // 无会话上下文（同步重载等内部调用）没人能回执，保留硬拒。
             if (sessionId == null) {
