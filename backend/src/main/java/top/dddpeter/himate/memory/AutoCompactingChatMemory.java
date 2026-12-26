@@ -738,6 +738,40 @@ public class AutoCompactingChatMemory implements ChatMemory {
         return true;
     }
 
+    /**
+     * 追加用户消息，末尾已是 UserMessage 时合并进同一条（方案 A，PLAN-INTERJECT-MEMORY-PERSIST）。
+     * 插话写入记忆走此入口：transformer 在框架 replaceLast 之后应用，首回合记忆末尾就是
+     * 用户原始消息，直接 add 会造成 user→user 连续两条——Anthropic 适配器不合并（1.18.0
+     * 实测原样透传），API 会 400。合并保留原文在前、插话在后，模型读到的顺序与对话时序一致。
+     * CAS 写入与 {@link #add} 共用 AtomicReference，压缩写回不会互相覆盖。
+     *
+     * @return true=发生了合并（末尾被替换），false=普通追加
+     */
+    public boolean appendOrMergeUserMessage(ChatMessage message) {
+        List<ChatMessage> cur;
+        List<ChatMessage> next;
+        boolean merged;
+        do {
+            cur = messages.get();
+            merged = !cur.isEmpty()
+                    && cur.get(cur.size() - 1) instanceof dev.langchain4j.data.message.UserMessage
+                    && message instanceof dev.langchain4j.data.message.UserMessage;
+            if (merged) {
+                var lastU = (dev.langchain4j.data.message.UserMessage) cur.get(cur.size() - 1);
+                var inU = (dev.langchain4j.data.message.UserMessage) message;
+                next = new ArrayList<>(cur);
+                next.set(next.size() - 1, dev.langchain4j.data.message.UserMessage.from(
+                        lastU.singleText() + "\n\n" + inU.singleText()));
+            } else {
+                next = new ArrayList<>(cur);
+                next.add(message);
+            }
+        } while (!messages.compareAndSet(cur, next));
+        persist();
+        compactIfNeeded();
+        return merged;
+    }
+
     @Override
     public List<ChatMessage> messages() {
         // 活跃打点（2026-12-24）：每次读记忆都是“这一跳要发 LLM 请求”，比请求入口的

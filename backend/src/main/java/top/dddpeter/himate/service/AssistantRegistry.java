@@ -842,10 +842,15 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
             }
             // 用户插话（生成中补充指示）：追加在出站请求尾部，**每轮都带**直到流收尾清理。
             // transformer 在框架 replaceLast（出站最后一条 UserMessage 被换回原始消息）之后
-            // 应用，插话不会被吞；不写入 ChatMemory，记忆序列保持干净。
+            // 应用，插话不会被吞；同时写入会话记忆（方案 A），后续每轮可见。
             // 追加即置 consumed：该插话本轮真实到达模型（流收尾只对未消费的走未送达事件）
             var interjections = sessionId == null ? null : pendingInterjections.get(sessionId);
             if (interjections != null) {
+                // 方案 A（PLAN-INTERJECT-MEMORY-PERSIST）：插话同步写入会话记忆——此前只挂出站
+                // 请求尾部一轮，模型口头答应后第 3 轮起插话从上下文蒸发，凭原始指令继续干活。
+                // 写进记忆后插话成为真实 user message，后续每轮可见、压缩按正常消息折叠。
+                // 记忆窗口可能已被 TTL 清理（memory == null）：静默跳过，不炸回合。
+                AutoCompactingChatMemory memory = sessionId == null ? null : memoryStore.get(sessionId);
                 for (InterjectionEntry entry : interjections) {
                     // 注入即消费：只送一轮——同一条插话每轮重放会浪费 token 并诱发模型重复确认
                     if (entry.consumed().get()) {
@@ -854,10 +859,22 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                     next = appendMessage(next,
                             dev.langchain4j.data.message.UserMessage.from(entry.text()));
                     entry.consumed().set(true);
+                    if (memory != null) {
+                        persistInterjection(memory, entry.text());
+                    }
                 }
             }
             return next;
         };
+    }
+
+    /**
+     * 插话写入会话记忆（方案 A，PLAN-INTERJECT-MEMORY-PERSIST）：末尾已是 UserMessage 时
+     * 合并进同一条（防 user→user 连续两条——Anthropic 适配器不合并，API 会 400），
+     * 否则追加新 UserMessage。合并保留原文本在前、插话在后，模型读到的顺序与对话时序一致。
+     */
+    private static void persistInterjection(AutoCompactingChatMemory memory, String text) {
+        memory.appendOrMergeUserMessage(dev.langchain4j.data.message.UserMessage.from(text));
     }
 
     /** 出站请求追加一条消息（重建 ChatRequest；messages 不可变）。 */
@@ -1077,6 +1094,23 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
     }
 
     /**
+     * 是否存在从未到达模型的<b>用户</b>插话（方案 C 收尾判定用，PLAN-INTERJECT-MEMORY-PERSIST）。
+     * system 引导类来源不算（未消费时静默丢弃，不触发续跑）。
+     */
+    public boolean hasUnconsumedInterjections(String sessionId) {
+        var q = pendingInterjections.get(sessionId);
+        if (q == null) {
+            return false;
+        }
+        for (InterjectionEntry e : q) {
+            if (!e.consumed().get() && !e.system()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
      * 摘走并清空某会话插话队列，返回其中<b>从未到达模型</b>的文本（流收尾器调用；幂等）。
      * 最终作答轮注入的插话没有下一轮可携带，随队列清理会静默蒸发——这里挑出来交给
      * 调用方经 {@code interjection_undelivered} 事件下发，前端把气泡标记未送达并自动补发。
@@ -1256,7 +1290,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
 
     // ==================== 会话记忆窗口 ====================
 
-    private AutoCompactingChatMemory memoryFor(String id, String profileId) {
+    AutoCompactingChatMemory memoryFor(String id, String profileId) {
         memoryLastAccess.put(id, System.currentTimeMillis());
         if (profileId != null) {
             profileIdBySession.put(id, profileId);

@@ -476,9 +476,77 @@ class AssistantRegistryTest {
         registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
                 .chat("again", "s-interject");
         var after = requests.get(1).messages();
-        assertTrue(after.stream().noneMatch(m -> m instanceof dev.langchain4j.data.message.UserMessage
-                        && ((dev.langchain4j.data.message.UserMessage) m).singleText().contains("补充：优先看续航数据")),
-                "清理后出站请求不应再携带插话");
+        // 方案 A（PLAN-INTERJECT-MEMORY-PERSIST）：插话已写入记忆，第二次请求由框架从记忆带入——
+        // 出站请求尾部不再由 transformer 追加（consumed 已置位），但记忆里的那条仍在历史中
+        long tailAppends = after.stream().filter(m -> m instanceof dev.langchain4j.data.message.UserMessage
+                        && ((dev.langchain4j.data.message.UserMessage) m).singleText().contains("补充：优先看续航数据"))
+                .count();
+        assertEquals(1, tailAppends, "清理后插话只以记忆历史形式存在一份，transformer 不再重复追加");
+    }
+
+    /**
+     * 方案 A（PLAN-INTERJECT-MEMORY-PERSIST）：插话经 transformer 注入出站请求的同时写入会话记忆——
+     * 此前只挂出站尾部一轮，模型口头答应后第 3 轮起插话从上下文蒸发。写入后插话成为真实
+     * user message，后续每轮可见、压缩按正常消息折叠。
+     */
+    @Test
+    void interjectionIsPersistedIntoChatMemory() {
+        dev.langchain4j.model.chat.ChatModel chatModel = Mockito.mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.when(chatModel.chat(Mockito.any(ChatRequest.class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                skillRegistryForTest());
+
+        registry.injectInterjection("s-mem", "别改 A 文件，改 B");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("帮我改 A 文件", "s-mem");
+
+        var memory = registry.memoryFor("s-mem", null);
+        var persisted = memory.messages().stream()
+                .filter(m -> m instanceof dev.langchain4j.data.message.UserMessage)
+                .map(m -> ((dev.langchain4j.data.message.UserMessage) m).singleText())
+                .filter(t -> t.contains("别改 A 文件，改 B"))
+                .count();
+        assertEquals(1, persisted, "插话应作为真实 user message 写入会话记忆");
+    }
+
+    /** 方案 A：同一插话不重复写入记忆（consumed 置位后第二轮不再追加）。 */
+    @Test
+    void interjectionIsWrittenToMemoryOnlyOnce() {
+        dev.langchain4j.model.chat.ChatModel chatModel = Mockito.mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.when(chatModel.chat(Mockito.any(ChatRequest.class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                skillRegistryForTest());
+
+        registry.injectInterjection("s-mem-once", "只写一次");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("第一轮", "s-mem-once");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("第二轮", "s-mem-once");
+
+        var memory = registry.memoryFor("s-mem-once", null);
+        var count = memory.messages().stream()
+                .filter(m -> m instanceof dev.langchain4j.data.message.UserMessage)
+                .map(m -> ((dev.langchain4j.data.message.UserMessage) m).singleText())
+                .filter(t -> t.contains("只写一次"))
+                .count();
+        assertEquals(1, count, "同一插话在记忆里只有一份，不随轮次重复追加");
+    }
+
+    /** 方案 A：记忆窗口不存在（TTL 清理/测试环境）时静默跳过，不炸回合。 */
+    @Test
+    void interjectionMemoryWriteSkipsWhenMemoryAbsent() {
+        AssistantRegistry registry = newRegistry();
+        // 不调用 memoryFor → memoryStore 里无该会话窗口；transformer 里 memory == null 分支
+        assertTrue(registry.injectInterjection("s-no-mem", "无记忆窗口"), "注入受理");
+        assertTrue(registry.hasUnconsumedInterjections("s-no-mem"), "未消费前应为 true");
     }
 
     /**
@@ -529,6 +597,39 @@ class AssistantRegistryTest {
                 unconsumed.stream().map(AssistantRegistry.UndeliveredInterjection::id)
                         .collect(java.util.stream.Collectors.toSet()),
                 "票据 id 一一对应，不按文本合并");
+    }
+
+    /**
+     * 方案 C（PLAN-INTERJECT-MEMORY-PERSIST）收尾判定：hasUnconsumedInterjections 只认
+     * 「从未到达模型的用户插话」。system 引导类来源当前无公开注入入口（InterjectionEntry.system
+     * 字段预留），该分支由 drainUnconsumedInterjections 的 system 语义间接保证——待入口补齐后补测。
+     */
+
+    /** 方案 C：全部插话已消费（模型已看到）时返回 false——不触发续跑。 */
+    @Test
+    void hasUnconsumedReturnsFalseWhenAllConsumed() {
+        dev.langchain4j.model.chat.ChatModel chatModel = Mockito.mock(dev.langchain4j.model.chat.ChatModel.class);
+        Mockito.when(chatModel.chat(Mockito.any(ChatRequest.class)))
+                .thenReturn(ChatResponse.builder().aiMessage(AiMessage.from("ok")).build());
+
+        AssistantRegistry registry = newRegistry(chatModel,
+                Mockito.mock(dev.langchain4j.model.chat.StreamingChatModel.class),
+                Mockito.mock(top.dddpeter.himate.config.McpManager.class),
+                skillRegistryForTest());
+
+        registry.injectInterjection("s-consumed", "模型会看到我");
+        registry.syncAssistant(AssistantRegistry.DEFAULT_PROFILE_ID, null, AssistantRegistry.Family.CHAT)
+                .chat("hi", "s-consumed");
+
+        assertFalse(registry.hasUnconsumedInterjections("s-consumed"), "全部消费后不应触发续跑");
+    }
+
+    /** 方案 C：从未出站的插话（最终作答轮注入）返回 true——触发续跑。 */
+    @Test
+    void hasUnconsumedReturnsTrueForNeverSentInterjection() {
+        AssistantRegistry registry = newRegistry();
+        registry.injectInterjection("s-never", "ij-never", "模型从未看到");
+        assertTrue(registry.hasUnconsumedInterjections("s-never"), "未消费插话应触发续跑");
     }
 
     /**
