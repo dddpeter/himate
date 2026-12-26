@@ -1,0 +1,42 @@
+/* ZCode 同款「球体 ↔ Z」粒子指示器 */
+.working-orbs {
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  overflow: visible;
+  display: block;
+}
+
+/* 「工作中」文字流光：4s 扫一道柔光后停顿（与 ZCode gradient-flow 同节奏） */
+.working-shimmer {
+  display: inline-block;
+  background: linear-gradient(
+    90deg,
+    var(--color-primary) 0%,
+    var(--color-primary) 34%,
+    color-mix(in srgb, var(--color-primary) 28%, transparent) 50%,
+    var(--color-primary) 66%,
+    var(--color-primary) 100%
+  );
+  background-size: 300% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  animation: working-gradient-flow 4s linear infinite;
+  will-change: background-position;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+@keyframes working-gradient-flow {
+  0% { background-position: 100% 0; }
+  50% { background-position: 0% 0; }
+  100% { background-position: 0% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .working-shimmer {
+    animation: none;
+  }
+}

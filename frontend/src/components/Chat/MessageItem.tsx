@@ -8,7 +8,7 @@ import { stripNarration } from '../../utils/narrationDedup'
 import MarkdownContent, { CopyableHost } from './MarkdownContent'
 import TurnProcess from './TurnProcess'
 import Lightbox from './Lightbox'
-import ChatSpinner from './ChatSpinner'
+import WorkingOrbs from './WorkingOrbs'
 import SceneCard from '../../scenes/SceneCard'
 import { Icon } from './Sidebar'
 import ProviderBadge from '../ProviderBadge'
@@ -557,11 +557,11 @@ const MessageItem = memo(function MessageItem({ message, onRetry, onRetryStopped
             卡片是产出、不是「回复已出」，此时缺一条明确的「还在处理」指示会显得卡死。
             正文到达时气泡出现、此占位让位（两者互斥，不叠加） */}
         {!isUser && message.isStreaming && !body.trim() && message.type === 'text' && (
-          <div className="message-typing-line" aria-label="正在思考">
-            {/* size 传 1em：跟着气泡正文的字号走（--chat-font-size，设置可调），
-                而不是钉死像素——否则用户调大字号后指示器反而显小、调小后显突兀。
-                行高由 .message-typing-line 的 min-height 撑住，不随图标缩小而塌陷 */}
-            <ChatSpinner size="1.8em" />
+          <div className="message-typing-line" role="status" aria-label="工作中">
+            <span className="message-typing-line__icon" aria-hidden>
+              <WorkingOrbs />
+            </span>
+            <span className="working-shimmer">工作中</span>
           </div>
         )}
 

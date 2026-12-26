@@ -698,11 +698,21 @@
 .message-typing-line {
   display: flex;
   align-items: center;
+  gap: 8px;
   min-height: 1.6em;
   padding: 6px 0;
   color: var(--color-primary);
   background: transparent;
   border: 0;
+}
+
+.message-typing-line__icon {
+  width: 20px;
+  height: 20px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
 
 .message-typing svg,
