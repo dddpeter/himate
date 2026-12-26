@@ -70,12 +70,13 @@ public class ProjectMemoryStore {
         }
     }
 
-    /** 覆盖写（整体重写/精简合并用；LIMIT：防模型写入超大文件）。 */
+    /** 覆盖写（整体重写/精简合并用；LIMIT：防模型写入超大文件）。覆盖前自动备份旧内容（保留最近 3 份）。 */
     public synchronized void write(String content) throws IOException {
         int bytes = content.getBytes(StandardCharsets.UTF_8).length;
         if (bytes > MAX_MEMORY_BYTES) {
             throw new IOException("项目记忆超过大小上限 " + MAX_MEMORY_BYTES + " 字节，应精简而非覆盖");
         }
+        UserMemoryStore.backupBeforeOverwrite(memoryPath());
         Files.createDirectories(memoryPath().getParent());
         Files.writeString(memoryPath(), content.strip(), StandardCharsets.UTF_8);
         log.info("项目记忆已写入: {}（{} bytes）", memoryPath(), bytes);

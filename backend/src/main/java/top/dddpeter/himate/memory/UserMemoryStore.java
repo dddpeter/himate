@@ -94,6 +94,7 @@ public class UserMemoryStore {
         if (bytes > MAX_USER_BYTES) {
             throw new IOException("USER.md 超过大小上限 " + MAX_USER_BYTES + " 字节，应精简而非覆盖");
         }
+        backupBeforeOverwrite(userMd);
         write(userMd, content);
     }
 
@@ -103,7 +104,43 @@ public class UserMemoryStore {
         if (bytes > MAX_MEMORY_BYTES) {
             throw new IOException("MEMORY.md 超过大小上限 " + MAX_MEMORY_BYTES + " 字节，应精简而非覆盖");
         }
+        backupBeforeOverwrite(memoryMd);
         write(memoryMd, content);
+    }
+
+    /**
+     * 整体覆盖前备份旧内容（2026-12-25 记忆覆盖事故的兜底）：存为 {@code <名>.bak-<时间戳>}，
+     * 保留最近 3 份。备份失败不阻断写入（备份是尽力而为的兜底，不是正确性依赖）。
+     * 供 {@link ProjectMemoryStore} 复用（同包）。
+     */
+    static void backupBeforeOverwrite(Path target) {
+        if (!Files.isRegularFile(target)) {
+            return;
+        }
+        try {
+            String stamp = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss")
+                    .withZone(java.time.ZoneId.systemDefault())
+                    .format(java.time.Instant.now());
+            Path backup = target.resolveSibling(target.getFileName() + ".bak-" + stamp);
+            Files.copy(target, backup, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            pruneOldBackups(target, 3);
+        } catch (Exception e) {
+            log.warn("覆盖前备份失败（忽略，继续写入）: {} {}", target, e.getMessage());
+        }
+    }
+
+    /** 只保留最近 {@code keep} 份备份（按文件名时间戳排序）。 */
+    private static void pruneOldBackups(Path target, int keep) throws IOException {
+        String prefix = target.getFileName() + ".bak-";
+        try (var stream = Files.list(target.getParent())) {
+            java.util.List<Path> backups = stream
+                    .filter(p -> p.getFileName().toString().startsWith(prefix))
+                    .sorted(java.util.Comparator.comparing(p -> p.getFileName().toString()))
+                    .toList();
+            for (int i = 0; i < backups.size() - keep; i++) {
+                Files.deleteIfExists(backups.get(i));
+            }
+        }
     }
 
     /**

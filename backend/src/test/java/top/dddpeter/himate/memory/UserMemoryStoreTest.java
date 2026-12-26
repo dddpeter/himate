@@ -74,6 +74,11 @@ class UserMemoryStoreTest {
         store.appendMemory("- 旧记忆二");
         store.writeMemory("- 合并后的记忆");
         assertEquals("- 合并后的记忆", store.readMemory());
+        // 覆盖前备份：旧内容应留有 .bak-* 备份可回捞
+        try (var stream = Files.list(tempDir)) {
+            assertTrue(stream.anyMatch(p -> p.getFileName().toString().startsWith("MEMORY.md.bak-")),
+                    "覆盖前应生成备份");
+        }
     }
 
     @Test

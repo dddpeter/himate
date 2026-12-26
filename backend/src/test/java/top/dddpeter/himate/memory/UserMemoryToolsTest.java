@@ -141,6 +141,37 @@ class UserMemoryToolsTest {
         assertFalse(Files.exists(tempDir.resolve("MEMORY.md")), "重写不得溢出到用户级");
     }
 
+    // ==================== 路由防呆校验（2026-12-25 覆盖事故） ====================
+
+    /** 项目会话里传用户级内容（首行 # 长期记忆）→ 拒绝，不落盘。 */
+    @Test
+    void rewriteRejectsUserMemoryContentInProjectSession() throws IOException {
+        Path projDir = tempDir.resolve("proj");
+        Files.createDirectories(projDir);
+        UserMemoryTools tools = new UserMemoryTools(new UserMemoryStore(tempDir), projectStoreReturning("s-x", projDir));
+        tools.saveMemory("- 项目原有事实", "s-x");
+        String out = tools.rewriteMemory("# 长期记忆\n- 用户级内容", "s-x");
+        assertTrue(out.contains("拒绝重写"), "应被防呆拦下: " + out);
+        assertTrue(Files.readString(projDir.resolve(".agents/MEMORY.md")).contains("项目原有事实"),
+                "项目记忆不得被覆盖");
+    }
+
+    /** 未归属项目的会话传项目记忆内容 → 拒绝。 */
+    @Test
+    void rewriteRejectsProjectMemoryContentInUserSession() throws IOException {
+        UserMemoryTools tools = newTools();
+        String out = tools.rewriteMemory("# 项目记忆\n- 项目内容", "sess-1");
+        assertTrue(out.contains("拒绝重写"), "应被防呆拦下: " + out);
+        assertFalse(Files.exists(tempDir.resolve("MEMORY.md")), "用户级不得被写入");
+    }
+
+    /** 无标题内容视为新建口径，放行（与既有用例口径一致）。 */
+    @Test
+    void rewriteAllowsContentWithoutHeading() throws IOException {
+        UserMemoryTools tools = newTools();
+        assertEquals("已重写长期记忆（MEMORY.md）。", tools.rewriteMemory("- 无标题的新内容", "sess-1"));
+    }
+
     @Test
     void routingFallsBackToUserWhenProjectDirMissing() throws IOException {
         // 项目主目录已删（磁盘上不存在）：回落用户级，不产生幽灵目录

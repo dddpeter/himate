@@ -109,7 +109,10 @@ public class UserMemoryTools {
 
     @Tool("整体重写记忆文件：合并重复条目、删除过时信息后再保存。"
             + "路由与 saveMemory 一致：项目会话重写 {项目}/.agents/MEMORY.md，否则重写 ~/.himate/MEMORY.md。"
-            + "content 必须包含所有仍有效的记忆，被省略的内容将丢失。")
+            + "content 必须包含所有仍有效的记忆，被省略的内容将丢失。"
+            + "防呆口径：项目记忆内容须以「# 项目记忆」开头、用户级以「# 长期记忆」开头；"
+            + "先读当前文件确认落点与现有标题，别把另一个库的内容抄进来。"
+            + "重写前旧内容自动备份为 .bak 文件（保留最近 3 份），误覆盖可回捞。")
     public String rewriteMemory(@P("重写后的记忆文件完整内容") String content,
                                 @ToolMemoryId Object memoryId) {
         if (content == null || content.isBlank()) {
@@ -119,12 +122,34 @@ public class UserMemoryTools {
             return "重写内容仍超上限（16KB），请进一步精简。";
         }
         ProjectMemoryStore projectMemory = projectMemoryFor(memoryId);
-        try {
-            if (projectMemory != null) {
-                projectMemory.write(content);
-                return "已重写项目记忆（" + projectMemory.memoryPath() + "）。";
+        String stripped = content.strip();
+        // 防呆校验（2026-12-25 事故：项目会话里把用户级内容写进项目记忆，15KB→4.2KB）：
+        // 首行标题与目标类型不符即拒——模型读错文件后照抄，工具层据此察觉；无标题视为新建放行
+        String firstLine = stripped.split("\n", 2)[0].strip();
+        boolean startsHeading = firstLine.startsWith("#");
+        if (projectMemory != null) {
+            if (startsHeading && firstLine.startsWith("# 长期记忆")) {
+                return "拒绝重写：内容是用户级记忆（首行「# 长期记忆」），当前会话落点是项目记忆。"
+                        + "疑似读错文件——项目记忆请先 recallProjectMemory 读取后再重写。";
             }
-            store.writeMemory(content);
+            if (startsHeading && !firstLine.startsWith("# 项目记忆")) {
+                return "拒绝重写：内容首行标题是「" + firstLine + "」，与项目记忆（须以「# 项目记忆」开头）不符。"
+                        + "疑似把别的文件内容抄进来了——请先 recallProjectMemory 读当前内容，在其基础上重写。";
+            }
+            try {
+                projectMemory.write(stripped);
+                return "已重写项目记忆（" + projectMemory.memoryPath() + "）。";
+            } catch (IOException e) {
+                log.warn("rewriteMemory 失败: {}", e.getMessage());
+                return "保存失败：" + e.getMessage();
+            }
+        }
+        if (startsHeading && firstLine.startsWith("# 项目记忆")) {
+            return "拒绝重写：内容是项目记忆（首行「# 项目记忆」），当前会话未归属项目，落点是用户级记忆。"
+                    + "疑似读错文件——请先确认要重写的是哪个库。";
+        }
+        try {
+            store.writeMemory(stripped);
             return "已重写长期记忆（MEMORY.md）。";
         } catch (IOException e) {
             log.warn("rewriteMemory 失败: {}", e.getMessage());
