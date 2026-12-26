@@ -198,6 +198,14 @@ public class AssistantRegistry {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.agent.scout.ScoutTools scoutTools;
+    /**
+     * 回合级工作阶段与计划出口工具（PLAN-AUTO-PLAN-EXECUTE）：字段注入——构造器已 30 参，
+     * 加参会破坏全部测试构造点；缺失（测试环境）时阶段注入与工具注册整体跳过。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.WorkStageService workStageService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.PlanSubmitTools planSubmitTools;
     private final top.dddpeter.himate.cron.CronTools cronTools;
     private final top.dddpeter.himate.memory.UserMemoryTools userMemoryTools;
     private final top.dddpeter.himate.memory.UserMemoryStore userMemoryStore;
@@ -820,9 +828,18 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 next = appendSystemSection(next, """
                         【对话模式：plan（先规划后执行）】
                         本轮不要执行任何写操作（不写文件、不跑本地命令、不生成媒体）。先用只读工具做必要的调研，
-                        然后输出一份可执行的方案：Markdown 清单（目标 / 步骤 / 涉及文件或命令 / 风险），以
-                        「—— 计划结束 ——」一行收尾。计划完成后系统会自动把正文存档到项目 docs/plans/
-                        （文件名带时间戳），用户确认执行时可直接引用该存档路径。""");
+                        然后输出一份可执行的方案：Markdown 清单（目标 / 步骤 / 涉及文件或命令 / 风险），
+                        末尾带一份 `- [ ]` 执行清单，以「—— 计划结束 ——」一行收尾。计划完成后系统会自动把
+                        正文存档到项目 docs/plans/（文件名带时间戳），用户确认执行时可直接引用该存档路径。""");
+            }
+            // 回合级工作阶段（PLAN-AUTO-PLAN-EXECUTE T1）：规划/执行阶段注入整段指引，
+            // auto 阶段只在自由执行模式下给一句轻引导（ask/plan 档有自己的约束，不叠加）
+            if (sessionId != null && workStageService != null) {
+                boolean freeMode = top.dddpeter.himate.chat.ChatModeService.CRAFT.equals(chatMode);
+                String stageGuidance = workStageService.promptSection(sessionId, freeMode);
+                if (!stageGuidance.isEmpty()) {
+                    next = appendSystemSection(next, stageGuidance);
+                }
             }
             String effort = sessionId == null ? null : effortBySession.get(sessionId);
             if (effort != null) {
@@ -1198,6 +1215,7 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(cronTools);
                 addA2aTools(tools);
                 addScoutTools(tools);
+                addPlanSubmitTools(tools);
             }
             case RESEARCH -> {
                 addSearchToolWithBudget(tools);
@@ -1213,6 +1231,8 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
                 tools.add(webFetchTools);
                 tools.add(imageTools);
                 addA2aTools(tools);
+                // 复杂任务（评审/排查/重构类）常被意图路由分到本链路，计划出口两条链路都要有
+                addPlanSubmitTools(tools);
             }
             case DOCQA -> {
                 // 无工具链路
@@ -1240,6 +1260,13 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
     private void addScoutTools(List<Object> tools) {
         if (scoutTools != null) {
             tools.add(scoutTools);
+        }
+    }
+
+    /** 计划出口工具条件注册（PLAN-AUTO-PLAN-EXECUTE）：bean 缺失（测试环境）时跳过。 */
+    private void addPlanSubmitTools(List<Object> tools) {
+        if (planSubmitTools != null) {
+            tools.add(planSubmitTools);
         }
     }
 
@@ -1279,6 +1306,16 @@ private final top.dddpeter.himate.hooks.HookRewriteRegistry hookRewrites;
      */
     public void setFileConfirmNotifier(String sessionId, FileTools.ConfirmNotifier notifier) {
         fileTools.setConfirmNotifier(sessionId, notifier);
+    }
+
+    /**
+     * 挂/摘某会话计划审批的确认通知（PLAN-AUTO-PLAN-EXECUTE；仅开启「计划需确认」时触发推卡）。
+     * 计划出口工具未装配时静默跳过。
+     */
+    public void setPlanConfirmNotifier(String sessionId, FileTools.ConfirmNotifier notifier) {
+        if (planSubmitTools != null) {
+            planSubmitTools.setConfirmNotifier(sessionId, notifier);
+        }
     }
 
     /**

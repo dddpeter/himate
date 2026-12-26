@@ -60,6 +60,9 @@ public class HiMateService {
     private top.dddpeter.himate.a2a.A2aTaskStore a2aTaskStore;
     /** 任务清单工具（todo_write）：onToolExecuted 检测到该工具成功落库后读回清单发 todo 事件。 */
     private final top.dddpeter.himate.tools.TodoTools todoTools;
+    /** 回合级工作阶段（PLAN-AUTO-PLAN-EXECUTE）：可选注入（纯内存单测无此 Bean 时为 null，阶段机制整体跳过）。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.chat.WorkStageService workStages;
     /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
     private final StopSignalRegistry stopSignals;
     /** 在途 LLM 流取消表（真停止·物理掐断）：cancelStream 经它关流断连。 */
@@ -385,6 +388,7 @@ public class HiMateService {
         registry.setCurrentTaskSupplier(sessionId, null);
         registry.setFileConfirmNotifier(sessionId, null);
         registry.setShellConfirmNotifier(sessionId, null);
+        registry.setPlanConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
         confirmService.clearRoundGrant(sessionId);
         registry.setStopCheck(sessionId, null);
@@ -1793,6 +1797,58 @@ public class HiMateService {
         } catch (Exception ignored) {}
     }
 
+    /** 「执行计划」按钮发出的消息前缀（PlanExecPanel → InputArea 派发）。 */
+    static final String PLAN_EXEC_MESSAGE_PREFIX = "请按照上一份计划开始执行";
+
+    /**
+     * 回合开工的工作阶段处理（PLAN-AUTO-PLAN-EXECUTE T1/T2）：新任务消息重置并跑规则判定，续跑段继承；
+     * 手动「执行计划」发来的消息按最近一份存档计划落清单并进入执行阶段（清单落库后补发 todo 事件）。
+     * 阶段服务未装配（单测）时整体跳过。
+     */
+    private void beginWorkStage(String sessionId, String userMessage, Integer autoResumeSegment,
+                                StreamHub hub) {
+        if (workStages == null) {
+            return;
+        }
+        workStages.beginTurn(sessionId, userMessage,
+                top.dddpeter.himate.db.AgentTurnStore.isResumeLike(userMessage, autoResumeSegment));
+        String message = userMessage == null ? "" : userMessage.strip();
+        String path = message.startsWith(PLAN_EXEC_MESSAGE_PREFIX) ? planArchive.lastArchivePath(sessionId) : null;
+        if (path == null) {
+            return;
+        }
+        int seeded = top.dddpeter.himate.chat.PlanSubmitTools.seedChecklist(todoStore, sessionId, readPlanFile(path));
+        workStages.enterExecute(sessionId, path);
+        if (seeded > 0) {
+            emitTodoEvent(hub, sessionId);
+        }
+    }
+
+    /** 读回存档计划正文（读失败返回 null，调用方按「无清单」处理）。 */
+    private static String readPlanFile(String path) {
+        try {
+            return java.nio.file.Files.readString(java.nio.file.Path.of(path),
+                    java.nio.charset.StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /**
+     * 规划阶段回合收口（PLAN-AUTO-PLAN-EXECUTE T1）：模型没调 submitPlan 就收尾——在向用户提问则
+     * 保持规划阶段等回答，否则视为放弃规划回到自由执行。
+     */
+    private void settlePlanStageQuietly(String sessionId, String assistantText) {
+        if (workStages == null) {
+            return;
+        }
+        try {
+            workStages.settlePlanTurn(sessionId, assistantText);
+        } catch (Exception e) {
+            log.warn("规划阶段收口处理失败（忽略）: sessionId={} {}", sessionId, e.getMessage());
+        }
+    }
+
     /**
      * 会话任务清单 → todo 事件/读回接口载荷（PLAN-TASK-RAIL 批次结构；Controller 读回接口与 SSE 共用）。
      * 经 {@code TodoTools.currentBatches}（内部容错：读库失败返回空列表）转
@@ -1876,6 +1932,12 @@ public class HiMateService {
         registry.setShellConfirmNotifier(sessionId,
                 (confirmId, description, kind) -> {
                     log.info("确认通知已发出（shell）: session={} confirmId={} kind={}", sessionId, confirmId, kind);
+                    hub.send(SseEvent.confirmRequired(confirmId, description, kind));
+                    notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
+                });
+        // 计划审批的确认卡（PLAN-AUTO-PLAN-EXECUTE；仅开启「计划需确认」时才会触发）
+        registry.setPlanConfirmNotifier(sessionId,
+                (confirmId, description, kind) -> {
                     hub.send(SseEvent.confirmRequired(confirmId, description, kind));
                     notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
                 });
@@ -2173,6 +2235,7 @@ public class HiMateService {
                 registry.setCurrentTaskSupplier(sessionId, null);
                 registry.setFileConfirmNotifier(sessionId, null);
                 registry.setShellConfirmNotifier(sessionId, null);
+                registry.setPlanConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
                 confirmService.clearRoundGrant(sessionId);
                 registry.setStopCheck(sessionId, null);
@@ -2284,6 +2347,7 @@ public class HiMateService {
         emitUsage(hub, ref, sessionId, resp, totalMs, roundTracker.current(sessionId));
         archivePlanQuietly(hub, sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
         recordTopicQuietly(sessionId, rtEntry, resp.aiMessage() == null ? null : resp.aiMessage().text());
+        settlePlanStageQuietly(sessionId, resp.aiMessage() == null ? null : resp.aiMessage().text());
         var truncatedMsg = resp.aiMessage();
         boolean outputTruncated = truncatedMsg != null
                 && truncatedMsg.text() != null && !truncatedMsg.text().isBlank()
@@ -2345,6 +2409,8 @@ public class HiMateService {
         // 回合模式快照锁定（PLAN-PLAN-MODE-AUTOSAVE 复评 L3）：收口判定读本回合开工时的模式，
         // 回合中途用户切档（plan→craft）不会让本回合计划误判不落盘
         chatModeService.lockTurnMode(sessionId);
+        // 回合级工作阶段（PLAN-AUTO-PLAN-EXECUTE）：新任务消息重置并跑规则判定，续跑段继承
+        beginWorkStage(sessionId, userMessage, autoResumeSegment, hub);
         // 压缩摘要注入进行中任务：供给器查活跃回合的任务链目标（续跑回合继承原始目标，旧数据回退 user_message）
         registry.setCurrentTaskSupplier(sessionId, () -> activeTaskGoalOf(sessionId));
         // 回合落盘（日志性质）：开启失败时 turnId=null，本回合所有写入判空跳过
@@ -2383,6 +2449,7 @@ public class HiMateService {
                     registry.setCurrentTaskSupplier(sessionId, null);
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
+                    registry.setPlanConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
                     confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);
@@ -2512,7 +2579,9 @@ public class HiMateService {
                     // 任务清单透出（PLAN-TODO-VISUALIZATION）：todoWrite 落库成功后读回全量清单发 todo 事件，
                     // 传 [] 清空时也发；实际注册名是方法名 todoWrite（todo_write 是文档口径，兼容双名；
                     // Task 是 TodoTools 里的兼容工具——带 todos 时走清单语义需发事件，走侦察语义则不涉及清单）
+                    // submitPlan（PLAN-AUTO-PLAN-EXECUTE）：计划里的执行清单落库后同样读回发事件
                     if ("todoWrite".equals(req.name()) || "todo_write".equals(req.name())
+                            || "submitPlan".equals(req.name())
                             || ("Task".equals(req.name()) && result != null && result.startsWith("任务清单"))) {
                         emitTodoEvent(hub, sessionId);
                     }

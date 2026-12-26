@@ -94,9 +94,11 @@ export default function ConfirmPanel() {
   const busy = busyId === selected.confirmId
   const shownError = error?.id === selected.confirmId ? error.text : null
 
-  const kindLabel = selected.kind === 'shell'
-    ? (selected.description.startsWith('/') ? '写入文件' : '执行命令')
-    : selected.description.startsWith('/') ? '写入文件' : '敏感操作'
+  const kindLabel = selected.kind === 'plan'
+    ? '执行计划'
+    : selected.kind === 'shell'
+      ? (selected.description.startsWith('/') ? '写入文件' : '执行命令')
+      : selected.description.startsWith('/') ? '写入文件' : '敏感操作'
 
   const settle = async (approve: boolean, allowRound = false) => {
     setBusyId(selected.confirmId)

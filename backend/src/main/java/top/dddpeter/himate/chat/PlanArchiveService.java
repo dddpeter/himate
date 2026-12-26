@@ -38,6 +38,10 @@ public class PlanArchiveService {
     private static final DateTimeFormatter TS_MS = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS");
     private static final int SLUG_MAX = 30;
 
+    /** 各会话最近一次存档路径（手动「执行计划」链路读取；进程内，重启后丢失）。 */
+    private final java.util.concurrent.ConcurrentHashMap<String, String> lastArchived =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
     private final ShellSettings shellSettings;
     private final ChatModeService chatModeService;
 
@@ -66,6 +70,24 @@ public class PlanArchiveService {
             if (body.length() < MIN_PLAN_CHARS) {
                 return null;
             }
+            return archive(sessionId, body);
+        } catch (Exception e) {
+            log.warn("plan 模式计划存档失败（忽略）: sessionId={} error={}", sessionId, e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * 把一份计划正文存档到项目 {@code docs/plans/}（PLAN-AUTO-PLAN-EXECUTE T2：submitPlan 提交即存档，
+     * 与 plan 档收口共用同一份写盘逻辑）。
+     *
+     * @return 存档文件绝对路径；无项目目录或写盘失败返回 null（失败只告警不抛）
+     */
+    public String archive(String sessionId, String body) {
+        try {
+            if (sessionId == null || body == null || body.isBlank()) {
+                return null;
+            }
             if (body.length() > MAX_PLAN_CHARS) {
                 body = body.substring(0, MAX_PLAN_CHARS) + "\n\n（计划正文超长，已截断存档）";
             }
@@ -89,12 +111,18 @@ public class PlanArchiveService {
             }
             Files.writeString(target, withFooter(body, sessionId), StandardCharsets.UTF_8,
                     java.nio.file.StandardOpenOption.CREATE_NEW);
-            log.info("plan 模式计划已存档: sessionId={} file={}", sessionId, target);
+            lastArchived.put(sessionId, target.toString());
+            log.info("计划已存档: sessionId={} file={}", sessionId, target);
             return target.toString();
         } catch (Exception e) {
-            log.warn("plan 模式计划存档失败（忽略）: sessionId={} error={}", sessionId, e.getMessage());
+            log.warn("计划存档失败（忽略）: sessionId={} error={}", sessionId, e.getMessage());
             return null;
         }
+    }
+
+    /** 最近一次存档路径（进程内，重启后丢失）：供手动「执行计划」链路按存档落清单。 */
+    public String lastArchivePath(String sessionId) {
+        return sessionId == null ? null : lastArchived.get(sessionId);
     }
 
     /** 从计划标题（首个 # 行）截 slug；无标题回退 plan。清洗文件系统非法字符。 */
