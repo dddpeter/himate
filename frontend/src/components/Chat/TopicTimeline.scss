@@ -226,10 +226,10 @@
   flex-shrink: 0;
 }
 
-/* 当前（最后一段）主题：圆点点亮主色并带一圈光晕，一眼看出现在聊到哪 */
+/* 当前（最后一段）主题：圆点点亮主色并带一圈薄光晕，一眼看出现在聊到哪 */
 .topic-node__dot--current {
   background: var(--color-primary);
-  box-shadow: 0 0 0 3px var(--color-primary-light);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 .topic-node__main {

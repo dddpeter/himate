@@ -192,7 +192,8 @@
 }
 .project-dialog__btn--primary:hover {
   color: var(--color-on-primary);
-  filter: brightness(1.08);
+  /* 不用 brightness：会连深色 on-primary 字一起提亮，对比度掉 */
+  background: var(--color-primary-hover);
 }
 .project-dialog__btn:disabled {
   opacity: 0.6;

@@ -14,28 +14,11 @@
   flex-direction: column;
   min-width: 0; /* 防止 flex 子项撑爆 */
   height: 100%;
-  /* 聊天区真毛玻璃：底色半透明（--color-bg 混 72%），让 body 的 --bg-aurora 极光光斑
-     透上来，再叠 backdrop-filter 模糊出玻璃质感。此前底色是实色 --color-bg，
-     把极光完全盖住，所以看不到透明效果——根因是「背后无内容可透」，不是 CSS 没写对。 */
-  background-color: color-mix(in oklab, var(--color-bg) 72%, transparent);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-  backdrop-filter: blur(18px) saturate(140%);
-  background-image:
-    /* 主题色柔光：右下角一抹主色，向左上淡出。浓度 10%→18%、衰减 58%→72%：
-       原值在深色底上几乎不可见（10% 主色叠在 72% 不透明的 bg 上，实际色差 <2%） */
-    radial-gradient(
-      120% 80% at 100% 100%,
-      color-mix(in oklab, var(--color-primary) 18%, transparent) 0%,
-      color-mix(in oklab, var(--color-primary) 6%, transparent) 38%,
-      transparent 72%
-    ),
-    /* 自上而下的明暗渐变：顶部略提亮、向下沉回本色 */
-    linear-gradient(
-      180deg,
-      color-mix(in oklab, var(--color-bg) 94%, white) 0%,
-      var(--color-bg) 42%
-    );
-  box-shadow: inset 0 1px 0 color-mix(in oklab, white 6%, transparent);
+  /* 聊天区毛玻璃：底色半透明让 body 的 --bg-aurora 极光光斑透上来，单层 blur 出玻璃质感。
+     不在此处再叠径向/线性柔光——极光本身已有色彩，叠两层渐变反而发浑、拉低文字对比度。 */
+  background-color: color-mix(in oklab, var(--color-bg) 80%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
 }
 
 /* ===== 顶栏：平面化（平色+细线） ===== */
@@ -107,14 +90,15 @@
   border-radius: 50%;
 }
 
+/* 状态点：彩色圆点 + 单圈薄柔光，呼吸动效保留，去掉 6px 外发光免糊字 */
 .chat-header__status.idle .chat-header__status-dot {
   background: var(--color-success);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--color-success) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--color-success) 14%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success) 14%, transparent);
 }
 
 .chat-header__status.busy .chat-header__status-dot {
   background: var(--color-warning);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--color-warning) 60%, transparent), 0 0 0 3px color-mix(in srgb, var(--color-warning) 14%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-warning) 14%, transparent);
   animation: breathe-soft 1.4s ease-in-out infinite;
 }
 

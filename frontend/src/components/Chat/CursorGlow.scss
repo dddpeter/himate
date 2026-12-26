@@ -22,15 +22,15 @@
   transition: opacity 260ms ease;
   --glow-x: 50%;
   --glow-y: 50%;
-  /* 光斑半径：跟着视口走，窄窗口不至于糊满屏 */
-  --glow-r: clamp(180px, 26vw, 360px);
+  /* 光斑半径：收敛为一团随身柔光而非满屏泛光，窄窗口不糊字 */
+  --glow-r: clamp(120px, 16vw, 240px);
 }
 
 .cursor-glow--on {
   opacity: 1;
 }
 
-/* 柔和径向光斑本体 */
+/* 柔和径向光斑本体（低浓度：像一点余温跟着手走，不盖文字、不抢按钮视线） */
 .cursor-glow::before {
   content: '';
   position: absolute;
@@ -39,10 +39,10 @@
      离屏合成，指针每帧移动都重算，代价与收益不成比例 */
   background: radial-gradient(
     circle var(--glow-r) at var(--glow-x) var(--glow-y),
-    color-mix(in oklab, var(--color-primary) 12%, transparent) 0%,
-    color-mix(in oklab, var(--color-primary) 8%, transparent) 22%,
-    color-mix(in oklab, var(--color-primary) 3%, transparent) 48%,
-    transparent 72%
+    color-mix(in oklab, var(--color-primary) 7%, transparent) 0%,
+    color-mix(in oklab, var(--color-primary) 4%, transparent) 28%,
+    color-mix(in oklab, var(--color-primary) 1.5%, transparent) 55%,
+    transparent 75%
   );
 }
 

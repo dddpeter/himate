@@ -278,6 +278,7 @@
   width: 100%;
   padding: 6px 10px;
   border: none;
+  border-color: transparent; /* 压住全局 input:focus 的 border-color */
   background: none;
   border-radius: var(--radius-sm);
   font-size: var(--text-sm);
@@ -406,11 +407,11 @@
   font-family: inherit;
   cursor: pointer;
   text-decoration: none;
-  transition: filter 0.16s ease;
+  transition: background 0.16s ease;
 }
 
 .file-preview__download-btn:hover {
-  filter: brightness(1.1);
+  background: var(--color-primary-hover);
 }
 
 .file-preview__download-btn:disabled {

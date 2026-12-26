@@ -21,7 +21,8 @@
   max-height: 86vh;
   border-radius: var(--radius-lg);
   border: 1px solid var(--color-border);
-  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.6), var(--glow-primary);
+  /* 只留深色投影托底，去掉彩色辉光：图片本身才是主角 */
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
   animation: lightbox-zoom 0.2s ease-out;
 }
 
@@ -43,7 +44,7 @@
 .lightbox__close:hover {
   color: var(--color-text);
   border-color: color-mix(in srgb, var(--color-primary) 50%, transparent);
-  box-shadow: var(--glow-primary);
+  box-shadow: 0 2px 10px color-mix(in srgb, var(--color-primary) 16%, transparent);
 }
 
 @keyframes lightbox-fade {

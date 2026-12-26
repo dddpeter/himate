@@ -15,11 +15,11 @@
      不依赖 backdrop 透出。渐变/底色全部由令牌派生，10 套主题自适应。 */
   background-color: var(--color-sidebar);
   background-image:
-    /* 主题色柔光：左上角一抹主色，向右下淡出，玻璃的「反光感」来源 */
+    /* 主题色柔光：左上角一抹主色，向右下淡出，玻璃的「反光感」来源（浓度收着，不抢正文） */
     radial-gradient(
       120% 80% at 0% 0%,
-      color-mix(in oklab, var(--color-primary) 16%, transparent) 0%,
-      transparent 62%
+      color-mix(in oklab, var(--color-primary) 10%, transparent) 0%,
+      transparent 58%
     ),
     /* 自上而下的明暗渐变：顶部提亮、向下沉回本色 */
     linear-gradient(
@@ -98,11 +98,10 @@
   display: inline-flex;
   padding: 2px;
   border-radius: var(--radius);
-  transition: transform 0.16s, filter 0.16s;
+  transition: transform 0.16s;
 }
 .sidebar__brand-logo:hover {
   transform: scale(1.08);
-  filter: brightness(1.1);
 }
 
 /* rail 菜单项通病：纵向排列（nav-item / 新会话按钮共用此形态）；48px 宽与状态徽章同节奏，左右各留 8px */
@@ -615,12 +614,12 @@
   height: 7px;
   border-radius: 50%;
   background: var(--color-success);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-success) 15%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-success) 14%, transparent);
 }
 
 .sidebar__dot--down {
   background: var(--color-error);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-error) 15%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-error) 14%, transparent);
 }
 
 .sidebar__footer-status--down {
@@ -1188,6 +1187,8 @@
   background: none;
   border: none;
   outline: none;
+  /* 压住全局 input:focus 的 border-color，焦点由外层 .sidebar__search:focus-within 表达 */
+  border-color: transparent;
   color: inherit;
   font-family: inherit;
   font-size: var(--sidebar-text-xs, 12px);

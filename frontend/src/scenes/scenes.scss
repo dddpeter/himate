@@ -230,10 +230,11 @@
   background: var(--scene-accent);
   border-radius: var(--radius-full);
   padding: 6px 14px;
-  transition: filter 0.16s ease, transform 0.16s ease;
+  transition: background 0.16s ease, transform 0.16s ease;
 }
 .scene-card__cta:hover {
-  filter: brightness(1.1);
+  /* 不用 brightness：会连字一起提亮。只把底色往亮处混一档 */
+  background: color-mix(in oklab, var(--scene-accent) 88%, white);
 }
 .scene-card__cta:active {
   transform: scale(0.97);
@@ -507,7 +508,7 @@
 .scene-tile:hover {
   border-color: var(--color-primary);
   transform: translateY(-1px);
-  box-shadow: var(--glow-primary);
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--color-primary) 14%, transparent);
 }
 .scene-tile:active {
   transform: translateY(0);

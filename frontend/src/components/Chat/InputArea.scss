@@ -146,13 +146,9 @@
 }
 
 .input-area__box:focus-within {
-  border-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
-  /* 聚焦时投影加深一档 + 主色光环：卡片「抬」起来，与输入态呼应 */
-  box-shadow:
-    inset 0 1px 0 color-mix(in oklab, white 9%, transparent),
-    0 3px 10px -2px var(--shadow-scrim),
-    0 14px 38px -12px var(--shadow-scrim),
-    0 0 0 3px color-mix(in srgb, var(--color-primary) 10%, transparent);
+  /* 聚焦只做一件事：边框染主色。不叠光环、不加深投影——
+     输入框是常驻元素，用户整天盯着它，任何「抬起来」的动效都会变成视觉噪音 */
+  border-color: color-mix(in srgb, var(--color-primary) 55%, transparent);
 }
 
 /* 文本框：空态约两行高（占位文本置顶、与工具栏留出呼吸空隙），随内容自动长高 */
@@ -175,13 +171,12 @@
   color: var(--color-faint);
 }
 
-/* 聚焦描边交给 .input-area__box:focus-within（外框整体变色 + 光环），
-   文本框自身不叠第二圈。全局 :focus-visible 兜底与上面的 outline:none 同权重，
-   且打包后排在组件样式之后，会把它盖掉——必须用更高权重的规则显式关掉。
-   文本框属「始终匹配 :focus-visible」的元素，鼠标点进来也会命中，所以是 :focus 也关。 */
+/* 聚焦描边交给 .input-area__box:focus-within（外框整体变色），文本框自身不叠第二圈：
+   既关 outline，也把全局 input:focus 的 border-color 压回去（自身 border 是 none）。 */
 .input-area__textarea:focus,
 .input-area__textarea:focus-visible {
   outline: none;
+  border-color: transparent;
 }
 
 .input-area__textarea::selection {
@@ -249,7 +244,7 @@
   cursor: not-allowed;
 }
 
-/* 发送 / 停止（右下角）：空闲=主题色上箭头（柔光点睛）；生成中且无输入=绿色停止 */
+/* 发送 / 停止（右下角）：柔光收敛为贴身薄影，点睛不刺眼；hover 微亮上浮 */
 .input-area__send {
   display: inline-flex;
   align-items: center;
@@ -260,13 +255,14 @@
   background: var(--grad-accent);
   color: var(--color-on-primary);
   flex-shrink: 0;
-  box-shadow: 0 2px 14px color-mix(in srgb, var(--color-primary) 35%, transparent);
-  transition: filter 0.16s, transform 0.12s, box-shadow 0.2s;
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-primary) 20%, transparent);
+  transition: background 0.16s, transform 0.12s, box-shadow 0.2s;
 }
 
 .input-area__send:hover:not(:disabled) {
-  filter: brightness(1.12);
-  box-shadow: 0 3px 18px color-mix(in srgb, var(--color-primary) 45%, transparent);
+  /* 不用 brightness：会连深色 on-primary 字一起提亮，对比度掉 */
+  background: var(--color-primary-hover);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--color-primary) 26%, transparent);
 }
 
 .input-area__send:active:not(:disabled) {
@@ -282,25 +278,25 @@
 
 .input-area__send--stop {
   background: color-mix(in oklab, var(--color-success) 80%, #000);
-  /* 与黑混过的深底：白字仍是对的那个（不跟 --color-on-primary 走） */
+  /*/* 与黑混过的深底：白字仍是对的那个（不跟 --color-on-primary 走） */
   color: var(--color-on-success);
-  box-shadow: 0 2px 14px color-mix(in srgb, var(--color-success) 30%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-success) 18%, transparent);
 }
 
 .input-area__send--stop:hover:not(:disabled) {
-  filter: brightness(1.08);
-  box-shadow: 0 3px 18px color-mix(in srgb, var(--color-success) 40%, transparent);
+  background: color-mix(in oklab, var(--color-success) 72%, #000);
+  box-shadow: 0 3px 12px color-mix(in srgb, var(--color-success) 24%, transparent);
 }
 
 /* 插话模式（生成中且有输入）：琥珀色提示"发送即插话不打断"，与发送/停止区分 */
 .input-area__send--steer {
   background: color-mix(in oklab, var(--color-warning) 85%, #000);
   color: var(--color-on-warning);
-  box-shadow: 0 2px 14px color-mix(in srgb, var(--color-warning) 28%, transparent);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--color-warning) 18%, transparent);
 }
 
 .input-area__send--steer:hover:not(:disabled) {
-  filter: brightness(1.08);
+  background: color-mix(in oklab, var(--color-warning) 77%, #000);
 }
 
 /* 插话失败原地提示（不打断当前任务，几秒后自动消失） */
@@ -504,10 +500,6 @@
   height: 15px;
 }
 
-.input-area__send {
-  box-shadow: 0 1px 10px color-mix(in srgb, var(--color-primary) 30%, transparent);
-}
-
 /* 模型选择器触发器：降字号与内边距（0,2,0 特异性压过 ModelPicker.css 的 0,1,0） */
 .input-area__toolbar .model-picker {
   flex: 0 1 auto;
@@ -563,7 +555,7 @@
 .input-area__effort:focus-visible {
   outline: none;
   border-color: var(--color-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--color-primary) 22%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-primary) 22%, transparent);
 }
 
 /* 上下文环：svg 收到 13px（与 11px 文字同比例，旧 15px 显大），
@@ -997,7 +989,7 @@
   border-radius: var(--radius);
   background: var(--color-surface-2);
 }
-.input-area__skill-search--drawer input { border: none; background: none; padding: 0 26px 0 2px; }
+.input-area__skill-search--drawer input { border: none; border-color: transparent; background: none; padding: 0 26px 0 2px; }
 .input-area__skill-search--drawer .input-area__skill-search-clear { right: 8px; }
 .input-area__skill-list { display: flex; flex-direction: column; gap: 2px; }
 .input-area__skill-list .input-area__skill-item { padding: 9px 10px 9px 4px; }
@@ -1053,6 +1045,12 @@
   font-weight: 500;
 }
 .input-area__slash-desc {
+  color: var(--color-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+c {
   color: var(--color-muted);
   overflow: hidden;
   text-overflow: ellipsis;

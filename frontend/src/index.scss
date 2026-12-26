@@ -913,9 +913,9 @@ body {
   font-family: var(--ui-font-family, var(--font));
   color: var(--color-text);
   background-color: var(--color-bg);
-  /* aurora 光斑 + 网格：色相与浓度随主题（--bg-aurora 每主题整块定义） */
+  /* aurora 光斑：色相与浓度随主题（--bg-aurora 每主题整块定义，3 层径向光斑） */
   background-image: var(--bg-aurora);
-  background-size: auto, auto, auto, 44px 44px, 44px 44px;
+  background-size: auto;
   background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -956,18 +956,21 @@ a:hover {
 }
 
 /* ---- 全局焦点环兜底（docs/DESIGN.md §4）----
- * 组件级 :focus-visible 已有 20+ 处，但按钮/链接/输入种类多、漏网必然。
- * 这里给所有可聚焦元素一条统一兜底：组件自己写了 focus-visible 的走组件的
- * （同特异度下组件的更具体，优先级更高），没写的走这条。
- * outline 而非 box-shadow：不参与布局、不被父级 overflow 裁切。 */
+ * 组件级 :focus-visible 已有 20+ 处，但按钮/链接种类多、漏网必然。
+ * 输入框（input/textarea/select）不在此列：它们自带边框，焦点提示统一走
+ * 「边框染主色」（见下方输入框规则），若再叠 outline 会形成双线框。
+ * 环色用 45% 主色而非实色——要能看清，又不能比内容还跳。 */
 :focus-visible {
-  outline: 2px solid var(--color-primary);
+  outline: 1.5px solid color-mix(in srgb, var(--color-primary) 45%, transparent);
   outline-offset: 2px;
 }
 
-/* 键盘焦点态不能只靠颜色区分（WCAG 1.4.11），加一圈位移作为第二视觉线索 */
-:focus-visible:not(:focus-within) {
-  outline-offset: 3px;
+/* 输入类控件统一焦点口径：只染边框、不叠 outline（避免双线框）。
+ * 已有自己 :focus 规则的输入框走它们各自的变色，均不再叠 outline。 */
+input:focus,
+textarea:focus,
+select:focus {
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
 }
 
 ::selection {

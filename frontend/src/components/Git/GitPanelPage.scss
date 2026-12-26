@@ -95,7 +95,9 @@
 }
 
 .git-btn--primary:hover:not(:disabled) {
-  filter: brightness(1.08);
+  /* 不用 brightness 滤镜：它连文字一起提亮，暗色主题的深色 on-primary 字对比度会掉 */
+  background: var(--color-primary-hover);
+  border-color: var(--color-primary-hover);
 }
 
 /* 图标按钮（刷新）：与文字按钮同高，悬停才点亮 */
@@ -724,8 +726,8 @@
 }
 
 .git-modal__textarea:focus {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 1px;
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
+  outline: none;
 }
 
 .git-modal__actions {

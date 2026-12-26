@@ -126,7 +126,7 @@
 }
 .settings-tab-btn:hover { background: var(--color-hover); color: var(--color-text); }
 .settings-tab-btn:hover > svg { color: var(--color-text); }
-.settings-tab-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; }
+.settings-tab-btn:focus-visible { outline: 1.5px solid var(--color-primary); outline-offset: -2px; }
 
 /* 层级二 · 选中项：主色浅底胶囊 + 实底主色图标块（白图标），一眼定位当前页 */
 .settings-tab-btn.active {
@@ -281,7 +281,7 @@
   transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
 }
 .settings-btn:hover:not(:disabled) { background: var(--color-hover); color: var(--color-text); }
-.settings-btn:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 2px; }
+.settings-btn:focus-visible { outline: 1.5px solid var(--color-primary); outline-offset: 2px; }
 .settings-btn:disabled { opacity: 0.5; cursor: default; }
 .settings-btn--primary {
   background: var(--color-primary);
@@ -354,9 +354,8 @@
 .settings-cron__edit select:focus,
 .settings-cron__edit textarea:focus,
 .settings-input:focus {
-  border-color: var(--color-primary);
+  border-color: color-mix(in srgb, var(--color-primary) 55%, var(--color-border));
   outline: none;
-  box-shadow: 0 0 0 2px var(--color-primary-lighter);
 }
 .settings-input {
   min-width: 0;
@@ -694,7 +693,7 @@
   font: inherit;
 }
 
-.settings-switch:focus-visible { outline: 2px solid var(--color-primary); outline-offset: 3px; border-radius: var(--radius-full); }
+.settings-switch:focus-visible { outline: 1.5px solid var(--color-primary); outline-offset: 2px; border-radius: var(--radius-full); }
 
 .settings-switch__track {
   position: relative;
