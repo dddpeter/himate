@@ -176,11 +176,14 @@ describe('retintTheme', () => {
     expect(patched.primaryLight).toContain('/')
   })
 
-  it('暗色主题的 rgba 槽位保持 rgba 风格', () => {
+  it('半透明槽位统一用 oklch 斜杠 alpha 写法', () => {
+    // 2026-12-26 设计重构：所有半透明 accent 槽位统一为 oklch(L C H / a)，
+    // 不再混用 rgba 写法（rgba 与 oklch 混排会让重染后的色相漂移）。
     const theme = getTheme('dark-klein')!
     const patched = applyRetint(theme, '#e0218a')
-    expect(patched.primaryLight.startsWith('rgba(')).toBe(true)
-    expect(patched.primaryLight).toContain('0.16')
+    expect(patched.primaryLight.startsWith('oklch(')).toBe(true)
+    expect(patched.primaryLight).toContain('/ 0.16')
+    expect(patched.cyanSoft.startsWith('oklch(')).toBe(true)
   })
 })
 

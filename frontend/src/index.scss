@@ -66,17 +66,17 @@
   --avatar-gap: 10px;
 
   /* ---- 背景层级（深蓝黑三档）---- */
-  --color-bg: oklch(0.19 0.048 262);          /* 应用底色 */
-  --color-surface: oklch(0.24 0.03 262);      /* 卡片/输入区 */
-  --color-surface-2: oklch(0.215 0.026 262);    /* 次级面/悬浮 */
-  --color-hover: oklch(0.28 0.032 262);        /* hover 态 */
-  --color-sidebar: oklch(0.213 0.036 262);     /* 侧边栏独立面色：暗底比应用底色略亮并加饱和（bg0.19→侧0.213），亮底略暗一档 */
+  --color-bg: oklch(0.155 0.008 262);          /* 应用底色 */
+  --color-surface: oklch(0.215 0.006 262);      /* 卡片/输入区 */
+  --color-surface-2: oklch(0.19 0.007 262);    /* 次级面/悬浮 */
+  --color-hover: oklch(0.25 0.009 262);        /* hover 态 */
+  --color-sidebar: oklch(0.175 0.008 262);     /* 侧边栏独立面色：暗底比应用底色略亮并加饱和（bg0.19→侧0.213），亮底略暗一档 */
 
   /* ---- 文本（暗底亮字，对比度优先）---- */
-  --color-text: oklch(0.95 0.008 260);
-  --color-text-secondary: oklch(0.82 0.014 260);
-  --color-muted: oklch(0.68 0.018 262);
-  --color-faint: oklch(0.56 0.018 262);
+  --color-text: oklch(0.95 0.005 260);
+  --color-text-secondary: oklch(0.82 0.008 260);
+  --color-muted: oklch(0.68 0.01 262);
+  --color-faint: oklch(0.56 0.01 262);
   /* 次要文字的别名：历史上多处以 --color-text-muted 取「比正文弱一档」的语义，
      但该令牌从未定义过，取值全部失效退化成继承正文色（层次直接消失）。
      这里补上定义并指向 --color-muted——各主题只覆盖 --color-muted，
@@ -84,24 +84,24 @@
   --color-text-muted: var(--color-muted);
 
   /* ---- 边框（亮色半透明，暗底保持辨识度）---- */
-  --color-border: rgba(150, 166, 220, 0.16);
-  --color-border-light: rgba(150, 166, 220, 0.09);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-light: rgba(255, 255, 255, 0.05);
   /* 强边框：亮色主题加深（虚线容器等弱边框需要辨识度时用；暗色与普通边框同值） */
-  --color-border-strong: rgba(150, 166, 220, 0.30);
+  --color-border-strong: rgba(255, 255, 255, 0.14);
 
   /* ---- accent：电光克莱因蓝（IKB 血统，暗底提亮）---- */
-  --color-primary: oklch(0.63 0.205 262);      /* ≈ #4d7cff */
-  --color-primary-hover: oklch(0.69 0.195 262);
-  --color-primary-dark: oklch(0.58 0.2 262);
-  --color-primary-light: rgba(77, 124, 255, 0.16);
-  --color-primary-lighter: rgba(77, 124, 255, 0.09);
-  --color-cyan: #22d3ee;                       /* 青蓝（活跃会话动效主色） */
-  --color-cyan-soft: rgba(34, 211, 238, 0.16); /* 青蓝弱化（底轨/辅助） */
+  --color-primary: oklch(0.63 0.16 262);      /* ≈ #4d7cff */
+  --color-primary-hover: oklch(0.69 0.155 262);
+  --color-primary-dark: oklch(0.58 0.155 262);
+  --color-primary-light: oklch(0.63 0.16 262 / 0.16);
+  --color-primary-lighter: oklch(0.63 0.16 262 / 0.09);
+  --color-cyan: oklch(0.75 0.1 220);                       /* 青蓝（活跃会话动效主色） */
+  --color-cyan-soft: oklch(0.75 0.1 220 / 0.16); /* 青蓝弱化（底轨/辅助） */
   --color-assistant-bubble: rgba(148, 163, 184, 0.08); /* AI 气泡底 */
 
   /* ---- 图标色（UI 线性图标统一带主题色；暗底用提亮档，亮底即主题色）---- */
-  --color-icon: oklch(0.72 0.17 262);
-  --color-icon-hover: oklch(0.78 0.15 262);
+  --color-icon: oklch(0.72 0.13 262);
+  --color-icon-hover: oklch(0.78 0.11 262);
 
   /* ---- 渐变与辉光（霓虹特效专用）---- */
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
@@ -109,12 +109,21 @@
      不达 AA，必须用深字；亮色主题主色 L≤0.38，白字 8.8~12.9 良好，故按主题分别取值 */
   --color-on-primary: oklch(0.19 0.02 262);
   --glow-primary: none; /* 平面化：辉光清零 */
+
+  /* ---- 实底按钮上的前景墨色（主色/危险/警告/成功）----
+   * 暗色主题主色偏亮（L≈0.62~0.69），白字对比度仅 2.4~3.6 不达 AA，
+   * 故暗色取同色相深墨，亮色主色本就深、白字 8.8~12.9 良好。 */
+  --color-on-danger: #fff;
+  --color-on-warning: #fff;
+  --color-on-success: #fff;
+  --color-on-accent: #fff;   /* 场景卡等自定义强调色实底 */
+
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
   /* ---- 角色语义色（暗底提亮档）---- */
-  --color-role-user: oklch(0.7 0.185 262);     /* 电光蓝 */
-  --color-role-ai: oklch(0.76 0.165 155);      /* 亮绿 */
-  --color-role-tool: oklch(0.78 0.14 75);      /* 亮琥珀 */
+  --color-role-user: oklch(0.7 0.135 262);     /* 电光蓝 */
+  --color-role-ai: oklch(0.72 0.02 155);      /* 亮绿 */
+  --color-role-tool: oklch(0.72 0.02 75);      /* 亮琥珀 */
 
   /* ---- 语义色（暗底可读档）---- */
   --color-success: oklch(0.76 0.165 155);
@@ -129,8 +138,8 @@
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
   --color-highlight: transparent; /* 平面化：bevel 高光清零（原容器顶部 1px 内高光） */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);/* 代码块底色 */
-  --color-scrollbar: rgba(150, 166, 220, 0.22);
-  --color-scrollbar-hover: rgba(150, 166, 220, 0.38);
+  --color-scrollbar: rgba(255, 255, 255, 0.14);
+  --color-scrollbar-hover: rgba(255, 255, 255, 0.24);
   --shadow-scrim: rgba(0, 0, 0, 0.45);         /* 弹层遮罩 */
 
   /* ---- body aurora 背景（随主题整块替换）---- */
@@ -141,10 +150,10 @@
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
   /* ---- 气泡（三角对立配色：主题色 H 留给界面强调，用户气泡 H+120°，AI 气泡 H+240°）---- */
-  --color-triad-a: oklch(0.63 0.16 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙 */
-  --color-triad-b: oklch(0.63 0.16 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿 */
---color-complement: oklch(0.63 0.16 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（文件卡片补色） */
-  --color-user-bubble: oklch(0.63 0.16 22 / 0.14);
+  --color-triad-a: oklch(0.63 0.13 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙 */
+  --color-triad-b: oklch(0.63 0.13 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿 */
+--color-complement: oklch(0.63 0.13 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（文件卡片补色） */
+  --color-user-bubble: oklch(0.63 0.13 22 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;   /* assistant 平铺无气泡（时间线） */
 
@@ -158,18 +167,18 @@
 
   /* ---- 圆角 ---- */
   --radius-sm: 6px;
-  --radius: 10px;
-  --radius-lg: 14px;
+  --radius: 8px;
+  --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-full: 999px;
 
   /* ---- 阴影（暗色深影）---- */
-  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
-  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
-  --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.55);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.24);
+  --shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.38);
+  --shadow-lg: 0 14px 40px rgba(0, 0, 0, 0.5);
   /* 浮卡阴影：亮色主题覆写为 0.05（暗底重影在亮底是脏边） */
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.25);
+  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.22);
 
   /* ---- 字体 ---- */
   /* IBM Plex Sans 优先（仅覆盖拉丁/数字/标点，CJK 由 unicode-range 挡在外面
@@ -188,6 +197,17 @@
   --text-base: calc(var(--ui-font-size, 12px) * 14 / 12);
   --text-lg: calc(var(--ui-font-size, 12px) * 15 / 12);
 
+
+  /* ---- 排版层级补充：标题档 + 字距 + 行高（docs/DESIGN.md §2）---- */
+  --text-xl: calc(var(--ui-font-size, 12px) * 18 / 12);
+  --text-2xl: calc(var(--ui-font-size, 12px) * 24 / 12);
+  --tracking-tight: -0.02em;
+  --tracking-normal: 0;
+  --tracking-wide: 0.04em;
+  --leading-tight: 1.35;
+  --leading-normal: 1.55;
+  --leading-relaxed: 1.7;
+
   /* ---- 侧边栏宽度（桌面宽栏；rail/收起态与窄屏覆盖层各有独立宽度） ---- */
   --sidebar-w: 340px;
 }
@@ -196,33 +216,33 @@
 [data-theme='dark-warm'] {
   color-scheme: dark;
 
-  --color-bg: oklch(0.19 0.045 50);
-  --color-surface: oklch(0.24 0.025 50);
-  --color-surface-2: oklch(0.215 0.02 50);
-  --color-hover: oklch(0.28 0.028 50);
-  --color-sidebar: oklch(0.213 0.055 50);
+  --color-bg: oklch(0.155 0.008 50);
+  --color-surface: oklch(0.215 0.006 50);
+  --color-surface-2: oklch(0.19 0.007 50);
+  --color-hover: oklch(0.25 0.009 50);
+  --color-sidebar: oklch(0.175 0.008 50);
 
-  --color-text: oklch(0.95 0.01 45);
-  --color-text-secondary: oklch(0.82 0.015 45);
-  --color-muted: oklch(0.68 0.02 50);
-  --color-faint: oklch(0.56 0.02 50);
+  --color-text: oklch(0.95 0.005 45);
+  --color-text-secondary: oklch(0.82 0.008 45);
+  --color-muted: oklch(0.68 0.01 50);
+  --color-faint: oklch(0.56 0.01 50);
 
-  --color-border: rgba(230, 180, 150, 0.16);
-  --color-border-light: rgba(230, 180, 150, 0.09);
-  --color-border-strong: rgba(230, 180, 150, 0.30);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-light: rgba(255, 255, 255, 0.05);
+  --color-border-strong: rgba(255, 255, 255, 0.14);
 
-  --color-primary: oklch(0.67 0.19 45);
-  --color-primary-hover: oklch(0.72 0.18 45);
-  --color-primary-dark: oklch(0.6 0.19 45);
-  --color-primary-light: oklch(0.67 0.19 45 / 0.16);
-  --color-primary-lighter: oklch(0.67 0.19 45 / 0.09);
-  --color-cyan: oklch(0.8 0.14 75);            /* 暖档动效主色 → 琥珀 */
-  --color-cyan-soft: oklch(0.8 0.14 75 / 0.16);
+  --color-primary: oklch(0.67 0.15 45);
+  --color-primary-hover: oklch(0.72 0.145 45);
+  --color-primary-dark: oklch(0.6 0.145 45);
+  --color-primary-light: oklch(0.67 0.15 45 / 0.16);
+  --color-primary-lighter: oklch(0.67 0.15 45 / 0.09);
+  --color-cyan: oklch(0.8 0.12 75);            /* 暖档动效主色 → 琥珀 */
+  --color-cyan-soft: oklch(0.8 0.12 75 / 0.16);
   --color-assistant-bubble: rgba(190, 160, 140, 0.08);
 
   /* 图标色：主题橙提亮档 */
-  --color-icon: oklch(0.74 0.16 45);
-  --color-icon-hover: oklch(0.8 0.14 45);
+  --color-icon: oklch(0.74 0.13 45);
+  --color-icon-hover: oklch(0.8 0.11 45);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
   /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
@@ -230,9 +250,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.7 0.18 45);
-  --color-role-ai: oklch(0.76 0.165 155);
-  --color-role-tool: oklch(0.78 0.14 75);
+  --color-role-user: oklch(0.7 0.135 45);
+  --color-role-ai: oklch(0.72 0.02 155);
+  --color-role-tool: oklch(0.72 0.02 75);
 
   --color-success: oklch(0.76 0.165 155);
   --color-warning: oklch(0.8 0.135 80);
@@ -245,8 +265,8 @@
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
-  --color-scrollbar: rgba(230, 180, 150, 0.22);
-  --color-scrollbar-hover: rgba(230, 180, 150, 0.38);
+  --color-scrollbar: rgba(255, 255, 255, 0.14);
+  --color-scrollbar-hover: rgba(255, 255, 255, 0.24);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -255,10 +275,10 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --color-triad-a: oklch(0.72 0.16 165);         /* 主题橙 45° + 120° ≈ 165° 青绿 */
-  --color-triad-b: oklch(0.72 0.16 285);         /* 主题橙 45° + 240° ≈ 285° 紫 */
---color-complement: oklch(0.72 0.16 225);      /* 主题橙 45° + 180° ≈ 225° 青蓝（文件卡片补色） */
-  --color-user-bubble: oklch(0.72 0.16 165 / 0.14);
+  --color-triad-a: oklch(0.72 0.13 165);         /* 主题橙 45° + 120° ≈ 165° 青绿 */
+  --color-triad-b: oklch(0.72 0.13 285);         /* 主题橙 45° + 240° ≈ 285° 紫 */
+--color-complement: oklch(0.72 0.13 225);      /* 主题橙 45° + 180° ≈ 225° 青蓝（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.13 165 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -267,33 +287,33 @@
 [data-theme='dark-green'] {
   color-scheme: dark;
 
-  --color-bg: oklch(0.19 0.045 162);
-  --color-surface: oklch(0.24 0.025 162);
-  --color-surface-2: oklch(0.215 0.022 162);
-  --color-hover: oklch(0.28 0.026 162);
-  --color-sidebar: oklch(0.213 0.055 162);
+  --color-bg: oklch(0.155 0.008 162);
+  --color-surface: oklch(0.215 0.006 162);
+  --color-surface-2: oklch(0.19 0.007 162);
+  --color-hover: oklch(0.25 0.009 162);
+  --color-sidebar: oklch(0.175 0.008 162);
 
-  --color-text: oklch(0.95 0.01 162);
-  --color-text-secondary: oklch(0.82 0.015 162);
-  --color-muted: oklch(0.68 0.02 162);
-  --color-faint: oklch(0.56 0.02 162);
+  --color-text: oklch(0.95 0.005 162);
+  --color-text-secondary: oklch(0.82 0.008 162);
+  --color-muted: oklch(0.68 0.01 162);
+  --color-faint: oklch(0.56 0.01 162);
 
-  --color-border: rgba(150, 220, 185, 0.16);
-  --color-border-light: rgba(150, 220, 185, 0.09);
-  --color-border-strong: rgba(150, 220, 185, 0.30);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-light: rgba(255, 255, 255, 0.05);
+  --color-border-strong: rgba(255, 255, 255, 0.14);
 
-  --color-primary: oklch(0.7 0.17 162);        /* 翡翠绿（暗底提亮） */
-  --color-primary-hover: oklch(0.75 0.16 162);
-  --color-primary-dark: oklch(0.64 0.17 162);
-  --color-primary-light: oklch(0.7 0.17 162 / 0.16);
-  --color-primary-lighter: oklch(0.7 0.17 162 / 0.09);
+  --color-primary: oklch(0.7 0.135 162);        /* 翡翠绿（暗底提亮） */
+  --color-primary-hover: oklch(0.75 0.13 162);
+  --color-primary-dark: oklch(0.64 0.13 162);
+  --color-primary-light: oklch(0.7 0.135 162 / 0.16);
+  --color-primary-lighter: oklch(0.7 0.135 162 / 0.09);
   --color-cyan: oklch(0.8 0.12 195);           /* 绿档动效主色 → 青绿 */
   --color-cyan-soft: oklch(0.8 0.12 195 / 0.16);
   --color-assistant-bubble: rgba(140, 190, 165, 0.08);
 
   /* 图标色：翡翠绿提亮档 */
-  --color-icon: oklch(0.77 0.14 162);
-  --color-icon-hover: oklch(0.82 0.12 162);
+  --color-icon: oklch(0.77 0.13 162);
+  --color-icon-hover: oklch(0.82 0.11 162);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
   /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
@@ -301,9 +321,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.72 0.16 162);
-  --color-role-ai: oklch(0.76 0.165 155);
-  --color-role-tool: oklch(0.78 0.14 75);
+  --color-role-user: oklch(0.72 0.135 162);
+  --color-role-ai: oklch(0.72 0.02 155);
+  --color-role-tool: oklch(0.72 0.02 75);
 
   --color-success: oklch(0.76 0.165 155);
   --color-warning: oklch(0.8 0.135 80);
@@ -316,8 +336,8 @@
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
-  --color-scrollbar: rgba(150, 220, 185, 0.22);
-  --color-scrollbar-hover: rgba(150, 220, 185, 0.38);
+  --color-scrollbar: rgba(255, 255, 255, 0.14);
+  --color-scrollbar-hover: rgba(255, 255, 255, 0.24);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -326,10 +346,10 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --color-triad-a: oklch(0.72 0.15 282);         /* 主题绿 162° + 120° ≈ 282° 紫 */
-  --color-triad-b: oklch(0.72 0.15 42);          /* 主题绿 162° + 240° ≈ 42° 橙 */
---color-complement: oklch(0.72 0.15 342);      /* 主题绿 162° + 180° ≈ 342° 玫瑰粉（文件卡片补色） */
-  --color-user-bubble: oklch(0.72 0.15 282 / 0.14);
+  --color-triad-a: oklch(0.72 0.13 282);         /* 主题绿 162° + 120° ≈ 282° 紫 */
+  --color-triad-b: oklch(0.72 0.13 42);          /* 主题绿 162° + 240° ≈ 42° 橙 */
+--color-complement: oklch(0.72 0.13 342);      /* 主题绿 162° + 180° ≈ 342° 玫瑰粉（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.13 282 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -339,28 +359,28 @@
   color-scheme: light;
 
   /* 亮底压暗更灰 + 文本梯度压深：纸感灰绿更耐看 */
-  --color-bg: oklch(0.87 0.022 162);
-  --color-surface: oklch(0.95 0.005 162);
-  --color-surface-2: oklch(0.885 0.01 162);
-  --color-hover: oklch(0.8 0.012 162);
-  --color-sidebar: oklch(0.83 0.014 162);
+  --color-bg: oklch(0.975 0.003 162);
+  --color-surface: oklch(0.995 0.002 162);
+  --color-surface-2: oklch(0.96 0.004 162);
+  --color-hover: oklch(0.93 0.006 162);
+  --color-sidebar: oklch(0.955 0.004 162);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.18 0.02 162);
-  --color-text-secondary: oklch(0.28 0.022 162);
-  --color-muted: oklch(0.36 0.02 162);
-  --color-faint: oklch(0.43 0.016 162);
+  --color-text: oklch(0.21 0.012 162);
+  --color-text-secondary: oklch(0.32 0.012 162);
+  --color-muted: oklch(0.42 0.012 162);
+  --color-faint: oklch(0.5 0.012 162);
 
-  --color-border: rgba(40, 110, 80, 0.18);
-  --color-border-light: rgba(40, 110, 80, 0.1);
+  --color-border: rgba(15, 23, 42, 0.09);
+  --color-border-light: rgba(15, 23, 42, 0.05);
   /* 亮色虚线框等弱边框需辨识度，strong 档加深 */
-  --color-border-strong: rgba(40, 110, 80, 0.32);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
 
-  --color-primary: oklch(0.38 0.14 162);       /* 亮底加深保对比 */
-  --color-primary-hover: oklch(0.33 0.14 162);  /* 亮底 hover 走深不走浅 */
-  --color-primary-dark: oklch(0.28 0.13 162);
-  --color-primary-light: oklch(0.38 0.14 162 / 0.12);
-  --color-primary-lighter: oklch(0.38 0.14 162 / 0.06);
+  --color-primary: oklch(0.45 0.15 162);       /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.4 0.15 162);  /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.35 0.14 162);
+  --color-primary-light: oklch(0.45 0.15 162 / 0.16);
+  --color-primary-lighter: oklch(0.45 0.15 162 / 0.09);
   --color-cyan: oklch(0.6 0.1 195);
   --color-cyan-soft: oklch(0.6 0.1 195 / 0.12);
   --color-assistant-bubble: rgba(100, 140, 120, 0.07);
@@ -375,9 +395,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.46 0.15 162);
-  --color-role-ai: oklch(0.48 0.15 155);
-  --color-role-tool: oklch(0.48 0.12 75);
+  --color-role-user: oklch(0.46 0.13 162);
+  --color-role-ai: oklch(0.5 0.02 155);
+  --color-role-tool: oklch(0.5 0.02 75);
 
   --color-success: oklch(0.48 0.15 155);
   --color-warning: oklch(0.52 0.13 80);
@@ -390,10 +410,16 @@
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(15, 45, 32, 0.05);
-  --color-scrollbar: rgba(40, 110, 80, 0.22);
-  --color-scrollbar-hover: rgba(40, 110, 80, 0.38);
+  --color-scrollbar: rgba(15, 23, 42, 0.14);
+  --color-scrollbar-hover: rgba(15, 23, 42, 0.24);
   --shadow-scrim: rgba(15, 23, 42, 0.4);
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
+
+  /* 亮色主题阴影覆写：暗色主题的纯黑 alpha 0.3~0.55 在亮底上是脏边（docs/DESIGN.md §1.5） */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 14px 40px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.05);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
   --bg-aurora:
@@ -401,10 +427,10 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --color-triad-a: oklch(0.6 0.14 282);          /* 主题绿 162° + 120° ≈ 282° 紫（亮底压深档） */
-  --color-triad-b: oklch(0.6 0.14 42);           /* 主题绿 162° + 240° ≈ 42° 橙（亮底压深档） */
---color-complement: oklch(0.6 0.14 342);       /* 主题绿 162° + 180° ≈ 342° 玫瑰粉（亮底压深档） */
-  --color-user-bubble: oklch(0.6 0.14 282 / 0.12);
+  --color-triad-a: oklch(0.6 0.13 282);          /* 主题绿 162° + 120° ≈ 282° 紫（亮底压深档） */
+  --color-triad-b: oklch(0.6 0.13 42);           /* 主题绿 162° + 240° ≈ 42° 橙（亮底压深档） */
+--color-complement: oklch(0.6 0.13 342);       /* 主题绿 162° + 180° ≈ 342° 玫瑰粉（亮底压深档） */
+  --color-user-bubble: oklch(0.6 0.13 282 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -414,29 +440,29 @@
   color-scheme: light;
 
   /* 亮底压暗更灰 + 文本梯度压深：纸感灰蓝更耐看 */
-  --color-bg: oklch(0.87 0.022 262);
-  --color-surface: oklch(0.95 0.005 262);
-  --color-surface-2: oklch(0.885 0.01 262);
-  --color-hover: oklch(0.8 0.012 262);
-  --color-sidebar: oklch(0.83 0.014 262);
+  --color-bg: oklch(0.975 0.003 262);
+  --color-surface: oklch(0.995 0.002 262);
+  --color-surface-2: oklch(0.96 0.004 262);
+  --color-hover: oklch(0.93 0.006 262);
+  --color-sidebar: oklch(0.955 0.004 262);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.18 0.02 262);
-  --color-text-secondary: oklch(0.28 0.022 262);
-  --color-muted: oklch(0.36 0.02 262);
-  --color-faint: oklch(0.43 0.016 262);
+  --color-text: oklch(0.21 0.012 262);
+  --color-text-secondary: oklch(0.32 0.012 262);
+  --color-muted: oklch(0.42 0.012 262);
+  --color-faint: oklch(0.5 0.012 262);
 
-  --color-border: rgba(59, 76, 133, 0.18);
-  --color-border-light: rgba(59, 76, 133, 0.1);
-  --color-border-strong: rgba(59, 76, 133, 0.32);
+  --color-border: rgba(15, 23, 42, 0.09);
+  --color-border-light: rgba(15, 23, 42, 0.05);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
 
-  --color-primary: oklch(0.38 0.2 262);        /* 亮底加深保对比 */
-  --color-primary-hover: oklch(0.33 0.2 262);  /* 亮底 hover 走深不走浅 */
-  --color-primary-dark: oklch(0.28 0.19 262);
-  --color-primary-light: oklch(0.38 0.2 262 / 0.12);
-  --color-primary-lighter: oklch(0.38 0.2 262 / 0.06);
-  --color-cyan: oklch(0.6 0.11 210);
-  --color-cyan-soft: oklch(0.6 0.11 210 / 0.12);
+  --color-primary: oklch(0.45 0.15 262);        /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.4 0.15 262);  /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.35 0.14 262);
+  --color-primary-light: oklch(0.45 0.15 262 / 0.16);
+  --color-primary-lighter: oklch(0.45 0.15 262 / 0.09);
+  --color-cyan: oklch(0.6 0.1 210);
+  --color-cyan-soft: oklch(0.6 0.1 210 / 0.12);
   --color-assistant-bubble: rgba(100, 116, 139, 0.07);
 
   /* 图标色：亮底即主题色，hover 走深 */
@@ -449,9 +475,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.46 0.18 262);
-  --color-role-ai: oklch(0.48 0.15 155);
-  --color-role-tool: oklch(0.48 0.12 75);
+  --color-role-user: oklch(0.46 0.13 262);
+  --color-role-ai: oklch(0.5 0.02 155);
+  --color-role-tool: oklch(0.5 0.02 75);
 
   --color-success: oklch(0.48 0.15 155);
   --color-warning: oklch(0.52 0.13 80);
@@ -464,8 +490,8 @@
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(15, 23, 42, 0.05);
-  --color-scrollbar: rgba(59, 76, 133, 0.22);
-  --color-scrollbar-hover: rgba(59, 76, 133, 0.38);
+  --color-scrollbar: rgba(15, 23, 42, 0.14);
+  --color-scrollbar-hover: rgba(15, 23, 42, 0.24);
   --shadow-scrim: rgba(15, 23, 42, 0.4);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -474,11 +500,17 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
-  --color-triad-a: oklch(0.55 0.14 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙（亮底压深档） */
-  --color-triad-b: oklch(0.55 0.14 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿（亮底压深档） */
---color-complement: oklch(0.55 0.14 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（亮底压深档） */
-  --color-user-bubble: oklch(0.55 0.14 22 / 0.12);
+
+  /* 亮色主题阴影覆写：暗色主题的纯黑 alpha 0.3~0.55 在亮底上是脏边（docs/DESIGN.md §1.5） */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 14px 40px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.05);
+  --color-triad-a: oklch(0.55 0.13 22);          /* 主题蓝 262° + 120° ≈ 22° 红橙（亮底压深档） */
+  --color-triad-b: oklch(0.55 0.13 142);         /* 主题蓝 262° + 240° ≈ 142° 青绿（亮底压深档） */
+--color-complement: oklch(0.55 0.13 82);       /* 主题蓝 262° + 180° ≈ 82° 暖金（亮底压深档） */
+  --color-user-bubble: oklch(0.55 0.13 22 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -488,29 +520,29 @@
   color-scheme: light;
 
   /* 亮底压暗更灰 + 文本梯度压深：纸感暖灰更耐看 */
-  --color-bg: oklch(0.87 0.024 60);
-  --color-surface: oklch(0.95 0.006 60);
-  --color-surface-2: oklch(0.885 0.011 60);
-  --color-hover: oklch(0.8 0.013 60);
-  --color-sidebar: oklch(0.83 0.014 60);
+  --color-bg: oklch(0.975 0.003 60);
+  --color-surface: oklch(0.995 0.002 60);
+  --color-surface-2: oklch(0.96 0.004 60);
+  --color-hover: oklch(0.93 0.006 60);
+  --color-sidebar: oklch(0.955 0.004 60);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.18 0.02 45);
-  --color-text-secondary: oklch(0.28 0.022 45);
-  --color-muted: oklch(0.36 0.02 50);
-  --color-faint: oklch(0.43 0.016 50);
+  --color-text: oklch(0.21 0.012 45);
+  --color-text-secondary: oklch(0.32 0.012 45);
+  --color-muted: oklch(0.42 0.012 50);
+  --color-faint: oklch(0.5 0.012 50);
 
-  --color-border: rgba(133, 90, 60, 0.18);
-  --color-border-light: rgba(133, 90, 60, 0.1);
-  --color-border-strong: rgba(133, 90, 60, 0.32);
+  --color-border: rgba(15, 23, 42, 0.09);
+  --color-border-light: rgba(15, 23, 42, 0.05);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
 
-  --color-primary: oklch(0.38 0.19 45);
-  --color-primary-hover: oklch(0.33 0.19 45);
-  --color-primary-dark: oklch(0.29 0.18 45);
-  --color-primary-light: oklch(0.38 0.19 45 / 0.12);
-  --color-primary-lighter: oklch(0.38 0.19 45 / 0.06);
-  --color-cyan: oklch(0.6 0.12 70);
-  --color-cyan-soft: oklch(0.6 0.12 70 / 0.12);
+  --color-primary: oklch(0.45 0.15 45);
+  --color-primary-hover: oklch(0.4 0.15 45);
+  --color-primary-dark: oklch(0.35 0.14 45);
+  --color-primary-light: oklch(0.45 0.15 45 / 0.16);
+  --color-primary-lighter: oklch(0.45 0.15 45 / 0.09);
+  --color-cyan: oklch(0.6 0.1 70);
+  --color-cyan-soft: oklch(0.6 0.1 70 / 0.12);
   --color-assistant-bubble: rgba(139, 110, 90, 0.07);
 
   /* 图标色：亮底即主题色，hover 走深 */
@@ -523,9 +555,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.48 0.18 45);
-  --color-role-ai: oklch(0.48 0.15 155);
-  --color-role-tool: oklch(0.48 0.12 75);
+  --color-role-user: oklch(0.48 0.13 45);
+  --color-role-ai: oklch(0.5 0.02 155);
+  --color-role-tool: oklch(0.5 0.02 75);
 
   --color-success: oklch(0.48 0.15 155);
   --color-warning: oklch(0.52 0.13 80);
@@ -538,8 +570,8 @@
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(60, 45, 35, 0.05);
-  --color-scrollbar: rgba(133, 90, 60, 0.22);
-  --color-scrollbar-hover: rgba(133, 90, 60, 0.38);
+  --color-scrollbar: rgba(15, 23, 42, 0.14);
+  --color-scrollbar-hover: rgba(15, 23, 42, 0.24);
   --shadow-scrim: rgba(60, 45, 35, 0.4);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -548,11 +580,17 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
-  --color-triad-a: oklch(0.6 0.14 165);          /* 主题橙 45° + 120° ≈ 165° 青绿（亮底压深档） */
-  --color-triad-b: oklch(0.6 0.14 285);          /* 主题橙 45° + 240° ≈ 285° 紫（亮底压深档） */
---color-complement: oklch(0.6 0.14 225);       /* 主题橙 45° + 180° ≈ 225° 青蓝（亮底压深档） */
-  --color-user-bubble: oklch(0.6 0.14 165 / 0.12);
+
+  /* 亮色主题阴影覆写：暗色主题的纯黑 alpha 0.3~0.55 在亮底上是脏边（docs/DESIGN.md §1.5） */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 14px 40px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.05);
+  --color-triad-a: oklch(0.6 0.13 165);          /* 主题橙 45° + 120° ≈ 165° 青绿（亮底压深档） */
+  --color-triad-b: oklch(0.6 0.13 285);          /* 主题橙 45° + 240° ≈ 285° 紫（亮底压深档） */
+--color-complement: oklch(0.6 0.13 225);       /* 主题橙 45° + 180° ≈ 225° 青蓝（亮底压深档） */
+  --color-user-bubble: oklch(0.6 0.13 165 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -561,33 +599,33 @@
 [data-theme='dark-pink'] {
   color-scheme: dark;
 
-  --color-bg: oklch(0.19 0.045 350);
-  --color-surface: oklch(0.24 0.024 350);
-  --color-surface-2: oklch(0.215 0.022 350);
-  --color-hover: oklch(0.28 0.026 350);
-  --color-sidebar: oklch(0.213 0.055 350);
+  --color-bg: oklch(0.155 0.008 350);
+  --color-surface: oklch(0.215 0.006 350);
+  --color-surface-2: oklch(0.19 0.007 350);
+  --color-hover: oklch(0.25 0.009 350);
+  --color-sidebar: oklch(0.175 0.008 350);
 
-  --color-text: oklch(0.95 0.012 350);
-  --color-text-secondary: oklch(0.82 0.016 350);
-  --color-muted: oklch(0.68 0.02 350);
-  --color-faint: oklch(0.56 0.02 350);
+  --color-text: oklch(0.95 0.005 350);
+  --color-text-secondary: oklch(0.82 0.008 350);
+  --color-muted: oklch(0.68 0.01 350);
+  --color-faint: oklch(0.56 0.01 350);
 
-  --color-border: rgba(240, 170, 205, 0.16);
-  --color-border-light: rgba(240, 170, 205, 0.09);
-  --color-border-strong: rgba(240, 170, 205, 0.30);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-light: rgba(255, 255, 255, 0.05);
+  --color-border-strong: rgba(255, 255, 255, 0.14);
 
-  --color-primary: oklch(0.67 0.2 355);        /* 玫瑰粉（暗底提亮） */
-  --color-primary-hover: oklch(0.72 0.19 355);
-  --color-primary-dark: oklch(0.6 0.19 355);
-  --color-primary-light: oklch(0.67 0.2 355 / 0.16);
-  --color-primary-lighter: oklch(0.67 0.2 355 / 0.09);
-  --color-cyan: oklch(0.78 0.13 330);          /* 粉档动效主色 → 品红 */
-  --color-cyan-soft: oklch(0.78 0.13 330 / 0.16);
+  --color-primary: oklch(0.67 0.155 355);        /* 玫瑰粉（暗底提亮） */
+  --color-primary-hover: oklch(0.72 0.15 355);
+  --color-primary-dark: oklch(0.6 0.145 355);
+  --color-primary-light: oklch(0.67 0.155 355 / 0.16);
+  --color-primary-lighter: oklch(0.67 0.155 355 / 0.09);
+  --color-cyan: oklch(0.78 0.12 330);          /* 粉档动效主色 → 品红 */
+  --color-cyan-soft: oklch(0.78 0.12 330 / 0.16);
   --color-assistant-bubble: rgba(200, 150, 175, 0.08);
 
   /* 图标色：主题粉提亮档 */
-  --color-icon: oklch(0.74 0.16 355);
-  --color-icon-hover: oklch(0.8 0.14 355);
+  --color-icon: oklch(0.74 0.13 355);
+  --color-icon-hover: oklch(0.8 0.11 355);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
   /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
@@ -595,9 +633,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.71 0.17 355);
-  --color-role-ai: oklch(0.76 0.165 155);
-  --color-role-tool: oklch(0.78 0.14 75);
+  --color-role-user: oklch(0.71 0.135 355);
+  --color-role-ai: oklch(0.72 0.02 155);
+  --color-role-tool: oklch(0.72 0.02 75);
 
   --color-success: oklch(0.76 0.165 155);
   --color-warning: oklch(0.8 0.135 80);
@@ -610,8 +648,8 @@
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
-  --color-scrollbar: rgba(240, 170, 205, 0.22);
-  --color-scrollbar-hover: rgba(240, 170, 205, 0.38);
+  --color-scrollbar: rgba(255, 255, 255, 0.14);
+  --color-scrollbar-hover: rgba(255, 255, 255, 0.24);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -620,10 +658,10 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --color-triad-a: oklch(0.72 0.15 115);         /* 主题粉 355° + 120° ≈ 115° 绿 */
-  --color-triad-b: oklch(0.72 0.15 235);         /* 主题粉 355° + 240° ≈ 235° 蓝 */
---color-complement: oklch(0.72 0.15 175);      /* 主题粉 355° + 180° ≈ 175° 青绿（文件卡片补色） */
-  --color-user-bubble: oklch(0.72 0.15 115 / 0.14);
+  --color-triad-a: oklch(0.72 0.13 115);         /* 主题粉 355° + 120° ≈ 115° 绿 */
+  --color-triad-b: oklch(0.72 0.13 235);         /* 主题粉 355° + 240° ≈ 235° 蓝 */
+--color-complement: oklch(0.72 0.13 175);      /* 主题粉 355° + 180° ≈ 175° 青绿（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.13 115 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -632,33 +670,33 @@
 [data-theme='dark-purple'] {
   color-scheme: dark;
 
-  --color-bg: oklch(0.19 0.048 300);
-  --color-surface: oklch(0.24 0.026 300);
-  --color-surface-2: oklch(0.215 0.024 300);
-  --color-hover: oklch(0.28 0.028 300);
-  --color-sidebar: oklch(0.213 0.055 300);
+  --color-bg: oklch(0.155 0.008 300);
+  --color-surface: oklch(0.215 0.006 300);
+  --color-surface-2: oklch(0.19 0.007 300);
+  --color-hover: oklch(0.25 0.009 300);
+  --color-sidebar: oklch(0.175 0.008 300);
 
-  --color-text: oklch(0.95 0.012 300);
-  --color-text-secondary: oklch(0.82 0.016 300);
-  --color-muted: oklch(0.68 0.02 300);
-  --color-faint: oklch(0.56 0.02 300);
+  --color-text: oklch(0.95 0.005 300);
+  --color-text-secondary: oklch(0.82 0.008 300);
+  --color-muted: oklch(0.68 0.01 300);
+  --color-faint: oklch(0.56 0.01 300);
 
-  --color-border: rgba(200, 175, 240, 0.16);
-  --color-border-light: rgba(200, 175, 240, 0.09);
-  --color-border-strong: rgba(200, 175, 240, 0.30);
+  --color-border: rgba(255, 255, 255, 0.08);
+  --color-border-light: rgba(255, 255, 255, 0.05);
+  --color-border-strong: rgba(255, 255, 255, 0.14);
 
-  --color-primary: oklch(0.66 0.19 300);       /* 紫罗兰（暗底提亮） */
-  --color-primary-hover: oklch(0.71 0.18 300);
-  --color-primary-dark: oklch(0.6 0.18 300);
-  --color-primary-light: oklch(0.66 0.19 300 / 0.16);
-  --color-primary-lighter: oklch(0.66 0.19 300 / 0.09);
-  --color-cyan: oklch(0.75 0.13 250);          /* 紫档动效主色 → 靛蓝 */
-  --color-cyan-soft: oklch(0.75 0.13 250 / 0.16);
+  --color-primary: oklch(0.66 0.15 300);       /* 紫罗兰（暗底提亮） */
+  --color-primary-hover: oklch(0.71 0.145 300);
+  --color-primary-dark: oklch(0.6 0.14 300);
+  --color-primary-light: oklch(0.66 0.15 300 / 0.16);
+  --color-primary-lighter: oklch(0.66 0.15 300 / 0.09);
+  --color-cyan: oklch(0.75 0.12 250);          /* 紫档动效主色 → 靛蓝 */
+  --color-cyan-soft: oklch(0.75 0.12 250 / 0.16);
   --color-assistant-bubble: rgba(165, 150, 200, 0.08);
 
   /* 图标色：紫罗兰提亮档 */
-  --color-icon: oklch(0.73 0.15 300);
-  --color-icon-hover: oklch(0.78 0.13 300);
+  --color-icon: oklch(0.73 0.13 300);
+  --color-icon-hover: oklch(0.78 0.11 300);
 
   --grad-accent: var(--color-primary); /* 平面化：accent 实色 */
   /* 主色实底上的前景字：暗色主色偏亮，白字不达 AA，用同色相深字 */
@@ -666,9 +704,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.7 0.16 300);
-  --color-role-ai: oklch(0.76 0.165 155);
-  --color-role-tool: oklch(0.78 0.14 75);
+  --color-role-user: oklch(0.7 0.135 300);
+  --color-role-ai: oklch(0.72 0.02 155);
+  --color-role-tool: oklch(0.72 0.02 75);
 
   --color-success: oklch(0.76 0.165 155);
   --color-warning: oklch(0.8 0.135 80);
@@ -681,8 +719,8 @@
   --color-success-soft: oklch(0.76 0.165 155 / 0.14);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(28, 25, 23, 0.75);
-  --color-scrollbar: rgba(200, 175, 240, 0.22);
-  --color-scrollbar-hover: rgba(200, 175, 240, 0.38);
+  --color-scrollbar: rgba(255, 255, 255, 0.14);
+  --color-scrollbar-hover: rgba(255, 255, 255, 0.24);
   --shadow-scrim: rgba(0, 0, 0, 0.45);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -691,10 +729,10 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --color-triad-a: oklch(0.72 0.15 60);          /* 主题紫 300° + 120° ≈ 60° 黄绿 */
-  --color-triad-b: oklch(0.72 0.15 180);         /* 主题紫 300° + 240° ≈ 180° 青 */
---color-complement: oklch(0.72 0.15 120);      /* 主题紫 300° + 180° ≈ 120° 草绿（文件卡片补色） */
-  --color-user-bubble: oklch(0.72 0.15 60 / 0.14);
+  --color-triad-a: oklch(0.72 0.13 60);          /* 主题紫 300° + 120° ≈ 60° 黄绿 */
+  --color-triad-b: oklch(0.72 0.13 180);         /* 主题紫 300° + 240° ≈ 180° 青 */
+--color-complement: oklch(0.72 0.13 120);      /* 主题紫 300° + 180° ≈ 120° 草绿（文件卡片补色） */
+  --color-user-bubble: oklch(0.72 0.13 60 / 0.14);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -704,29 +742,29 @@
   color-scheme: light;
 
   /* 亮底压暗更灰 + 文本梯度压深：纸感灰粉更耐看 */
-  --color-bg: oklch(0.87 0.024 350);
-  --color-surface: oklch(0.95 0.006 350);
-  --color-surface-2: oklch(0.885 0.011 350);
-  --color-hover: oklch(0.8 0.013 350);
-  --color-sidebar: oklch(0.83 0.014 350);
+  --color-bg: oklch(0.975 0.003 350);
+  --color-surface: oklch(0.995 0.002 350);
+  --color-surface-2: oklch(0.96 0.004 350);
+  --color-hover: oklch(0.93 0.006 350);
+  --color-sidebar: oklch(0.955 0.004 350);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.18 0.02 350);
-  --color-text-secondary: oklch(0.28 0.022 350);
-  --color-muted: oklch(0.36 0.02 350);
-  --color-faint: oklch(0.43 0.016 350);
+  --color-text: oklch(0.21 0.012 350);
+  --color-text-secondary: oklch(0.32 0.012 350);
+  --color-muted: oklch(0.42 0.012 350);
+  --color-faint: oklch(0.5 0.012 350);
 
-  --color-border: rgba(150, 60, 105, 0.18);
-  --color-border-light: rgba(150, 60, 105, 0.1);
-  --color-border-strong: rgba(150, 60, 105, 0.32);
+  --color-border: rgba(15, 23, 42, 0.09);
+  --color-border-light: rgba(15, 23, 42, 0.05);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
 
-  --color-primary: oklch(0.36 0.2 355);        /* 亮底加深保对比 */
-  --color-primary-hover: oklch(0.31 0.2 355);  /* 亮底 hover 走深不走浅 */
-  --color-primary-dark: oklch(0.26 0.19 355);
-  --color-primary-light: oklch(0.36 0.2 355 / 0.12);
-  --color-primary-lighter: oklch(0.36 0.2 355 / 0.06);
-  --color-cyan: oklch(0.55 0.12 330);
-  --color-cyan-soft: oklch(0.55 0.12 330 / 0.12);
+  --color-primary: oklch(0.45 0.15 355);        /* 亮底加深保对比 */
+  --color-primary-hover: oklch(0.4 0.15 355);  /* 亮底 hover 走深不走浅 */
+  --color-primary-dark: oklch(0.35 0.14 355);
+  --color-primary-light: oklch(0.45 0.15 355 / 0.16);
+  --color-primary-lighter: oklch(0.45 0.15 355 / 0.09);
+  --color-cyan: oklch(0.55 0.1 330);
+  --color-cyan-soft: oklch(0.55 0.1 330 / 0.12);
   --color-assistant-bubble: rgba(160, 100, 130, 0.07);
 
   /* 图标色：亮底即主题色，hover 走深 */
@@ -739,9 +777,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.46 0.18 355);
-  --color-role-ai: oklch(0.48 0.15 155);
-  --color-role-tool: oklch(0.48 0.12 75);
+  --color-role-user: oklch(0.46 0.13 355);
+  --color-role-ai: oklch(0.5 0.02 155);
+  --color-role-tool: oklch(0.5 0.02 75);
 
   --color-success: oklch(0.48 0.15 155);
   --color-warning: oklch(0.52 0.13 80);
@@ -754,8 +792,8 @@
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(70, 20, 40, 0.05);
-  --color-scrollbar: rgba(150, 60, 105, 0.22);
-  --color-scrollbar-hover: rgba(150, 60, 105, 0.38);
+  --color-scrollbar: rgba(15, 23, 42, 0.14);
+  --color-scrollbar-hover: rgba(15, 23, 42, 0.24);
   --shadow-scrim: rgba(80, 30, 50, 0.4);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -764,7 +802,13 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
+
+  /* 亮色主题阴影覆写：暗色主题的纯黑 alpha 0.3~0.55 在亮底上是脏边（docs/DESIGN.md §1.5） */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 14px 40px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.05);
   --color-triad-a: oklch(0.55 0.13 115);         /* 主题粉 355° + 120° ≈ 115° 绿（亮底压深档） */
   --color-triad-b: oklch(0.55 0.13 235);         /* 主题粉 355° + 240° ≈ 235° 蓝（亮底压深档） */
 --color-complement: oklch(0.55 0.13 175);      /* 主题粉 355° + 180° ≈ 175° 青绿（亮底压深档） */
@@ -778,29 +822,29 @@
   color-scheme: light;
 
   /* 亮底压暗更灰 + 文本梯度压深：纸感灰紫更耐看 */
-  --color-bg: oklch(0.87 0.022 300);
-  --color-surface: oklch(0.95 0.005 300);
-  --color-surface-2: oklch(0.885 0.01 300);
-  --color-hover: oklch(0.8 0.012 300);
-  --color-sidebar: oklch(0.83 0.014 300);
+  --color-bg: oklch(0.975 0.003 300);
+  --color-surface: oklch(0.995 0.002 300);
+  --color-surface-2: oklch(0.96 0.004 300);
+  --color-hover: oklch(0.93 0.006 300);
+  --color-sidebar: oklch(0.955 0.004 300);
 
   /* 文本梯度整体压深：浅底下 faint/muted 对比不足（≥4.5:1 目标） */
-  --color-text: oklch(0.18 0.02 300);
-  --color-text-secondary: oklch(0.28 0.022 300);
-  --color-muted: oklch(0.36 0.02 300);
-  --color-faint: oklch(0.43 0.016 300);
+  --color-text: oklch(0.21 0.012 300);
+  --color-text-secondary: oklch(0.32 0.012 300);
+  --color-muted: oklch(0.42 0.012 300);
+  --color-faint: oklch(0.5 0.012 300);
 
-  --color-border: rgba(105, 70, 160, 0.18);
-  --color-border-light: rgba(105, 70, 160, 0.1);
-  --color-border-strong: rgba(105, 70, 160, 0.32);
+  --color-border: rgba(15, 23, 42, 0.09);
+  --color-border-light: rgba(15, 23, 42, 0.05);
+  --color-border-strong: rgba(15, 23, 42, 0.16);
 
-  --color-primary: oklch(0.34 0.18 300);        /* 亮底加深保对比（紫罗兰 #9333EA 档） */
-  --color-primary-hover: oklch(0.29 0.18 300);
-  --color-primary-dark: oklch(0.25 0.17 300);
-  --color-primary-light: oklch(0.34 0.18 300 / 0.12);
-  --color-primary-lighter: oklch(0.34 0.18 300 / 0.06);
-  --color-cyan: oklch(0.55 0.12 250);
-  --color-cyan-soft: oklch(0.55 0.12 250 / 0.12);
+  --color-primary: oklch(0.45 0.15 300);        /* 亮底加深保对比（紫罗兰 #9333EA 档） */
+  --color-primary-hover: oklch(0.4 0.15 300);
+  --color-primary-dark: oklch(0.35 0.14 300);
+  --color-primary-light: oklch(0.45 0.15 300 / 0.16);
+  --color-primary-lighter: oklch(0.45 0.15 300 / 0.09);
+  --color-cyan: oklch(0.55 0.1 250);
+  --color-cyan-soft: oklch(0.55 0.1 250 / 0.12);
   --color-assistant-bubble: rgba(120, 105, 160, 0.07);
 
   /* 图标色：亮底即主题色，hover 走深 */
@@ -813,9 +857,9 @@
   --glow-primary: none; /* 平面化：辉光清零 */
   --glow-primary-strong: none; /* 平面化：辉光清零 */
 
-  --color-role-user: oklch(0.44 0.17 300);
-  --color-role-ai: oklch(0.48 0.15 155);
-  --color-role-tool: oklch(0.48 0.12 75);
+  --color-role-user: oklch(0.44 0.13 300);
+  --color-role-ai: oklch(0.5 0.02 155);
+  --color-role-tool: oklch(0.5 0.02 75);
 
   --color-success: oklch(0.48 0.15 155);
   --color-warning: oklch(0.52 0.13 80);
@@ -828,8 +872,8 @@
   --color-success-soft: oklch(0.55 0.15 155 / 0.1);
   --color-highlight: transparent; /* 平面化：bevel 高光清零 */
   --color-codeblock-bg: rgba(50, 25, 80, 0.05);
-  --color-scrollbar: rgba(105, 70, 160, 0.22);
-  --color-scrollbar-hover: rgba(105, 70, 160, 0.38);
+  --color-scrollbar: rgba(15, 23, 42, 0.14);
+  --color-scrollbar-hover: rgba(15, 23, 42, 0.24);
   --shadow-scrim: rgba(50, 35, 80, 0.4);
 
   /* 极光光斑：由主题主色派生（10 套主题自动跟随），给 .chat-main 毛玻璃提供可透内容 */
@@ -838,11 +882,17 @@
     radial-gradient(ellipse 45% 32% at 88% 6%, color-mix(in oklab, var(--color-primary) 10%, transparent), transparent 55%),
     radial-gradient(ellipse 60% 45% at 50% 112%, color-mix(in oklab, var(--color-primary) 11%, transparent), transparent 60%);
 
-  --shadow-card: 0 2px 12px rgba(0, 0, 0, 0.05);
-  --color-triad-a: oklch(0.5 0.14 60);           /* 主题紫 300° + 120° ≈ 60° 黄绿（亮底压深档） */
-  --color-triad-b: oklch(0.5 0.14 180);          /* 主题紫 300° + 240° ≈ 180° 青（亮底压深档） */
---color-complement: oklch(0.5 0.14 120);       /* 主题紫 300° + 180° ≈ 120° 草绿（亮底压深档） */
-  --color-user-bubble: oklch(0.5 0.14 60 / 0.12);
+
+  /* 亮色主题阴影覆写：暗色主题的纯黑 alpha 0.3~0.55 在亮底上是脏边（docs/DESIGN.md §1.5） */
+  --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --shadow: 0 2px 6px rgba(15, 23, 42, 0.07);
+  --shadow-md: 0 6px 20px rgba(15, 23, 42, 0.09);
+  --shadow-lg: 0 14px 40px rgba(15, 23, 42, 0.12);
+  --shadow-card: 0 2px 12px rgba(15, 23, 42, 0.05);
+  --color-triad-a: oklch(0.5 0.13 60);           /* 主题紫 300° + 120° ≈ 60° 黄绿（亮底压深档） */
+  --color-triad-b: oklch(0.5 0.13 180);          /* 主题紫 300° + 240° ≈ 180° 青（亮底压深档） */
+--color-complement: oklch(0.5 0.13 120);       /* 主题紫 300° + 180° ≈ 120° 草绿（亮底压深档） */
+  --color-user-bubble: oklch(0.5 0.13 60 / 0.12);
   --color-user-text: var(--color-text);
   --color-ai-bubble: transparent;
 }
@@ -905,6 +955,21 @@ a:hover {
   text-decoration: underline;
 }
 
+/* ---- 全局焦点环兜底（docs/DESIGN.md §4）----
+ * 组件级 :focus-visible 已有 20+ 处，但按钮/链接/输入种类多、漏网必然。
+ * 这里给所有可聚焦元素一条统一兜底：组件自己写了 focus-visible 的走组件的
+ * （同特异度下组件的更具体，优先级更高），没写的走这条。
+ * outline 而非 box-shadow：不参与布局、不被父级 overflow 裁切。 */
+:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
+/* 键盘焦点态不能只靠颜色区分（WCAG 1.4.11），加一圈位移作为第二视觉线索 */
+:focus-visible:not(:focus-within) {
+  outline-offset: 3px;
+}
+
 ::selection {
   background: color-mix(in srgb, var(--color-primary) 32%, transparent);
 }
@@ -932,7 +997,7 @@ a:hover {
 
 /* 聊天正文里的本地文件路径链接（点击直开预览模态） */
 .local-file-link {
-  color: var(--color-primary, #4a7dff);
+  color: var(--color-primary);
   text-decoration: none;
   border-bottom: 1px dashed currentColor;
   cursor: pointer;
@@ -953,7 +1018,7 @@ a:hover {
   max-width: 100%;
 }
 .md-ext-link a {
-  color: var(--color-primary, #4a7dff);
+  color: var(--color-primary);
   text-decoration: underline;
   word-break: break-all;
 }
@@ -1003,7 +1068,7 @@ a:hover {
   word-break: break-all;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.12s ease;
+  transition: opacity 0.16s ease;
   box-shadow:
     inset 0 1px 0 var(--color-highlight),
     0 8px 28px var(--shadow-scrim),
