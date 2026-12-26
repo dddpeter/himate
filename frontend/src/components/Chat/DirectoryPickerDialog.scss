@@ -13,7 +13,7 @@
   height: min(480px, calc(100vh - 96px));
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow);
   padding: var(--space-4);
   display: flex;
@@ -36,7 +36,7 @@
   color: var(--color-faint);
   cursor: pointer;
   padding: 4px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--sidebar-text-xs);
 }
 .dir-picker__close:hover {
@@ -55,7 +55,7 @@
   color: var(--color-text-secondary);
   background: var(--color-surface-2);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 6px 8px;
   white-space: nowrap;
   overflow: hidden;
@@ -67,7 +67,7 @@
   flex-shrink: 0;
   background: var(--color-surface-2);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--color-text-secondary);
   cursor: pointer;
   padding: 6px 10px;
@@ -86,7 +86,7 @@
   min-height: 0;
   overflow-y: auto;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 4px;
   display: flex;
   flex-direction: column;
@@ -102,7 +102,7 @@
   font-size: var(--sidebar-text-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -136,7 +136,7 @@
 .dir-picker__btn {
   background: var(--color-surface-2);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--color-text-secondary);
   cursor: pointer;
   padding: 7px 14px;
@@ -152,10 +152,10 @@
 .dir-picker__btn--primary {
   background: var(--grad-accent);
   border-color: transparent;
-  color: #fff;
+  color: var(--color-on-primary);
 }
 .dir-picker__btn--primary:hover:not(:disabled) {
-  color: #fff;
+  color: var(--color-on-primary);
   filter: brightness(1.08);
 }
 .dir-picker__btn--primary:disabled {

@@ -79,7 +79,7 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius);
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
+  transition: background 0.16s, border-color 0.16s;
 }
 
 .tpl-card__main:hover {
@@ -181,7 +181,7 @@
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
 }
 
 .tpl-add-tile--full {
@@ -394,7 +394,7 @@
   font-size: var(--text-sm);
   font-family: inherit;
   outline: none;
-  transition: border-color 0.15s;
+  transition: border-color 0.16s;
 }
 
 .tpl-form__field input:focus,
@@ -425,7 +425,7 @@
   font-size: var(--text-xs);
   font-weight: 500;
   cursor: pointer;
-  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  transition: background 0.16s, border-color 0.16s, color 0.16s;
   white-space: nowrap;
 }
 

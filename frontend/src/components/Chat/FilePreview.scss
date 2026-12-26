@@ -78,7 +78,7 @@
   font-size: var(--text-lg);
   cursor: pointer;
   text-decoration: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
 .file-preview__icon-btn:hover {
@@ -122,7 +122,7 @@
   font-family: inherit;
   padding: 3px 10px;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
 .file-preview__bar-btn:hover {
@@ -141,21 +141,21 @@
   display: flex;
   gap: 2px;
   padding: 2px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--color-hover);
   margin-left: auto;
 }
 
 .file-preview__seg-btn {
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   font-family: inherit;
   padding: 3px 12px;
   cursor: pointer;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
 .file-preview__seg-btn--active {
@@ -279,7 +279,7 @@
   padding: 6px 10px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   font-size: var(--text-sm);
   font-family: inherit;
   color: var(--color-text);
@@ -306,7 +306,7 @@
 }
 
 .file-preview__dir-row--dir .file-preview__dir-name {
-  color: var(--color-primary, #4a7dff);
+  color: var(--color-primary);
 }
 
 .file-preview__dir-size {
@@ -333,11 +333,11 @@
   justify-content: center;
   width: 20px;
   height: 20px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   color: var(--color-muted);
   cursor: pointer;
   opacity: 0;
-  transition: opacity 0.12s ease, color 0.12s ease, background 0.12s ease;
+  transition: opacity 0.16s ease, color 0.16s ease, background 0.16s ease;
 }
 
 .file-preview__dir-row:hover .file-preview__dir-dl,
@@ -406,7 +406,7 @@
   font-family: inherit;
   cursor: pointer;
   text-decoration: none;
-  transition: filter 0.15s ease;
+  transition: filter 0.16s ease;
 }
 
 .file-preview__download-btn:hover {
@@ -425,5 +425,5 @@
   text-align: center;
   line-height: 1.5;
   font-size: var(--text-xs, 12px);
-  color: var(--color-danger, #e5484d);
+  color: var(--color-error);
 }

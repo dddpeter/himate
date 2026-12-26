@@ -31,7 +31,7 @@
 
 .terminal-panel__error {
   font-size: var(--text-xs);
-  color: #e5484d;
+  color: var(--color-error);
 }
 
 /* 收起态：整面板折成一条标题栏（host 高度钳 0，会话保持连接） */
@@ -60,12 +60,12 @@
   width: 24px;
   height: 24px;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   background: transparent;
   color: var(--color-text-secondary, var(--color-text));
   cursor: pointer;
   opacity: 0.75;
-  transition: opacity 0.15s cubic-bezier(0.22, 1, 0.36, 1), background 0.15s cubic-bezier(0.22, 1, 0.36, 1), color 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 .terminal-panel__btn:hover {
@@ -131,7 +131,7 @@
   cursor: pointer;
   white-space: nowrap;
   border-radius: var(--radius-full);
-  transition: color 0.15s, background 0.15s;
+  transition: color 0.16s, background 0.16s;
 }
 
 .terminal-panel__tab--active .terminal-panel__tab-name {
@@ -144,7 +144,7 @@
   background: transparent;
   color: var(--color-faint);
   cursor: pointer;
-  transition: color 0.15s, background 0.15s;
+  transition: color 0.16s, background 0.16s;
   display: inline-flex;
   align-items: center;
   padding: 5px;

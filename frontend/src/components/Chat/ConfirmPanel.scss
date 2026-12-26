@@ -27,7 +27,7 @@
   background: transparent;
   color: var(--color-text-secondary);
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease;
+  transition: background 160ms ease, color 160ms ease;
 }
 
 .confirm-panel__pager-btn:hover:not(:disabled) {
@@ -150,7 +150,7 @@
   color: var(--color-text);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background 160ms ease;
 }
 
 .confirm-panel__btn:disabled {

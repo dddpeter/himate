@@ -51,7 +51,7 @@
   width: 28px;
   height: 28px;
   border: none;
-  border-radius: 7px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--color-muted);
   cursor: pointer;
@@ -244,7 +244,7 @@
   border-radius: var(--radius);
   /* 顶面往主题面色走一点的微渐变：不是一张平涂卡，但只在明度上差 3~4%，不抢内容 */
   background: linear-gradient(180deg, color-mix(in oklab, var(--color-primary) 4%, var(--color-surface-2)), var(--color-surface-2));
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 .topic-node__card:hover {
@@ -296,7 +296,7 @@
 .topic-node__bar {
   margin-top: 8px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: var(--color-border-light);
   overflow: hidden;
 }
@@ -304,7 +304,7 @@
 .topic-node__bar-fill {
   display: block;
   height: 100%;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   background: linear-gradient(90deg, var(--color-primary), var(--color-primary-hover));
   opacity: 0.8;
 }
@@ -333,7 +333,7 @@
   font-size: var(--text-xs);
   color: var(--color-primary);
   cursor: pointer;
-  transition: background 0.15s ease;
+  transition: background 0.16s ease;
 }
 
 .topic-node__jump:hover {
@@ -359,7 +359,7 @@
   color: var(--color-primary);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.16s ease, border-color 0.16s ease;
 }
 
 .topic-node__cp-toggle:hover {
@@ -374,7 +374,7 @@
 
 .topic-node__cp-chev {
   display: inline-flex;
-  transition: transform 0.15s ease;
+  transition: transform 0.16s ease;
 }
 
 .topic-node__cp-toggle--open .topic-node__cp-chev {
@@ -406,7 +406,7 @@
   border: 1px solid color-mix(in oklab, var(--cp-accent) 22%, var(--color-border-light));
   border-radius: var(--radius-sm);
   background: color-mix(in oklab, var(--cp-accent) 7%, var(--color-surface));
-  transition: background 0.15s ease, border-color 0.15s ease;
+  transition: background 0.16s ease, border-color 0.16s ease;
 }
 
 .topic-cp:hover {
@@ -440,14 +440,14 @@
 .topic-cp__head:focus-visible {
   outline: 2px solid var(--color-primary);
   outline-offset: 2px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
 }
 
 .topic-cp__chev {
   display: inline-flex;
   color: var(--color-muted);
   flex-shrink: 0;
-  transition: transform 0.15s ease;
+  transition: transform 0.16s ease;
 }
 
 .topic-cp__chev--open {

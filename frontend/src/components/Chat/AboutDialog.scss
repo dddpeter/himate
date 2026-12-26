@@ -14,7 +14,7 @@
   max-height: calc(100vh - 96px);
   overflow-y: auto;
   background: var(--color-surface);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow);
   padding: var(--space-4, 20px);
   display: flex;
@@ -41,7 +41,7 @@
   font-size: var(--text-base);
   cursor: pointer;
   padding: 2px 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .about-dialog__close:hover {
@@ -54,7 +54,7 @@
   gap: 12px;
   align-items: center;
   padding: 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--color-primary-lighter);
   /* 区分靠底色，不再描边 */
 }
@@ -62,7 +62,7 @@
 .about-dialog__logo {
   width: 44px;
   height: 44px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   flex: none;
 }
 
@@ -101,7 +101,7 @@
   align-self: flex-start;
   font-size: var(--text-xs);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   color: var(--color-text-secondary);
   background: var(--color-surface);
 }

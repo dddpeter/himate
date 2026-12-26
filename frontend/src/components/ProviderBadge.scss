@@ -6,7 +6,7 @@
   gap: 4px;
   max-width: 130px;
   padding: 1px 7px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: var(--color-hover, rgba(128, 128, 128, 0.12));
   font-style: normal;
   font-size: var(--text-xs, 11px);
@@ -20,7 +20,7 @@
 .provider-badge--sm {
   gap: 3px;
   padding: 0 6px;
-  font-size: 10px;
+  font-size: var(--text-xs);
 }
 
 /* 首字文字 logo：品牌色圆角底 + 白字首字（如 DeepSeek→D、智谱→智） */
@@ -29,21 +29,21 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 4px;
-  font-size: 9px;
+  width: 16px;
+  height: 16px;
+  border-radius: var(--radius-sm);
+  font-size: 10px;
   font-weight: 700;
   line-height: 1;
-  color: #fff;
+  color: var(--color-on-accent);
   text-transform: uppercase;
 }
 
 .provider-badge--sm .provider-badge__logo {
-  width: 12px;
-  height: 12px;
-  border-radius: 3px;
-  font-size: 8px;
+  width: 13px;
+  height: 13px;
+  border-radius: var(--radius-sm);
+  font-size: 9px;
 }
 
 .provider-badge__name {

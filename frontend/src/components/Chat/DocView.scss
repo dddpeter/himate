@@ -1,6 +1,13 @@
 /**
  * DOC 渲染器样式：纸张页模拟 Word 文档观感，段落行距宽松。
  */
+/**
+ * 【设计例外 · 固定浅色纸面】
+ * 本组件是「组件样式不硬编码颜色」约定的例外（docs/DESIGN.md §0 红线 3）：
+ * 文档预览刻意保持 Word/Excel 的纸面观感，刻意不随主题变深——暗色主题的浅字
+ * 令牌在浅底上不可见，故文字与边框一并固定深色系。
+ * 新增样式请沿用本文件既有色板，不要混入 var(--color-*)。
+ */
 
 .doc-view {
   overflow: auto;
@@ -15,10 +22,10 @@
     padding: 6px 12px;
     font-size: 12px;
     text-align: center;
-    color: #9a6700;
-    background: color-mix(in srgb, #f0c36c 22%, transparent);
-    border: 1px solid color-mix(in srgb, #f0c36c 45%, transparent);
-    border-radius: 4px;
+    color: var(--color-warning);
+    background: var(--color-warning-soft);
+    border: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent);
+    border-radius: var(--radius-sm);
   }
 
   &__page {
@@ -26,14 +33,14 @@
     margin: 0 auto;
     background: #fff;
     box-shadow: var(--shadow-card, 0 1px 4px rgba(0, 0, 0, 0.12));
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
     padding: 36px 48px;
   }
 
   &__para {
     margin: 0 0 10px;
     line-height: 1.7;
-    color: var(--text-primary, #1a1a1a);
+    color: var(--color-text);
     word-break: break-word;
 
     &:last-child {
@@ -54,6 +61,6 @@
     margin: 12px auto 0;
     text-align: center;
     font-size: 12px;
-    color: var(--text-secondary, #888);
+    color: var(--color-muted);
   }
 }

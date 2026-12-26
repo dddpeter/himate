@@ -3,6 +3,7 @@
  * 【2026-12-17 师兄定案】表格固定浅色纸面（Excel 观感），不随主题变深——
  * 本组件是「组件样式不硬编码颜色」约定的例外，色板刻意固定：
  * 暗色主题的浅字/浅边框令牌在浅底上不可见，故文字边框一并固定深色系。
+ * 例外依据见 docs/DESIGN.md §0 红线 3。
  * 历史坑：前身误用不存在的 --border-color/--text-secondary 变量名，全走 fallback；
  * 2026-12-17 曾改为 --color-codeblock-bg 深底被师兄否决（"不要深色"）。
  */
@@ -27,7 +28,7 @@
   &__sheetbtn {
     padding: 3px 10px;
     border: 1px solid transparent;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
     color: #888;
     cursor: pointer;
@@ -88,7 +89,7 @@
     right: 12px;
     bottom: 12px;
     padding: 4px 10px;
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: #24292f;
     color: #fff;
     font-size: 12px;

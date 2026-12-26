@@ -26,7 +26,7 @@
   line-height: 1.5;
   white-space: nowrap;
   cursor: pointer;
-  transition: color 0.15s, background 0.15s;
+  transition: color 0.16s, background 0.16s;
 }
 
 .input-area__quick-chip:hover {
@@ -70,7 +70,7 @@
   width: 28px;
   height: 28px;
   object-fit: cover;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   flex-shrink: 0;
 }
 
@@ -132,7 +132,7 @@
   padding: 6px var(--space-2) 10px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   /* 浮起三层叠加（2026-12-22 加强）：
      ① 顶部内高光——亮面在上的物理暗示，卡片边缘「立」起来
      ② 近距实影——贴边 2px，给卡片一个明确的底
@@ -142,7 +142,7 @@
     inset 0 1px 0 color-mix(in oklab, white 7%, transparent),
     0 2px 6px -2px var(--shadow-scrim),
     0 10px 30px -12px var(--shadow-scrim);
-  transition: border-color 0.15s, box-shadow 0.2s;
+  transition: border-color 0.16s, box-shadow 0.2s;
 }
 
 .input-area__box:focus-within {
@@ -223,10 +223,10 @@
   width: 34px;
   height: 34px;
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--color-surface-2);
   color: var(--color-icon);
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
+  transition: background 0.16s, color 0.16s, border-color 0.16s;
 }
 
 .input-area__tool-btn:hover:not(:disabled) {
@@ -247,12 +247,12 @@
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--grad-accent);
   color: var(--color-on-primary);
   flex-shrink: 0;
   box-shadow: 0 2px 14px color-mix(in srgb, var(--color-primary) 35%, transparent);
-  transition: filter 0.15s, transform 0.1s, box-shadow 0.2s;
+  transition: filter 0.16s, transform 0.12s, box-shadow 0.2s;
 }
 
 .input-area__send:hover:not(:disabled) {
@@ -274,7 +274,7 @@
 .input-area__send--stop {
   background: color-mix(in oklab, var(--color-success) 80%, #000);
   /* 与黑混过的深底：白字仍是对的那个（不跟 --color-on-primary 走） */
-  color: #fff;
+  color: var(--color-on-success);
   box-shadow: 0 2px 14px color-mix(in srgb, var(--color-success) 30%, transparent);
 }
 
@@ -286,7 +286,7 @@
 /* 插话模式（生成中且有输入）：琥珀色提示"发送即插话不打断"，与发送/停止区分 */
 .input-area__send--steer {
   background: color-mix(in oklab, var(--color-warning) 85%, #000);
-  color: #fff;
+  color: var(--color-on-warning);
   box-shadow: 0 2px 14px color-mix(in srgb, var(--color-warning) 28%, transparent);
 }
 
@@ -325,7 +325,7 @@
   /* 半透明底：surface 六成 + 其余透出输入区底纹，不抢输入框的视觉分量 */
   background: color-mix(in srgb, var(--color-surface) 60%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-warning) 25%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   white-space: nowrap;
   overflow: hidden;
   animation: watching-in 0.18s ease-out;
@@ -380,8 +380,8 @@
   position: relative;
   width: 10px;
   height: 10px;
-  background: #fff;
-  border-radius: 2px;
+  background: var(--color-on-success);
+  border-radius: var(--radius-sm);
 }
 
 .input-area__stop-square::after {
@@ -458,7 +458,7 @@
   color: var(--color-text-secondary);
   background: color-mix(in oklab, var(--color-warning) 12%, transparent);
   border: 1px solid color-mix(in oklab, var(--color-warning) 35%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 .input-area__notice button {
   border: none;
@@ -486,7 +486,7 @@
 .input-area__send {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 
 .input-area__tool-btn svg,
@@ -542,7 +542,7 @@
   font-size: inherit; /* 跟随工具栏基准，与模型选择器/上下文环同号 */
   padding: 0 24px 0 11px;
   cursor: pointer;
-  transition: background-color 0.15s, border-color 0.15s, color 0.15s;
+  transition: background-color 0.16s, border-color 0.16s, color 0.16s;
 }
 
 .input-area__effort:hover {
@@ -576,7 +576,7 @@
   white-space: nowrap;
   color: var(--color-faint);
   padding: 2px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--color-border);
   background: var(--color-surface-2);
   cursor: default;
@@ -629,7 +629,7 @@
 .input-area__send {
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
 }
 
 .input-area__send svg {
@@ -642,7 +642,7 @@
 /* 高度过渡：增高/回落/清空都走缓出曲线；reduced-motion 用户直接跳变。
    增长脚本同帧内 height:auto→px 不产生中间绘制，过渡始终从上一渲染高度出发 */
 .input-area__textarea {
-  transition: height 0.16s cubic-bezier(0.25, 1, 0.5, 1);
+  transition: height 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -745,13 +745,13 @@
   gap: 7px;
   padding: 2px 10px 2px 3px;
   border: 1px solid color-mix(in srgb, var(--color-warning) 32%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-warning) 9%, transparent);
   font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--color-text);
   cursor: pointer;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 .input-area__skill-stack:hover {
@@ -824,12 +824,12 @@
   gap: 6px;
   padding: 3px 6px 3px 4px;
   border: 1px solid color-mix(in srgb, var(--color-warning) 32%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-warning) 9%, transparent);
   font-size: var(--text-xs);
   line-height: 1.5;
   color: var(--color-text);
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 /* 图标底座：lucide zap 闪电 SVG（fill=none stroke=currentColor）居中承载，
@@ -865,11 +865,11 @@
   border-radius: 50%;
   background: transparent;
   cursor: pointer;
-  font-size: 10px;
+  font-size: var(--text-xs);
   color: var(--color-faint);
   padding: 0;
   line-height: 1;
-  transition: color 0.15s ease, background 0.15s ease;
+  transition: color 0.16s ease, background 0.16s ease;
 }
 
 .input-area__skill-chip button:hover {
@@ -890,9 +890,9 @@
   min-width: 16px;
   height: 16px;
   padding: 0 4px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--color-warning);
-  color: #fff;
+  color: var(--color-on-warning);
   font-size: var(--text-xs);
   line-height: 16px;
   text-align: center;
@@ -906,7 +906,7 @@
   max-height: 260px;
   overflow-y: auto;
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--color-surface);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   padding: 4px;
@@ -923,7 +923,7 @@
 .input-area__skill-search input {
   width: 100%;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 5px 26px 5px 9px;
   font-size: var(--text-sm);
   color: var(--color-text);
@@ -960,7 +960,7 @@
   background: none;
   cursor: pointer;
   padding: 7px 8px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   text-align: left;
   font-size: var(--text-sm);
   color: var(--color-text);
@@ -985,7 +985,7 @@
   margin: 0 18px 10px;
   padding: 6px 8px;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--color-surface-2);
 }
 .input-area__skill-search--drawer input { border: none; background: none; padding: 0 26px 0 2px; }
@@ -995,8 +995,8 @@
 
 /* 对话模式选择器：非 craft 档高亮提示当前处于受限模式 */
 .input-area__effort--mode {
-  color: var(--color-warning, #d9a441);
-  border-color: var(--color-warning, #d9a441);
+  color: var(--color-warning);
+  border-color: var(--color-warning);
 }
 
 /* 斜杠命令菜单：浮在输入卡片上方 */
@@ -1009,7 +1009,7 @@
   overflow-y: auto;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 8px 24px rgb(0 0 0 / 25%);
   z-index: 30;
   padding: 4px;
@@ -1024,7 +1024,7 @@
   padding: 7px 10px;
   border: none;
   background: none;
-  border-radius: 7px;
+  border-radius: var(--radius);
   cursor: pointer;
   text-align: left;
   color: var(--color-text);
@@ -1038,7 +1038,7 @@
 }
 .input-area__slash-cmd {
   font-family: var(--font-mono, monospace);
-  color: var(--color-primary, #4a7dff);
+  color: var(--color-primary);
 }
 .input-area__slash-label {
   font-weight: 500;

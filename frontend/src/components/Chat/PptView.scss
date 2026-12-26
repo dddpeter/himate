@@ -2,6 +2,13 @@
  * PPT 渲染器样式：幻灯片页框 + 文本框坐标布局。
  * 文本框按 POI 锚点百分比定位，字号由 JS 按页高折算，颜色/粗体内联。
  */
+/**
+ * 【设计例外 · 固定浅色纸面】
+ * 本组件是「组件样式不硬编码颜色」约定的例外（docs/DESIGN.md §0 红线 3）：
+ * 文档预览刻意保持 Word/Excel 的纸面观感，刻意不随主题变深——暗色主题的浅字
+ * 令牌在浅底上不可见，故文字与边框一并固定深色系。
+ * 新增样式请沿用本文件既有色板，不要混入 var(--color-*)。
+ */
 
 .ppt-view {
   display: flex;
@@ -13,9 +20,9 @@
     padding: 6px 12px;
     font-size: 12px;
     text-align: center;
-    color: #9a6700;
-    background: color-mix(in srgb, #f0c36c 22%, transparent);
-    border-bottom: 1px solid color-mix(in srgb, #f0c36c 45%, transparent);
+    color: var(--color-warning);
+    background: var(--color-warning-soft);
+    border-bottom: 1px solid color-mix(in srgb, var(--color-warning) 45%, transparent);
     flex-shrink: 0;
   }
 
@@ -32,9 +39,9 @@
   &__navbtn {
     padding: 3px 12px;
     border: 1px solid var(--border-color, rgba(128, 128, 128, 0.3));
-    border-radius: 4px;
+    border-radius: var(--radius-sm);
     background: transparent;
-    color: var(--text-primary, #333);
+    color: var(--color-text);
     cursor: pointer;
     font-size: 12px;
 
@@ -50,7 +57,7 @@
 
   &__counter {
     font-size: 12px;
-    color: var(--text-secondary, #888);
+    color: var(--color-muted);
     font-variant-numeric: tabular-nums;
     min-width: 60px;
     text-align: center;
@@ -62,7 +69,7 @@
     margin: 16px auto;
     background: #fff;
     box-shadow: var(--shadow-card, 0 1px 4px rgba(0, 0, 0, 0.12));
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
     position: relative;
     /** 保持宽高比的同时限制最大尺寸，宽页不撑爆 dock */
     max-width: 100%;
@@ -89,7 +96,7 @@
   &__truncated {
     padding: 6px 12px;
     font-size: 12px;
-    color: var(--text-secondary, #888);
+    color: var(--color-muted);
     text-align: center;
   }
 }

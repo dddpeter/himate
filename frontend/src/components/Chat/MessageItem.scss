@@ -182,7 +182,7 @@
      气泡糊在窗口里；提亮后拉开层级（亮色主题白底几乎无影响，安全） */
   background: color-mix(in oklab, var(--color-user-bubble), color-mix(in oklab, white 6%, var(--color-surface)));
   border: 1px solid color-mix(in oklch, var(--color-triad-a) 46%, transparent);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 9px 14px;
   max-width: 78%;
   align-self: flex-start;
@@ -210,7 +210,7 @@
      再混 6% white 提亮一档（同用户气泡），暗色下与聊天区底拉开层级 */
   background: color-mix(in oklch, var(--color-triad-b) 7%, color-mix(in oklab, white 6%, var(--color-surface)));
   border: 1px solid color-mix(in oklch, var(--color-triad-b) 28%, transparent);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 9px 14px;
   white-space: normal;
   /* 浮起（2026-12-22 加强）：与用户气泡同一套四层投影，
@@ -246,7 +246,7 @@
   gap: 2px;
   pointer-events: none;
   opacity: 0;
-  transition: opacity 0.15s ease;
+  transition: opacity 0.16s ease;
 }
 /* 悬停整条消息（含气泡下方动作区自身）保持可见 */
 .message-item:hover .message-bubble__actions,
@@ -280,7 +280,7 @@
   opacity: 0.75;
   background: transparent;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
 }
 .message-bubble__action:hover {
@@ -337,7 +337,7 @@
   text-decoration: underline;
   text-decoration-color: color-mix(in srgb, var(--color-primary) 45%, transparent);
   text-underline-offset: 3px;
-  transition: text-decoration-color 0.15s, color 0.15s;
+  transition: text-decoration-color 0.16s, color 0.16s;
 }
 .message-text a:hover {
   color: color-mix(in srgb, var(--color-primary) 78%, var(--color-text));
@@ -374,7 +374,7 @@
   margin: 6px 0;
   padding: 4px 12px;
   border-left: 3px solid color-mix(in srgb, var(--color-primary) 42%, transparent);
-  border-radius: 0 6px 6px 0;
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
   background: color-mix(in srgb, var(--color-primary) 4%, transparent);
   color: var(--color-muted);
 }
@@ -415,7 +415,7 @@
   color: color-mix(in srgb, var(--color-primary) 68%, var(--color-text));
   background: color-mix(in srgb, var(--color-primary) 13%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-primary) 26%, var(--color-border-light));
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   padding: 1px 5px;
 }
 
@@ -450,11 +450,11 @@
   padding: 8px 12px;
   /* 文件卡片补色底：主题色 H+180° 淡染（10%），边框同源加深——与气泡三角对立色系呼应又区分 */
   border: 1px solid color-mix(in oklch, var(--color-complement) 28%, transparent);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: color-mix(in oklch, var(--color-complement) 10%, var(--color-surface));
   cursor: pointer;
   text-align: left;
-  transition: border-color 0.15s ease, background 0.15s ease;
+  transition: border-color 0.16s ease, background 0.16s ease;
 }
 
 .doc-artifacts__card:hover {
@@ -550,7 +550,7 @@
   color: var(--color-error);
   background: color-mix(in srgb, var(--color-error) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--color-error) 25%, transparent);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 6px 10px;
   align-self: flex-start;
 }
@@ -589,7 +589,7 @@
   margin-left: 8px;
   padding: 1px 10px;
   font-size: var(--text-xs);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, currentColor 14%, transparent);
   color: inherit;
   cursor: pointer;
@@ -622,7 +622,7 @@
   word-break: break-all;
   font-size: var(--text-xs);
   background: rgba(0, 0, 0, 0.06);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 /* 已重试标记：点重试后保留的失败气泡尾部小徽标（hover 出 data-tip 说明） */
@@ -635,7 +635,7 @@
   font-size: var(--text-xs);
   color: var(--text-dim, rgba(127, 127, 127, 0.9));
   background: rgba(127, 127, 127, 0.12);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   cursor: default;
   opacity: 0.85;
   width: fit-content;
@@ -653,7 +653,7 @@
   max-height: 340px;
   width: auto;
   height: auto;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   display: block;
   margin-top: 4px;
   border: 1px solid var(--color-border);
@@ -717,7 +717,7 @@
   gap: 10px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: 10px 14px;
   margin-top: 6px;
   max-width: 360px;
@@ -730,7 +730,7 @@
   align-items: center;
   justify-content: center;
   background: var(--color-primary-lighter);
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--color-primary);
 }
 
@@ -759,7 +759,7 @@
   background: color-mix(in srgb, var(--color-primary) 12%, transparent);
   border-radius: var(--radius-full);
   padding: 4px 12px;
-  transition: background 0.15s ease, box-shadow 0.15s ease;
+  transition: background 0.16s ease, box-shadow 0.16s ease;
 }
 
 .message-ppt-card__download:hover {
@@ -781,11 +781,11 @@
   align-items: center;
   gap: 4px;
   padding: 2px 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   font-size: var(--text-xs);
-  background: linear-gradient(135deg, rgba(255, 170, 60, 0.16), rgba(255, 140, 60, 0.10));
-  border: 1px solid rgba(224, 138, 30, 0.35);
-  color: #a8641a;
+  background: var(--color-warning-soft);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 35%, transparent);
+  color: var(--color-warning);
 }
 .message-item__skill-tag-icon {
   display: inline-flex;
@@ -820,7 +820,7 @@
   font-family: var(--font-mono);
   color: var(--color-primary);
   border: 1px solid color-mix(in srgb, var(--color-primary) 40%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 1px 6px;
   white-space: nowrap;
 }
@@ -829,9 +829,9 @@
    transition（PLAN-STOP-INTERJECT-QUEUE-UX C）：出箱时徽章摘除走淡出而非瞬删，避免列表跳动 */
 .message-item__queued {
   font-size: 1em;
-  color: var(--color-warning, #d97706);
-  border: 1px solid color-mix(in srgb, var(--color-warning, #d97706) 40%, transparent);
-  border-radius: 6px;
+  color: var(--color-warning);
+  border: 1px solid color-mix(in srgb, var(--color-warning) 40%, transparent);
+  border-radius: var(--radius-sm);
   padding: 1px 6px;
   white-space: nowrap;
   transition: opacity .15s ease;
@@ -853,7 +853,7 @@
 .diagram-block {
   margin: 6px 0;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--color-codeblock-bg);
   overflow: hidden;
 }
@@ -878,7 +878,7 @@
   color: var(--color-primary);
   background: none;
   border: 1px solid color-mix(in srgb, var(--color-primary) 35%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 1px 8px;
   cursor: pointer;
 }
@@ -917,7 +917,7 @@
 /* ---- markdown 代码块：语言标签 + 复制按钮工具条 ---- */
 .code-block {
   margin: 6px 0;
-  border-radius: 8px;
+  border-radius: var(--radius);
   overflow: hidden;
 }
 
@@ -925,7 +925,7 @@
 .message-text pre {
   background: var(--color-codeblock-bg);
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   padding: 10px 12px;
   overflow-x: auto;
 }
@@ -938,7 +938,7 @@
   background: color-mix(in srgb, var(--color-codeblock-bg) 88%, var(--color-border));
   border: 1px solid var(--color-border);
   border-bottom: none;
-  border-radius: 8px 8px 0 0;
+  border-radius: var(--radius) var(--radius) 0 0;
 }
 
 .code-block__lang {
@@ -954,7 +954,7 @@
   background: none;
   border: none;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   opacity: 0.75;
 }
@@ -973,7 +973,7 @@
   color: var(--color-faint);
   background: color-mix(in srgb, var(--color-faint) 10%, transparent);
   border: 1px dashed color-mix(in srgb, var(--color-faint) 45%, transparent);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 1px 6px;
   white-space: nowrap;
 }
@@ -996,10 +996,10 @@
   line-height: 1.5;
   color: var(--color-text-secondary);
   background: color-mix(in srgb, var(--color-primary) 6%, transparent);
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   padding: 4px 12px;
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  transition: color 0.16s ease, border-color 0.16s ease, background 0.16s ease;
 }
 
 .message-item__suggestion:hover {
@@ -1029,7 +1029,7 @@ button.message-item__file--link {
   background: transparent;
   font: inherit;
   color: var(--color-text-secondary);
-  transition: color 0.15s ease;
+  transition: color 0.16s ease;
 }
 
 button.message-item__file--link:hover {

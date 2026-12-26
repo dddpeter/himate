@@ -11,7 +11,7 @@
   background: color-mix(in oklab, var(--color-primary-lighter), var(--color-surface-2));
   /* 亮色主题虚线外框用 strong 档（0.18 太淡），暗色同普通边框观感不变 */
   border: 1px dashed var(--color-border-strong, var(--color-border));
-  border-radius: 8px;
+  border-radius: var(--radius);
   overflow: hidden;
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
   /* 浮起（2026-12-22 加强）：原单层 --shadow-card（0 2px 12px，亮色仅 0.05）几乎不可见。
@@ -66,7 +66,7 @@
   font-size: inherit;
   font-style: normal;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   background: color-mix(in srgb, var(--color-primary) 10%, var(--color-surface));
   color: var(--color-primary);
   white-space: nowrap;
@@ -119,7 +119,7 @@
 
 .turn-process__think {
   background: color-mix(in srgb, var(--color-primary) 5%, var(--color-surface));
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 
 .turn-process__think-head {
@@ -138,7 +138,7 @@
  *  border-left 这类装饰线），工具行状态区分靠右侧徽章文字与图标色 ===== */
 
 .turn-process__row {
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   /* 比旁白/思考块缩进一点（2026-12-18 师兄口径）：旁白是叙述主线顶格铺，
    * 工具行是旁白的从属动作，靠缩进体现层级 */
   padding-left: 14px;
@@ -239,7 +239,7 @@
 .turn-process__subagent-code {
   margin: 0;
   padding: 4px 6px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   background: var(--color-codeblock-bg);
   color: var(--color-codeblock-text, var(--color-text));
   font-family: var(--font-mono);
@@ -390,7 +390,7 @@
 .turn-process__row-status {
   font-size: inherit;
   padding: 1px 8px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   white-space: nowrap;
   flex-shrink: 0;
 }
@@ -558,7 +558,7 @@
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 8px 10px;
   margin: 0;
   max-height: 280px;
@@ -599,7 +599,7 @@
   gap: 8px;
   font-family: var(--font-mono);
   font-size: inherit;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   overflow: hidden;
 }
 

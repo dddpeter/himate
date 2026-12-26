@@ -47,7 +47,7 @@
   z-index: 5;
 }
 .file-dock__resizer:hover {
-  background: color-mix(in srgb, var(--color-primary, #4a7dff) 25%, transparent);
+  background: color-mix(in srgb, var(--color-primary) 25%, transparent);
 }
 
 .file-dock__inner {
@@ -97,7 +97,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   white-space: nowrap;
-  transition: background 0.12s ease, color 0.12s ease;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
 .file-dock__view-btn:hover {
@@ -147,7 +147,7 @@
   gap: 6px;
   max-width: 200px;
   padding: 6px 8px 6px 10px;
-  border-radius: 6px 6px 0 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0;
   font-size: var(--text-xs);
   color: var(--color-text-secondary);
   cursor: pointer;
@@ -155,7 +155,7 @@
   background: var(--color-primary-lighter);
   border: 1px solid transparent;
   border-bottom: none;
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.16s, color 0.16s;
 }
 
 .file-dock__tab:hover {
@@ -199,7 +199,7 @@
   font-size: var(--text-xs);
   color: var(--color-icon);
   cursor: pointer;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   line-height: 1;
 }
 .file-dock__tab-close:hover {
@@ -223,11 +223,11 @@
   height: 26px;
   border: none;
   background: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   color: var(--color-icon);
   cursor: pointer;
   font-size: var(--text-sm);
-  transition: background 0.12s, color 0.12s;
+  transition: background 0.16s, color 0.16s;
 }
 .file-dock__icon-btn:hover {
   background: var(--color-hover);

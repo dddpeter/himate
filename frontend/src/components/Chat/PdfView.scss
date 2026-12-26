@@ -2,6 +2,13 @@
  * PDF 渲染器样式：页面居中、页间留白、文本层透明可选复制。
  * 令牌引用全局主题（file-preview__loading/empty 由 FilePreview.scss 提供）。
  */
+/**
+ * 【设计例外 · 固定浅色纸面】
+ * 本组件是「组件样式不硬编码颜色」约定的例外（docs/DESIGN.md §0 红线 3）：
+ * 文档预览刻意保持 Word/Excel 的纸面观感，刻意不随主题变深——暗色主题的浅字
+ * 令牌在浅底上不可见，故文字与边框一并固定深色系。
+ * 新增样式请沿用本文件既有色板，不要混入 var(--color-*)。
+ */
 
 .pdf-view {
   /** 外层：状态层（loading/error）与画布容器分层，flex 纵向 */
@@ -29,14 +36,14 @@
     position: relative;
     box-shadow: var(--shadow-card, 0 1px 4px rgba(0, 0, 0, 0.12));
     background: #fff;
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
   }
 
   &__canvas {
     display: block;
     position: absolute;
     inset: 0;
-    border-radius: 2px;
+    border-radius: var(--radius-sm);
   }
 
   &__text-layer {

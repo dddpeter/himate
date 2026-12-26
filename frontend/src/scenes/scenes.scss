@@ -13,7 +13,7 @@
 .scene-card {
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: 12px 14px;
   max-width: 360px;
   margin: 6px 0;
@@ -132,12 +132,12 @@
   align-items: stretch;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background:
     linear-gradient(155deg, color-mix(in oklab, var(--warm-amber) 10%, transparent), transparent 70%),
     var(--warm-surface);
   border: 1px solid var(--warm-border);
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
 .scene-ticket:hover {
   border-color: color-mix(in oklab, var(--warm-amber) 58%, var(--color-border));
@@ -226,11 +226,11 @@
   cursor: pointer;
   font-size: var(--text-xs);
   font-weight: 600;
-  color: #fff;
+  color: var(--color-on-accent);
   background: var(--scene-accent);
   border-radius: var(--radius-full);
   padding: 6px 14px;
-  transition: filter 0.15s ease, transform 0.15s ease;
+  transition: filter 0.16s ease, transform 0.16s ease;
 }
 .scene-card__cta:hover {
   filter: brightness(1.1);
@@ -243,7 +243,7 @@
    琥珀→橙→珊瑚），暗亮主题均由同源令牌保证对比度；白字在暖橙渐变上可读 */
 .scene-panel__go-chat {
   align-self: center; /* 覆盖基类 flex-start：磁贴行内垂直居中 */
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   padding: 8px 14px;
   font-size: var(--text-sm);
   flex-shrink: 0;
@@ -285,7 +285,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 10px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: color-mix(in oklab, var(--color-surface-2) 70%, transparent);
 }
 .scene-panel__status-label {
@@ -312,11 +312,11 @@
   flex-direction: column;
   gap: 3px;
   padding: 9px 10px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: color-mix(in oklab, var(--tone) 6%, var(--color-surface-2));
   font-size: var(--text-xs);
   /* 区分靠 tone 混色底，悬停反馈改用底色加深 + 光晕，不再描边 */
-  transition: background-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition: background-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
 .scene-panel__record:hover {
   background: color-mix(in oklab, var(--tone) 14%, var(--color-surface-2));
@@ -445,7 +445,7 @@
   font-size: var(--text-sm);
   color: var(--color-text);
   outline: none;
-  transition: border-color 0.15s ease;
+  transition: border-color 0.16s ease;
 }
 .scene-center__search:focus {
   border-color: var(--color-primary);
@@ -472,14 +472,14 @@
   padding: 4px 12px;
   border-radius: var(--radius-full);
   cursor: pointer;
-  transition: color 0.15s ease, background-color 0.15s ease;
+  transition: color 0.16s ease, background-color 0.16s ease;
 }
 .scene-chip:hover {
   color: var(--color-text);
   background: color-mix(in srgb, var(--color-text) 12%, transparent);
 }
 .scene-chip.active {
-  color: #fff;
+  color: var(--color-on-accent);
   background: var(--scene-accent);
   font-weight: 600;
 }
@@ -500,9 +500,9 @@
   padding: 12px;
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
-  transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color 0.16s ease, transform 0.16s ease, box-shadow 0.16s ease;
 }
 .scene-tile:hover {
   border-color: var(--color-primary);
@@ -518,9 +518,9 @@
   justify-content: center;
   width: 34px;
   height: 34px;
-  border-radius: 9px;
+  border-radius: var(--radius);
   background: var(--scene-accent);
-  color: #fff;
+  color: var(--color-on-accent);
   flex-shrink: 0;
   overflow: hidden;
 }
@@ -560,7 +560,7 @@
   font-size: var(--text-sm);
   cursor: pointer;
   padding: 4px 8px 4px 0;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
 }
 .scene-center__back:hover {
   color: var(--color-primary);
@@ -578,7 +578,7 @@
 .scene-detail__icon {
   width: 42px;
   height: 42px;
-  border-radius: 11px;
+  border-radius: var(--radius-lg);
 }
 .scene-detail__name {
   font-size: var(--text-lg);
@@ -599,7 +599,7 @@
   justify-content: space-between;
   gap: 10px;
   padding: 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: var(--grad-accent-soft, color-mix(in oklab, var(--color-primary) 8%, var(--color-surface)));
 }
 .scene-hero__title {
@@ -625,7 +625,7 @@
   flex-direction: column;
   gap: 5px;
   padding: 10px 12px;
-  border-radius: 10px;
+  border-radius: var(--radius-lg);
   background: color-mix(in oklab, var(--color-surface-2) 70%, transparent);
 }
 /* 「今日领券」磁贴：一行内左右分布——左侧标签+状态，右侧「去聊天领券」主入口 */
@@ -690,7 +690,7 @@
   height: 36px;
   border-radius: var(--radius-sm);
   color: var(--color-text-secondary);
-  transition: background 0.15s;
+  transition: background 0.16s;
 }
 .scene-page__menu:hover {
   background: var(--color-hover);
@@ -734,7 +734,7 @@
   max-height: min(78vh, 720px);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
-  border-radius: 14px;
+  border-radius: var(--radius-xl);
   box-shadow: var(--shadow-lg);
   overflow: hidden;
   animation: scene-modal-pop 0.16s ease-out;
@@ -785,10 +785,10 @@
   flex-shrink: 0;
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--color-muted);
   font-size: var(--text-sm);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.16s, color 0.16s;
 }
 .scene-modal__close:hover {
   background: var(--color-hover);

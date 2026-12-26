@@ -12,7 +12,7 @@
   align-items: flex-start;
   padding: 10px;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
 }
 .settings-cron__row--off {
   opacity: 0.55;
@@ -29,18 +29,18 @@
 }
 .settings-cron__row-title code {
   font-size: var(--text-xs);
-  color: var(--color-primary, #4a7dff);
+  color: var(--color-primary);
 }
 .settings-cron__badge {
   font-size: var(--text-xs);
   padding: 1px 6px;
-  border-radius: 999px;
+  border-radius: var(--radius-full);
   border: 1px solid var(--color-border);
   color: var(--color-muted);
 }
 .settings-cron__badge--agent {
-  color: var(--color-warning, #d9a441);
-  border-color: var(--color-warning, #d9a441);
+  color: var(--color-warning);
+  border-color: var(--color-warning);
 }
 .settings-cron__row-sub {
   font-size: var(--text-xs);
@@ -65,7 +65,7 @@
   padding: 4px 10px;
   border: 1px solid var(--color-border);
   background: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--color-text);
 }
@@ -77,8 +77,8 @@
   cursor: default;
 }
 .settings-cron__danger:hover:not(:disabled) {
-  color: #e5484d;
-  border-color: #e5484d;
+  color: var(--color-error);
+  border-color: var(--color-error);
 }
 .settings-cron__form {
   display: flex;
@@ -104,7 +104,7 @@
 .settings-cron__edit select,
 .settings-cron__edit textarea {
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 6px 8px;
   background: var(--color-bg);
   color: var(--color-text);
@@ -123,7 +123,7 @@
   padding: 4px 12px;
   border: 1px solid var(--color-border);
   background: none;
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--color-text);
 }
@@ -145,7 +145,7 @@
 .settings-cron__form select,
 .settings-cron__form textarea {
   border: 1px solid var(--color-border);
-  border-radius: 6px;
+  border-radius: var(--radius-sm);
   padding: 6px 8px;
   background: var(--color-bg);
   color: var(--color-text);
@@ -159,9 +159,9 @@
   align-self: flex-start;
   padding: 7px 16px;
   border: none;
-  border-radius: 8px;
-  background: var(--color-primary, #4a7dff);
-  color: #fff;
+  border-radius: var(--radius);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
   cursor: pointer;
 }
 .settings-cron__form > button:disabled {

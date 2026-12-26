@@ -66,7 +66,7 @@
   height: 36px;
   border-radius: var(--radius-sm);
   color: var(--color-icon);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.16s, color 0.16s;
 }
 
 .chat-header__menu:hover {
@@ -177,7 +177,7 @@
   margin-left: auto;
   background: transparent;
   border: 1px solid var(--color-border);
-  border-radius: 8px;
+  border-radius: var(--radius);
   color: var(--color-text-secondary);
   font-size: var(--text-xs);
   padding: 4px 8px;
@@ -196,7 +196,7 @@
   height: 30px;
   /* 顶到最右的推手是 ThemePicker 的 margin-left:auto（主题/设置按钮组） */
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: transparent;
   color: var(--color-icon);
   cursor: pointer;

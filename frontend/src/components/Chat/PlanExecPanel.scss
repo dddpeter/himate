@@ -121,7 +121,7 @@
   color: var(--color-text);
   font-size: var(--text-xs);
   cursor: pointer;
-  transition: background 120ms ease;
+  transition: background 160ms ease;
 }
 
 /* 「稍后」：muted pill（对位 coworker「跳过」） */
@@ -149,7 +149,7 @@
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
-  transition: background 120ms ease, transform 120ms ease;
+  transition: background 160ms ease, transform 160ms ease;
 }
 
 .plan-exec-panel__btn--exec:hover {

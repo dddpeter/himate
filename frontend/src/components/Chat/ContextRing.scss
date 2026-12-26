@@ -58,7 +58,7 @@
   font-size: var(--text-xs);
   line-height: 1.7;
   padding: 7px 10px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: var(--color-surface);
   border: 1px solid var(--color-border);
   box-shadow: var(--shadow-lg, 0 8px 24px rgba(0, 0, 0, 0.18));

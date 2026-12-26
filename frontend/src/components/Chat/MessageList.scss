@@ -29,7 +29,7 @@
 .compaction-banner {
   margin: 8px 24px 0;
   padding: 8px 14px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   border: 1px solid var(--color-border);
   background: var(--color-surface);
   font-size: calc(var(--chat-font-size, 13.5px) * 0.9);
@@ -40,14 +40,14 @@
 }
 
 .compaction-banner--running {
-  border-color: var(--color-primary, #5865f2);
+  border-color: var(--color-primary);
 }
 
 .compaction-banner__dot {
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--color-primary, #5865f2);
+  background: var(--color-primary);
   animation: compactionPulse 1.2s ease-in-out infinite;
   flex-shrink: 0;
 }
@@ -74,7 +74,7 @@
   display: inline-flex;
   align-items: center;
   flex: none;
-  color: #3fb950;
+  color: var(--color-success);
 }
 
 /* 右下浮标组（sticky 兜底父容器滚动不裁剪——尾子节点 sticky 吸在滚动视口下缘内侧）：
@@ -96,7 +96,7 @@
   color: var(--color-text-secondary);
   cursor: pointer;
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
-  transition: color 0.15s ease, border-color 0.15s ease;
+  transition: color 0.16s ease, border-color 0.16s ease;
 }
 
 .message-list__back-turn {
@@ -175,7 +175,7 @@
   font-size: var(--text-xs);
   padding: 3px 8px;
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: border-color 0.16s;
 }
 .draft-owner__select:hover,
 .draft-owner__select:focus-visible {
@@ -186,7 +186,7 @@
   color: var(--color-muted);
 }
 .draft-owner__error {
-  color: var(--color-danger, #d1242f);
+  color: var(--color-error);
 }
 
 .empty-hint__tags {
