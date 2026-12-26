@@ -2236,7 +2236,7 @@ public class HiMateService {
                 registry.setFileConfirmNotifier(sessionId, null);
                 registry.setShellConfirmNotifier(sessionId, null);
                 registry.setPlanConfirmNotifier(sessionId, null);
-        hooks.setHookNotifier(sessionId, null);
+                hooks.setHookNotifier(sessionId, null);
                 confirmService.clearRoundGrant(sessionId);
                 registry.setStopCheck(sessionId, null);
                 notifyObserverFinal(sessionId, null, "INTERRUPTED", null);
@@ -2508,7 +2508,7 @@ public class HiMateService {
                     registry.setFileConfirmNotifier(sessionId, null);
                     registry.setShellConfirmNotifier(sessionId, null);
                     registry.setPlanConfirmNotifier(sessionId, null);
-        hooks.setHookNotifier(sessionId, null);
+                    hooks.setHookNotifier(sessionId, null);
                     confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);
                     // 回合模式快照用完即弃（幂等）：下回合开工会重新锁
