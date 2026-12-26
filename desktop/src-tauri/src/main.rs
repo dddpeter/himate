@@ -31,13 +31,34 @@ const PORT_PROBE_ATTEMPTS: u16 = 10;
 fn main() {
     // WebKitGTK 创建 webview 时读这些开关；必须早于 .build() 创建窗口。
     // main 开头单线程，set_var 无竞争；内置后 desktop 文件里的 env 前缀可删。
-    // 硬件加速：FORCE_COMPOSITING_MODE 强制走 GPU 合成（与 DISABLE_COMPOSITING_MODE
-    // 互斥，同设行为未定义）。DMABUF 渲染器已启用（2026-12-21 AMD 独显实测无黑屏）：
-    // 此前 DISABLE_DMABUF_RENDERER=1 会绕开零拷贝路径，回退 CPU 拷贝 + GL 上传，
-    // 表现为 GPU busy 常态 0% 而 WebKitWebProcess CPU 常驻 26%。
+    // 硬件加速定案（2026-12-26）：保持开启、不设用户开关、不可用时自动降级。
+    // - Windows（WebView2）/ macOS（WKWebView）无需设参：默认即硬件加速，
+    //   GPU 故障时引擎自动回退软件渲染。
+    // - Linux（WebKitGTK）：
+    //   · 有可用 DRM 渲染节点 → FORCE_COMPOSITING_MODE=1（GPU 合成 + DMABUF 零拷贝，
+    //     2026-12-21 AMD 独显实测无黑屏；切勿再设 DISABLE_DMABUF_RENDERER——它会绕开
+    //     零拷贝路径，表现为 GPU busy 常态 0%、WebKitWebProcess CPU 常驻 26%）；
+    //   · 无可用渲染节点（纯软 VM/无 GPU/无 video 组权限）→ 显式
+    //     DISABLE_COMPOSITING_MODE=1 降级软件渲染：FORCE=1 是"强制开"，GPU 不可用
+    //     时无定义行为（黑屏），必须切到显式降级分支。两变量互斥，同设行为未定义。
     #[cfg(target_os = "linux")]
     {
-        std::env::set_var("WEBKIT_FORCE_COMPOSITING_MODE", "1");
+        let gpu_ok = linux_render_node_available();
+        if gpu_ok {
+            // 先清对面：用户可能在 shell/profile 里手工设过 DISABLE 兜底，
+            // 两变量同设行为未定义（见上），必须互斥保证只留一支。
+            std::env::remove_var("WEBKIT_DISABLE_COMPOSITING_MODE");
+            std::env::set_var("WEBKIT_FORCE_COMPOSITING_MODE", "1");
+        } else {
+            std::env::remove_var("WEBKIT_FORCE_COMPOSITING_MODE");
+            std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+        }
+        // 分支选择落日志：黑屏排查第一步就是确认走的哪支
+        log_line(&format!(
+            "[desktop] 硬件加速: {}（renderD 探测={}）",
+            if gpu_ok { "开(FORCE_COMPOSITING)" } else { "降级(DISABLE_COMPOSITING)" },
+            gpu_ok
+        ));
     }
     // 开机自启项带 --minimized：静默启动驻留托盘（后端就绪后不 show，见 launch_backend）
     let minimized = std::env::args().any(|a| a == "--minimized");
@@ -347,6 +368,32 @@ fn launch_backend(app: &AppHandle, minimized: bool) -> Result<(), String> {
             Err(format!("后端未就绪（端口 {port}）"))
         }
     }
+}
+
+/// Linux 探测：是否存在当前用户可打开的 DRM 渲染节点（/dev/dri/renderD*）。
+/// 直接试 open 判定：节点缺失（纯软 VM/无 GPU）或无 video 组权限时
+/// 返回 false，调用方据此切到 DISABLE 分支。open 成功后立即 drop，
+/// 不留 fd。注意不能靠 stat 的 mode 位判断——renderD* 是 root 属主
+/// 0660，属主读位恒置 1，与"当前用户能否打开"无关。
+#[cfg(target_os = "linux")]
+fn linux_render_node_available() -> bool {
+    let dir = match std::fs::read_dir("/dev/dri") {
+        Ok(d) => d,
+        Err(_) => return false, // 目录不存在 = 无 DRM 设备
+    };
+    for entry in dir.flatten() {
+        let name = entry.file_name();
+        if name.to_string_lossy().starts_with("renderD") {
+            let path = entry.path();
+            let fd = match std::fs::OpenOptions::new().read(true).open(&path) {
+                Ok(f) => f,
+                Err(_) => continue, // 打不开（无权限）试下一个
+            };
+            drop(fd);
+            return true;
+        }
+    }
+    false
 }
 
 /// tauri 的 resource_dir 在 Windows 返回 verbatim 路径（\\?\C:\...）：
