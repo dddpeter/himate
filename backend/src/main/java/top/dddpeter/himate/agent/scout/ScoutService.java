@@ -354,12 +354,13 @@ public class ScoutService {
             return new ScoutRun(null, task, "rejected", null, 0, modeDenial, null);
         }
         int limit = writableLimit();
-        if (writableRunning.get() >= limit) {
+        // 并发闸用 CAS 循环占位（ROADMAP 项 5 附带发现项）：先读后加非原子，
+        // 同轮并发派发会多放进一两路，超出配置的上限。
+        if (!acquireWritableSlot(limit)) {
             return new ScoutRun(null, task, "rejected", null, 0,
                     "可写子代理并发已达上限 " + limit + "，请等待在途任务完成或合并任务后再派发", null);
         }
         String workerId = WORKER_MEMORY_ID_PREFIX + UUID.randomUUID();
-        writableRunning.incrementAndGet();
         long start = System.currentTimeMillis();
         // 事件桥在此建：终态事件要在收尾时发，得拿得到引用
         var bridge = bridgeFactory == null ? null
@@ -407,6 +408,27 @@ public class ScoutService {
     /** 可写档并发上限（db 可配，默认 3）。 */
     int writableLimit() {
         return tuningSettings.workerMaxConcurrentOrDefault();
+    }
+
+    /**
+     * 原子占一个可写并发位（CAS 循环）：在途数 < limit 才占位成功。
+     * 先读后加非原子——同轮并发派发会多放进一两路，突破配置上限。
+     */
+    private boolean acquireWritableSlot(int limit) {
+        while (true) {
+            int current = writableRunning.get();
+            if (current >= limit) {
+                return false;
+            }
+            if (writableRunning.compareAndSet(current, current + 1)) {
+                return true;
+            }
+        }
+    }
+
+    /** 占位判定（包内可见供单测）：与派发路径同一 CAS 实现。 */
+    boolean acquireWritableSlotForTest(int limit) {
+        return acquireWritableSlot(limit);
     }
 
     /** 可写档单路超时秒（db 可配，默认 500）。 */
