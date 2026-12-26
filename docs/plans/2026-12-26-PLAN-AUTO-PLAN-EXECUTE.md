@@ -1,8 +1,30 @@
 # PLAN-AUTO-PLAN-EXECUTE：吸收 deepseek-harness 四项机制，让复杂任务自动「先规划、再执行、做完才停」
 
-> 2026-12-26 定稿，待评审。来源：对 D:\code\deepseek-harness（dsh，DeepSeek 开源 TS agent harness，8160 个 TS 文件）的调研——长任务容错核到代码行级，plan / todo / 子代理读了子系统文档、包 README 与默认配置（`packages/bundle/base/cordis.patch.yml`）。
+> 2026-12-26 定稿并实施（阶段 1–4 已入库，出入见下方「实施记录」）。来源：对 D:\code\deepseek-harness（dsh，DeepSeek 开源 TS agent harness，8160 个 TS 文件）的调研——长任务容错核到代码行级，plan / todo / 子代理读了子系统文档、包 README 与默认配置（`packages/bundle/base/cordis.patch.yml`）。
 > 目标：himate 的零件（plan 档、子代理、todo、自动续跑、重试、熔断）都已具备，缺的是把它们自动串起来的编排层——「判定该不该先规划 → 交计划 → 清单落库 → 按计划执行 → 做完才停」。本 plan 补这一层，每项独立可回滚，不动 langchain4j 工具循环。
 > 体例沿用 PLAN-AGENTSCOPE-BORROW；调研结论存在记忆 `deepseek-harness-reference`。
+
+## 实施记录（2026-12-26，阶段 1–4 已入库；T7 / T8 未做）
+
+下文各节是动手前的设计；实际落地有以下出入，**以本节为准**。
+
+| 项 | 设计原文 | 实际落地 | 原因 |
+|---|---|---|---|
+| T2 校验门槛 | 正文 ≥200 字 | ≥60 字即可提交；≥200 字才存档到 `docs/plans` | 误判进规划的琐碎任务要能交一份简短计划脱身，不该为凑字数注水 |
+| T3 落库入口 | 经 `TodoTools.seedFromPlan`（复用 parse 校验） | `PlanSubmitTools.seedChecklist` 直接构造条目调 `TodoStore.replace` | 清单出自服务端解析而非模型 JSON，无需再过模型的宽容解析层 |
+| T4 受阻出口 | 「改写该项说明原因」 | 条目内容以 `[受阻]` 开头（或删除）即视为已处置，不计入未完成 | 只改写说明而状态仍是待办时，闸门会一直判未完成、空转到达上限；需要一个机械可判的出口 |
+| T4 前端上限 | `TODOS_PENDING` 上限同 5 段 | 沿用 20 段硬上限；5 段上限由后端把关 | 前端本地段号是各错误码共用的计数，压到 5 会误拦后端的合法续跑 |
+| T4 停手后 | 未约定 | 停手时保留执行阶段并记 `resume_blocker`；清单全部完成才回到 auto | 用户发「继续」时仍按执行计划走 |
+| T5 委派指引 | 「同一条回复里一起启动」 | 只说同批派发、不承诺并行 | LangChain4j 1.18 流式链路未配工具执行器时工具调用顺序执行，HiMate 未配；真正的并行属 T7 |
+| T6 `Retry-After` | 截获非 2xx 响应头并取用 | **未做** | 见下方核验项 1 |
+| T6 事件 | `sendProcess("llm-retry", …)` | `notice` 事件 `type=llm_retry`，前端复用压缩横幅与顶栏状态字 | 不新造组件与样式，全部主题通用 |
+| 设置项 | 仅列了 3 个开关 | 7 项全部接入设置 → 运行环境 → Agent 参数 | 只能手改数据库的开关对用户不可达 |
+
+新增设置项（db 键，括号内为默认值）：`agent.plan.auto-plan-first`（开）、`agent.plan.require-approval`（关）、`agent.plan.completion-gate`（开）、`agent.plan.gate-max-continuations`（5）、`agent.todo.max-in-progress`（4）、`agent.llm.transient-retries`（4）、`agent.llm.backoff-max-ms`（30000）。
+
+未做的验证：界面未实机走查（设置页新分组、重试提示横幅）；规则判定阈值未用真实历史消息回放校准（核验项 4）；「闸门续跑 → 清单清空」的端到端链路未在运行实例上跑过。
+
+实施中顺带修掉的两处陈旧测试（生产代码早已变更、用例一直必红，与本 plan 无关）：`PlanArchiveServiceTest` 桩的是 `modeOf` 而生产读 `turnModeOf`；`LlmStreamCancellationTest` 断言未归属链路原样透传，而 `aa94fb1` 起已包一层归因监听。
 
 ## 实施前评审（2026-12-26，对 himate 真实代码核验）
 
@@ -150,12 +172,12 @@ dsh 的长任务设计 = 分层设防、每层有上限（请求重试 5 次封�
 - **T7 非阻塞子代理**：委派后立即返回，完成后经插话队列或后端续跑唤醒主线程。单出 plan，前置是阶段 2 的闸门与自定义续跑消息通道。
 - **T8 todo 过时提醒**：当前批有未完成项且距上次 `todoWrite` 超过 N 个工具轮时注入一次提醒（dsh 默认关、64 步）。阶段 1 上线后按实际需要决定。
 
-## 核验项（动手前确认）
+## 核验项结论（2026-12-26 已核）
 
-1. `LlmResponseHeaders.capture` 的响应头回调对非 2xx 响应是否也触发（决定 T6 能否读 `Retry-After`）。
-2. SelfHealing 在出错时取当前会话归属的通道（`LlmStreamCancellation` 已用于 `dropStaleSession`，确认能否拿到会话 id）。
-3. `auto-resume` 的实际默认值：`AgentTuningSettings` 的 `@Value` 写 true，`application.yml` 写 false，以 yml 为准；闸门用自己的开关，不叠在它上面。
-4. 规则阈值用真实历史消息回放校准，重点看误判率。
+1. **非 2xx 响应头拿不到 → `Retry-After` 未做。** 反编译 `langchain4j-http-client-jdk` 1.18.0 确认：`JdkHttpClient` 在非 2xx 时直接 `new HttpException(statusCode, body)` 并调 `onError`，不触发 `onOpen`，异常对象也不带响应头；`StopCapableHttpClient` 的响应头捕获点（同步 `execute` 的返回值、流式的 `onOpen`）都只在 2xx 路径上。要拿到它，得在 JDK 客户端那一层再包一份 `java.net.http.HttpClient`（纯委托约 150 行，且只覆盖默认 JDK 链路、不覆盖 HQAI 链路）——改动面是所有 LLM 调用共用的传输层，本期不做。日后若要做，从 `StopCapableHttpClientBuilder` 的 JDK `HttpClient.Builder` 包装入手。
+2. **SelfHealing 能拿到会话归属（已落地）。** `SelfHealingStreamingChatModel.chat` 入口与 transformer 的 `armCurrent` 同线程顺序执行，此刻归属已置位、尚未被 HttpClient 入口消费；新增 `LlmStreamCancellation.peekArmed()`（只读不消费）在此处取会话 id，存入 handler 供重试时推事件。
+3. **`auto-resume` 默认 false**（`application.yml` 的 `AGENT_TOOL_AUTO_RESUME`），闸门另用 `agent.plan.completion-gate`，互不叠加。
+4. **规则阈值未校准**（未做）：需用真实历史消息回放看误判率，见上方「未做的验证」。
 
 ## 验证闭环
 
@@ -179,7 +201,7 @@ dsh 的长任务设计 = 分层设防、每层有上限（请求重试 5 次封�
 5. **进行中上限放宽**：任务轨会同时出现多条进行中，默认 4，文案引导每路委派一条。
 6. **构造器参数**：`AssistantRegistry` / `HiMateService` 构造器参数已很多，新服务与工具一律字段注入（同 scoutTools），别加构造参数破坏测试构造点。
 7. **并行开发**：动手前后 `git status`，只提交自己 diff。当前工作区有另一会话的前端样式改动，本 plan 的前端改动只动 `useSSE.ts` 与一处提示行。
-8. **回滚**：五个阶段各自独立 commit，单 revert 即回。
+8. **回滚**：各阶段各自独立 commit，单 revert 即回（实际提交数多于阶段数：陈旧测试修复与设置页接入各自单独成提交）。
 
 ## 来源索引（复查用）
 
