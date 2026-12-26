@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.sql.Driver;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -184,11 +185,13 @@ class ShellToolsTest {
     @Test
     void 危险命令有会话时未回执按拒绝处理() throws Exception {
         // 带会话：登记确认后没人回执，props 里 2s 超时 → 按拒绝返回，命令不执行
-        ShellTools t = tools(props(true, "auto"));
-        String out = t.executeCommand("rm -rf /", 5, null, "sess-timeout");
+        ShellProperties p = props(true, "auto");
+        p.setBlockedPatterns(List.of("(?i)himate-guard-probe"));
+        ShellTools t = tools(p);
+        String out = t.executeCommand("echo himate-guard-probe", 5, null, "sess-timeout");
         assertTrue(out.contains("用户未确认"), "未回执应按拒绝处理: " + out);
         assertFalse(out.contains("exitCode"), "未确认不应真的执行");
-        var items = new ShellHistoryStore(jdbc(), props(true, "auto")).recent(10);
+        var items = new ShellHistoryStore(jdbc(), p).recent(10);
         assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("危险命令未确认")),
                 "未确认要留痕: " + items);
     }
@@ -196,13 +199,13 @@ class ShellToolsTest {
     @Test
     void 危险命令确认后执行并留痕() throws Exception {
         ShellProperties p = props(true, "auto");
+        p.setBlockedPatterns(List.of("(?i)himate-guard-probe"));
         ShellConfirmService confirmService = new ShellConfirmService(null);
         ShellTools t = new ShellTools(p, new ShellGuard(p), confirmService, settings(p),
                 new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
                 new top.dddpeter.himate.service.StopSignalRegistry());
-        // sudo 在黑名单（需要提权）；机器无 sudo 时 shell 也返回 exitCode（127），断言依然成立
         java.util.concurrent.Future<String> fut = java.util.concurrent.CompletableFuture.supplyAsync(
-                () -> t.executeCommand("sudo --version", 8, null, "sess-approve"));
+                () -> t.executeCommand("echo himate-guard-probe", 8, null, "sess-approve"));
         String id = null;
         for (int i = 0; i < 60 && id == null; i++) {
             var pend = confirmService.pending();
@@ -226,12 +229,13 @@ class ShellToolsTest {
     void 危险命令用户显式拒绝后不执行并留痕() throws Exception {
         // 主 UX 路径（点「拒绝」而非等超时）：settle(false) → await false → 拒绝文案 + 留痕 + 未执行
         ShellProperties p = props(true, "auto");
+        p.setBlockedPatterns(List.of("(?i)himate-guard-probe"));
         ShellConfirmService confirmService = new ShellConfirmService(null);
         ShellTools t = new ShellTools(p, new ShellGuard(p), confirmService, settings(p),
                 new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
                 new top.dddpeter.himate.service.StopSignalRegistry());
         java.util.concurrent.Future<String> fut = java.util.concurrent.CompletableFuture.supplyAsync(
-                () -> t.executeCommand("rm -rf /", 8, null, "sess-deny"));
+                () -> t.executeCommand("echo himate-guard-probe", 8, null, "sess-deny"));
         String id = null;
         for (int i = 0; i < 60 && id == null; i++) {
             var pend = confirmService.pending();
@@ -495,10 +499,64 @@ class ShellToolsTest {
     @Test
     void 后台命令拒绝危险命令并引导同步路径() throws Exception {
         ShellProperties p = props(true, "auto");
+        p.setBlockedPatterns(List.of("(?i)himate-guard-probe"));
         ShellTools t = tools(p);
-        String result = t.executeCommandBackground("mkfs.ext4 /dev/sda", 1, null, null, null);
-        assertTrue(result.contains("不支持后台执行"), "危险命令应被拒：" + result);
+        String result = t.executeCommandBackground("echo himate-guard-probe", 1, null, null, null);
+        assertTrue(result.contains("不支持后台执行"), "guarded 应被拒：" + result);
         assertTrue(result.contains("executeCommand"), "应引导同步路径：" + result);
+    }
+
+    @Test
+    void 后台命令对fatal硬拒且不引导同步路径() throws Exception {
+        ShellTools t = tools(props(true, "auto"));
+        String result = t.executeCommandBackground("rm -rf /", 1, null, null, null);
+        assertTrue(result.contains("不提供放行通道"), "fatal 应硬拒：" + result);
+        assertFalse(result.contains("请改用 executeCommand"), "fatal 不应引导同步确认路径：" + result);
+    }
+
+    // ==================== fatal 硬拒 ====================
+
+    @Test
+    void fatal硬拒不登记确认项且留痕() throws Exception {
+        ShellProperties p = props(true, "auto");
+        p.setFatalPatterns(List.of("(?i)himate-fatal-probe"));
+        ShellConfirmService confirmService = new ShellConfirmService(null);
+        ShellTools t = new ShellTools(p, new ShellGuard(p), confirmService, settings(p),
+                new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
+                new top.dddpeter.himate.service.StopSignalRegistry());
+        String out = t.executeCommand("echo himate-fatal-probe", 5, null, "sess-fatal");
+        assertTrue(out.contains("不提供放行通道"), "应硬拒: " + out);
+        assertFalse(out.contains("exitCode"), "硬拒不应执行");
+        assertTrue(confirmService.pending().isEmpty(), "硬拒不登记确认项: " + confirmService.pending());
+        var items = new ShellHistoryStore(jdbc(), p).recent(10);
+        assertTrue(items.stream().anyMatch(m -> String.valueOf(m.get("summary")).contains("已拦截（不可放行）")),
+                "硬拒要留痕: " + items);
+    }
+
+    @Test
+    void 本轮全部放行通行证对fatal无效() throws Exception {
+        ShellProperties p = props(true, "auto");
+        p.setFatalPatterns(List.of("(?i)himate-fatal-probe"));
+        ShellConfirmService confirmService = new ShellConfirmService(null);
+        ShellTools t = new ShellTools(p, new ShellGuard(p), confirmService, settings(p),
+                new ShellHistoryStore(jdbc(), p), new SubprocessEnv(), null,
+                new top.dddpeter.himate.service.StopSignalRegistry());
+        // 通行证只能经「本轮全部放行」回执发放：先登记一条确认项再 settleWithRound
+        String seed = confirmService.request("sess-pass", "echo seed", "seed", "shell");
+        assertTrue(confirmService.settleWithRound(seed), "应成功发放通行证");
+        assertTrue(confirmService.roundAllowAll("sess-pass"));
+        String out = t.executeCommand("echo himate-fatal-probe", 5, null, "sess-pass");
+        assertTrue(out.contains("不提供放行通道"), "通行证不能放行 fatal: " + out);
+    }
+
+    @Test
+    void fatalHardBlock关闭时退回弹卡() throws Exception {
+        ShellProperties p = props(true, "auto");
+        p.setFatalPatterns(List.of("(?i)himate-fatal-probe"));
+        p.setFatalHardBlock(false);
+        ShellTools t = tools(p);
+        String out = t.executeCommand("echo himate-fatal-probe", 5, null, "sess-escape");
+        assertTrue(out.contains("用户未确认"), "逃生阀打开时 fatal 退回弹卡: " + out);
     }
 
     @Test

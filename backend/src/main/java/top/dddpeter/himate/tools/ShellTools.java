@@ -167,7 +167,8 @@ public class ShellTools {
             + "工作目录默认是应用数据目录（会话归属项目时为项目的工作目录），可用 cwd 参数指定"
             + "（但必须落在管理界面允许的目录内，默认允许 ~/.himate、用户目录与各项目目录）；"
             + "普通命令直接执行；真正危险的命令（删除/格式化/关机等）会请求用户确认，"
-            + "被拒绝或超时后不要原样重试，换一种方案。")
+            + "被拒绝或超时后不要原样重试，换一种方案；"
+            + "破坏范围为根目录/整盘/家目录的命令会被直接拒绝，不存在放行通道，不要原样重试或换写法绕过。")
     public String executeCommand(@P("要执行的完整 shell 命令") String command,
                                  @P(value = "超时秒数，可省略；服务端会钳制到上限", required = false) Integer timeoutSeconds,
                                  @P(value = "工作目录（绝对路径，可省略）；必须在允许目录内", required = false) String cwd,
@@ -200,7 +201,15 @@ public class ShellTools {
         }
         ShellGuard.Verdict verdict = guard.check(command);
         if (!verdict.allowed()) {
-            // 真正危险命令不硬拒：登记确认→推卡→等人回执（个人代理拍板：权限开放，危险面留人）。
+            // FATAL：破坏范围不可逆，硬拒——不登记确认项、不推卡、不落审批记录
+            if (!verdict.overridable() && properties.isFatalHardBlock()) {
+                log.warn("不可放行的命令已拒绝: reason={} command={}", verdict.reason(), command);
+                history.append(command, mode, -1, 0, false, "已拦截（不可放行）：" + verdict.reason());
+                return "命令已被安全策略拒绝（" + verdict.reason() + "）：" + command
+                        + "。该操作破坏范围不可逆，不提供放行通道。"
+                        + "请改用范围更小的等价方案（如指定具体子目录/文件）。";
+            }
+            // GUARDED：登记确认→推卡→等人回执（个人代理拍板：权限开放，危险面留人）。
             // 无会话上下文（同步重载等内部调用）没人能回执，保留硬拒。
             if (sessionId == null) {
                 log.warn("危险命令无会话上下文直接拒绝: reason={} command={}", verdict.reason(), command);
@@ -292,9 +301,15 @@ public class ShellTools {
             return e.getMessage();
         }
         // 危险命令不走后台：确认链路是同步的（推卡→等人回执），后台化会让确认卡与执行脱节。
-        // 直接拒绝并引导用 executeCommand（同步路径有完整确认流程）。
+        // FATAL 直接硬拒（不存在放行通道）；GUARDED 拒绝并引导用 executeCommand 走人工确认。
         ShellGuard.Verdict verdict = guard.check(command);
         if (!verdict.allowed()) {
+            if (!verdict.overridable() && properties.isFatalHardBlock()) {
+                history.append(command, mode, -1, 0, false, "已拦截（不可放行，后台）：" + verdict.reason());
+                return "命令已被安全策略拒绝（" + verdict.reason() + "）：" + command
+                        + "。该操作破坏范围不可逆，不提供放行通道。"
+                        + "请改用范围更小的等价方案（如指定具体子目录/文件）。";
+            }
             history.append(command, mode, -1, 0, false, "后台执行拒绝危险命令：" + verdict.reason());
             return "危险命令不支持后台执行（命中：" + verdict.reason()
                     + "）。请改用 executeCommand 走人工确认流程。";
