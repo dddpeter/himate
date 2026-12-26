@@ -639,6 +639,85 @@ public class AgentTuningSettings {
         autoResume = value;
     }
 
+    // ==================== 自动规划执行 / 清单 / 重试：设置页保存入口 ====================
+
+    /** 是否在 db 设置过该键（设置页标注「默认 / 已自定义」）。 */
+    public boolean dbSet(String key) {
+        String raw = store.getConfig(key);
+        return raw != null && !raw.isBlank();
+    }
+
+    /** 保存布尔型开关（先规划 / 计划需确认 / 完成闸门）。 */
+    public void savePlanFlag(String key, boolean value) {
+        if (!KEY_PLAN_AUTO_PLAN_FIRST.equals(key) && !KEY_PLAN_REQUIRE_APPROVAL.equals(key)
+                && !KEY_PLAN_COMPLETION_GATE.equals(key)) {
+            throw new IllegalArgumentException("未知的开关：" + key);
+        }
+        persist(key, String.valueOf(value));
+        if (KEY_PLAN_AUTO_PLAN_FIRST.equals(key)) {
+            planAutoFirst = value;
+        } else if (KEY_PLAN_REQUIRE_APPROVAL.equals(key)) {
+            planRequireApproval = value;
+        } else {
+            planCompletionGate = value;
+        }
+    }
+    /**
+     * 保存整数型参数（闸门续跑上限 / 清单进行中上限 / 重试次数 / 退避封顶）：先校验范围再落库，
+     * 越界抛 {@link IllegalArgumentException}（设置页原样提示）。
+     */
+    public void saveInt(String key, long value) {
+        checkInt(key, value);
+        persist(key, String.valueOf(value));
+        applyInt(key, value);
+    }
+
+    /** 把整数值写回内存字段（落库之后调用）。 */
+    private void applyInt(String key, Long value) {
+        switch (key) {
+            case KEY_PLAN_GATE_MAX_CONTINUATIONS:
+                planGateMaxContinuations = value == null ? null : value.intValue();
+                break;
+            case KEY_TODO_MAX_IN_PROGRESS:
+                todoMaxInProgress = value == null ? null : value.intValue();
+                break;
+            case KEY_LLM_TRANSIENT_RETRIES:
+                llmTransientRetries = value == null ? null : value.intValue();
+                break;
+            case KEY_LLM_BACKOFF_MAX_MS:
+                llmBackoffMaxMs = value;
+                break;
+            default:
+                break;
+        }
+    }
+
+    /** 只校验不落库：设置接口在落库前把所有整数项先过一遍，避免改到一半才报越界。 */
+    public void checkInt(String key, long value) {
+        long[] range = intRange(key);
+        if (value < range[0] || value > range[1]) {
+            throw new IllegalArgumentException(key + " 须在 " + range[0] + "-" + range[1] + " 之间，收到：" + value);
+        }
+    }
+
+    /** 清除整数项的自定义值，回到默认（设置页把该项清空时调用）。 */
+    public void clearInt(String key) {
+        intRange(key); // 未知键同样拒绝
+        store.putConfig(key, "");
+        applyInt(key, null);
+    }
+
+    /** 整数项的合法范围；未知键抛 {@link IllegalArgumentException}。 */
+    private static long[] intRange(String key) {
+        return switch (key) {
+            case KEY_PLAN_GATE_MAX_CONTINUATIONS -> new long[]{0, 20};
+            case KEY_TODO_MAX_IN_PROGRESS -> new long[]{1, 16};
+            case KEY_LLM_TRANSIENT_RETRIES -> new long[]{0, 10};
+            case KEY_LLM_BACKOFF_MAX_MS -> new long[]{500, 600_000};
+            default -> throw new IllegalArgumentException("未知的参数：" + key);
+        };
+    }
+
     private void persist(String key, String value) {
         store.putConfig(key, value);
         log.info("Agent 参数已保存: {}={}（下一轮对话/研究生效）", key, value);

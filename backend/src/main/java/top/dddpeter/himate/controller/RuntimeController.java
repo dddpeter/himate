@@ -184,7 +184,55 @@ public class RuntimeController {
         m.put("visionProfileId", tuningSettings.visionProfileIdOrDefault());
         m.put("defaultReasoningEffort", tuningSettings.defaultReasoningEffortOrEmpty());
         m.put("classifyReasoningEffort", tuningSettings.classifyReasoningEffortOrEmpty());
+        m.putAll(planExecuteTuning());
         return m;
+    }
+
+    /**
+     * 自动规划执行相关参数（PLAN-AUTO-PLAN-EXECUTE）：值 + 是否在 db 设置过
+     * （设置页据此标注「默认 / 已自定义」，与上面各项同口径）。
+     */
+    private Map<String, Object> planExecuteTuning() {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("planAutoFirst", tuningSettings.planAutoFirstEnabled());
+        m.put("planAutoFirstSource", source(AgentTuningSettings.KEY_PLAN_AUTO_PLAN_FIRST));
+        m.put("planRequireApproval", tuningSettings.planRequireApproval());
+        m.put("planRequireApprovalSource", source(AgentTuningSettings.KEY_PLAN_REQUIRE_APPROVAL));
+        m.put("planCompletionGate", tuningSettings.planCompletionGateEnabled());
+        m.put("planCompletionGateSource", source(AgentTuningSettings.KEY_PLAN_COMPLETION_GATE));
+        m.put("planGateMaxContinuations", tuningSettings.planGateMaxContinuations());
+        m.put("planGateMaxContinuationsSource",
+                source(AgentTuningSettings.KEY_PLAN_GATE_MAX_CONTINUATIONS));
+        m.put("todoMaxInProgress", tuningSettings.todoMaxInProgress());
+        m.put("todoMaxInProgressSource", source(AgentTuningSettings.KEY_TODO_MAX_IN_PROGRESS));
+        m.put("llmTransientRetries", tuningSettings.llmTransientRetries());
+        m.put("llmTransientRetriesSource", source(AgentTuningSettings.KEY_LLM_TRANSIENT_RETRIES));
+        m.put("llmBackoffMaxMs", tuningSettings.llmBackoffMaxMs());
+        m.put("llmBackoffMaxMsSource", source(AgentTuningSettings.KEY_LLM_BACKOFF_MAX_MS));
+        return m;
+    }
+
+    /** 该项是否在 db 设置过：设置页据此标注「默认 / 已自定义」。 */
+    private String source(String key) {
+        return tuningSettings.dbSet(key) ? "db" : "default";
+    }
+
+    /** 读请求体里的布尔字段；缺省返回 null（表示本次不改）。 */
+    private static Boolean boolOf(Map<String, Object> body, String key) {
+        if (!body.containsKey(key)) {
+            return null;
+        }
+        Object v = body.get(key);
+        return v instanceof Boolean bool ? bool : Boolean.parseBoolean(String.valueOf(v).strip());
+    }
+
+    /** 读请求体里的整数字段；缺省或显式置空返回 null（表示本次不改，沿用默认）。 */
+    private static Long longOf(Map<String, Object> body, String key) {
+        if (!body.containsKey(key) || body.get(key) == null || String.valueOf(body.get(key)).isBlank()) {
+            return null;
+        }
+        Object v = body.get(key);
+        return v instanceof Number num ? num.longValue() : Long.parseLong(String.valueOf(v).strip());
     }
 
     /** 保存 Agent 参数（全量校验再落库，保证原子性）。 */
@@ -304,6 +352,7 @@ public class RuntimeController {
             if (hasVisionProfile) {
                 tuningSettings.saveVisionProfileId(visionProfileId);
             }
+            savePlanExecuteTuning(body);
 
             // assistant 构建期参数变化 → 失效缓存（轮数预算 / 采样惩罚 / 分类器档案）
             boolean needInvalidate = !roundsToSave.isEmpty()
@@ -317,6 +366,52 @@ public class RuntimeController {
             // 含 NumberFormatException（数值格式错）、saveXxx 显式抛（范围/档位校验）
             return Map.of("ok", false, "error", e.getMessage());
         }
+    }
+
+    /**
+     * 落库自动规划执行相关参数（PLAN-AUTO-PLAN-EXECUTE）。只在本次全部校验通过后调用：
+     * 上面的解析阶段抛错时走不到这里。整数字段传空 = 清除自定义、回到默认。
+     */
+    private void savePlanExecuteTuning(Map<String, Object> body) {
+        Boolean planAutoFirst = boolOf(body, "planAutoFirst");
+        Boolean planRequireApproval = boolOf(body, "planRequireApproval");
+        Boolean planCompletionGate = boolOf(body, "planCompletionGate");
+        // 范围校验先行：任何一个越界都在落库前抛出，不留下改了一半的状态
+        for (String key : List.of("planGateMaxContinuations", "todoMaxInProgress",
+                "llmTransientRetries", "llmBackoffMaxMs")) {
+            Long v = longOf(body, key);
+            if (v != null) {
+                tuningSettings.checkInt(planKeyOf(key), v);
+            }
+        }
+        if (planAutoFirst != null) {
+            tuningSettings.savePlanFlag(AgentTuningSettings.KEY_PLAN_AUTO_PLAN_FIRST, planAutoFirst);
+        }
+        if (planRequireApproval != null) {
+            tuningSettings.savePlanFlag(AgentTuningSettings.KEY_PLAN_REQUIRE_APPROVAL, planRequireApproval);
+        }
+        if (planCompletionGate != null) {
+            tuningSettings.savePlanFlag(AgentTuningSettings.KEY_PLAN_COMPLETION_GATE, planCompletionGate);
+        }
+        for (String key : List.of("planGateMaxContinuations", "todoMaxInProgress",
+                "llmTransientRetries", "llmBackoffMaxMs")) {
+            Long v = longOf(body, key);
+            if (v != null) {
+                tuningSettings.saveInt(planKeyOf(key), v);
+            } else if (body.containsKey(key)) {
+                tuningSettings.clearInt(planKeyOf(key));
+            }
+        }
+    }
+
+    /** 设置页字段名 → db 键。 */
+    private static String planKeyOf(String field) {
+        return switch (field) {
+            case "planGateMaxContinuations" -> AgentTuningSettings.KEY_PLAN_GATE_MAX_CONTINUATIONS;
+            case "todoMaxInProgress" -> AgentTuningSettings.KEY_TODO_MAX_IN_PROGRESS;
+            case "llmTransientRetries" -> AgentTuningSettings.KEY_LLM_TRANSIENT_RETRIES;
+            default -> AgentTuningSettings.KEY_LLM_BACKOFF_MAX_MS;
+        };
     }
 
     /** 运行环境总览：app / java / os / paths。 */
