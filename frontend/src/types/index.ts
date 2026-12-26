@@ -1234,6 +1234,27 @@ export interface AgentTuningDto {
   defaultReasoningEffort?: string
   /** 意图分类器推理强度（空=不设置；分类只需意图标签，不需要思考链） */
   classifyReasoningEffort?: string
+  /** 复杂任务先规划后执行（PLAN-AUTO-PLAN-EXECUTE；旧版后端不下发这些字段，故均可选） */
+  planAutoFirst?: boolean
+  planAutoFirstSource?: string
+  /** 计划提交后需用户确认才执行 */
+  planRequireApproval?: boolean
+  planRequireApprovalSource?: string
+  /** 执行阶段清单未完成不收尾、自动续跑 */
+  planCompletionGate?: boolean
+  planCompletionGateSource?: string
+  /** 每条任务链完成闸门最多续跑段数 */
+  planGateMaxContinuations?: number
+  planGateMaxContinuationsSource?: string
+  /** 任务清单同时进行中的条目上限 */
+  todoMaxInProgress?: number
+  todoMaxInProgressSource?: string
+  /** 流式请求瞬态故障的原样重试次数 */
+  llmTransientRetries?: number
+  llmTransientRetriesSource?: string
+  /** 瞬态重试退避封顶（毫秒） */
+  llmBackoffMaxMs?: number
+  llmBackoffMaxMsSource?: string
 }
 
 /** hooks.json 状态总览（设置 → Hooks，PLAN-HOOKS） */

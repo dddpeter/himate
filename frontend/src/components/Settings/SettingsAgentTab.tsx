@@ -9,6 +9,37 @@ const TEMP_LABEL: Record<string, string> = {
   classify: '意图分类',
 }
 
+/** 分组标题行：左侧组名，右侧开关——开关不单独占一行（与卡片头开关同款写法） */
+function GroupTitleWithSwitch({ title, checked, hint, onChange, disabled }: {
+  title: string
+  checked: boolean
+  hint: string
+  onChange: (next: boolean) => void
+  disabled: boolean
+}) {
+  return (
+    <div className="settings-memory__head">
+      <p className="settings-agent__group-title">{title}</p>
+      <span className="settings-head-switch">
+        <span className="settings-memory__meta">{hint}</span>
+        <button
+          type="button"
+          role="switch"
+          aria-checked={checked}
+          aria-label={title}
+          className={`settings-switch ${checked ? 'settings-switch--on' : ''}`}
+          disabled={disabled}
+          onClick={() => onChange(!checked)}
+        >
+          <span className="settings-switch__track">
+            <span className="settings-switch__thumb" />
+          </span>
+        </button>
+      </span>
+    </div>
+  )
+}
+
 /**
  * Agent Tab（自运行环境 Tab 拆出，2026-12-19）：Agent 行为调优——采样温度、预算、
  * 意图分类、图片识别模型、推理与采样、长任务自动续跑。改完下一轮对话/研究生效。
@@ -33,6 +64,14 @@ export default function SettingsAgentTab() {
   const [defaultEffortDraft, setDefaultEffortDraft] = useState('')
   /** 分类器思考强度草稿（''=不设置，走模型默认） */
   const [classifyEffortDraft, setClassifyEffortDraft] = useState('')
+  /** 规划与长任务草稿（PLAN-AUTO-PLAN-EXECUTE）：三个开关 + 四个数值；''=清除自定义回默认 */
+  const [planAutoFirstDraft, setPlanAutoFirstDraft] = useState(true)
+  const [planRequireApprovalDraft, setPlanRequireApprovalDraft] = useState(false)
+  const [planCompletionGateDraft, setPlanCompletionGateDraft] = useState(true)
+  const [planGateMaxDraft, setPlanGateMaxDraft] = useState('')
+  const [todoMaxInProgressDraft, setTodoMaxInProgressDraft] = useState('')
+  const [llmRetriesDraft, setLlmRetriesDraft] = useState('')
+  const [llmBackoffMaxDraft, setLlmBackoffMaxDraft] = useState('')
   const [tuningBusy, setTuningBusy] = useState(false)
   const [tuningMsg, setTuningMsg] = useState<string | null>(null)
   const [tuningError, setTuningError] = useState<string | null>(null)
@@ -51,6 +90,7 @@ export default function SettingsAgentTab() {
       setVisionProfileDraft(t.visionProfileId ?? '')
       setDefaultEffortDraft(t.defaultReasoningEffort ?? '')
       setClassifyEffortDraft(t.classifyReasoningEffort ?? '')
+      applyPlanDrafts(t)
       setTempDraft((prev) => {
         const next = { ...prev }
         for (const k of Object.keys(t.temperatures)) {
@@ -69,6 +109,17 @@ export default function SettingsAgentTab() {
   }, [])
 
   useEffect(() => { void load() }, [load])
+
+  /** 规划与长任务：服务端值回填草稿。数值字段照实显示（留空由用户主动清除） */
+  const applyPlanDrafts = (t: AgentTuningDto) => {
+    setPlanAutoFirstDraft(t.planAutoFirst ?? true)
+    setPlanRequireApprovalDraft(t.planRequireApproval ?? false)
+    setPlanCompletionGateDraft(t.planCompletionGate ?? true)
+    setPlanGateMaxDraft(t.planGateMaxContinuations != null ? String(t.planGateMaxContinuations) : '')
+    setTodoMaxInProgressDraft(t.todoMaxInProgress != null ? String(t.todoMaxInProgress) : '')
+    setLlmRetriesDraft(t.llmTransientRetries != null ? String(t.llmTransientRetries) : '')
+    setLlmBackoffMaxDraft(t.llmBackoffMaxMs != null ? String(t.llmBackoffMaxMs) : '')
+  }
 
   /** 保存 Agent 参数（PLAN-MEDIA-UI R3）：温度 + 研究预算，下一轮对话/研究生效。 */
   const saveTuning = async () => {
@@ -101,6 +152,15 @@ export default function SettingsAgentTab() {
       body.visionProfileId = visionProfileDraft
       body.defaultReasoningEffort = defaultEffortDraft
       body.classifyReasoningEffort = classifyEffortDraft
+      // 规划与长任务：数值留空 = 清除自定义、回到默认（旧版后端不认这些字段时整体保存会失败，
+      // 但字段随 agentTuning 一并下发，有旧后端就没有这些输入框，不会走到这里）
+      body.planAutoFirst = planAutoFirstDraft
+      body.planRequireApproval = planRequireApprovalDraft
+      body.planCompletionGate = planCompletionGateDraft
+      body.planGateMaxContinuations = planGateMaxDraft.trim() === '' ? '' : Number(planGateMaxDraft)
+      body.todoMaxInProgress = todoMaxInProgressDraft.trim() === '' ? '' : Number(todoMaxInProgressDraft)
+      body.llmTransientRetries = llmRetriesDraft.trim() === '' ? '' : Number(llmRetriesDraft)
+      body.llmBackoffMaxMs = llmBackoffMaxDraft.trim() === '' ? '' : Number(llmBackoffMaxDraft)
       const next = await putAgentTuning(body)
       setTuning(next)
       const d: Record<string, string> = {}
@@ -116,6 +176,7 @@ export default function SettingsAgentTab() {
       setVisionProfileDraft(next.visionProfileId ?? '')
       setDefaultEffortDraft(next.defaultReasoningEffort ?? '')
       setClassifyEffortDraft(next.classifyReasoningEffort ?? '')
+      applyPlanDrafts(next)
       setTuningMsg('Agent 参数已保存，下一轮对话/研究生效')
     } catch (e) {
       setTuningError(e instanceof Error ? e.message : '保存失败')
@@ -337,10 +398,130 @@ export default function SettingsAgentTab() {
           </div>
         </div>
 
+        {/* 规划与长任务（PLAN-AUTO-PLAN-EXECUTE）：复杂任务先规划后执行，清单没做完不收尾 */}
+        <div className="settings-agent__group">
+          <GroupTitleWithSwitch
+            title="复杂任务先规划后执行"
+            checked={planAutoFirstDraft}
+            hint="写操作在计划提交前暂不可用"
+            onChange={setPlanAutoFirstDraft}
+            disabled={tuningBusy}
+          />
+          <div className="settings-agent__grid">
+            <label className="settings-field settings-agent__field">
+              <span className="settings-agent__name">
+                执行计划前需我确认
+                {(tuning.planRequireApprovalSource ?? '') !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+              </span>
+              <select
+                value={planRequireApprovalDraft ? 'on' : 'off'}
+                disabled={tuningBusy}
+                onChange={(e) => setPlanRequireApprovalDraft(e.target.value === 'on')}
+              >
+                <option value="off">不用，提交后直接执行</option>
+                <option value="on">需要，弹出确认卡</option>
+              </select>
+              <span className="settings-hint settings-agent__hint">计划默认自动放行；写操作的确认卡不受此影响</span>
+            </label>
+            <label className="settings-field settings-agent__field">
+              <span className="settings-agent__name">
+                清单未完成时自动续跑
+                {(tuning.planCompletionGateSource ?? '') !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+              </span>
+              <select
+                value={planCompletionGateDraft ? 'on' : 'off'}
+                disabled={tuningBusy}
+                onChange={(e) => setPlanCompletionGateDraft(e.target.value === 'on')}
+              >
+                <option value="on">开启，续跑到清单做完</option>
+                <option value="off">关闭，模型收工即停</option>
+              </select>
+              <span className="settings-hint settings-agent__hint">只对走过计划的任务生效；无进展或达上限会停手</span>
+            </label>
+            <label className="settings-field settings-agent__field">
+              <span className="settings-agent__name">
+                自动续跑上限
+                {(tuning.planGateMaxContinuationsSource ?? '') !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+              </span>
+              <span className="settings-input-wrap">
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={0}
+                  max={20}
+                  value={planGateMaxDraft}
+                  onChange={(e) => setPlanGateMaxDraft(e.target.value)}
+                  disabled={tuningBusy || !planCompletionGateDraft}
+                />
+                <span className="settings-input-unit" aria-hidden="true">段/任务</span>
+              </span>
+              <span className="settings-hint settings-agent__hint">每个任务最多自动续跑几段；填 0 只提示不续跑</span>
+            </label>
+            <label className="settings-field settings-agent__field">
+              <span className="settings-agent__name">
+                任务清单同时进行中
+                {(tuning.todoMaxInProgressSource ?? '') !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+              </span>
+              <span className="settings-input-wrap">
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={1}
+                  max={16}
+                  value={todoMaxInProgressDraft}
+                  onChange={(e) => setTodoMaxInProgressDraft(e.target.value)}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-input-unit" aria-hidden="true">条</span>
+              </span>
+              <span className="settings-hint settings-agent__hint">派给子代理的多项可同时进行中</span>
+            </label>
+            <label className="settings-field settings-agent__field">
+              <span className="settings-agent__name">
+                上游故障自动重试
+                {(tuning.llmTransientRetriesSource ?? '') !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+              </span>
+              <span className="settings-input-wrap">
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={0}
+                  max={10}
+                  value={llmRetriesDraft}
+                  onChange={(e) => setLlmRetriesDraft(e.target.value)}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-input-unit" aria-hidden="true">次</span>
+              </span>
+              <span className="settings-hint settings-agent__hint">限流、服务出错或断连时原地重试；填 0 直接报错</span>
+            </label>
+            <label className="settings-field settings-agent__field">
+              <span className="settings-agent__name">
+                重试等待上限
+                {(tuning.llmBackoffMaxMsSource ?? '') !== 'db' && <em className="settings-agent__tag">出厂默认</em>}
+              </span>
+              <span className="settings-input-wrap">
+                <input
+                  className="settings-input"
+                  type="number"
+                  min={0.5}
+                  max={600}
+                  step={0.5}
+                  value={llmBackoffMaxDraft === '' ? '' : String(Number(llmBackoffMaxDraft) / 1000)}
+                  onChange={(e) => setLlmBackoffMaxDraft(e.target.value === '' ? '' : String(Math.round(Number(e.target.value) * 1000)))}
+                  disabled={tuningBusy}
+                />
+                <span className="settings-input-unit" aria-hidden="true">秒</span>
+              </span>
+              <span className="settings-hint settings-agent__hint">等待时间逐次加倍，最长不超过此值</span>
+            </label>
+          </div>
+        </div>
+
         <div className="settings-shell__switch-row">
           <div className="settings-agent__switch-text">
             <div>长任务自动续跑</div>
-            <span className="settings-memory__meta">预算耗尽后自动补发「继续」接着做，最多 5 段</span>
+            <span className="settings-memory__meta">预算耗尽后自动补发「继续」接着做，最多 20 段</span>
           </div>
           <button
             type="button"
