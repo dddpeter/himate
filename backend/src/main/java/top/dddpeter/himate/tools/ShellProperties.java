@@ -32,6 +32,10 @@ public class ShellProperties {
     private int maxOutputBytes = 8192;
     /** 额外黑名单正则（在内置规则之外追加）。 */
     private List<String> blockedPatterns = new ArrayList<>();
+    /** 自定义硬拒正则：命中即 FATAL，不提供放行通道；也是 FATAL 分支的唯一无害验证手段。 */
+    private List<String> fatalPatterns = new ArrayList<>();
+    /** FATAL 硬拒开关：置 false 时 FATAL 退回弹卡，只给调试 / 排障用（注意会重新打开子代理对 FATAL 的自动放行通道）。 */
+    private boolean fatalHardBlock = true;
     /** 输出解码编码：auto（默认，按字节自动检测 UTF-8/GBK，吸收自 agentscope coding 包）/ UTF-8 / GBK 等 charset 名。 */
     private String encoding = "auto";
     /** shell 历史环形上限。 */
@@ -99,6 +103,22 @@ public class ShellProperties {
 
     public void setBlockedPatterns(List<String> blockedPatterns) {
         this.blockedPatterns = blockedPatterns;
+    }
+
+    public List<String> getFatalPatterns() {
+        return fatalPatterns;
+    }
+
+    public void setFatalPatterns(List<String> fatalPatterns) {
+        this.fatalPatterns = fatalPatterns;
+    }
+
+    public boolean isFatalHardBlock() {
+        return fatalHardBlock;
+    }
+
+    public void setFatalHardBlock(boolean fatalHardBlock) {
+        this.fatalHardBlock = fatalHardBlock;
     }
 
     public String getEncoding() {

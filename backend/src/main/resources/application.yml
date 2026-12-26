@@ -64,7 +64,9 @@ agent:
     confirm-timeout-seconds: ${AGENT_SHELL_CONFIRM_TIMEOUT:60}    # 危险命令/敏感写入确认超时：默认 60 秒，未确认快速失败（2026-12 个人代理口径收紧）
     max-output-bytes: ${AGENT_SHELL_MAX_OUTPUT:8192}
     history-limit: ${AGENT_SHELL_HISTORY:200}
-    blocked-patterns: []                       # 追加自定义黑名单正则
+    blocked-patterns: []                       # 追加自定义黑名单正则（命中弹卡）
+    fatal-patterns: []                         # 自定义硬拒正则（命中不可放行；验证 FATAL 分支可用 (?i)himate-fatal-probe）
+    fatal-hard-block: ${AGENT_SHELL_FATAL_HARD_BLOCK:true}    # false 时 FATAL 退回弹卡（仅调试排障用）
   # 会话记忆增量折叠：压缩水位只吃模型返回的真实用量（每轮 input+output 注入为锚点），
   # compact-threshold-tokens 为无窗口档案时的兜底阈值（真实窗口按窗口×0.6 联动）
   memory:
