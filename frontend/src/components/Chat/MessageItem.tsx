@@ -557,7 +557,7 @@ const MessageItem = memo(function MessageItem({ message, onRetry, onRetryStopped
             卡片是产出、不是「回复已出」，此时缺一条明确的「还在处理」指示会显得卡死。
             正文到达时气泡出现、此占位让位（两者互斥，不叠加） */}
         {!isUser && message.isStreaming && !body.trim() && message.type === 'text' && (
-          <div className="message-typing-line" role="status" aria-label="工作中">
+          <div className="message-typing-line" role="status">
             <span className="message-typing-line__icon" aria-hidden>
               <WorkingOrbs />
             </span>

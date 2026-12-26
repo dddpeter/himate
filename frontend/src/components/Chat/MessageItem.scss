@@ -686,14 +686,8 @@
   .bars-spinner rect { animation: none; }
 }
 
-/* ---- 气泡内流式占位（ChatSpinner）：环形指示器，色随主题主色（currentColor） ---- */
-.message-typing {
-  display: inline-flex;
-  padding: 3px 0;
-}
-
 /* ---- 独占一行的流式 loading 占位（PLAN-CHAT-PROCESS-UI §4.2）：不套气泡壳——
-   无边框、背景透明，仅 spinner 本体；spinner 走 currentColor（环形指示器跟随主色），
+   无边框、背景透明，粒子指示器走 currentColor（跟随主色），
    左侧缩进与气泡内容对齐（由 .message-item__main > :not(.message-item__meta) 规则统一给） ---- */
 .message-typing-line {
   display: flex;
@@ -715,10 +709,6 @@
   flex-shrink: 0;
 }
 
-.message-typing svg,
-.chat-spinner {
-  display: block;
-}
 
 /* ---- PPT 下载卡片：暗色 chip 卡 ---- */
 .message-ppt-card {

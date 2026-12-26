@@ -1,4 +1,4 @@
-/* ZCode 同款「球体 ↔ Z」粒子指示器 */
+/* ZCode 同款「球体 ↔ 字母」粒子指示器（字形为 HiMate 的 H） */
 .working-orbs {
   width: 20px;
   height: 20px;
@@ -24,7 +24,6 @@
   color: transparent;
   -webkit-text-fill-color: transparent;
   animation: working-gradient-flow 4s linear infinite;
-  will-change: background-position;
   transform: translateZ(0);
   backface-visibility: hidden;
 }
@@ -38,5 +37,9 @@
 @media (prefers-reduced-motion: reduce) {
   .working-shimmer {
     animation: none;
+    /* 文字本体走 transparent 靠渐变透出，关动画时必须显式恢复实色，防背景裁剪不生效导致字消失 */
+    background: none;
+    color: var(--color-primary);
+    -webkit-text-fill-color: currentColor;
   }
 }

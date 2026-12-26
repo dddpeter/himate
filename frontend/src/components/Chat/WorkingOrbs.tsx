@@ -111,18 +111,15 @@ export default function WorkingOrbs({ className }: { className?: string }) {
   return (
     <svg aria-hidden="true" viewBox="0 0 20 20" className={`working-orbs${className ? ` ${className}` : ''}`}>
       <g ref={groupRef} fill="currentColor">
-        {SPHERE.map((_, index) => {
-          const target = H_TARGETS.get(index)
-          return (
-            <circle
-              key={index}
-              cx={target?.[0] ?? 10}
-              cy={target?.[1] ?? 10}
-              r={0.55}
-              opacity={target ? 1 : 0}
-            />
-          )
-        })}
+        {SPHERE.map((_, index) => (
+          <circle
+            key={index}
+            cx={10}
+            cy={10}
+            r={0.528}
+            opacity={0}
+          />
+        ))}
       </g>
     </svg>
   )
