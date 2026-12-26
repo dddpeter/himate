@@ -617,7 +617,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
 
     /**
      * 文本回执确认项（2026-12-25 确认退化方案）：回执该会话最早的待确认项
-     * （一次性工具调用场景至多一条），settle 成功才刷卡片提示行为结果文本。
+     * （pendingFor 已按 createdAt 升序），settle 成功才刷卡片提示行为结果文本。
+     * 2026-12-26 项 3：回复带命令摘要（用户批的是哪条要看得见）；该会话还有
+     * 待确认项时追加「还有 N 条待确认」。
      */
     private void handleConfirmReply(InboundMessage msg, boolean approve) {
         try {
@@ -628,13 +630,18 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                         "当前没有待确认的操作，直接说事就行。"));
                 return;
             }
-            String id = String.valueOf(pendings.get(0).get("id"));
+            Map<String, Object> target = pendings.get(0);
+            String id = String.valueOf(target.get("id"));
             boolean settled = confirmService.settle(id, approve);
-            String reply = settled ? (approve ? "✓ 已批准" : "✗ 已拒绝")
+            String verb = approve ? "批准" : "拒绝";
+            String baseReply = settled ? ("✓ 已" + verb + "：" + summarizeConfirmCommand(target))
                     : "该确认项已失效（可能已超时被自动拒绝）。";
+            String suffix = settled && pendings.size() > 1
+                    ? "\n还有 " + (pendings.size() - 1) + " 条待确认，继续回复「批准」或「拒绝」逐条处理。" : "";
+            final String settledReply = baseReply + suffix;
             log.info("飞书文本确认回执: chat={} sessionId={} confirmId={} approve={} settled={}",
                     msg.chatId(), sessionId, id, approve, settled);
-            sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(), reply));
+            sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(), settledReply));
             // settle 失败（已超时）不能刷成「已批准」——卡面会与实际结果不一致
             if (settled) {
                 feishuChannel.settleCardByChatId(msg.chatId(), approve);
@@ -644,6 +651,17 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
         } finally {
             advanceCursor(msg); // 已消费，推进游标防重启补投递重放
         }
+    }
+
+    /** 确认项命令摘要（截 60 字）：文本回执里让用户看懂批的是哪条命令。 */
+    private static String summarizeConfirmCommand(Map<String, Object> confirm) {
+        Object command = confirm.get("command");
+        String text = command == null ? String.valueOf(confirm.get("description")) : String.valueOf(command);
+        text = text.replaceAll("\\s+", " ").trim();
+        if (text.isEmpty()) {
+            return "（无命令描述）";
+        }
+        return text.length() > 60 ? text.substring(0, 60) + "…" : text;
     }
 
     private void dispatch(InboundMessage msg) {

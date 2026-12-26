@@ -245,6 +245,51 @@ class FeishuCardStreamerTest {
         assertFalse(done.a().contains("等待确认"), "确认已被处理，提示行清除");
     }
 
+    // ==================== 确认 FIFO 队列（2026-12-26 项 3） ====================
+
+    @Test
+    void 两条确认排队显示序号且批准队首后下一条顶上() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onConfirmRequired("cf_1", "删除 build/", "shell");
+        s.onConfirmRequired("cf_2", "重启服务", "shell");
+        FakeCardApi.Call queued = api.lastOp("updateCard");
+        assertTrue(queued.a().contains("待确认 1/2"), queued.a());
+        assertTrue(queued.a().contains("删除 build/"), "队首描述上卡");
+        assertEquals("cf_1", s.pendingConfirmId(), "按钮绑定队首");
+
+        s.onConfirmSettled(true);
+        FakeCardApi.Call next = api.lastOp("updateCard");
+        assertTrue(next.a().contains("✓ 已批准"), "上一条结果可见");
+        assertTrue(next.a().contains("重启服务"), "下一条顶上：" + next.a());
+        assertEquals("cf_2", s.pendingConfirmId());
+    }
+
+    @Test
+    void 队列消化完清空提示与按钮() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onConfirmRequired("cf_1", "删除 build/", "shell");
+        s.onConfirmSettled(false);
+        FakeCardApi.Call settled = api.lastOp("updateCard");
+        assertTrue(settled.a().contains("✗ 已拒绝"), settled.a());
+        assertFalse(settled.a().contains("等待确认"), "队列空后无提示");
+        assertNull(s.pendingConfirmId());
+    }
+
+    @Test
+    void 队满后第六条不进队卡面提示溢出() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        for (int i = 1; i <= 6; i++) {
+            s.onConfirmRequired("cf_" + i, "命令" + i, "shell");
+        }
+        FakeCardApi.Call full = api.lastOp("updateCard");
+        assertTrue(full.a().contains("待确认 1/5"), "队列上限 5");
+        assertTrue(full.a().contains("另有 1 条待确认"), "溢出计数提示");
+        assertEquals("cf_1", s.pendingConfirmId());
+    }
+
     @Test
     void 思考轮按工具边界归档且终态折叠末轮() {
         FakeCardApi api = new FakeCardApi();

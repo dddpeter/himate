@@ -315,7 +315,7 @@ public class ShellConfirmService {
         return out;
     }
 
-    /** 会话仍在等待回执的确认项（断线重连补发确认卡用）：一次性工具调用场景通常至多一条。 */
+    /** 会话仍在等待回执的确认项（断线重连补发确认卡用）：按 createdAt 升序，最早在前。 */
     public List<Map<String, Object>> pendingFor(String sessionId) {
         if (sessionId == null) {
             return List.of();
@@ -326,6 +326,8 @@ public class ShellConfirmService {
                 out.add(toMap(p));
             }
         }
+        // ConcurrentHashMap 遍历顺序不保证「最早」；文本回执取 get(0) 当最早一条，须显式排序（2026-12-26 项 3）
+        out.sort(java.util.Comparator.comparingLong(m -> (Long) m.get("createdAt")));
         return out;
     }
 

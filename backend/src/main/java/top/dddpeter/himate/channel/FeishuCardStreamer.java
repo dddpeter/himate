@@ -88,8 +88,17 @@ class FeishuCardStreamer implements StreamCardObserver {
     private long curThinkingStart;
     private boolean waitingModel;
     private String confirmNote;
-    /** 当前待回执的确认 id（卡片按钮 value 绑定它；回执/超时后清空，按钮随之消失）。 */
+    /**
+     * 当前待回执的确认 id（卡片按钮 value 绑定它；回执/超时后清空，按钮随之消失）。
+     * 2026-12-26 项 3：改为 FIFO 队首语义——确认项排队（上限 5），curConfirmId 恒指队首。
+     */
     private String curConfirmId;
+    /** 待确认队列（FIFO，上限 {@link #MAX_CONFIRM_QUEUE}）：入队时 push 尾，settle 后队首出队、下一条顶上。 */
+    private final java.util.ArrayDeque<String[]> confirmQueue = new java.util.ArrayDeque<>();
+    /** 确认队列上限：第 6 条起不丢单——卡面显示「另有 N 条待确认」，文本回执仍按 createdAt 取最早。 */
+    private static final int MAX_CONFIRM_QUEUE = 5;
+    /** 队满后被拒入队的确认条数（卡面提示用；队列消化后递减）。 */
+    private int confirmOverflow;
     /** 记忆折叠进行中的面板提示（compacting 期显示，结束清空）。 */
     private String compactionNote;
     /** 插话标记行（📩 已插话：…，最多 3 条；面板提示区展示）。 */
@@ -295,7 +304,12 @@ class FeishuCardStreamer implements StreamCardObserver {
                 runningToolName = last.name();
                 runningToolArgs = last.args();
             }
-            confirmNote = null; // 确认已被处理（批准/拒绝/超时），提示行由工具结果覆盖
+            // 确认已被处理（批准/拒绝/超时）：工具结果覆盖提示行；队列里同 id 的条目一并出队，
+            // 队列还有下一条则立即顶上（超时自动拒绝也走这里，队首不会悬挂到 60s 后才更新）
+            boolean queueAdvanced = settleConfirmFromQueueLocked(null);
+            if (!queueAdvanced) {
+                confirmNote = null;
+            }
             panelSentAt = Long.MIN_VALUE / 4;
             panelDirty = true;
         }
@@ -433,31 +447,84 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (desc.length() > 80) {
                 desc = desc.substring(0, 80) + "…";
             }
-            confirmNote = "⚠ 等待确认：" + desc + "（回复「批准」或「拒绝」）";
-            curConfirmId = confirmId;
-            boolean phaseChanged = !PHASE_THINKING.equals(phase);
-            if (phaseChanged) {
-                phase = PHASE_THINKING;
+            // 重复确认（SSE 重放/对账补发）不重复入队
+            if (curConfirmId != null && curConfirmId.equals(confirmId)) {
+                return;
             }
-            panelSentAt = Long.MIN_VALUE / 4;
-            panelDirty = true;
+            boolean duplicated = confirmQueue.stream().anyMatch(e -> e[0].equals(confirmId));
+            if (!duplicated) {
+                if (confirmQueue.size() >= MAX_CONFIRM_QUEUE) {
+                    confirmOverflow++;
+                    log.warn("确认队列已满（{}），新确认只记入卡面溢出提示: confirmId={}", MAX_CONFIRM_QUEUE, confirmId);
+                } else {
+                    confirmQueue.addLast(new String[] {confirmId, desc});
+                }
+            }
+            refreshConfirmPanelLocked();
         }
         flushPanel(true);
+    }
+
+    /** 按队列状态刷新确认提示行与队首 id（锁内）。队满溢出记数提示，不丢单。 */
+    private void refreshConfirmPanelLocked() {
+        if (confirmQueue.isEmpty()) {
+            confirmNote = null;
+            curConfirmId = null;
+        } else {
+            String[] head = confirmQueue.peekFirst();
+            curConfirmId = head[0];
+            String headDesc = head[1];
+            int total = confirmQueue.size();
+            String position = total > 1 ? "（待确认 1/" + total + "）" : "";
+            StringBuilder note = new StringBuilder("⚠ 等待确认" + position + "：" + headDesc
+                    + "（回复「批准」或「拒绝」）");
+            // 队列满后新到的确认不再进队：卡面如实提示，等文本回执按 createdAt 逐条消化
+            if (confirmOverflow > 0) {
+                note.append("\n另有 ").append(confirmOverflow).append(" 条待确认，回复「批准」逐条处理。");
+            }
+            confirmNote = note.toString();
+        }
+        boolean phaseChanged = !PHASE_THINKING.equals(phase);
+        if (phaseChanged && curConfirmId != null) {
+            phase = PHASE_THINKING;
+        }
+        panelSentAt = Long.MIN_VALUE / 4;
+        panelDirty = true;
+    }
+
+    /**
+     * 确认结束后的出队（锁内）：出队队首并刷新提示行；有下一条时上一条回执结果并入提示行首行。
+     * 返回队列是否还有剩余（true=提示行已由 refreshConfirmPanelLocked 重建，调用方别再清空）。
+     */
+    private boolean settleConfirmFromQueueLocked(Boolean result) {
+        if (curConfirmId == null && confirmQueue.isEmpty()) {
+            return false;
+        }
+        confirmQueue.pollFirst();
+        if (confirmQueue.size() < MAX_CONFIRM_QUEUE && confirmOverflow > 0) {
+            confirmOverflow--;
+        }
+        refreshConfirmPanelLocked();
+        String prefix = result == null ? null : (result ? "✓ 已批准" : "✗ 已拒绝");
+        if (prefix != null && confirmNote != null) {
+            confirmNote = prefix + "\n" + confirmNote;
+        } else if (prefix != null) {
+            confirmNote = prefix;
+        }
+        return !confirmQueue.isEmpty();
     }
 
     /**
      * 飞书卡片按钮回执（卡片交互回调经 FeishuChannel 调用）：按钮行换成结果文本。
      * 与桌面端 ConfirmPanel 的回执语义一致——批准后工具线程从 await 醒来继续执行。
+     * 2026-12-26 项 3：队首出队、下一条自动顶上；只回执队首，非队首的回执（旧卡按钮）忽略。
      */
     public void onConfirmSettled(boolean approved) {
         synchronized (lock) {
             if (done || curConfirmId == null) {
                 return;
             }
-            confirmNote = approved ? "✓ 已批准" : "✗ 已拒绝";
-            curConfirmId = null;
-            panelSentAt = Long.MIN_VALUE / 4;
-            panelDirty = true;
+            settleConfirmFromQueueLocked(approved);
         }
         flushPanel(true);
     }
