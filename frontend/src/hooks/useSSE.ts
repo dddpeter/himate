@@ -18,10 +18,12 @@ function extractFileName(url: string): string | undefined {
 /** 空回复占位文案（模型无文本产出时兜底展示）。 */
 const EMPTY_REPLY = '(回复为空)'
 
-/** 清掉某会话残留的「压缩中」提示（流被掐断、收不到 compacted/failed 时调用）。 */
+/** 清掉某会话残留的「压缩中 / 上游重试中」提示（流被掐断、收不到终态时调用）。 */
 function clearStaleCompacting(sessionId: string) {
   const current = useChatStore.getState().compactions[sessionId]
-  if (current?.type === 'compacting') useChatStore.getState().setCompaction(sessionId, null)
+  if (current?.type === 'compacting' || current?.type === 'llm_retry') {
+    useChatStore.getState().setCompaction(sessionId, null)
+  }
 }
 
 /**
@@ -512,6 +514,17 @@ export function useSSE() {
               reason: payload.reason,
               round: payload.round,
               roundsMax: payload.roundsMax,
+            })
+          } else if (payload.type === 'llm_retry') {
+            // 上游瞬态故障自动重试（PLAN-AUTO-PLAN-EXECUTE T6）：退避那几秒界面没有输出，
+            // 用同一槽位提示「N 秒后自动重试」。它会顶掉同槽的压缩提示——两者都只在
+            // 请求发出前后出现，且重试更紧迫；重试成功后的下一条进度事件自然覆盖它
+            setCompaction(sid, {
+              type: 'llm_retry',
+              attempt: typeof payload.attempt === 'number' ? payload.attempt : undefined,
+              attemptsMax: typeof payload.attemptsMax === 'number' ? payload.attemptsMax : undefined,
+              backoffMs: typeof payload.backoffMs === 'number' ? payload.backoffMs : undefined,
+              errorCode: payload.code,
             })
           }
           break

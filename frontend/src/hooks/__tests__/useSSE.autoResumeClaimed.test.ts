@@ -7,6 +7,7 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { useChatStore } from '../../stores/chatStore'
+import type { CompactionNotice } from '../../types'
 import { useSSE } from '../useSSE'
 
 const encoder = new TextEncoder()
@@ -168,5 +169,33 @@ describe('useSSE：TODOS_PENDING（完成闸门）', () => {
     const msgs = useChatStore.getState().messages
     expect(msgs.some((m) => m.errorCode === 'TODOS_PENDING')).toBe(true)
     expect(events).toHaveLength(0)
+  })
+
+  it('上游重试提示：退避期间显示，流结束后清掉', async () => {
+    // 流在测试里是同步读完的，「进行中」那一刻只能在写入提示时抓：包一层 setCompaction
+    // 记下非空写入，再转给原实现
+    const shown: Omit<CompactionNotice, 'receivedAt'>[] = []
+    const realSet = useChatStore.getState().setCompaction
+    useChatStore.setState({
+      setCompaction: (sid, notice) => {
+        if (notice) shown.push(notice)
+        realSet(sid, notice)
+      },
+    })
+    fetchMock.mockResolvedValue({
+      ok: true,
+      body: sseBody([
+        { event: 'notice', data: { type: 'llm_retry', attempt: 2, attemptsMax: 4, backoffMs: 1000, code: 'RATE_LIMIT' } },
+      ]),
+    })
+    const { result } = renderHook(() => useSSE())
+    await act(async () => {
+      await result.current.streamChat({ content: '重构登录模块' } as never, 's1')
+    })
+
+    // 先证明提示确实显示过，再证明流结束后不残留——只断言后者的话，事件没被处理也能通过
+    expect(shown).toHaveLength(1)
+    expect(shown[0]).toMatchObject({ type: 'llm_retry', attempt: 2, attemptsMax: 4, backoffMs: 1000, errorCode: 'RATE_LIMIT' })
+    expect(useChatStore.getState().compactions['s1']).toBeUndefined()
   })
 })

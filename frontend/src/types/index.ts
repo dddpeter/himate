@@ -99,10 +99,15 @@ export interface UsageInfo {
 
 /** 上下文自动压缩进度（notice 事件 type=compacting/compacted/compaction_failed） */
 export interface CompactionNotice {
-  /** compacting/compacted/compaction_failed=摘要压缩；degraded=工具输出占位降级；budget_*=轮数预算水位提醒；plan_saved=plan 模式计划已存档 */
-  type: 'compacting' | 'compacted' | 'compaction_failed' | 'degraded' | 'budget_half' | 'budget_low' | 'plan_saved'
+  /** compacting/compacted/compaction_failed=摘要压缩；degraded=工具输出占位降级；budget_*=轮数预算水位提醒；plan_saved=plan 模式计划已存档；llm_retry=上游瞬态故障自动重试 */
+  type: 'compacting' | 'compacted' | 'compaction_failed' | 'degraded' | 'budget_half' | 'budget_low' | 'plan_saved' | 'llm_retry'
   /** plan_saved：存档文件绝对路径 */
   planPath?: string
+  /** llm_retry：第几次重试 / 最多几次 / 等待毫秒数 / 上游错误分类（RATE_LIMIT、SERVER、TRANSPORT…） */
+  attempt?: number
+  attemptsMax?: number
+  backoffMs?: number
+  errorCode?: string
   /** 压缩前的消息条数 / 展示水位（真实用量锚点优先，legacy 估算兜底） */
   messageCount?: number
   estTokens?: number
@@ -410,6 +415,10 @@ export interface SsePayload {
   stopped?: boolean
   /** 错误事件携带的类型化错误码 */
   code?: string
+  /** notice(llm_retry)：上游瞬态重试的序号 / 上限 / 等待毫秒数 */
+  attempt?: number
+  attemptsMax?: number
+  backoffMs?: number
   /** 错误事件携带的上游原始错误 body（可缺省，前端折叠展示） */
   detail?: string
   /** interjection_undelivered 事件：从未到达模型的插话文本（前端标记气泡并自动补发） */

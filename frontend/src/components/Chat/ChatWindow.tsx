@@ -12,7 +12,7 @@ import PlanExecPanel from './PlanExecPanel'
 import TaskRail from './TaskRail'
 import InterruptedTurnBanner from './InterruptedTurnBanner'
 import { fmtTokens } from './ContextRing'
-import { compactionScopeText } from '../../utils/compaction'
+import { compactionScopeText, llmRetryText } from '../../utils/compaction'
 
 import SettingsPage from '../Settings/SettingsPage'
 import SceneCenterPage from '../Scenes/SceneCenterPage'
@@ -336,7 +336,11 @@ export default function ChatWindow() {
     statusTitle = '上一条回复还在生成，已发送的消息在队列中等待，收尾后自动发出'
   }
   if (compaction && !compactionStale) {
-    if (compaction.type === 'compacting') {
+    if (compaction.type === 'llm_retry') {
+      // 上游瞬态重试（退避期间没有输出）：状态字说明在等什么，不像卡死；悬浮给完整说明
+      statusText = llmRetryText(compaction, true)
+      statusTitle = `${llmRetryText(compaction)}。多次重试仍失败才会报错，可稍后手动重试`
+    } else if (compaction.type === 'compacting') {
       statusText = '正在压缩上下文…'
       // 触发口径带进悬浮提示：讲清楚「为什么压缩」（增量/门/窗口），避免把总量误当触发线
       const scope = compactionScopeText(compaction)
@@ -370,7 +374,8 @@ export default function ChatWindow() {
   // 终态提示（已压缩/失败）几秒后淡出，别一直盖住「在线」；组件需重渲染才来得及清
   useEffect(() => {
     const current = compactions[sessionId]
-    if (!current || current.type === 'compacting') return
+    // 「压缩中 / 上游重试中」由流收尾清理（clearStaleCompacting），不走定时淡出
+    if (!current || current.type === 'compacting' || current.type === 'llm_retry') return
     const left = COMPACTION_TTL_MS - (Date.now() - current.receivedAt)
     const timer = setTimeout(() => useChatStore.getState().setCompaction(sessionId, null), Math.max(left, 0))
     return () => clearTimeout(timer)

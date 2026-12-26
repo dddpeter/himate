@@ -43,3 +43,41 @@ export function compactionScopeText(notice: {
     .filter(Boolean)
     .join('，')
 }
+
+/** 上游错误分类（后端 StreamErrorClassifier.Code）→ 中文；未识别归为「上游服务波动」。 */
+function retryReasonText(code?: string): string {
+  switch (code) {
+    case 'RATE_LIMIT':
+      return '上游限流'
+    case 'SERVER':
+      return '上游服务出错'
+    case 'TRANSPORT':
+      return '网络连接不稳定'
+    case 'EMPTY_RESPONSE':
+      return '模型返回了空响应'
+    default:
+      return '上游服务波动'
+  }
+}
+
+/** 重试等待的秒数展示：500ms → 0.5 秒；4000ms → 4 秒；缺省不带秒数。 */
+function retryDelayText(backoffMs?: number): string {
+  if (backoffMs == null || backoffMs <= 0) return ''
+  const seconds = backoffMs / 1000
+  return `，${Number.isInteger(seconds) ? seconds : seconds.toFixed(1)} 秒后自动重试`
+}
+
+/** 重试进度：如「第 2/4 次」；缺上限时只报序号。 */
+function retryAttemptText(attempt?: number, attemptsMax?: number): string {
+  if (attempt == null) return ''
+  return attemptsMax != null ? `（第 ${attempt}/${attemptsMax} 次）` : `（第 ${attempt} 次）`
+}
+
+/**
+ * 上游瞬态重试的提示文案（notice(llm_retry)，横幅与顶栏共用）：
+ * 如「上游限流，2 秒后自动重试（第 2/4 次）。已生成的内容不受影响」。
+ */
+export function llmRetryText(notice: { attempt?: number; attemptsMax?: number; backoffMs?: number; errorCode?: string }, short = false): string {
+  const head = retryReasonText(notice.errorCode) + retryDelayText(notice.backoffMs) + retryAttemptText(notice.attempt, notice.attemptsMax)
+  return short ? head : `${head}。已生成的内容不受影响`
+}

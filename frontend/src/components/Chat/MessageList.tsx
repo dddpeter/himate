@@ -3,7 +3,7 @@ import { useShallow } from 'zustand/react/shallow'
 import { COMPACTION_TTL_MS, useChatStore, visibleActiveStreams } from '../../stores/chatStore'
 import { SCROLL_TO_BOTTOM_EVENT } from '../../hooks/useAppShortcuts'
 import type { CompactionNotice } from '../../types'
-import { compactionScopeText, fmtTokensShort } from '../../utils/compaction'
+import { compactionScopeText, fmtTokensShort, llmRetryText } from '../../utils/compaction'
 import MessageItem from './MessageItem'
 import DirectoryPickerDialog from './DirectoryPickerDialog'
 import { Icon } from './Sidebar'
@@ -92,6 +92,15 @@ function DraftOwnerPicker() {
  *  顶栏状态字太小看不见（用户实证），横幅放消息流顶部；compacting 挂到收到终态或 TTL，
  *  终态（已压缩/失败）8s 自动淡出，失败态高亮可关闭。 */
 export function CompactionBanner({ notice }: { notice: CompactionNotice }) {
+  if (notice.type === 'llm_retry') {
+    // 上游瞬态重试：退避期间没有输出，横幅说明在等什么；重试成功后下一条进度事件覆盖本提示
+    return (
+      <div className="compaction-banner compaction-banner--running" data-tip="上游限流、服务出错或网络抖动时自动重试，等待时间逐次加长；重试次数用尽才会报错">
+        <span className="compaction-banner__dot" aria-hidden />
+        {llmRetryText(notice)}
+      </div>
+    )
+  }
   // 触发口径（水位/窗口/原因）——把「为什么压缩」讲完整；estTokens 仅为展示水位
   const scope = compactionScopeText(notice)
   if (notice.type === 'compacting') {
