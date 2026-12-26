@@ -18,7 +18,7 @@ public class ShellProperties {
 
     /** 总闸：false 时 ShellTools 不注册，模型看不到该工具。 */
     private boolean allowed = false;
-    /** 运行模式：off / auto（可在管理界面切换，存 SQLite；命令确认链路已下线）。 */
+    /** 运行模式：off / auto（可在管理界面切换，存 SQLite；模式层已下线 confirm 模式，判定层确认链路仍在）。 */
     private String mode = "auto";
     /** Windows shell 选择：auto / bash / powershell / cmd / 自定义可执行文件路径（存 SQLite，非 Windows 恒用 sh）。 */
     private String shell = "auto";
@@ -26,7 +26,7 @@ public class ShellProperties {
     private String cwd = "";
     /** 单次执行最长秒数（硬上限，请求参数不能突破）。 */
     private int maxTimeoutSeconds = 120;
-    /** confirm 等待用户确认的最长秒数，超时自动拒绝。 */
+    /** confirm 等待用户确认的最长秒数，超时自动拒绝（判定层 GUARDED 档与敏感写入弹卡共用）。 */
     private int confirmTimeoutSeconds = 120;
     /** stdout/stderr 各自截断字节数。 */
     private int maxOutputBytes = 8192;
