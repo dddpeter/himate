@@ -164,4 +164,24 @@ class AgentTuningSettingsTest {
         when(zero.getConfig(AgentTuningSettings.KEY_TODO_MAX_IN_PROGRESS)).thenReturn("0");
         assertEquals(4, newSettings(zero).todoMaxInProgress(), "越界记录（手改库）视为未设置");
     }
+
+    @Test
+    void 瞬态重试次数与退避封顶默认值及db覆盖() {
+        AgentTuningSettings defaults = newSettings(mock(SessionMetaStore.class));
+        assertEquals(4, defaults.llmTransientRetries());
+        assertEquals(30_000L, defaults.llmBackoffMaxMs());
+
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_LLM_TRANSIENT_RETRIES)).thenReturn("0");
+        when(store.getConfig(AgentTuningSettings.KEY_LLM_BACKOFF_MAX_MS)).thenReturn("5000");
+        AgentTuningSettings s = newSettings(store);
+        assertEquals(0, s.llmTransientRetries(), "0 = 不在步骤内重试");
+        assertEquals(5_000L, s.llmBackoffMaxMs());
+
+        SessionMetaStore outOfRange = mock(SessionMetaStore.class);
+        when(outOfRange.getConfig(AgentTuningSettings.KEY_LLM_TRANSIENT_RETRIES)).thenReturn("99");
+        when(outOfRange.getConfig(AgentTuningSettings.KEY_LLM_BACKOFF_MAX_MS)).thenReturn("10");
+        assertEquals(4, newSettings(outOfRange).llmTransientRetries(), "越界记录（手改库）视为未设置");
+        assertEquals(30_000L, newSettings(outOfRange).llmBackoffMaxMs());
+    }
 }

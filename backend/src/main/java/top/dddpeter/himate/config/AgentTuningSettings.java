@@ -108,6 +108,9 @@ public class AgentTuningSettings {
         this.planCompletionGate = parseBool(store.getConfig(KEY_PLAN_COMPLETION_GATE));
         this.planGateMaxContinuations = parseInt(store.getConfig(KEY_PLAN_GATE_MAX_CONTINUATIONS), 0, 20);
         this.todoMaxInProgress = parseInt(store.getConfig(KEY_TODO_MAX_IN_PROGRESS), 1, 16);
+        this.llmTransientRetries = parseInt(store.getConfig(KEY_LLM_TRANSIENT_RETRIES), 0, 10);
+        Integer backoffMax = parseInt(store.getConfig(KEY_LLM_BACKOFF_MAX_MS), 500, 600_000);
+        this.llmBackoffMaxMs = backoffMax == null ? null : backoffMax.longValue();
         this.samplingFrequency = parseSampling(store.getConfig(KEY_SAMPLING_FREQUENCY));
         this.samplingPresence = parseSampling(store.getConfig(KEY_SAMPLING_PRESENCE));
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
@@ -602,6 +605,32 @@ public class AgentTuningSettings {
     public int todoMaxInProgress() {
         Integer v = todoMaxInProgress;
         return v == null ? DEFAULT_TODO_MAX_IN_PROGRESS : v;
+    }
+
+    // ==================== LLM 瞬态重试（PLAN-AUTO-PLAN-EXECUTE T6） ====================
+
+    /** 流式请求瞬态故障（超时/断连/5xx/429）的原样重试次数（db 键；空 = 默认 4，范围 0-10）。 */
+    public static final String KEY_LLM_TRANSIENT_RETRIES = "agent.llm.transient-retries";
+    /** 瞬态重试退避封顶毫秒数（db 键；空 = 默认 30000，范围 500-600000）。 */
+    public static final String KEY_LLM_BACKOFF_MAX_MS = "agent.llm.backoff-max-ms";
+    /** 瞬态重试次数的默认值：退避 0.5/1/2/4 秒，合计约 7.5 秒。 */
+    public static final int DEFAULT_LLM_TRANSIENT_RETRIES = 4;
+    /** 退避封顶的默认值（毫秒）。 */
+    public static final long DEFAULT_LLM_BACKOFF_MAX_MS = 30_000L;
+
+    private volatile Integer llmTransientRetries;
+    private volatile Long llmBackoffMaxMs;
+
+    /** 流式请求瞬态故障的原样重试次数（db 优先，默认 4；0 = 不重试直接透传）。 */
+    public int llmTransientRetries() {
+        Integer v = llmTransientRetries;
+        return v == null ? DEFAULT_LLM_TRANSIENT_RETRIES : v;
+    }
+
+    /** 瞬态重试退避封顶（db 优先，默认 30000ms）：指数退避到该值后不再增长，只余抖动。 */
+    public long llmBackoffMaxMs() {
+        Long v = llmBackoffMaxMs;
+        return v == null ? DEFAULT_LLM_BACKOFF_MAX_MS : v;
     }
 
     /** 保存自动续跑开关。先落库后改内存。 */

@@ -63,6 +63,9 @@ public class HiMateService {
     /** 回合级工作阶段（PLAN-AUTO-PLAN-EXECUTE）：可选注入（纯内存单测无此 Bean 时为 null，阶段机制整体跳过）。 */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.chat.WorkStageService workStages;
+    /** LLM 瞬态重试的事件通道（PLAN-AUTO-PLAN-EXECUTE T6）：可选注入——重试时往本会话推过程事件。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.llm.LlmTransientRetry llmTransientRetry;
     /** 停止信号登记表（真停止：工具边界立即自杀）——工具层与 cancelStream 共用。 */
     private final StopSignalRegistry stopSignals;
     /** 在途 LLM 流取消表（真停止·物理掐断）：cancelStream 经它关流断连。 */
@@ -390,6 +393,7 @@ public class HiMateService {
         registry.setShellConfirmNotifier(sessionId, null);
         registry.setPlanConfirmNotifier(sessionId, null);
         hooks.setHookNotifier(sessionId, null);
+        clearLlmRetryListener(sessionId);
         confirmService.clearRoundGrant(sessionId);
         registry.setStopCheck(sessionId, null);
         notifyObserverFinal(sessionId, null, "INTERRUPTED", "LEASE_EXPIRED");
@@ -1941,6 +1945,19 @@ public class HiMateService {
                     hub.send(SseEvent.confirmRequired(confirmId, description, kind));
                     notifyObserver(sessionId, o -> o.onConfirmRequired(confirmId, description, kind));
                 });
+        // 上游瞬态重试提示（PLAN-AUTO-PLAN-EXECUTE T6）：限流/断连后那几秒界面看着不动，
+        // 推一条 notice(llm_retry) 让顶栏与消息流顶部说明「N 秒后自动重试」（不落消息体）
+        if (llmTransientRetry != null) {
+            llmTransientRetry.setListener(sessionId, (attempt, attemptsMax, backoffMs, code) -> {
+                log.info("LLM 瞬态重试: session={} attempt={}/{} backoffMs={} code={}",
+                        sessionId, attempt, attemptsMax, backoffMs, code);
+                try {
+                    hub.send(SseEvent.of("notice", java.util.Map.of("type", "llm_retry",
+                            "attempt", attempt, "attemptsMax", attemptsMax, "backoffMs", backoffMs,
+                            "code", code)));
+                } catch (Exception ignored) {}
+            });
+        }
         // hook 执行轨迹事件（PLAN-HOOKS）：hook 完成即广播，前端思考过程区渲染决策
         hooks.setHookNotifier(sessionId, hub::send);
         // 上个回合遗留的未回执确认项（如用户停止后确认卡仍挂着）：新流首帧即补发，
@@ -2237,6 +2254,7 @@ public class HiMateService {
                 registry.setShellConfirmNotifier(sessionId, null);
                 registry.setPlanConfirmNotifier(sessionId, null);
                 hooks.setHookNotifier(sessionId, null);
+                clearLlmRetryListener(sessionId);
                 confirmService.clearRoundGrant(sessionId);
                 registry.setStopCheck(sessionId, null);
                 notifyObserverFinal(sessionId, null, "INTERRUPTED", null);
@@ -2409,6 +2427,13 @@ public class HiMateService {
         self.run();
     }
 
+    /** 摘除本会话的瞬态重试监听（流收尾三处出口统一调用；无通道时空转）。 */
+    private void clearLlmRetryListener(String sessionId) {
+        if (llmTransientRetry != null) {
+            llmTransientRetry.setListener(sessionId, null);
+        }
+    }
+
     /** 完成闸门的错误码：清单未完成。载荷带 autoResume 的是正常流转，不带的是停手提示。 */
     static final String CODE_TODOS_PENDING = "TODOS_PENDING";
 
@@ -2509,6 +2534,7 @@ public class HiMateService {
                     registry.setShellConfirmNotifier(sessionId, null);
                     registry.setPlanConfirmNotifier(sessionId, null);
                     hooks.setHookNotifier(sessionId, null);
+                    clearLlmRetryListener(sessionId);
                     confirmService.clearRoundGrant(sessionId);
                     registry.setStopCheck(sessionId, null);
                     // 回合模式快照用完即弃（幂等）：下回合开工会重新锁

@@ -164,20 +164,86 @@ class SelfHealingStreamingChatModelTest {
         assertNull(outer.error);
     }
 
+    /** 免真睡的装饰器：只记录退避时长（退避序列的边界另有纯函数单测钉住）。 */
+    private static SelfHealingStreamingChatModel noSleepModel(StreamingChatModel delegate, List<Long> slept) {
+        return new SelfHealingStreamingChatModel(delegate) {
+            @Override
+            protected void sleepBackoff(long backoffMs) {
+                slept.add(backoffMs);
+            }
+        };
+    }
+
     @Test
     void transientErrorExhaustsRetriesThenForwards() {
         ScriptedStreamingModel delegate = new ScriptedStreamingModel();
         RecordingHandler outer = new RecordingHandler();
-        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate);
+        List<Long> slept = new ArrayList<>();
+        SelfHealingStreamingChatModel model = noSleepModel(delegate, slept);
 
-        // 持续瞬态失败——耗尽 MAX_TRANSIENT_RETRIES(2) 次重试后透传给外层收尾
+        // 持续瞬态失败——耗尽 4 次瞬态重试后透传给外层收尾（退避 0.5/1/2/4 秒，合计约 7.5 秒）
         delegate.behavior = h -> h.onError(new RuntimeException("HTTP 503 Service Unavailable"));
 
         model.chat(dirtyRequest(), outer);
 
-        assertEquals(3, delegate.requests.size(), "1 次首发 + 2 次瞬态重试 = 3 次调用");
+        assertEquals(5, delegate.requests.size(), "1 次首发 + 4 次瞬态重试 = 5 次调用");
         assertNotNull(outer.error, "重试耗尽后应透传给外层");
         assertTrue(outer.error.getMessage().contains("503"));
+        long[] expected = {500L, 1_000L, 2_000L, 4_000L};
+        assertEquals(expected.length, slept.size());
+        for (int i = 0; i < expected.length; i++) {
+            long actual = slept.get(i);
+            assertTrue(actual >= Math.round(expected[i] * 0.9) && actual <= Math.round(expected[i] * 1.1),
+                    "第 " + (i + 1) + " 次退避应在 " + expected[i] + "ms 上下各一成内，实际 " + actual);
+        }
+    }
+
+    @Test
+    void 瞬态重试向会话监听推事件() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        LlmStreamCancellation cancellation = new LlmStreamCancellation();
+        LlmTransientRetry retry = new LlmTransientRetry(null);
+        List<String> events = new ArrayList<>();
+        retry.setListener("s1", (attempt, attemptsMax, backoffMs, code) ->
+                events.add(attempt + "/" + attemptsMax + "/" + code));
+        List<Long> slept = new ArrayList<>();
+        SelfHealingStreamingChatModel model = new SelfHealingStreamingChatModel(delegate, cancellation, retry) {
+            @Override
+            protected void sleepBackoff(long backoffMs) {
+                slept.add(backoffMs);
+            }
+        };
+        // chat 入口与 transformer 同线程：归属已置位、尚未被 HttpClient 入口消费
+        cancellation.armCurrent("s1");
+        delegate.behavior = h -> h.onError(new RuntimeException("HTTP 429 Too Many Requests"));
+        try {
+            model.chat(dirtyRequest(), outer);
+        } finally {
+            cancellation.consumeArmed(); // fake 模型不走 HTTP，手动清掉线程归属防串到别的用例
+        }
+
+        assertEquals(List.of("1/4/RATE_LIMIT", "2/4/RATE_LIMIT", "3/4/RATE_LIMIT", "4/4/RATE_LIMIT"), events);
+        assertEquals(4, slept.size(), "每推一次事件后等一次退避");
+        assertEquals(5, delegate.requests.size());
+        assertNotNull(outer.error);
+    }
+
+    @Test
+    void 重试次数配成零即不重试() {
+        ScriptedStreamingModel delegate = new ScriptedStreamingModel();
+        RecordingHandler outer = new RecordingHandler();
+        top.dddpeter.himate.config.AgentTuningSettings tuning =
+                org.mockito.Mockito.mock(top.dddpeter.himate.config.AgentTuningSettings.class);
+        org.mockito.Mockito.when(tuning.llmTransientRetries()).thenReturn(0);
+        SelfHealingStreamingChatModel model =
+                new SelfHealingStreamingChatModel(delegate, null, new LlmTransientRetry(tuning));
+        delegate.behavior = h -> h.onError(new RuntimeException("HTTP 503 Service Unavailable"));
+
+        model.chat(dirtyRequest(), outer);
+
+        assertEquals(1, delegate.requests.size(), "设为 0 = 不在步骤内重试，直接交外层收尾");
+        assertNotNull(outer.error);
     }
 
     @Test

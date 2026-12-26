@@ -63,6 +63,10 @@ public class ModelFactory {
     /** AssistantRegistry 懒引用（用量锚点路由用；构造期只注入 provider 不触发创建，无循环依赖）。 */
     private final org.springframework.beans.factory.ObjectProvider<AssistantRegistry> assistantRegistryProvider;
 
+    /** 瞬态重试策略与重试事件通道（PLAN-AUTO-PLAN-EXECUTE T6）：可选字段注入，不破坏既有构造点；无 Bean 走内置默认。 */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.llm.LlmTransientRetry llmTransientRetry;
+
     public ModelFactory(LlmStreamCancellation llmCancellation,
                         AiConfig aiConfig,
                         LlmUsageStatsStore usageStatsStore,
@@ -269,7 +273,7 @@ public class ModelFactory {
 
     private StreamingChatModel heal(StreamingChatModel raw, ModelProfile p) {
         return ModelProfile.PROTOCOL_DEMO.equals(protocolOf(p)) ? raw
-                : new SelfHealingStreamingChatModel(raw, llmCancellation);
+                : new SelfHealingStreamingChatModel(raw, llmCancellation, llmTransientRetry);
     }
 
     /** 档案是否可走流式：档案 streaming 开关关闭、或 demo 档案（流式返回 '?'）均需降级为同步分句推送。null=默认档案，按 DB 指针判定。 */

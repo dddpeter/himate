@@ -153,6 +153,14 @@ public class LlmStreamCancellation {
         return sid;
     }
 
+    /**
+     * 只读当前线程的归属（不消费）：自愈层在 chat 入口记下本次调用属于哪个会话，瞬态重试时据此
+     * 往该会话推过程事件。chat 入口与 transformer 的 {@link #armCurrent} 同线程顺序执行。
+     */
+    public String peekArmed() {
+        return armedSession.get();
+    }
+
     /** 登记一条在途流（监听器首个事件到达时调用；同一 InFlight 幂等）。 */
     void register(String sessionId, InFlight flight) {
         CopyOnWriteArrayList<InFlight> flights =

@@ -19,6 +19,7 @@ import dev.langchain4j.model.chat.response.PartialToolCallContext;
 import dev.langchain4j.model.chat.response.StreamingChatResponseHandler;
 import dev.langchain4j.model.output.FinishReason;
 import lombok.extern.slf4j.Slf4j;
+import top.dddpeter.himate.config.AgentTuningSettings;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -30,6 +31,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * 任何增量内容时，自动修复重试——先原样重试一次（网关偶发误拒），再降级最小序列兜底。
  * 已开始输出后不再重试（避免下游重复渲染），非参数类错误原样透传。
  *
+ * <p>瞬态故障（超时/断连/5xx/429）按 {@link LlmTransientRetry} 的策略原样重试：指数退避封顶
+ * 加抖动，次数与封顶可配（PLAN-AUTO-PLAN-EXECUTE T6）——短时抖动在步骤内消化，
+ * 不必每失败一次就吃掉一段续跑。每次重试向会话监听推事件，前端据此提示「稍后自动重试」。
+ *
  * <p>重试在 onError 回调线程上同步发起：本仓库各流式实现（JDK HttpClient / HqaiHttpClient）
  * 的解析与回调都在调用方线程上执行，与正常调用同线程族，无回调线程池死锁风险。
  */
@@ -37,40 +42,57 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public class SelfHealingStreamingChatModel implements StreamingChatModel {
 
     private static final int MAX_REPAIR_ATTEMPTS = 2;
-    /** 瞬态故障（超时/断连/5xx）最大原样重试次数。 */
-    private static final int MAX_TRANSIENT_RETRIES = 2;
-    /** 瞬态重试退避基数（毫秒），实际等待 = 基数 × 尝试序号。 */
-    private static final long TRANSIENT_BACKOFF_BASE_MS = 500;
     /** 空响应（无正文且无工具调用）最大原样重试次数：独立计数，与参数类修复/瞬态重试互不挤占。 */
     private static final int MAX_EMPTY_RETRIES = 2;
+    /** 未注入策略对象时的瞬态重试次数与退避封顶（与设置项默认值同口径）。 */
+    private static final int DEFAULT_TRANSIENT_RETRIES = AgentTuningSettings.DEFAULT_LLM_TRANSIENT_RETRIES;
+    private static final long DEFAULT_BACKOFF_MAX_MS = AgentTuningSettings.DEFAULT_LLM_BACKOFF_MAX_MS;
+    /** 空响应重试的事件码（与 StreamErrorClassifier.Code 同名，前端据此选提示文案）。 */
+    private static final String EMPTY_RESPONSE_CODE = "EMPTY_RESPONSE";
 
     private final StreamingChatModel delegate;
     /** 可空（测试构造）：重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）。 */
     private final LlmStreamCancellation cancellation;
+    /** 可空（测试构造）：瞬态重试策略与重试事件通道；空则走内置默认且不发事件。 */
+    private final LlmTransientRetry retry;
 
     public SelfHealingStreamingChatModel(StreamingChatModel delegate) {
-        this(delegate, null);
+        this(delegate, null, null);
     }
 
     public SelfHealingStreamingChatModel(StreamingChatModel delegate, LlmStreamCancellation cancellation) {
+        this(delegate, cancellation, null);
+    }
+
+    public SelfHealingStreamingChatModel(StreamingChatModel delegate, LlmStreamCancellation cancellation,
+                                         LlmTransientRetry retry) {
         this.delegate = delegate;
         this.cancellation = cancellation;
+        this.retry = retry;
     }
 
     @Override
     public void chat(ChatRequest request, StreamingChatResponseHandler handler) {
         ChatRequest sanitized = MessageSanitizer.withSanitizedMessages(request);
-        delegate.chat(sanitized, new HealingHandler(handler, sanitized));
+        // 会话归属：此刻与 transformer 的 armCurrent 同线程顺序执行，归属尚未被 HttpClient 入口消费
+        String sessionId = cancellation == null ? null : cancellation.peekArmed();
+        delegate.chat(sanitized, new HealingHandler(handler, sanitized, sessionId));
+    }
+
+    /** 退避等待（单独成法：单测以子类替身免真睡，只记录时长）。 */
+    protected void sleepBackoff(long backoffMs) throws InterruptedException {
+        Thread.sleep(backoffMs);
     }
 
     /** 转发 + 出错自愈。仅当本轮没有任何增量输出时才允许重试。 */
     private final class HealingHandler implements StreamingChatResponseHandler {
 
         private final StreamingChatResponseHandler out;
+        private final String sessionId;
         private ChatRequest lastRequest;
         private int repairsLeft = MAX_REPAIR_ATTEMPTS;
         /** 瞬态故障（超时/断连/5xx/429）原样重试次数，与参数类修复独立计数。 */
-        private int transientRetriesLeft = MAX_TRANSIENT_RETRIES;
+        private int transientRetriesLeft = maxTransientRetries();
         /** 空响应原样重试次数：独立计数，与参数类修复/瞬态重试互不挤占。 */
         private int emptyRetriesLeft = MAX_EMPTY_RETRIES;
         private final AtomicBoolean forwarded = new AtomicBoolean(false);
@@ -82,9 +104,10 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
          */
         private final List<CompleteToolCall> pendingCompleteCalls = new ArrayList<>();
 
-        HealingHandler(StreamingChatResponseHandler out, ChatRequest firstRequest) {
+        HealingHandler(StreamingChatResponseHandler out, ChatRequest firstRequest, String sessionId) {
             this.out = out;
             this.lastRequest = firstRequest;
+            this.sessionId = sessionId;
         }
 
         private void markForwarded() {
@@ -156,9 +179,10 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
                         && emptyRetriesLeft > 0 && !forwarded.get()) {
                     emptyRetriesLeft--;
                     int attempt = MAX_EMPTY_RETRIES - emptyRetriesLeft;
-                    long backoffMs = TRANSIENT_BACKOFF_BASE_MS * attempt;
+                    long backoffMs = backoffFor(attempt);
                     log.warn("流式请求返回空响应（无正文且无工具调用），{}ms 后原样重试: 尝试 {}/{}",
                             backoffMs, attempt, MAX_EMPTY_RETRIES);
+                    fireRetry(attempt, MAX_EMPTY_RETRIES, backoffMs, EMPTY_RESPONSE_CODE);
                     dropStaleSession();
                     pendingCompleteCalls.clear();
                     settled.set(false); // 重试后重新进入"未决"状态
@@ -227,21 +251,41 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
                 delegate.chat(retryRequest, this);
                 return;
             }
-            // 瞬态故障（超时/断连/5xx/429）：原样重试有限次（带退避），耗尽才透传收尾。
+            // 瞬态故障（超时/断连/5xx/429）：原样重试有限次（指数退避），耗尽才透传收尾。
             // 零产出场景（首包前就失败）下避免单次网络抖动直接判 UPSTREAM_UNREACHABLE 硬卡，
             // 让会话多撑几轮；多次都失败才交回外层收尾（HiMateService 的 transient 分流）。
             if (MessageSanitizer.isTransientError(error) && transientRetriesLeft > 0) {
                 transientRetriesLeft--;
-                int attempt = MAX_TRANSIENT_RETRIES - transientRetriesLeft;
-                long backoffMs = TRANSIENT_BACKOFF_BASE_MS * attempt;
-                log.warn("流式请求瞬态故障，{}ms 后原样重试: 尝试 {}/{}, error={}",
-                        backoffMs, attempt, MAX_TRANSIENT_RETRIES, error.getMessage());
+                int attemptsMax = maxTransientRetries();
+                int attempt = attemptsMax - transientRetriesLeft;
+                long backoffMs = backoffFor(attempt);
+                String code = StreamErrorClassifier.classify(error).name();
+                log.warn("流式请求瞬态故障（{}），{}ms 后原样重试: 尝试 {}/{}, error={}",
+                        code, backoffMs, attempt, attemptsMax, error.getMessage());
+                fireRetry(attempt, attemptsMax, backoffMs, code);
                 dropStaleSession();
                 settled.set(false); // 重试后重新进入"未决"状态
                 retryAfter(backoffMs, lastRequest);
                 return;
             }
             out.onError(error);
+        }
+
+        private int maxTransientRetries() {
+            return retry == null ? DEFAULT_TRANSIENT_RETRIES : retry.maxRetries();
+        }
+
+        /** 第 attempt 次重试的退避（指数封顶 + 抖动；策略对象每次现读，运行时改设置即时生效）。 */
+        private long backoffFor(int attempt) {
+            return LlmTransientRetry.backoffMs(attempt,
+                    retry == null ? DEFAULT_BACKOFF_MAX_MS : retry.backoffMaxMs(), Math.random());
+        }
+
+        /** 重试事件：推给该会话的监听（前端过程区据此提示），无监听静默。 */
+        private void fireRetry(int attempt, int attemptsMax, long backoffMs, String code) {
+            if (retry != null) {
+                retry.fire(sessionId, attempt, attemptsMax, backoffMs, code);
+            }
         }
 
         /** 重试前丢弃回调线程上滞留的陈旧会话归属（评审黄档）：重试绕过 chatRequestTransformer
@@ -258,7 +302,7 @@ public class SelfHealingStreamingChatModel implements StreamingChatModel {
          *  退避中被中断则放弃重试、以该中断异常收尾。 */
         private void retryAfter(long backoffMs, ChatRequest request) {
             try {
-                Thread.sleep(backoffMs);
+                sleepBackoff(backoffMs);
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
                 log.warn("瞬态重试退避被中断，放弃重试直接收尾: {}", ie.getMessage());
