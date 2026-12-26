@@ -17,7 +17,8 @@ import { Icon } from '../Chat/Sidebar'
 import { copyText } from '../../utils/clipboard'
 
 /**
- * 渠道 Tab（PLAN-CHANNEL-GATEWAY P1）：飞书通道开关、凭证、入站白名单、绑定列表。
+ * 渠道 Tab（PLAN-CHANNEL-GATEWAY P1）：飞书通道开关、凭证、绑定列表。
+ * 2026-12-26 用户明令「去掉白名单」：白名单输入框已移除，后端字段保留但不再参与放行判定。
  * 配置存 ~/.himate/channels/feishu.json（权限 600），保存后服务端 diff 启停即时生效。
  * secret 编辑框不回传明文：留空 = 不修改。
  * 卡片化折叠：已配置渠道默认收起成单行状态卡片（logo + 名称 + 连接徽章 + 启停开关，
@@ -42,8 +43,6 @@ export default function SettingsChannelTab() {
   const [expanded, setExpanded] = useState(false)
   const [appId, setAppId] = useState('')
   const [appSecret, setAppSecret] = useState('')
-  const [senders, setSenders] = useState('')
-  const [chats, setChats] = useState('')
   const [groupMention, setGroupMention] = useState(false)
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState<string | null>(null)
@@ -60,8 +59,6 @@ export default function SettingsChannelTab() {
     setError(null)
     setStatus(s)
     setAppId(s.appId)
-    setSenders(s.allowedSenderIds.join('\n'))
-    setChats(s.allowedChatIds.join('\n'))
     setGroupMention(s.groupMention)
     if (!loadedRef.current) {
       loadedRef.current = true
@@ -156,8 +153,8 @@ export default function SettingsChannelTab() {
       enabled: status?.enabled ?? false, // 开关只活在头部，点击即生效，保存沿用其状态
       appId: appId.trim(),
       appSecret: secretDirtyRef.current ? appSecret : undefined,
-      allowedSenderIds: senders.split('\n').map((s) => s.trim()).filter(Boolean),
-      allowedChatIds: chats.split('\n').map((s) => s.trim()).filter(Boolean),
+      allowedSenderIds: status?.allowedSenderIds ?? [],
+      allowedChatIds: status?.allowedChatIds ?? [],
       groupMention,
     })
     setBusy(false)
@@ -303,24 +300,6 @@ export default function SettingsChannelTab() {
               </label>
             </div>
             <div className="settings-shell__dir-input">
-              <label className="settings-field">
-                <span>发送者白名单（open_id，每行一个）</span>
-                <textarea
-                  placeholder={'ou_xxx\n留空 = 全允许'}
-                  value={senders}
-                  onChange={(e) => setSenders(e.target.value)}
-                  rows={3}
-                />
-              </label>
-              <label className="settings-field">
-                <span>会话白名单（chat_id，每行一个）</span>
-                <textarea
-                  placeholder={'oc_xxx\n留空 = 全允许（仅 p2p）；群聊@触发须配置所在群'}
-                  value={chats}
-                  onChange={(e) => setChats(e.target.value)}
-                  rows={3}
-                />
-              </label>
               <div className="settings-field">
                 <span>群聊 @ 触发</span>
                 <button
@@ -330,7 +309,7 @@ export default function SettingsChannelTab() {
                   aria-label="群聊 @ 触发开关"
                   className={`settings-switch settings-switch--sm ${groupMention ? 'settings-switch--on' : ''}`}
                   disabled={busy}
-                  data-tip="群聊里 @机器人 才会回复；需先在会话白名单配置该群（保存后生效）"
+                  data-tip="群聊里 @机器人 才会回复（保存后生效）"
                   onClick={() => setGroupMention(!groupMention)}
                 >
                   <span className="settings-switch__track">

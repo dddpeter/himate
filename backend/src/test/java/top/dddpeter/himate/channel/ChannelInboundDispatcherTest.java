@@ -3,6 +3,7 @@ package top.dddpeter.himate.channel;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -71,20 +72,6 @@ class ChannelInboundDispatcherTest {
         assertNull(ChannelInboundDispatcher.parseConfirmReply("批准一下"));
         assertNull(ChannelInboundDispatcher.parseConfirmReply("我拒绝这个方案"));
         assertNull(ChannelInboundDispatcher.parseConfirmReply("好的"));
-    }
-
-    @Test
-    void 确认回执白名单与入站同口径() {
-        // 空白名单：只放行单聊；群聊必须配白名单（入站空白名单放行 @我 的群消息，
-        // 此处若也放行，群里任何人 @机器人 发「批准」就能批准 gitCommit）
-        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_any", "p2p", java.util.Set.of()));
-        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed("ou_any", "group", java.util.Set.of()));
-        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed("ou_any", "group", null));
-        // 配了白名单：按 openId 判（大小写不敏感），单聊群聊一视同仁
-        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_me", "group", java.util.Set.of("ou_me")));
-        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("OU_ME", "p2p", java.util.Set.of("ou_me")));
-        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed("ou_other", "p2p", java.util.Set.of("ou_me")));
-        assertFalse(ChannelInboundDispatcher.confirmReplyAllowed(null, "p2p", java.util.Set.of("ou_me")));
     }
 
     @Test
@@ -213,24 +200,32 @@ class ChannelInboundDispatcherTest {
     }
 
     @Test
-    void 白名单双命中与拦截() {
-        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.FALSE, List.of("OU_A"), List.of("oc_1"));
+    void 白名单已移除入站只判类型与群聊at门() {
+        // 2026-12-26 用户明令「去掉白名单」：sender/chat 名单不再参与判定
+        var cfg = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of("ou_me"), List.of("oc_1"));
         assertTrue(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_1", "p2p", "ou_A", "hi", true, 1L, "om_1", null, null)),
-                "大小写不敏感双命中");
+                new InboundMessage("feishu", "oc_9", "p2p", "ou_other", "hi", true, 1L, "om_1", null, null)),
+                "sender/chat 不在名单也放行");
+        assertTrue(ChannelInboundDispatcher.allowed(cfg,
+                new InboundMessage("feishu", "oc_9", "group", "ou_other", "hi", true, 1L, "om_2", null, null)),
+                "群聊白名单不拦截（仅受 @ 与开关约束）");
         assertFalse(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_1", "p2p", "ou_x", "hi", true, 1L, "om_2", null, null)),
-                "sender 不在名单");
-        assertFalse(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_9", "p2p", "ou_a", "hi", true, 1L, "om_3", null, null)),
-                "chat 不在名单");
-        var groupOn = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE, List.of(), List.of("oc_1"));
-        assertFalse(ChannelInboundDispatcher.allowed(groupOn,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", false, 1L, "om_4", null, null)),
-                "群聊未@拒（开关开也不行）");
-        assertFalse(ChannelInboundDispatcher.allowed(cfg,
-                new InboundMessage("feishu", "oc_1", "p2p", null, "hi", true, 1L, "om_5", null, null)),
-                "名单非空时 null sender 不匹配（不 NPE）");
+                new InboundMessage("feishu", "oc_9", "external", "ou_other", "hi", true, 1L, "om_3", null, null)),
+                "非法 chatType 仍拒");
+    }
+
+    @Test
+    void 确认文本回执不再校验白名单() {
+        // 2026-12-26 用户明令「去掉白名单」：文本回执与入站同权，一律放行。
+        // 与卡片按钮回调（FeishuChannel.onCardAction）保持同口径，两条入口不会一松一紧。
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_anyone", "p2p", Set.<String>of()),
+                "空白名单放行");
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_anyone", "group", Set.<String>of()),
+                "群聊也放行（入站已不设白名单门槛）");
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed("ou_other", "p2p", Set.of("ou_me")),
+                "名单不命中也放行（名单已不参与判定）");
+        assertTrue(ChannelInboundDispatcher.confirmReplyAllowed(null, "p2p", Set.<String>of()),
+                "sender 缺省也放行");
     }
 
     // ==================== 流式卡片开关（PLAN-FEISHU-STREAMING-CARD 批次 D） ====================
@@ -278,12 +273,9 @@ class ChannelInboundDispatcherTest {
                 "群聊 chat 空白名单放行（@我仍是门槛，2026-12-10 开放语义）");
         var senderList = new FeishuSettings.Config(true, "app", "secret", Boolean.TRUE, Boolean.TRUE,
                 List.of("ou_boss"), List.of("oc_1"));
-        assertFalse(ChannelInboundDispatcher.allowed(senderList,
-                new InboundMessage("feishu", "oc_1", "group", "ou_a", "hi", true, 1L, "om_g5", null, null)),
-                "sender 名单非空不匹配拒");
         assertTrue(ChannelInboundDispatcher.allowed(senderList,
-                new InboundMessage("feishu", "oc_1", "group", "ou_boss", "hi", true, 1L, "om_g6", null, null)),
-                "sender×chat 双命中放行");
+                new InboundMessage("feishu", "oc_9", "group", "ou_a", "hi", true, 1L, "om_g5", null, null)),
+                "白名单已移除：sender/chat 名单不拦截群聊");
         assertFalse(ChannelInboundDispatcher.allowed(on,
                 new InboundMessage("feishu", "oc_1", "external", "ou_a", "hi", true, 1L, "om_g7", null, null)),
                 "非法 chatType 拒");

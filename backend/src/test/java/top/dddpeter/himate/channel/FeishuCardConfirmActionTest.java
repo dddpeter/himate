@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * 飞书确认卡片交互单测：
  * ①卡片确认提示为提问式、不渲染按钮（2026-12-25 退化方案：用户回复「批准/拒绝」文本回执）；
  * ②卡片回调解析 value → settle 审批（按钮链路防御性保留，与桌面端同一条审批链路）；
- * ③操作者 openId 不在白名单时拒绝回执（防群内他人批准）。
+ * ③白名单已移除（2026-12-26 用户明令）：任何操作者回执均放行。
  */
 class FeishuCardConfirmActionTest {
 
@@ -107,24 +107,6 @@ class FeishuCardConfirmActionTest {
     }
 
     @Test
-    void 操作者不在白名单则拒绝回执() {
-        FakeConfirmService cs = new FakeConfirmService();
-        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_allowed")));
-        channel.setConfirmService(cs);
-        channel.onCardAction(event("sh-9", "approve", "ou_intruder", "oc_chat"));
-        assertNull(cs.settledId.get(), "非白名单操作者不得批准");
-    }
-
-    @Test
-    void 白名单操作者可批准() {
-        FakeConfirmService cs = new FakeConfirmService();
-        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_allowed")));
-        channel.setConfirmService(cs);
-        channel.onCardAction(event("sh-9", "approve", "ou_allowed", "oc_chat"));
-        assertEquals("sh-9", cs.settledId.get());
-    }
-
-    @Test
     void 非确认按钮事件被忽略() {
         FakeConfirmService cs = new FakeConfirmService();
         FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub());
@@ -136,23 +118,33 @@ class FeishuCardConfirmActionTest {
     }
 
     @Test
-    void 空白名单一律拒绝回执() {
+    void 白名单已移除任何操作者均可回执() {
+        // 2026-12-26 用户明令「去掉白名单」：卡片回执不再校验操作者 openId
+        FakeConfirmService cs = new FakeConfirmService();
+        FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_allowed")));
+        channel.setConfirmService(cs);
+        channel.onCardAction(event("sh-9", "approve", "ou_intruder", "oc_chat"));
+        assertEquals("sh-9", cs.settledId.get());
+    }
+
+    @Test
+    void 空白名单也可回执() {
         FakeConfirmService cs = new FakeConfirmService();
         FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub());
         channel.setConfirmService(cs);
         channel.onCardAction(event("sh-9", "approve", "ou_user1", "oc_chat"));
-        assertNull(cs.settledId.get(), "未配置白名单时不得放行任何卡片回执");
+        assertEquals("sh-9", cs.settledId.get());
     }
 
     @Test
-    void operator缺失不崩且拒绝回执() {
+    void operator缺失不崩且仍回执() {
         FakeConfirmService cs = new FakeConfirmService();
         FeishuChannel channel = new FeishuChannel(new FeishuSettingsStub(List.of("ou_allowed")));
         channel.setConfirmService(cs);
         P2CardActionTrigger ev = event("sh-9", "approve", "ou_allowed", "oc_chat");
         ev.getEvent().setOperator(null);
         channel.onCardAction(ev);
-        assertNull(cs.settledId.get(), "operator 缺失不得放行");
+        assertEquals("sh-9", cs.settledId.get());
     }
 
     // ==================== 辅助 ====================

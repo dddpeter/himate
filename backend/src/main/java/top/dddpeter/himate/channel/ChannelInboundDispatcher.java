@@ -24,11 +24,10 @@ import java.util.UUID;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.stream.Collectors;
 
 /**
  * 渠道入站派发器（PLAN-CHANNEL-GATEWAY §二入站流 / PLAN-FEISHU-UPGRADE §二.1、§二.4）：
- * 命令内联路由 → 白名单过滤 → 绑定解析/建会话 → 调 {@link HiMateService#chat}（同步聊天链路，
+ * 命令内联路由 → 放行判定 → 绑定解析/建会话 → 调 {@link HiMateService#chat}（同步聊天链路，
  * 会话锁天然串行）→ 收尾把最终文本引用回复回渠道；启动时游标补投递断线/重启期间的消息。
  *
  * <p>线程纪律：WS 回调线程只做解析转发与命令快操作；真正进聊天链路的活在这里的<b>有界池</b>里干——
@@ -158,10 +157,9 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
 
     @Override
     public void onMessage(InboundMessage msg) {
-        // 白名单前置（评审 P1-1）：去重/入队/忙回复之前先判定——未授权消息零痕迹（不占队列、
-        // 不回执、不加 Typing），避免任意人占满 8 槽队列误伤主人真消息
+        // 放行前置：去重/入队/忙回复之前先判定（群聊 @ 门槛），避免无效消息占满 8 槽队列
         if (!allowed(msg)) {
-            log.info("渠道消息被白名单拦截: type={} chat={} sender={}",
+            log.info("渠道消息被放行门拦截: type={} chat={} sender={}",
                     msg.channelType(), msg.chatId(), msg.senderId());
             return;
         }
@@ -292,7 +290,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 trigger.senderId(), batch, true, trigger.createTimeMs(), trigger.messageId(),
                 null, null);
         if (!allowed(inbound)) {
-            log.info("渠道补投递被白名单拦截: chat={}", chatId);
+            log.info("渠道补投递被放行门拦截: chat={}", chatId);
             return;
         }
         log.info("渠道补投递: chat={} 新增 {} 条", chatId, textMsgs.size());
@@ -330,7 +328,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
                 m.senderId(), m.text(), true, m.createTimeMs(), m.messageId(),
                 m.msgType(), atts);
         if (!allowed(inbound)) {
-            log.info("渠道补投递附件被白名单拦截: chat={} msg={}", chatId, m.messageId());
+            log.info("渠道补投递附件被放行门拦截: chat={} msg={}", chatId, m.messageId());
             return;
         }
         log.info("渠道补投递附件消息: chat={} msg={} type={} atts={}",
@@ -597,16 +595,12 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     }
 
     /**
-     * 确认回复能否回执：操作者必须在 allowedSenderIds 白名单内（与入站消息同口径）。
-     * <p>空白名单只放行单聊——入站规则是「空白名单放行 @我 的群消息」（2026-12-10 定案），
-     * 若此处也放行，等于群里任何人 @机器人 发「批准」就能批准 gitCommit 等危险操作。
-     * 文本消息带 chatType，可据此区分单聊/群聊（卡片回调拿不到 chatType，只能一律拒绝）。
+     * 确认回复能否回执（2026-12-26 用户明令「去掉白名单」）：一律放行。
+     * <p>入站消息本身已无白名单门槛，回执权限与入站保持同口径；卡片按钮回调
+     * （FeishuChannel.onCardAction）同口径，两条入口不会一松一紧。
      */
     static boolean confirmReplyAllowed(String senderId, String chatType, Set<String> allowedSenderIds) {
-        if (allowedSenderIds == null || allowedSenderIds.isEmpty()) {
-            return "p2p".equals(chatType);
-        }
-        return senderId != null && allowedSenderIds.contains(senderId.toLowerCase());
+        return true;
     }
 
     /** 该消息所属会话是否有待回执的确认项（无绑定会话视为无）。 */
@@ -665,7 +659,7 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     }
 
     private void dispatch(InboundMessage msg) {
-        // 白名单已由 onMessage/catchUpOne 前置判定，此处不必再查。
+        // 放行判定已由 onMessage/catchUpOne 前置完成，此处不必再查。
         // 「正在处理」反馈：用户原消息加 Typing 表情回应（飞书无原生 typing API 的通行模拟方案）
         String typingReactionId = feishuChannel.addTypingReaction(msg.messageId());
         try {
@@ -674,14 +668,6 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
             // 模型收不到这条消息
             Boolean confirmReply = parseConfirmReply(msg.text());
             if (confirmReply != null && hasPendingConfirm(msg)) {
-                if (!confirmReplyAllowed(msg.senderId(), msg.chatType(),
-                        lower(feishuSettings.current().allowedSenderIds()))) {
-                    log.warn("飞书文本确认回执被白名单拦截: chat={} chatType={}", msg.chatId(), msg.chatType());
-                    sendOutbound(() -> channels.sendText(msg.channelType(), msg.chatId(),
-                            "你的飞书账号不在确认白名单内，无法批准或拒绝操作。"));
-                    advanceCursor(msg);
-                    return;
-                }
                 feishuChannel.removeTypingReaction(msg.messageId(), typingReactionId);
                 handleConfirmReply(msg, confirmReply);
                 return;
@@ -951,32 +937,17 @@ public class ChannelInboundDispatcher implements Channel.ChannelListener, Applic
     }
 
     /**
-     * 白名单（个人代理口径 2026-12-08：p2p 空 = 全允许，主人自己填名单时才收紧）。
-     * 群聊四门（2026-12-10-feishu-group-mention）：开关开 + 被@ + chat 白名单命中才放行。
+     * 入站放行口径（2026-12-26 用户明令「去掉白名单」）：只保留 chatType 与群聊 @ 门槛，
+     * 不再校验 allowedSenderIds / allowedChatIds。配置字段保留在库里，稳定后再按需启用。
      */
     private boolean allowed(InboundMessage msg) {
         return allowed(feishuSettings.current(), msg);
     }
 
-    /** 白名单纯函数（包可见供单测）；sender/chat 判空，null 按不匹配处理。 */
+    /** 放行纯函数（包可见供单测）：p2p 直接放行；群聊须开关开且被 @。 */
     static boolean allowed(FeishuSettings.Config cfg, InboundMessage msg) {
         boolean p2p = "p2p".equals(msg.chatType());
         boolean group = "group".equals(msg.chatType());
-        if (!p2p && !(group && msg.mentionMe() && cfg.groupMentionEnabled())) {
-            return false;
-        }
-        Set<String> senders = lower(cfg.allowedSenderIds());
-        Set<String> chats = lower(cfg.allowedChatIds());
-        // 群聊空白名单放行：@我（groupMention）仍是门槛（2026-12-10 用户拍板「开放一些」，原 fail-closed 拦死全部群消息）
-        String sender = msg.senderId() == null ? "" : msg.senderId().toLowerCase();
-        String chat = msg.chatId() == null ? "" : msg.chatId().toLowerCase();
-        boolean senderOk = senders.isEmpty() || senders.contains(sender);
-        boolean chatOk = chats.isEmpty() || chats.contains(chat);
-        return senderOk && chatOk;
-    }
-
-    private static Set<String> lower(List<String> list) {
-        return list == null ? Set.of()
-                : list.stream().map(s -> s.trim().toLowerCase()).filter(s -> !s.isEmpty()).collect(Collectors.toSet());
+        return p2p || (group && msg.mentionMe() && cfg.groupMentionEnabled());
     }
 }

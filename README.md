@@ -242,7 +242,7 @@ cd backend && mvn test   # 全量绿：解析器/预算守卫/记忆压缩/模�
 
 **飞书开放平台应用需开通的权限/事件**：订阅 `im.message.receive_v1` 事件；开通「接收/发送消息」「获取会话历史消息」（补投递用）「获取消息中的资源文件」（附件下载用）「查看、评论、编辑和管理卡片」（cardkit:card，流式卡片必需——缺失时自动降级为收尾全文文本回复）。
 
-- 配置存 `~/.himate/channels/feishu.json`（权限 600），p2p 白名单空 = 全允许（个人代理口径），群聊白名单空 = 一律不响应（fail-closed）；`streaming` 字段控制流式卡片开关（缺省开启，卡片链路任何失败自动降级同步全文路径，绝不丢回复），`groupMention` 字段控制群聊 @ 触发开关（缺省关闭）。
+- 配置存 `~/.himate/channels/feishu.json`（权限 600）。**2026-12-26 起不再校验白名单**：`allowedSenderIds` / `allowedChatIds` 字段保留在配置里但不参与放行判定（稳定后再按需启用），p2p 一律放行、群聊仍受「群聊 @ 触发」开关与 @ 门槛约束；`streaming` 字段控制流式卡片开关（缺省开启，卡片链路任何失败自动降级同步全文路径，绝不丢回复），`groupMention` 字段控制群聊 @ 触发开关（缺省关闭）。
 - 已知限制：群聊仅在 @机器人 且「群聊 @ 触发」开启时响应（未 @ 静默）；WS 断线间隙（进程不重启）的消息不补投（群聊绑定一律不补投）；语音/视频消息暂不支持；卡片内超长回复（>24KB）自动截断+分段补发。详见 `docs/plans/PLAN-CHANNEL-GATEWAY.md`、`docs/plans/PLAN-FEISHU-UPGRADE.md`、`docs/plans/2026-12-08-PLAN-FEISHU-STREAMING-CARD.md` 与 `docs/superpowers/plans/2026-12-10-feishu-group-mention.md`。
 
 ## 架构速览

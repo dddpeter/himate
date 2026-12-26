@@ -246,10 +246,10 @@ public class FeishuChannel implements Channel, FeishuCardApi {
     }
 
     /**
-     * 卡片交互回调（确认按钮）：解析 value → 校验操作者白名单 → settle 审批 → 刷卡。
+     * 卡片交互回调（确认按钮）：解析 value → settle 审批 → 刷卡。
      *
-     * <p>安全口径：operator.openId 必须在 allowedSenderIds 白名单内（与入站消息同口径），
-     * 防群内他人批准。白名单为空时只放行 p2p（单聊即本人）。
+     * <p>放行口径（2026-12-26 用户明令「去掉白名单」）：不再校验操作者 openId，
+     * 也不再反查 chat_mode——与入站放行同口径，一律放行。
      *
      * <p>线程纪律：WS 回调线程只做解析与 settle（纯内存 latch，不阻塞），刷卡丢异步——
      * 卡片更新是网络调用，绝不在回调线程做。
@@ -271,21 +271,12 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         String confirmId = String.valueOf(confirmIdObj);
         boolean approve = "approve".equals(String.valueOf(actionObj));
         String operatorOpenId = data.getOperator() == null ? null : data.getOperator().getOpenId();
-        // 白名单校验：与入站消息同口径（小写比较）。空白名单 = 未配置 → 一律拒绝：
-        // 卡片回调拿不到 chat_type，无法区分单聊/群聊，放行等于让群内任何人都能批准危险操作。
-        // 用户须在「设置 → 渠道」配置 allowedSenderIds 后才能在飞书侧审批。
-        FeishuSettings.Config cfg = settings.current();
-        java.util.Set<String> allowed = new java.util.HashSet<>();
-        for (String s : cfg.allowedSenderIds()) {
-            if (s != null && !s.isBlank()) {
-                allowed.add(s.trim().toLowerCase());
-            }
-        }
-        if (operatorOpenId == null || !allowed.contains(operatorOpenId.toLowerCase())) {
-            log.warn("飞书卡片确认被拒：操作者不在白名单 openId={} confirmId={}",
-                    mask(operatorOpenId), confirmId);
-            return;
-        }
+        String chatId = data.getContext() == null ? null : data.getContext().getOpenChatId();
+        settleCardConfirm(confirmId, approve, operatorOpenId, chatId);
+    }
+
+    /** settle + 刷卡（放行判定后调用）。 */
+    private void settleCardConfirm(String confirmId, boolean approve, String operatorOpenId, String chatId) {
         top.dddpeter.himate.tools.ShellConfirmService cs = confirmService;
         if (cs == null) {
             log.warn("飞书卡片确认失败：审批服务未注入 confirmId={}", confirmId);
@@ -299,7 +290,6 @@ public class FeishuChannel implements Channel, FeishuCardApi {
         log.info("飞书卡片确认回执: confirmId={} approve={} operator={}",
                 confirmId, approve, mask(operatorOpenId));
         // 刷卡：按钮行换成结果文本（按 chatId 反查活跃 streamer）
-        String chatId = data.getContext() == null ? null : data.getContext().getOpenChatId();
         FeishuCardStreamer streamer = chatId == null ? null : activeStreamers.get(chatId);
         if (streamer != null) {
             java.util.concurrent.CompletableFuture.runAsync(() -> streamer.onConfirmSettled(approve));
@@ -689,7 +679,7 @@ public class FeishuChannel implements Channel, FeishuCardApi {
             boolean p2p = "p2p".equals(chatType);
             // 群聊 @判定（2026-12-10-feishu-group-mention）：mentions 命中机器人 open_id 才算 @；
             // fail-closed——mentions 空或 open_id 取不到一律 false（未 @ 的群聊消息不触发 openId 网络调用），
-            // 群聊事件最终由派发器开关+白名单门控；p2p 视为永远被 @（口径不变）
+            // 群聊事件最终由派发器开关+@ 门槛门控；p2p 视为永远被 @（口径不变）
             MentionEvent[] mentions = p2p ? null : msg.getMentions();
             boolean mentionMe = p2p
                     || (mentions != null && mentions.length > 0 && isBotMentioned(mentions, botOpenId()));
