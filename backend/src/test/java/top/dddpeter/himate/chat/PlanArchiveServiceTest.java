@@ -27,7 +27,7 @@ class PlanArchiveServiceTest {
 
     private PlanArchiveService service(String mode) {
         ChatModeService modes = mock(ChatModeService.class);
-        when(modes.modeOf(anyString())).thenReturn(mode);
+        when(modes.turnModeOf(anyString())).thenReturn(mode);
         ShellSettings settings = mock(ShellSettings.class);
         when(settings.projectDirOfSession(anyString())).thenReturn(projectDir);
         return new PlanArchiveService(settings, modes);
@@ -70,7 +70,7 @@ class PlanArchiveServiceTest {
     @Test
     void noProjectDirDoesNotArchive() {
         ChatModeService modes = mock(ChatModeService.class);
-        when(modes.modeOf(anyString())).thenReturn(ChatModeService.PLAN);
+        when(modes.turnModeOf(anyString())).thenReturn(ChatModeService.PLAN);
         ShellSettings settings = mock(ShellSettings.class);
         when(settings.projectDirOfSession(anyString())).thenReturn(null);
         assertNull(new PlanArchiveService(settings, modes).archiveIfPlan("s1", planBody()));
