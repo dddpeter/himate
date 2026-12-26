@@ -16,7 +16,6 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -87,13 +86,18 @@ class LlmStreamCancellationTest {
     // ==================== HttpClient 装饰器 ====================
 
     @Test
-    void 未武装的监听器原样透传() {
+    void 未武装的监听器不登记取消只包一层归因() {
         LlmStreamCancellation c = new LlmStreamCancellation();
         FakeHttpClient base = new FakeHttpClient();
         StopCapableHttpClient client = new StopCapableHttpClient(base, c);
         RecordingListener raw = new RecordingListener();
         client.execute(null, raw);
-        assertSame(raw, base.capturedListener, "归属未知（自愈重试/媒体/无会话链路）不包装，维持余热语义");
+        // 归因响应头要跨线程搬运，未归属链路也包一层；但不登记取消、不做叫停翻译，
+        // 终态原样送达，维持余热语义
+        c.cancel("any-session");
+        base.capturedListener.onClose();
+        assertEquals(1, raw.closeCalls, "终态原样透传给原监听器");
+        assertNull(raw.error, "未归属链路不做叫停翻译");
     }
 
     @Test
