@@ -648,8 +648,9 @@ export default function InputArea() {
       // 与手动发送区分展示。resumeGoal 来自 BUDGET_EXHAUSTED 载荷——续跑消息直接带上
       // 原始目标（进 ChatMemory，模型立刻看得见），不再发裸「继续」让模型从海量
       // 工具输出里自己猜任务（时间线图事故：裸「继续」→ turn2 把绘图目标漂移成文档摘要）
-      const { seg, goal, sid, errAt, turnId } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string; errAt?: number; turnId?: string }>).detail
-      const message = goal ? `继续当前任务：${goal}` : '继续'
+      const { seg, goal, sid, errAt, turnId, message: resumeMessage } = (e as CustomEvent<{ seg: number; goal?: string; sid?: string; errAt?: number; turnId?: string; message?: string }>).detail
+      // 完成闸门（TODOS_PENDING）的续跑文案由服务端拼好带未完成项明细；其余按 goal 拼
+      const message = resumeMessage ?? (goal ? `继续当前任务：${goal}` : '继续')
       // 停止校验：errAt 之后点过停止 → 定时器触发的续跑作废（点了停止还被重新拉起的根因）；
       // 手动重试（quick-send）不带 errAt，不受影响。dismissedStreams[_sid] 是停止时刻毫秒戳
       if (errAt != null) {

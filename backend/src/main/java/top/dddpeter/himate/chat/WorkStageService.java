@@ -6,7 +6,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.db.TodoStore;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.HexFormat;
+import java.util.List;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
@@ -20,6 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
  *
  * <p>规划阶段跨回合保持——模型规划中途问用户问题，用户回答后接着规划，不被当成新任务重置；
  * 计划获批、用户明说跳过，或规划回合没问问题就收尾（视为放弃）才退出。
+ *
+ * <p>完成闸门（T4）：执行阶段的回合自然收尾时清单仍有未完成项就不算完，续跑一段
+ * （{@link #evaluateGate}）；清单全部完成才算任务链收口。
  */
 @Component
 public class WorkStageService {
@@ -32,12 +41,35 @@ public class WorkStageService {
 
     public static final String CONFIG_KEY_PREFIX = "chat.stage.";
 
-    /** 阶段快照，即 app_config 里的持久化载荷。 */
-    public record Stage(String stage, String planPath) {
-        static final Stage AUTO_STAGE = new Stage(AUTO, null);
+    /** 清单条目的受阻标记（指引里约定的写法）：内容以此开头的条目视为已受阻停做，闸门不计入未完成。 */
+    public static final String BLOCKED_MARK = "[受阻]";
+
+    /** 受阻标记的容错写法：模型偶尔写成中文括号或近义词，同样认。 */
+    private static final List<String> BLOCKED_MARKS = List.of(BLOCKED_MARK, "【受阻】", "[待定]", "[跳过]");
+
+    /** 阶段快照，即 app_config 里的持久化载荷。gateCount / lastGateDigest：完成闸门已续跑段数与上次续跑时的清单摘要。 */
+    public record Stage(String stage, String planPath, int gateCount, String lastGateDigest) {
+        static final Stage AUTO_STAGE = new Stage(AUTO, null, 0, null);
+
+        Stage(String stage, String planPath) {
+            this(stage, planPath, 0, null);
+        }
 
         boolean is(String expected) {
             return expected.equals(stage);
+        }
+    }
+
+    /**
+     * 完成闸门的判定：proceed = 续跑一段（message 即续跑消息）；blockReason 非空 = 不再续跑，
+     * 提示用户并记 resume_blocker；两者皆无 = 闸门不适用，或清单已全部完成（正常收尾）。
+     */
+    public record GateDecision(boolean proceed, int unfinished, String message, String blockReason) {
+        static final GateDecision IDLE = new GateDecision(false, 0, null, null);
+
+        /** 无事可做：调用方按正常收尾处理，不发任何事件。 */
+        public boolean idle() {
+            return !proceed && blockReason == null;
         }
     }
 
@@ -53,6 +85,10 @@ public class WorkStageService {
     /** auto 阶段的轻引导（只在自由执行模式下注入）。 */
     static final String AUTO_HINT = "【动手前先掂量】会改动多处、步骤在 3 步以上或需求有歧义时，"
             + "先只读调研并调用 submitPlan 提交计划再动手；琐碎任务直接做。";
+
+    /** 清单未做完就收尾的出口（执行阶段指引与闸门续跑消息共用同一句话）。 */
+    static final String BLOCKED_EXIT = "剩余项需要我决定或确实受阻时，把该项内容改写为以「" + BLOCKED_MARK
+            + "」开头的说明（或从清单删除）再收尾。";
 
     private final SessionMetaStore store;
     private final ChatModeService chatModeService;
@@ -140,7 +176,7 @@ public class WorkStageService {
                 + "若这本来就是琐碎任务，提交一份只含 1–2 条清单的简短计划即可。";
     }
 
-    /** 计划获批，进入执行阶段。 */
+    /** 计划获批，进入执行阶段（完成闸门计数从零起）。 */
     public void enterExecute(String sessionId, String planPath) {
         if (sessionId == null || sessionId.isBlank()) {
             return;
@@ -177,8 +213,106 @@ public class WorkStageService {
     static String executeGuidance(String planPath) {
         String where = planPath == null || planPath.isBlank() ? "（本次提交的计划）" : planPath;
         return "【执行计划】" + where + "（已批准）。按清单逐项执行：开工标 in_progress，"
-                + "完成并验证后标 completed。\n"
-                + "剩余项需要用户决定或确实受阻时，在清单里改写该项说明原因，再收尾。";
+                + "完成并验证后标 completed。\n" + BLOCKED_EXIT;
+    }
+
+    /**
+     * 完成闸门（回合自然收尾时调用）：执行阶段且当前批清单仍有未完成项 → 续跑一段。三条停手线：
+     * 续跑上限设为 0（只提示）、同任务链续跑段数达上限、清单与上次续跑时完全相同（无进展）。
+     * 清单全部完成即任务链收口，阶段回到 auto。
+     *
+     * @param items      会话当前批清单
+     * @param gateEnabled 闸门开关
+     * @param maxGate    每条任务链最多续跑段数
+     */
+    public GateDecision evaluateGate(String sessionId, List<TodoStore.TodoItem> items,
+                                     boolean gateEnabled, int maxGate) {
+        Stage stage = stageOf(sessionId);
+        if (!stage.is(EXECUTE)) {
+            return GateDecision.IDLE;
+        }
+        List<TodoStore.TodoItem> safe = items == null ? List.of() : items;
+        int unfinished = countUnfinished(safe);
+        if (unfinished == 0) {
+            log.info("清单已全部完成，任务链收口: sessionId={}", sessionId);
+            reset(sessionId);
+            return GateDecision.IDLE;
+        }
+        if (!gateEnabled) {
+            return GateDecision.IDLE;
+        }
+        String reason = null;
+        if (maxGate <= 0) {
+            reason = "完成闸门续跑段数设为 0，只提示不续跑";
+        } else if (stage.gateCount() >= maxGate) {
+            reason = "完成闸门已续跑 " + stage.gateCount() + " 段达上限，停手交人工";
+        } else if (digestOf(safe).equals(stage.lastGateDigest())) {
+            reason = "清单连续两段无进展，停手交人工";
+        }
+        if (reason != null) {
+            log.warn("完成闸门停手: sessionId={} reason={} unfinished={}", sessionId, reason, unfinished);
+            return new GateDecision(false, unfinished, null, reason);
+        }
+        save(sessionId, new Stage(EXECUTE, stage.planPath(), stage.gateCount() + 1, digestOf(safe)));
+        log.info("完成闸门续跑第 {} 段: sessionId={} unfinished={}",
+                stage.gateCount() + 1, sessionId, unfinished);
+        return new GateDecision(true, unfinished, gateMessage(unfinished, safe), null);
+    }
+
+    /** 未完成条数：未 completed、未被移除、且内容不以受阻标记开头的条目。 */
+    static int countUnfinished(List<TodoStore.TodoItem> items) {
+        int n = 0;
+        for (TodoStore.TodoItem it : items) {
+            if (isUnfinished(it)) {
+                n++;
+            }
+        }
+        return n;
+    }
+
+    static boolean isUnfinished(TodoStore.TodoItem it) {
+        if (it == null || "completed".equals(it.status()) || it.removedAt() != null || it.closedAt() != null) {
+            return false;
+        }
+        String content = it.content() == null ? "" : it.content().strip();
+        if (content.isEmpty()) {
+            return false;
+        }
+        for (String mark : BLOCKED_MARKS) {
+            if (content.startsWith(mark)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** 清单摘要（id + 状态 + 内容）：两次闸门之间摘要不变即无进展。 */
+    static String digestOf(List<TodoStore.TodoItem> items) {
+        StringBuilder sb = new StringBuilder();
+        for (TodoStore.TodoItem it : items) {
+            sb.append(it.id()).append('|').append(it.status()).append('|').append(it.content()).append('\n');
+        }
+        try {
+            byte[] d = MessageDigest.getInstance("SHA-256").digest(sb.toString().getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(d, 0, 12);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            return Integer.toHexString(sb.toString().hashCode());
+        }
+    }
+
+    /** 续跑消息（以「继续当前任务」开头，服务端据此识别为续跑段并继承任务链）。 */
+    static String gateMessage(int unfinished, List<TodoStore.TodoItem> items) {
+        List<String> first = new ArrayList<>();
+        for (TodoStore.TodoItem it : items) {
+            if (!isUnfinished(it) || first.size() >= 3) {
+                continue;
+            }
+            String content = it.content().strip();
+            String brief = content.length() > 60 ? content.substring(0, 60) + "…" : content;
+            first.add("in_progress".equals(it.status()) ? "（进行中）" + brief : brief);
+        }
+        return "继续当前任务。任务清单还有 " + unfinished + " 项未完成：" + String.join("；", first)
+                + (unfinished > first.size() ? " 等" : "") + "。继续执行并逐项更新清单。" + BLOCKED_EXIT;
     }
 
     private Stage load(String sessionId) {

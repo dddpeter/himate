@@ -105,6 +105,8 @@ public class AgentTuningSettings {
                 : Boolean.parseBoolean(rawAutoResume.strip());
         this.planAutoFirst = parseBool(store.getConfig(KEY_PLAN_AUTO_PLAN_FIRST));
         this.planRequireApproval = parseBool(store.getConfig(KEY_PLAN_REQUIRE_APPROVAL));
+        this.planCompletionGate = parseBool(store.getConfig(KEY_PLAN_COMPLETION_GATE));
+        this.planGateMaxContinuations = parseInt(store.getConfig(KEY_PLAN_GATE_MAX_CONTINUATIONS), 0, 20);
         this.samplingFrequency = parseSampling(store.getConfig(KEY_SAMPLING_FREQUENCY));
         this.samplingPresence = parseSampling(store.getConfig(KEY_SAMPLING_PRESENCE));
         String rawEffort = store.getConfig(KEY_DEFAULT_REASONING_EFFORT);
@@ -544,10 +546,18 @@ public class AgentTuningSettings {
     public static final String KEY_PLAN_AUTO_PLAN_FIRST = "agent.plan.auto-plan-first";
     /** 计划提交后需用户确认才执行（db 键；空 = 默认自动放行）。 */
     public static final String KEY_PLAN_REQUIRE_APPROVAL = "agent.plan.require-approval";
+    /** 完成闸门：执行阶段清单未完成不收尾、自动续跑（db 键；空 = 默认开）。 */
+    public static final String KEY_PLAN_COMPLETION_GATE = "agent.plan.completion-gate";
+    /** 每条任务链完成闸门最多续跑段数（db 键；空 = 默认 5，范围 0-20）。 */
+    public static final String KEY_PLAN_GATE_MAX_CONTINUATIONS = "agent.plan.gate-max-continuations";
+    /** 完成闸门续跑上限的默认值（db 未设置时）。 */
+    public static final int DEFAULT_PLAN_GATE_MAX_CONTINUATIONS = 5;
 
     /** db 值；null = 未设置走默认。volatile：设置页写、请求线程读。 */
     private volatile Boolean planAutoFirst;
     private volatile Boolean planRequireApproval;
+    private volatile Boolean planCompletionGate;
+    private volatile Integer planGateMaxContinuations;
 
     /** 是否启用「复杂任务先规划后执行」的规则判定（db 优先，默认开）。 */
     public boolean planAutoFirstEnabled() {
@@ -558,6 +568,21 @@ public class AgentTuningSettings {
     /** 计划提交后是否需要用户确认（db 优先，默认自动放行）。 */
     public boolean planRequireApproval() {
         return Boolean.TRUE.equals(planRequireApproval);
+    }
+
+    /**
+     * 完成闸门是否启用（db 优先，默认开）：执行阶段收尾时清单未完成不收尾、自动续跑一段。
+     * 与 auto-resume 开关相互独立——闸门只对走过计划的任务生效，有机械完成判据与续跑上限。
+     */
+    public boolean planCompletionGateEnabled() {
+        Boolean v = planCompletionGate;
+        return v == null || v;
+    }
+
+    /** 每条任务链完成闸门最多续跑的段数（db 优先，默认 5；0 = 只提示不续跑）。 */
+    public int planGateMaxContinuations() {
+        Integer v = planGateMaxContinuations;
+        return v == null ? DEFAULT_PLAN_GATE_MAX_CONTINUATIONS : v;
     }
 
     /** 保存自动续跑开关。先落库后改内存。 */

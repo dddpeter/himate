@@ -4,7 +4,9 @@ import org.junit.jupiter.api.Test;
 import top.dddpeter.himate.db.SessionMetaStore;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -129,5 +131,26 @@ class AgentTuningSettingsTest {
         org.junit.jupiter.api.Assertions.assertEquals(1.0, s.frequencyPenaltyOrNull());
         // db 越界记录（手改库）视为未设置
         org.junit.jupiter.api.Assertions.assertNull(s.presencePenaltyOrNull());
+    }
+
+    @Test
+    void 完成闸门默认开启且续跑上限默认五段() {
+        AgentTuningSettings defaults = newSettings(mock(SessionMetaStore.class));
+        assertTrue(defaults.planCompletionGateEnabled());
+        assertEquals(AgentTuningSettings.DEFAULT_PLAN_GATE_MAX_CONTINUATIONS, defaults.planGateMaxContinuations());
+    }
+
+    @Test
+    void 完成闸门db覆盖生效且越界记录忽略() {
+        SessionMetaStore store = mock(SessionMetaStore.class);
+        when(store.getConfig(AgentTuningSettings.KEY_PLAN_COMPLETION_GATE)).thenReturn("false");
+        when(store.getConfig(AgentTuningSettings.KEY_PLAN_GATE_MAX_CONTINUATIONS)).thenReturn("0");
+        AgentTuningSettings s = newSettings(store);
+        assertFalse(s.planCompletionGateEnabled());
+        assertEquals(0, s.planGateMaxContinuations(), "0 = 只提示不续跑");
+
+        SessionMetaStore outOfRange = mock(SessionMetaStore.class);
+        when(outOfRange.getConfig(AgentTuningSettings.KEY_PLAN_GATE_MAX_CONTINUATIONS)).thenReturn("99");
+        assertEquals(5, newSettings(outOfRange).planGateMaxContinuations(), "越界记录（手改库）视为未设置");
     }
 }

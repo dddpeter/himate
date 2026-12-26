@@ -576,8 +576,11 @@ export function useSSE() {
             break
           }
           // INTERJECTION_PENDING（方案 C，PLAN-INTERJECT-MEMORY-PERSIST）：插话未消化触发
-          // 自动续跑——是正常流转不是错误，不往气泡写错误标记，续跑逻辑照走
-          if (payload.code !== 'INTERJECTION_PENDING') {
+          // 自动续跑——是正常流转不是错误，不往气泡写错误标记，续跑逻辑照走。
+          // TODOS_PENDING（PLAN-AUTO-PLAN-EXECUTE T4）：完成闸门——执行阶段收尾时任务清单仍有未完成项；
+          // 带 autoResume 的同上，不带的是停手提示（无进展/达续跑上限），照常留提示卡
+          const gateContinues = payload.code === 'TODOS_PENDING' && payload.autoResume === true
+          if (payload.code !== 'INTERJECTION_PENDING' && !gateContinues) {
             updateMessage(ids.assistantId, {
               isStreaming: false,
               error: payload.message ?? '未知错误',
@@ -595,6 +598,8 @@ export function useSSE() {
           // 重发就变成 N 份并发续跑。watching 由 notice(watching) 置位，是本地最可靠的归属判据。
           // CONTEXT_OVERFLOW（上下文超窗口）：后端已置强制压缩信号，续跑请求进来时先折叠
           // 再发模型——即「压缩一次 + 重试一次」
+          // TODOS_PENDING（完成闸门）：段数上限由服务端把关（每条任务链默认 5 段、无进展即停），
+          // 前端只沿用 20 段硬上限——本地的段号计数是各错误码共用的，压到 5 会误拦后端的合法续跑
           const resumeCap = payload.code === 'UPSTREAM_TRANSIENT' ? 3 : 20
           // 错误到达时刻：用户在此之后点停止 → 待触发的续跑在 handler 侧作废
           // （定时器无法逐一登记取消，改到触发点比对 dismissedStreams 时间戳）
@@ -602,7 +607,7 @@ export function useSSE() {
           if (!watching
               && (payload.code === 'BUDGET_EXHAUSTED' || payload.code === 'UPSTREAM_TRANSIENT'
               || payload.code === 'CONTEXT_OVERFLOW' || payload.code === 'OUTPUT_TRUNCATED'
-              || payload.code === 'INTERJECTION_PENDING')
+              || payload.code === 'INTERJECTION_PENDING' || payload.code === 'TODOS_PENDING')
               && payload.autoResume) {
             const seg = useChatStore.getState().bumpAutoResume(sid)
             // 分段上限（计数持久化，刷新页面不清零）：预算耗尽 20 段（×单段预算 200 轮=
@@ -611,14 +616,16 @@ export function useSSE() {
               const goal = typeof payload.resumeGoal === 'string' ? payload.resumeGoal : undefined
               // 回合锚：续跑请求原样回传，服务端据此精确抢占同一回合的续跑权（PLAN-SUBAGENT-MVP P2-1 阶段 B）
               const turnId = typeof payload.resumeTurnId === 'string' ? payload.resumeTurnId : undefined
+              // 完成闸门的续跑文案由服务端拼好（带未完成项明细），有则优先于按 goal 拼接
+              const resumeMessage = typeof payload.resumeMessage === 'string' ? payload.resumeMessage : undefined
               // 评审 A1：按段数指数退避（1s/2s/4s…封顶 30s）——上游持续 5xx 时固定 800ms
               // 会在数秒内连发 20 段失败风暴；评审 A2：事件带 sid，续跑必须落回原会话
               // （长任务正是用户切走会话的高发场景，无 sid 会错投进当前浏览的会话）
               // INTERJECTION_PENDING 无 goal 也续：插话本身就是明确的续跑理由
-              if (!goal && payload.code !== 'INTERJECTION_PENDING') return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
+              if (!goal && !resumeMessage && payload.code !== 'INTERJECTION_PENDING') return // 无目标锚定（startTurnQuietly 失败）：只提示手动继续，不自动裸续
               const delayMs = Math.min(30_000, 1000 * 2 ** (seg - 1))
               setTimeout(() => {
-                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt, turnId } }))
+                window.dispatchEvent(new CustomEvent('auto-resume', { detail: { seg, goal, sid, errAt, turnId, message: resumeMessage } }))
               }, delayMs)
             }
           }

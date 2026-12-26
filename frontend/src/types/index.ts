@@ -475,6 +475,8 @@ export interface SsePayload {
   resumeGoal?: string
   /** error(BUDGET_EXHAUSTED 等)：被中断回合的 id（前端续跑时原样回传，服务端据此精确抢占续跑权） */
   resumeTurnId?: string
+  /** error(TODOS_PENDING)：完成闸门的续跑文案（服务端拼好、带未完成项明细；有则优先于 resumeGoal 拼接） */
+  resumeMessage?: string
   /** notice(compacting/compacted/compaction_failed)：上下文自动压缩进度 */
   messageCount?: number
   keptCount?: number

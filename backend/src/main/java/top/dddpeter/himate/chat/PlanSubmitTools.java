@@ -105,7 +105,8 @@ public class PlanSubmitTools {
         }
         return "计划已批准并进入执行阶段" + (path == null ? "" : "，已存档：" + path)
                 + "。执行清单已建立（" + seeded + " 项）。现在按清单执行：每项开工标 in_progress、"
-                + "完成含验证后标 completed；剩余项需要用户决定或受阻时，在清单里改写该项说明原因后再收尾。";
+                + "完成含验证后标 completed；清单没做完就收尾会被拦下自动续跑。"
+                + WorkStageService.BLOCKED_EXIT;
     }
 
     /** 校验（纯函数）：通过返回 null，否则返回具体缺什么。 */

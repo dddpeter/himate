@@ -2394,6 +2394,12 @@ public class HiMateService {
             self.run();
             return;
         }
+        // 完成闸门（PLAN-AUTO-PLAN-EXECUTE T4）：执行阶段清单未完成不许收工——同插话闸的续跑链路；
+        // 无进展或达续跑上限则只提示并记 resume_blocker，停手交人工。清单全部完成的收口也在其中
+        if (completionGateContinues(hub, sessionId, turnId, autoResumeSegment, keepInterjections)) {
+            self.run();
+            return;
+        }
         // 收尾期标记前置（PLAN-INTERJECT-TAIL-QUEUE）：先置 closing 再发 done——done 后插话即拒，前端落回排队
         markClosingQuietly(rtEntry);
         try {
@@ -2401,6 +2407,58 @@ public class HiMateService {
         } catch (Exception ignored) {}
         notifyObserverFinal(sessionId, null, null, null);
         self.run();
+    }
+
+    /** 完成闸门的错误码：清单未完成。载荷带 autoResume 的是正常流转，不带的是停手提示。 */
+    static final String CODE_TODOS_PENDING = "TODOS_PENDING";
+
+    /**
+     * 完成闸门（PLAN-AUTO-PLAN-EXECUTE T4）：执行阶段的回合自然收尾时任务清单仍有未完成项 →
+     * 不收尾，续跑一段把清单做完；无进展或达续跑上限则只提示并记 resume_blocker，停手交人工。
+     * 闸门自带开关，不随 auto-resume（它有机械完成判据与续跑上限）；用户叫停后不触发。
+     *
+     * @return true = 已接管收尾（调用方只跑 self）；false = 照常收尾
+     */
+    private boolean completionGateContinues(StreamHub hub, String sessionId, String turnId,
+                                            Integer autoResumeSegment,
+                                            java.util.concurrent.atomic.AtomicBoolean keepInterjections) {
+        if (workStages == null || stoppedTurns.containsKey(sessionId) || hub.isUserStopped()) {
+            return false;
+        }
+        top.dddpeter.himate.chat.WorkStageService.GateDecision decision;
+        try {
+            decision = workStages.evaluateGate(sessionId, todoTools.currentBatchItems(sessionId),
+                    tuningSettings.planCompletionGateEnabled(), tuningSettings.planGateMaxContinuations());
+        } catch (Exception e) {
+            log.warn("完成闸门判定异常，按不适用处理: sessionId={} {}", sessionId, e.getMessage());
+            return false;
+        }
+        if (decision.idle()) {
+            return false;
+        }
+        String msg = "任务清单还有 " + decision.unfinished() + " 项未完成，"
+                + (decision.proceed() ? "正在自动继续。" : "已停止自动继续：" + decision.blockReason());
+        log.info("完成闸门: sessionId={} proceed={} unfinished={} {}",
+                sessionId, decision.proceed(), decision.unfinished(), decision.blockReason());
+        if (!decision.proceed()) {
+            turnStore.markResumeBlocker(turnId, decision.blockReason());
+            try {
+                hub.send(SseEvent.error(msg, CODE_TODOS_PENDING, null));
+            } catch (Exception ignored) {}
+            notifyObserverFinal(sessionId, null, CODE_TODOS_PENDING, msg);
+            return false;
+        }
+        keepInterjections.set(true);
+        // 与 OUTPUT_TRUNCATED 同款：前端在线时先手解除 busy 并自动续跑；后端延迟兜底（前端不在线时接管）
+        java.util.Map<String, Object> extras = autoResumeExtras(turnId);
+        extras.put("autoResume", Boolean.TRUE);
+        extras.put("resumeMessage", decision.message());
+        try {
+            hub.send(SseEvent.error(msg, CODE_TODOS_PENDING, null, extras));
+        } catch (Exception ignored) {}
+        notifyObserverFinal(sessionId, null, CODE_TODOS_PENDING, msg);
+        scheduleBackendAutoResume(sessionId, turnId, "chat", autoResumeSegment, decision.message());
+        return true;
     }
 
     private void streamToken(dev.langchain4j.service.TokenStream stream, StreamHub hub, String sessionId,
@@ -3073,6 +3131,15 @@ public class HiMateService {
         if (!tuningSettings.autoResumeEnabled()) {
             return;
         }
+        scheduleBackendAutoResume(sessionId, turnId, family, segment, resumeMessageOf(resumeGoalOf(turnId)));
+    }
+
+    /**
+     * 带自定义续跑消息的重载（完成闸门用）：消息由调用方给（带未完成项明细），不受 auto-resume
+     * 开关约束——闸门自带开关。段数上限、用户叫停作废、原子互斥与上面一致。
+     */
+    private void scheduleBackendAutoResume(String sessionId, String turnId, String family, Integer segment,
+                                           String message) {
         int next = nextResumeSegment(segment);
         if (next > BACKEND_RESUME_MAX_SEGMENTS) {
             log.warn("后端续跑达段数上限（{}），停手交人工: sessionId={}", BACKEND_RESUME_MAX_SEGMENTS, sessionId);
@@ -3080,8 +3147,6 @@ public class HiMateService {
                     "段数达上限 " + BACKEND_RESUME_MAX_SEGMENTS + "，停手交人工");
             return;
         }
-        String goal = resumeGoalOf(turnId);
-        String message = resumeMessageOf(goal);
         java.util.concurrent.ScheduledExecutorService exec = backendResumeExecutor();
         exec.schedule(() -> {
             try {

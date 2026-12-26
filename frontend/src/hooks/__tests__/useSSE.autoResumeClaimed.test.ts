@@ -91,3 +91,82 @@ describe('useSSE：AUTO_RESUME_CLAIMED', () => {
     expect((state.pendingOutbox['s1'] ?? []).length).toBe(1)
   })
 })
+
+/** 完成闸门（PLAN-AUTO-PLAN-EXECUTE T4）：执行阶段收尾时任务清单仍有未完成项。
+ *  带 autoResume 的是正常流转——不打错误卡，按服务端给的续跑文案（带未完成项明细）自动续跑；
+ *  不带的是停手提示（无进展/达续跑上限）——留提示卡，不自动续跑。 */
+describe('useSSE：TODOS_PENDING（完成闸门）', () => {
+  const fetchMock = vi.fn()
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    useChatStore.setState({
+      sessionId: 's1',
+      messages: [],
+      messagesBySession: {},
+      pendingOutbox: {},
+      activeStreams: [],
+      dismissedStreams: {},
+      busySessions: {},
+      autoResumeCounts: {},
+    })
+  })
+
+  afterEach(() => {
+    cleanup()
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  /** 跑完一条流，等自动续跑定时器到点（首段延时 1s），返回其间派发的 auto-resume 事件 */
+  async function streamAndCollectResumeEvents(data: Record<string, unknown>) {
+    fetchMock.mockResolvedValue({
+      ok: true,
+      body: sseBody([{ event: 'error', data }]),
+    })
+    const spy = vi.spyOn(window, 'dispatchEvent')
+    const { result } = renderHook(() => useSSE())
+    await act(async () => {
+      await result.current.streamChat({ content: '重构登录模块' } as never, 's1')
+    })
+    await act(() => new Promise<void>((resolve) => setTimeout(resolve, 1300)))
+    return spy.mock.calls.map((call) => call[0])
+      .filter((ev): ev is CustomEvent => ev instanceof CustomEvent && ev.type === 'auto-resume')
+  }
+
+  it('带 autoResume：不打错误卡，按服务端给的续跑文案派发 auto-resume', async () => {
+    const resumeMessage = '继续当前任务。任务清单还有 2 项未完成：补单元测试；更新文档。'
+    const events = await streamAndCollectResumeEvents({
+      code: 'TODOS_PENDING',
+      message: '任务清单还有 2 项未完成，正在自动继续。',
+      autoResume: true,
+      resumeGoal: '重构登录模块',
+      resumeTurnId: 't1',
+      resumeMessage,
+    })
+    for (const m of useChatStore.getState().messages) {
+      expect(m.error).toBeUndefined()
+      expect(m.errorCode).toBeUndefined()
+    }
+    expect(events).toHaveLength(1)
+    expect(events[0].detail).toMatchObject({
+      seg: 1,
+      goal: '重构登录模块',
+      sid: 's1',
+      turnId: 't1',
+      message: resumeMessage,
+    })
+  })
+
+  it('不带 autoResume：留提示卡，不自动续跑', async () => {
+    const events = await streamAndCollectResumeEvents({
+      code: 'TODOS_PENDING',
+      message: '任务清单还有 2 项未完成，已停止自动继续：清单连续两段无进展，停手交人工',
+    })
+    // 气泡在 store 的 messages 里（按会话分组是视图层的事）
+    const msgs = useChatStore.getState().messages
+    expect(msgs.some((m) => m.errorCode === 'TODOS_PENDING')).toBe(true)
+    expect(events).toHaveLength(0)
+  })
+})

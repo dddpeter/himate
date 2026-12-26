@@ -8,8 +8,10 @@ import org.springframework.jdbc.datasource.SimpleDriverDataSource;
 import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.db.DbConfig;
 import top.dddpeter.himate.db.SessionMetaStore;
+import top.dddpeter.himate.db.TodoStore;
 
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -147,5 +149,121 @@ class WorkStageServiceTest {
         assertTrue(WorkStageService.keepPlanning("哪个方案？"));
         assertTrue(WorkStageService.keepPlanning("A or B?"));
         assertFalse(WorkStageService.keepPlanning("好的。"));
+    }
+
+    // ==================== 完成闸门（PLAN-AUTO-PLAN-EXECUTE T4） ====================
+
+    private static TodoStore.TodoItem item(String content, String status) {
+        return new TodoStore.TodoItem(content, status, null);
+    }
+
+    private WorkStageService inExecute() {
+        WorkStageService service = newService();
+        service.enterExecute("s1", "D:/proj/docs/plans/PLAN-x.md");
+        return service;
+    }
+
+    @Test
+    void 执行阶段清单未完成则续跑并累计段数() {
+        WorkStageService service = inExecute();
+        WorkStageService.GateDecision decision = service.evaluateGate("s1",
+                List.of(item("抽取登录逻辑", "completed"), item("补单元测试", "in_progress"),
+                        item("更新文档", "pending")),
+                true, 5);
+        assertTrue(decision.proceed());
+        assertEquals(2, decision.unfinished());
+        assertTrue(decision.message().startsWith("继续当前任务"), decision.message());
+        assertTrue(decision.message().contains("（进行中）补单元测试"));
+        assertTrue(decision.message().contains("更新文档"));
+        assertFalse(decision.message().contains("抽取登录逻辑"), "已完成项不进续跑消息");
+        assertEquals(1, service.stageOf("s1").gateCount());
+        // 新实例（模拟重启）段数仍在
+        assertEquals(1, new WorkStageService(store, modes, tuning, new ObjectMapper())
+                .stageOf("s1").gateCount());
+    }
+
+    @Test
+    void 清单全部完成则任务链收口回auto() {
+        WorkStageService service = inExecute();
+        assertTrue(service.evaluateGate("s1", List.of(item("抽取登录逻辑", "completed")), true, 5).idle());
+        assertEquals(WorkStageService.AUTO, service.stageOf("s1").stage());
+    }
+
+    @Test
+    void 清单连续两段无进展即停手() {
+        WorkStageService service = inExecute();
+        List<TodoStore.TodoItem> same = List.of(item("抽取登录逻辑", "pending"), item("补单元测试", "pending"));
+        assertTrue(service.evaluateGate("s1", same, true, 5).proceed());
+        WorkStageService.GateDecision second = service.evaluateGate("s1", same, true, 5);
+        assertFalse(second.proceed());
+        assertEquals(2, second.unfinished());
+        assertTrue(second.blockReason().contains("无进展"));
+        assertEquals(WorkStageService.EXECUTE, service.stageOf("s1").stage(), "停手不丢阶段：用户发「继续」仍按执行计划走");
+        // 有进展（状态变了）才再续
+        List<TodoStore.TodoItem> progressed = List.of(item("抽取登录逻辑", "completed"), item("补单元测试", "pending"));
+        assertTrue(service.evaluateGate("s1", progressed, true, 5).proceed());
+        assertEquals(2, service.stageOf("s1").gateCount());
+    }
+
+    @Test
+    void 续跑段数达上限即停手() {
+        WorkStageService service = inExecute();
+        for (int i = 1; i <= 5; i++) {
+            assertTrue(service.evaluateGate("s1", List.of(item("第 " + i + " 步", "pending")), true, 5).proceed(),
+                    "第 " + i + " 段应续跑");
+        }
+        WorkStageService.GateDecision sixth =
+                service.evaluateGate("s1", List.of(item("第 6 步", "pending")), true, 5);
+        assertFalse(sixth.proceed());
+        assertTrue(sixth.blockReason().contains("上限"));
+        assertEquals(5, service.stageOf("s1").gateCount());
+    }
+
+    @Test
+    void 受阻标记条目不计入未完成() {
+        WorkStageService service = inExecute();
+        assertTrue(service.evaluateGate("s1", List.of(
+                item("[受阻] 第三方接口没有测试环境，需要用户决定是否 mock", "pending"),
+                item("【受阻】等用户给素材", "in_progress"),
+                item("抽取登录逻辑", "completed")), true, 5).idle());
+        assertEquals(WorkStageService.AUTO, service.stageOf("s1").stage());
+    }
+
+    @Test
+    void 闸门可关闭且上限为零只提示不续跑() {
+        WorkStageService off = inExecute();
+        assertTrue(off.evaluateGate("s1", List.of(item("补单元测试", "pending")), false, 5).idle());
+        assertEquals(WorkStageService.EXECUTE, off.stageOf("s1").stage(), "关闭闸门时不动阶段");
+
+        WorkStageService zero = inExecute();
+        WorkStageService.GateDecision decision =
+                zero.evaluateGate("s1", List.of(item("补单元测试", "pending")), true, 0);
+        assertFalse(decision.proceed());
+        assertTrue(decision.blockReason().contains("设为 0"));
+        assertEquals(0, zero.stageOf("s1").gateCount());
+    }
+
+    @Test
+    void 非执行阶段闸门不适用() {
+        WorkStageService service = newService();
+        service.beginTurn("s1", COMPLEX, false);
+        assertTrue(service.evaluateGate("s1", List.of(item("补单元测试", "pending")), true, 5).idle());
+        assertEquals(WorkStageService.PLAN, service.stageOf("s1").stage());
+        assertTrue(service.evaluateGate("s2", List.of(item("补单元测试", "pending")), true, 5).idle());
+        assertTrue(service.evaluateGate(null, null, true, 5).idle());
+    }
+
+    @Test
+    void 续跑消息只列前三条并截断长条目() {
+        String longContent = "很".repeat(80);
+        String message = WorkStageService.gateMessage(4, List.of(
+                item("第一步", "pending"), item(longContent, "pending"), item("第三步", "pending"),
+                item("第四步", "pending")));
+        assertTrue(message.contains("还有 4 项未完成"));
+        assertTrue(message.contains(" 等"), "没列全的条数以「等」收尾");
+        assertFalse(message.contains("第四步"), "只列前三条");
+        assertFalse(message.contains("很".repeat(61)), "超过 60 字的条目截断");
+        assertTrue(message.contains("很".repeat(60) + "…"));
+        assertTrue(message.endsWith(WorkStageService.BLOCKED_EXIT), "受阻出口写进续跑消息");
     }
 }
