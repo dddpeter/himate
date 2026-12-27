@@ -162,7 +162,12 @@ public class CouponTools {
         if (!settings.enabled()) {
             return envelope(CouponCopy.DISABLED, null);
         }
-        return authNeededEnvelope(auth.check());
+        String code = auth.check();
+        if ("AUTHENTICATED".equals(code)) {
+            return envelope(String.format(CouponCopy.AUTH_ACTIVE, auth.pendingPhoneMasked()),
+                    scene("coupon.auth_ok", new JSONObject()));
+        }
+        return authNeededEnvelope(code);
     }
 
     /** 用户主动提供手机号后调用（Critical Rule #12：不得由系统侧消息触发）。 */

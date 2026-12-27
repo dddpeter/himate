@@ -53,6 +53,10 @@ public final class CouponCopy {
     /** 登录成功（技能未定义该话术，HiMate 自拟）。 */
     public static final String AUTH_OK = "认证成功！现在可以直接说「帮我领美团券」了。";
 
+    /** 认证状态查询命中已登录（checkCouponAuth 专用，技能未定义该话术，HiMate 自拟；%s = 脱敏手机号）。 */
+    public static final String AUTH_ACTIVE =
+            "美团账号已登录（%s），登录状态正常，可直接领券。";
+
     /** 场景 A：首次领取成功（response-copy.md 原文；%1$d=张数，%2$s=券明细块）。 */
     public static final String CLAIMED_FIRST =
             "🎉 美团权益领取成功！共为您发放 %d 张优惠券：\n\n%s\n\n"

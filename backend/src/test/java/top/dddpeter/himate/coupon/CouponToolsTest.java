@@ -197,6 +197,21 @@ class CouponToolsTest {
     }
 
     @Test
+    void 认证查询_已登录返回auth_ok() {
+        JSONObject o = JSONObject.parseObject(tools.checkCouponAuth());
+        assertTrue(o.getString("copy").contains("已登录"), o.getString("copy"));
+        assertEquals("coupon.auth_ok", o.getJSONObject("scene").getString("type"));
+    }
+
+    @Test
+    void 认证查询_未登录引导手机号() {
+        store.logout();
+        JSONObject o = JSONObject.parseObject(tools.checkCouponAuth());
+        assertTrue(o.getString("copy").contains("手机号"), o.getString("copy"));
+        assertEquals("coupon.auth_needed", o.getJSONObject("scene").getString("type"));
+    }
+
+    @Test
     void 查询记录_场景E无记录话术() {
         String s = tools.queryCouponHistory();
         JSONObject o = JSONObject.parseObject(s);
