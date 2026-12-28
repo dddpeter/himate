@@ -23,6 +23,15 @@
     --avatar-size: 26px;
     --avatar-gap: 8px;
   }
+
+  /* 窄屏缩进清零：内容、文件卡、工具轨迹与 meta 行角色名统一贴左边线，右侧不留对称头像列 */
+  .message-item__main > :not(.message-item__meta) {
+    margin-left: 0;
+  }
+
+  .message-bubble {
+    max-width: 94%;
+  }
 }
 
 @keyframes msg-in {
@@ -40,9 +49,10 @@
   max-width: 100%;
 }
 
-/* 内容（气泡/文件/工具轨迹/错误等）与 meta 行角色名左对齐：缩进 = 头像 + 间距 */
+/* 内容与 meta 行角色名齐头对齐：不再为头像列在左侧缩进（右侧已去掉对称补偿），
+   左右边线对称 = 外层 margin(8) + padding(16) = 24px */
 .message-item__main > :not(.message-item__meta) {
-  margin-left: calc(var(--avatar-size) + var(--avatar-gap));
+  margin-left: 0;
 }
 
 /* ---- meta 行：picoclaw msg-meta ---- */

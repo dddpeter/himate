@@ -1050,7 +1050,9 @@ export default function InputArea() {
         </div>
       )}
 
-      {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下——左上传，右模型选择 + 发送/停止 */}
+      {/* 输入框（扁平卡片）：文本框在上，工具栏一行在下。
+          宽容器：左动作按钮，右「项目+环+模式+强度+模型+发送」单行；
+          ≤600px 移动端由 SCSS 完全重排（见 InputArea.scss 移动端块） */}
       <div className="input-area__box">
         {/* 斜杠命令菜单：整段输入 /xxx 时联想；Enter 选第一项，Esc 关闭 */}
         {slashOpen && slashItems && slashItems.length > 0 && (
@@ -1226,7 +1228,7 @@ export default function InputArea() {
           </div>
 
           <div className="input-area__toolbar-right">
-            {/* 当前项目指示：带图标显示归属项目名或「无项目」，颜色区分、随主题令牌 */}
+            {/* 当前项目指示（工具栏最前、上下文环之前）：tag 胶囊样式，有项目琥珀色系、无项目置灰 */}
             {(() => {
               const projectId = draft?.id === sessionId ? draft?.projectId ?? null
                 : sessions.find((s) => s.id === sessionId)?.projectId ?? null
@@ -1264,16 +1266,16 @@ export default function InputArea() {
               <option value="ask">只答不干</option>
               <option value="plan">只出计划</option>
             </select>
-            {/* 会话级推理强度（与模型选择同款隔离：切换只影响当前会话） */}
+            {/* 会话级推理强度：紧凑窄宽、文案短化，与模型挨着（同属生成参数） */}
             <select
-              className="input-area__effort"
+              className="input-area__effort input-area__effort--compact"
               value={currentEffort}
               onChange={(e) => setSessionEffort(sessionId, e.target.value)}
               data-tip="推理强度（仅当前会话生效）"
               aria-label="推理强度"
             >
-              <option value="">默认强度</option>
-              <option value="none">关闭思考</option>
+              <option value="">默认</option>
+              <option value="none">关</option>
               <option value="low">低</option>
               <option value="medium">中</option>
               <option value="high">高</option>

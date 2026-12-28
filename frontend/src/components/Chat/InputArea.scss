@@ -1050,9 +1050,121 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-c {
-  color: var(--color-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+
+/* ==================== 窄屏 / 移动端输入区重设计（container query ≤600px，2026-12-27） ====================
+   宽容器保持原始布局（左动作按钮 + 右「项目/环/模式/强度/模型/发送」单行）。
+   ≤600px 按语义排三行，不跨父容器拼散件：
+   行1 动作行：[📎] [模板] [⚡] [清空?] [整理?]            [发送/停止] ← 绝对定位钉右上角
+   行2 模型行：[magpie · group/strong-code-cheap        ▾]     ← 模型独占整行
+   行3 参数行：[项目 chip] ◯87k [自由执行▾] [默认▾]            ← flex-wrap 自动折行，永不溢出 */
+.input-area {
+  container-type: inline-size;
+}
+
+@container (max-width: 600px) {
+  .input-area {
+    padding-left: var(--space-2);
+    padding-right: var(--space-2);
+  }
+
+  .input-area__box {
+    position: relative;
+    padding: 4px 6px 8px;
+  }
+
+  .input-area__textarea {
+    min-height: 60px;
+    /* 给右上角发送键让位：文本首行不压到发送按钮底下 */
+  }
+
+  /* 工具栏：三行纵向堆叠，左右两子容器纵向 flex */
+  .input-area__toolbar {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    margin: 0;
+    padding: 6px 0 0;
+  }
+
+  /* 第 1 行 = 左栏动作按钮 + 右侧发送键：左栏正常 flex，发送键用 order 提前插入视觉首行末尾
+     （flex 容器是 toolbar，子项只有 toolbar-left / toolbar-right 两个，故改为把发送键
+       留在右栏第一行、项目与环等参数排其后——右栏本身 flex-wrap，顺序由 order 控制） */
+  .input-area__toolbar-left {
+    order: 1;
+    width: 100%;
+    flex-wrap: wrap;
+    /* 给绝对定位到右上角的同款位置留空不需要——发送键放在右栏首行 */
+  }
+
+  .input-area__toolbar-right {
+    order: 2;
+    width: 100%;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+  }
+
+  /* 右栏内排序：行A = 发送键（钉右）+ 模式 + 强度 + 环；行B = 模型选择器 + 项目 chip */
+  .input-area__toolbar-right > .model-picker {
+    order: 1;
+    flex: 1 1 100%;
+    width: 100%;
+    min-width: 0;
+  }
+
+  .input-area__toolbar .model-picker__trigger {
+    min-width: 0;
+    max-width: 100%;
+    width: 100%;
+    justify-content: flex-start;
+    padding: 4px 6px;
+    gap: 6px;
+  }
+
+  .input-area__toolbar .model-picker__name {
+    min-width: 0;
+    max-width: 100%;
+    flex: 1 1 auto;
+  }
+
+  .input-area__toolbar-right > .input-area__project {
+    order: 2;
+  }
+
+  .input-area__toolbar-right > .ctx-ring {
+    order: 3;
+  }
+
+  .input-area__toolbar-right > select[aria-label="对话模式"] {
+    order: 4;
+  }
+
+  .input-area__toolbar-right > select[aria-label="推理强度"] {
+    order: 5;
+  }
+
+  /* 发送键绝对定位在工具栏右上角：正好落在第 1 行左栏动作按钮的右端同一行 */
+  .input-area__toolbar .input-area__send {
+    position: absolute;
+    top: 6px;
+    right: 0;
+    width: 34px;
+    height: 34px;
+    z-index: 2;
+  }
+
+  /* 左栏动作行右侧给发送键让出 44px，防止清空/整理按钮挤到发送键底下 */
+  .input-area__toolbar-left {
+    padding-right: 42px;
+  }
+
+  .input-area__project-name {
+    max-width: 88px;
+  }
+
+  .input-area__hint {
+    font-size: var(--text-xs);
+  }
 }
