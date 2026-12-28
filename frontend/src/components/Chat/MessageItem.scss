@@ -24,11 +24,6 @@
     --avatar-gap: 8px;
   }
 
-  /* 窄屏缩进清零：内容、文件卡、工具轨迹与 meta 行角色名统一贴左边线，右侧不留对称头像列 */
-  .message-item__main > :not(.message-item__meta) {
-    margin-left: 0;
-  }
-
   .message-bubble {
     max-width: 94%;
   }
@@ -49,10 +44,10 @@
   max-width: 100%;
 }
 
-/* 内容与 meta 行角色名齐头对齐：不再为头像列在左侧缩进（右侧已去掉对称补偿），
-   左右边线对称 = 外层 margin(8) + padding(16) = 24px */
+/* 内容（气泡/文件/工具轨迹等）左边缘与 meta 行名字（头像右侧的角色名）左边缘对齐：
+   缩进 = 头像宽 + 头像与名字的间距 */
 .message-item__main > :not(.message-item__meta) {
-  margin-left: 0;
+  margin-left: calc(var(--avatar-size) + var(--avatar-gap));
 }
 
 /* ---- meta 行：picoclaw msg-meta ---- */
