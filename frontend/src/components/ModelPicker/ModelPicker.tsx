@@ -104,9 +104,6 @@ export default function ModelPicker() {
         aria-label="选择模型"
         aria-expanded={open}
       >
-        {current?.providerName && (
-          <ProviderBadge name={current.providerName} color={current.providerColor} size="sm" />
-        )}
         <span className="model-picker__name">{currentLabel}</span>
         <svg className="model-picker__chevron" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
           <polyline points="6 9 12 15 18 9" />
