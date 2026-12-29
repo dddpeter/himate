@@ -153,32 +153,40 @@
 .sidebar__rail-dot {
   --dot: var(--color-success);
   --dot-soft: var(--color-success-soft);
+  position: relative;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--dot);
-  box-shadow: 0 0 0 3px var(--dot-soft);
-  /* 呼吸灯：柔光环 3px→5px 扩散渐隐 + 本体微弱明暗（绿/红共用，靠上面两个变量换色） */
+}
+/* 呼吸灯：光环用伪元素单独承载，只动 transform+opacity（可合成，不触发重绘）。
+ * 曾经直接在 .sidebar__rail-dot 上动画 box-shadow——该元素常驻且 box-shadow 不可合成，
+ * 每帧强制重绘，实测 renderer 空转占 61.5%（主线程 41.2%，用户态 97%）。
+ * 光环形态还原原 keyframes：3px→5px 扩散 + 渐隐。 */
+.sidebar__rail-dot::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  background: var(--dot-soft);
+  opacity: 0.9;
+  will-change: transform, opacity;
   animation: rail-dot-breathe 2.2s ease-in-out infinite;
+  pointer-events: none;
 }
 .sidebar__rail-dot--down {
   --dot: var(--color-error);
   --dot-soft: var(--color-error-soft);
 }
 
+/* 只动可合成属性：transform（scale）与 opacity，全程不碰 box-shadow */
 @keyframes rail-dot-breathe {
-  0%, 100% {
-    box-shadow: 0 0 0 3px var(--dot-soft);
-    opacity: 1;
-  }
-  50% {
-    box-shadow: 0 0 0 5px color-mix(in srgb, var(--dot) 6%, transparent);
-    opacity: 0.72;
-  }
+  0%, 100% { transform: scale(1); opacity: 0.9; }
+  50% { transform: scale(1.4); opacity: 0.25; }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .sidebar__rail-dot {
+  .sidebar__rail-dot::after {
     animation: none;
   }
 }

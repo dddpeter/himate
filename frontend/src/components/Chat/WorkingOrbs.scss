@@ -7,39 +7,52 @@
   display: block;
 }
 
-/* 「工作中」文字流光：4s 扫一道柔光后停顿（与 ZCode gradient-flow 同节奏） */
+/* 「工作中」文字流光：4s 扫一道柔光后停顿（与 ZCode gradient-flow 同节奏）。
+ * 实现改用「光带位移」而非 background-position 动画——后者不可合成，每帧重绘；
+ * 这里把渐变放内层伪元素、只动 transform（可合成），峰值收益在流式高频重渲时体现。
+ * 外层 text 仍走 background-clip 裁字。 */
 .working-shimmer {
+  position: relative;
   display: inline-block;
-  background: linear-gradient(
-    90deg,
-    var(--color-primary) 0%,
-    var(--color-primary) 34%,
-    color-mix(in srgb, var(--color-primary) 28%, transparent) 50%,
-    var(--color-primary) 66%,
-    var(--color-primary) 100%
-  );
-  background-size: 300% 100%;
+  background: var(--color-primary);
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
+}
+.working-shimmer::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    transparent 34%,
+    color-mix(in srgb, var(--color-primary) 28%, transparent) 50%,
+    transparent 66%,
+    transparent 100%
+  );
+  will-change: transform;
   animation: working-gradient-flow 4s linear infinite;
-  transform: translateZ(0);
-  backface-visibility: hidden;
+  pointer-events: none;
 }
 
+/* 只动 transform（可合成）：从右侧扫到左侧后停顿 */
 @keyframes working-gradient-flow {
-  0% { background-position: 100% 0; }
-  50% { background-position: 0% 0; }
-  100% { background-position: 0% 0; }
+  0% { transform: translateX(100%); }
+  50% { transform: translateX(0%); }
+  100% { transform: translateX(0%); }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .working-shimmer {
-    animation: none;
     /* 文字本体走 transparent 靠渐变透出，关动画时必须显式恢复实色，防背景裁剪不生效导致字消失 */
     background: none;
     color: var(--color-primary);
     -webkit-text-fill-color: currentColor;
+  }
+  .working-shimmer::before {
+    animation: none;
+    display: none;
   }
 }
