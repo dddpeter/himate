@@ -14,11 +14,12 @@
   flex-direction: column;
   min-width: 0; /* 防止 flex 子项撑爆 */
   height: 100%;
-  /* 聊天区毛玻璃：底色半透明让 body 的 --bg-aurora 极光光斑透上来，单层 blur 出玻璃质感。
-     不在此处再叠径向/线性柔光——极光本身已有色彩，叠两层渐变反而发浑、拉低文字对比度。 */
+  /* 聊天区底色：半透明让 body 的 --bg-aurora 极光光斑透上来。
+     不要加 backdrop-filter blur——这块区域是全屏尺寸，底下又是
+     background-attachment: fixed 的整屏极光，每帧要对整屏做一次高斯模糊，
+     实测 WebKit 与 Chromium 都会烧掉 50%+ CPU 且静置不降。玻璃感改由
+     半透明底色 + 极光自身色彩承担，观感差异远小于 CPU 代价。 */
   background-color: color-mix(in oklab, var(--color-bg) 80%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
 }
 
 /* ===== 顶栏：平面化（平色+细线） ===== */
