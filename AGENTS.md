@@ -4,8 +4,8 @@
 
 ## 项目速览
 
-- 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite + SCSS（样式一律 .scss，非 CSS Modules），桌面端 Tauri 2 壳 + Java sidecar（唯一分发形态；jar+bat 打包链路已退役）
-- 目录：backend/（后端）、frontend/（前端，npm）、desktop/（桌面壳：Rust src-tauri + 兜底页 dist）、scripts/（dev-backend.sh / dev-backend.bat 开发辅助）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
+- 数字员工/智能助手：后端 Spring Boot 3.4 + LangChain4j（Java 21，Maven 单模块 top.dddpeter.himate），前端 React + TypeScript + Vite + SCSS（样式一律 .scss，非 CSS Modules），桌面端 Electron 壳 + Java sidecar（唯一分发形态；jar+bat 与 Tauri 打包链路均已退役）
+- 目录：backend/（后端）、frontend/（前端，npm）、desktop/（桌面壳：electron/ 主进程 + build/icons 图标 + 兜底页 dist）、scripts/（dev-backend.sh / dev-backend.bat 开发辅助）、docs/（plans/ 规划、reviews/ 评审、history/ 历史指令）
 
 ## 构建与测试（Windows 本机）
 
@@ -22,7 +22,7 @@
   3. **发版前**：`desktop/build-deb.sh` 内置全量兜底（唯一必须全绿的时点）
   - 升级全量触发条件：改动横跨 ≥8 个包、或动了跨包共享基座（DbConfig / SseEvent / types）——定向不划算时 devtest.sh 自动升级
   - 并行开发注意：devtest.sh 只推导自己 diff 覆盖的测试；工作区里别人的改动会被连带跑（无害），但别把别人的失败归到自己头上，先 `git status` 分清归属
-- 桌面壳（本机 Rust 1.100 + MSVC 已装，Rust 工具链走 rsproxy 国内镜像）：开发起壳 `cd desktop/src-tauri && cargo run`（打 `HIMATE_DESKTOP_JAVA`/`HIMATE_DESKTOP_JAR` 指向本机 JDK 与 jar；resources/ 目录必须存在）；打包 `cd desktop && npx tauri build --bundles msi`（**勿用 tauri dev 验证**——编译失败会进 watch 模式静默等待，像卡死）；桌面版改动必须本机真实安装实测（CI 只验构建成功，产物内容/安装行为只有装出来才知道），坑清单见 docs/reviews/2026-12-05-desktop-adversarial-review.md
+- 桌面壳（Electron，无需 Rust/MSVC）：开发起壳 `cd desktop && npm run electron`（需 `desktop/resources/` 内有 jar 与 jlink 运行时，先跑 `bash desktop/build-deb-electron.sh` 组装；可用 `HIMATE_DESKTOP_JAVA`/`HIMATE_DESKTOP_JAR` 指向本机 JDK 与 jar）；打包装机 `bash desktop/build-deb-electron.sh --install`，一条龙用 `bash scripts/quick-deploy.sh`；桌面版改动必须本机真实安装实测（CI 只验构建成功，产物内容/安装行为只有装出来才知道），坑清单见 docs/reviews/2026-12-05-desktop-adversarial-review.md
 - push 前必须编译 + 受影响单测通过（分级规则见上）；发版前全量必须通过
 
 ## 提交约定
@@ -60,9 +60,9 @@
 - 本机 ShellGuard 黑名单会拦截任何含 shutdown / sudo / rm -rf 等词的整条命令（包括用 cat/echo 写文档的场景）；绕法：正文先写占位符 __Tx__，落盘后用 sed 十六进制转义替换还原
 - 本机 shellCommand 包装为 pwsh 7（PowerShell），无 heredoc；写多行文件用 writeFile 工具或 bash -c 配合 printf 逐行拼接
 - 不提交：logs/、dist/、*.log、.zcode/（.gitignore 已覆盖，别手动 git add）
-- env 文件（.env / .env.example / desktop.env）注释一律独立成行，别写行内 `# 注释`：三套加载器只有 bash source 与 dev-backend.bat 的 for /f 会剥，Tauri load_desktop_env 等多数解析器会把注释并进值（曾致 `${AGENT_WEB_FETCH_JINA:true}` 解析出脏值、boolean 绑定失败后端起不来；desktop.env 侧已兼容剥离）；值里也避免 ` #`（bat 的 delims=# 会截断）
-- 桌面化三坑（详情见坑清单）：① `bundle.resources` 必须显式条目——glob 形式丢目录条目（MSI 缺 JRE 且构建绿灯）；② tauri `resource_dir()` 返回 verbatim `\\?\` 路径，传给 java 前必须剥前缀（否则 CNFE JarLauncher）；③ 同版本 `msiexec REINSTALL` 会静默空转——升级装完必查 exe mtime，别信成功输出
-- GitHub 下载慢/失败走本机代理 127.0.0.1:7890（如 tauri CLI 下 WiX/NSIS）；Rust 工具链与 crates 用 rsproxy 国内镜像
+- env 文件（.env / .env.example / desktop.env）注释一律独立成行，别写行内 `# 注释`：三套加载器只有 bash source 与 dev-backend.bat 的 for /f 会剥，Electron 的 parseDesktopEnv 等多数解析器会把注释并进值（曾致 `${AGENT_WEB_FETCH_JINA:true}` 解析出脏值、boolean 绑定失败后端起不来；desktop.env 侧已兼容剥离）；值里也避免 ` #`（bat 的 delims=# 会截断）
+- 桌面打包三坑：① `extraResources` 落地路径是 `<resourcesPath>/resources/...`（to=resources 会与 Electron 自身的 resources 目录叠一层，壳内拼接需带前缀）；② 图标必须**多尺寸齐全 + 权限 644**——只给单张 512 且源文件是 600 时，装完普通用户读不到，托盘/dock/应用墙全空白（真因，已修）；③ 同版本 dpkg 覆盖安装输出不可信——升级装完必查 jar/deb mtime，别信成功输出
+- GitHub 下载慢/失败走本机代理 127.0.0.1:7890；Electron 二进制走国内镜像 `ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/`（`build-deb-electron.sh` 已内置默认）
 
 ## 文档约定
 

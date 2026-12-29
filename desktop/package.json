@@ -7,12 +7,10 @@
   "homepage": "https://github.com/dddpeter/himate",
   "main": "electron/main.js",
   "scripts": {
-    "tauri": "tauri",
     "electron": "electron .",
     "electron:dist": "electron-builder --linux deb"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.8.0",
     "electron": "^33.2.1",
     "electron-builder": "^25.1.8"
   },
@@ -38,7 +36,9 @@
       }
     ],
     "linux": {
-      "target": "deb",
+      "target": [
+        "deb"
+      ],
       "category": "Utility",
       "icon": "build/icons",
       "executableName": "himate",
@@ -49,6 +49,19 @@
         "StartupWMClass": "HiMate",
         "Categories": "Utility;Development;"
       }
+    },
+    "win": {
+      "target": [
+        "msi"
+      ],
+      "icon": "build/icons/icon.ico"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.developer-tools",
+      "icon": "build/icons/icon.icns"
     },
     "deb": {
       "packageName": "hi-mate",

@@ -1,14 +1,14 @@
 /**
  * HiMate Electron 外壳主进程。
  *
- * 职责与 desktop/src-tauri/src/main.rs 对齐（迁移原因：WebKitGTK 在
- * WEBKIT_FORCE_COMPOSITING_MODE=1 + Wayland 下合成器空转，静置恒占 62% CPU；
- * Chromium 无这条链路）：
+ * 职责（壳层全责，无其他桌面壳共存）：
  *   选空闲端口 → 清理历史孤儿 → 拉起 java sidecar → 轮询就绪 → 导航窗口
  *   → 托盘/单实例/退出回收。
  *
- * 与 Tauri 版的差异只在语言与 API，行为语义保持一致；各类注释保留原判据，
- * 便于两边对照排查（如「为什么端口不是 18089」看 pickPort 的顺延日志）。
+ * 历史备注：本壳原为 Tauri 2（WebKitGTK），因 WEBKIT_FORCE_COMPOSITING_MODE=1
+ * + Wayland 下合成器空转而迁到 Electron/Chromium。后经实测证实高 CPU 的真因是
+ * 前端 .chat-main 的全屏 backdrop-filter（另见 ChatWindow.scss），迁移本身并未
+ * 解决该问题；Tauri 壳已彻底移除，如需查阅旧实现走 git 历史。
  */
 'use strict'
 
@@ -401,7 +401,7 @@ function notifyTrayHintOnce() {
  * 解析图标资源路径：打包/开发双分支。
  *
  * 打包后：extraResources 把 build/icons/512x512.png 拷到 resourcesPath/icon.png。
- * 仓库内的源码路径（build/、src-tauri/）都不在 asar 的 files 白名单里，
+ * 仓库内的源码路径（build/ 等）都不在 asar 的 files 白名单里，
  * 用 __dirname 相对路径取图必然拿空 → 托盘与窗口显示为空白（本次图标失效根因之一）。
  * 开发模式：直接读 desktop/build/icons/ 下的规范图标。
  *

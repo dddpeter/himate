@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # quick-deploy.sh — HiMate 桌面版一键：构建 → 安装 → 重启 → 探活验证
-# 封装 himate-desktop-release 全流程：build-deb.sh --install + 旧壳/孤儿清理 + GUI 环境拉起 + 版本核验
+# 封装 himate-desktop-release 全流程：build-deb-electron.sh --install + 旧壳/孤儿清理 + GUI 环境拉起 + 版本核验
 # 用法：bash scripts/quick-deploy.sh [--yes] [--vup [版本]]
 #   --yes                跳过交互确认
-#   --vup [版本]         构建前升级版本（五处同步：tauri.conf.json + Cargo.toml + pom.xml +
-#                        ARCHITECTURE.md + deploy-local.ps1）：给版本号升到指定值；
+#   --vup [版本]         构建前升级版本（三处同步：desktop/package.json + backend/pom.xml +
+#                        ARCHITECTURE.md）：给版本号升到指定值；
 #                        不给则 patch 自动 +1；不给 --vup 则不升级
 set -euo pipefail
 
@@ -45,37 +45,32 @@ done
 # ---------- 0) 前置检查 ----------
 cd "$REPO"
 
-# 版本升级（--vup）：五处同步——tauri.conf.json（产物命名/核验）、Cargo.toml（Rust 壳）、
+# 版本升级（--vup）：三处同步——desktop/package.json（Electron 构建产物命名/探活期望值）、
 # backend/pom.xml（后端 jar 版本 = /runtime/ready 探活返回值，漏它必版本不匹配）、
-# ARCHITECTURE.md（文档版本引用）、deploy-local.ps1（Windows MSI 路径，Linux 上照改保同步）
-CONF="desktop/src-tauri/tauri.conf.json"
-CARGO="desktop/src-tauri/Cargo.toml"
+# ARCHITECTURE.md（文档版本引用）
+PKG="desktop/package.json"
 POM="backend/pom.xml"
 ARCH="ARCHITECTURE.md"
-PS1_FILE="desktop/deploy-local.ps1"
 if [ -n "$VUP_VER" ]; then
-  CUR_VER=$(grep -o '"version": *"[^"]*"' "$CONF" | head -1 | grep -o '[0-9][0-9.]*')
-  [ -n "$CUR_VER" ] || die "无法从 tauri.conf.json 解析当前版本号"
+  CUR_VER=$(grep -o '"version": *"[^"]*"' "$PKG" | head -1 | grep -o '[0-9][0-9.]*')
+  [ -n "$CUR_VER" ] || die "无法从 desktop/package.json 解析当前版本号"
 elif [ "$VUP_AUTO" = "1" ]; then
-  CUR_VER=$(grep -o '"version": *"[^"]*"' "$CONF" | head -1 | grep -o '[0-9][0-9.]*')
-  [ -n "$CUR_VER" ] || die "无法从 tauri.conf.json 解析当前版本号"
+  CUR_VER=$(grep -o '"version": *"[^"]*"' "$PKG" | head -1 | grep -o '[0-9][0-9.]*')
+  [ -n "$CUR_VER" ] || die "无法从 desktop/package.json 解析当前版本号"
   VUP_VER=$(echo "$CUR_VER" | awk -F. '{$3+=1; print $1"."$2"."$3}')
 fi
 if [ -n "$VUP_VER" ]; then
-  sed -i "s/\"version\": \"$CUR_VER\"/\"version\": \"$VUP_VER\"/" "$CONF"
-  sed -i "0,/^version = \".*\"/s//version = \"$VUP_VER\"/" "$CARGO"
+  sed -i "0,/\"version\": \"$CUR_VER\"/s//\"version\": \"$VUP_VER\"/" "$PKG"
   sed -i "s|<version>$CUR_VER</version>|<version>$VUP_VER</version>|" "$POM"
   sed -i "s/backend \`$CUR_VER\`/backend \`$VUP_VER\`/" "$ARCH"
-  sed -i "s/HiMate_${CUR_VER}_x64_en-US\.msi/HiMate_${VUP_VER}_x64_en-US.msi/" "$PS1_FILE" || true
-  grep -q "\"version\": \"$VUP_VER\"" "$CONF" || die "tauri.conf.json 版本升级失败"
-  grep -q "^version = \"$VUP_VER\"" "$CARGO" || die "Cargo.toml 版本升级失败"
+  grep -q "\"version\": \"$VUP_VER\"" "$PKG" || die "desktop/package.json 版本升级失败"
   grep -q "<version>$VUP_VER</version>" "$POM" || die "pom.xml 版本升级失败"
   grep -q "backend \`$VUP_VER\`" "$ARCH" || die "ARCHITECTURE.md 版本升级失败"
-  say "版本升级: $CUR_VER → $VUP_VER（conf+cargo+pom+ARCH+ps1 五处）"
+  say "版本升级: $CUR_VER → $VUP_VER（package.json+pom+ARCH 三处）"
 fi
 
-# 并发构建守卫（单独匹配，脚本自身命令行不含 build-deb.sh 字样，不会自中）
-pgrep -f 'build-deb\.sh' >/dev/null 2>&1 && die "已有 build-deb.sh 在跑，先确认无并发构建"
+# 并发构建守卫（单独匹配，脚本自身命令行不含 build-deb-electron.sh 字样，不会自中）
+pgrep -f 'build-deb-electron\.sh' >/dev/null 2>&1 && die "已有 build-deb-electron.sh 在跑，先确认无并发构建"
 
 # 停 vite dev server（npm ci 会整删 node_modules，运行中 vite 会坏死）
 VPIDS=$(pgrep -f 'npm run dev' 2>/dev/null || true)
@@ -89,9 +84,9 @@ done
 [ -n "$JDK21" ] || die "找不到 JDK 21（候选：/data/devsoft/jdk-21-latest 等）"
 say "JDK21 = $JDK21"
 
-# 期望版本（tauri.conf.json）
-EXPECTED_VER=$(grep -o '"version": *"[^"]*"' desktop/src-tauri/tauri.conf.json | head -1 | grep -o '[0-9][0-9.]*')
-[ -n "$EXPECTED_VER" ] || die "无法从 tauri.conf.json 解析版本号"
+# 期望版本（desktop/package.json）
+EXPECTED_VER=$(grep -o '"version": *"[^"]*"' "$PKG" | head -1 | grep -o '[0-9][0-9.]*')
+[ -n "$EXPECTED_VER" ] || die "无法从 desktop/package.json 解析版本号"
 say "期望版本 = $EXPECTED_VER"
 
 # 工作区状态提示（-DskipTests 打包会把未提交改动一并上台）
@@ -108,18 +103,22 @@ fi
 
 # ---------- 1) 构建安装（前台单跑，约 5-8 分钟） ----------
 say "构建安装开始，日志: $BUILD_LOG"
-PATH="$JDK21/bin:$PATH" bash desktop/build-deb.sh --install > "$BUILD_LOG" 2>&1 \
+PATH="$JDK21/bin:$PATH" bash desktop/build-deb-electron.sh --install > "$BUILD_LOG" 2>&1 \
   || { tail -40 "$BUILD_LOG"; die "构建/安装失败，完整日志 $BUILD_LOG"; }
 grep -E '\[6/6\] 构建完成' "$BUILD_LOG" || { tail -20 "$BUILD_LOG"; die "构建日志无成功标志"; }
 dpkg -s hi-mate 2>/dev/null | grep '^Status.*installed' >/dev/null || die "dpkg 显示 hi-mate 未安装成功"
 say "构建安装完成"
 
 # ---------- 2) 产物核验（同版本覆盖安装输出不可信，必查 mtime） ----------
-DEB="$(ls -t desktop/src-tauri/target/release/bundle/deb/HiMate_${EXPECTED_VER}_amd64.deb 2>/dev/null | head -1)"
+# Electron 版 deb 命名为 <name>_<ver>_<arch>.deb（name 取 package.json 的 name，非 deb.packageName）
+DEB="$(ls -t desktop/release/*_"${EXPECTED_VER}"_amd64.deb 2>/dev/null | head -1)"
 [ -n "$DEB" ] || die "未找到 $EXPECTED_VER 的 deb 产物"
 NOW=$(date +%s)
 DEB_AGE=$(( NOW - $(stat -c '%Y' "$DEB") ))
-JAR_AGE=$(( NOW - $(stat -c '%Y' /usr/lib/HiMate/resources/himate-app.jar) ))
+# Electron 安装路径：extraResources 的 to=resources 会落到 /opt/HiMate/resources/resources/
+JAR_PATH="/opt/HiMate/resources/resources/himate-app.jar"
+[ -f "$JAR_PATH" ] || die "已安装 jar 不存在: $JAR_PATH"
+JAR_AGE=$(( NOW - $(stat -c '%Y' "$JAR_PATH") ))
 [ "$DEB_AGE" -lt 1800 ] || die "deb mtime 过旧（${DEB_AGE}s 前），覆盖安装可能空转"
 [ "$JAR_AGE" -lt 1800 ] || die "已安装 jar mtime 过旧（${JAR_AGE}s 前），dpkg 覆盖未生效"
 say "核验通过: deb $(du -h "$DEB" | cut -f1)，jar mtime ${JAR_AGE}s 前"

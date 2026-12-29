@@ -6,7 +6,7 @@ HiMate（数字员工/智能助手）项目知识。构建红线见根目录 AGE
 
 - 后端编译/测试必须显式 JDK 21（`JAVA_HOME=/data/devsoft/jdk-21.0.12.1+1 mvn ...`）：系统默认 java 是 JDK 25，与 Lombok 不兼容 → @Data getter 批量「找不到符号」（报错弥漫在无关文件）。单测必须带 `-DargLine=-Djava.io.tmpdir=<backend/target>`，否则 @TempDir 全报错。
 - 会话 shell（sh 非交互）不继承用户 zsh 完整 PATH，which 失败≠没装：nvm 在 /data/devsoft/nvm（node v24.19.0）；Java 走 jenv/JAVA_HOME。
-- 桌面壳 cargo check「Permission denied (os error 13)」：jlink/jmod 产物默认 0400/0444，tauri resources 拷入 staging 后覆盖写失败；修法 `chmod -R u+rwX desktop/src-tauri/resources desktop/src-tauri/target/debug/resources`。build-deb.sh 重做 runtime 后复发，同命令再修；根治需脚本 jlink 后统一 chmod（未做）。
+- 桌面壳构建「Permission denied (os error 13)」：jlink/jmod 产物默认 0400/0444，拷入打包 staging 后覆盖写失败；修法 `chmod -R u+rwX desktop/resources`（build-deb-electron.sh 已内置）。图标同理：源 png 若为 600，装进 /usr/share/icons 后普通用户读不到，托盘/dock/应用墙全空白——脚本已内置 `chmod 644 build/icons/*.png` 与产物自检。
 - 【msys2/bash 包装坑（本机实测）】executeCommand 的输出通道对引号与重定向极敏感：`cmd /c xxx.cmd > log` 这类写法**日志文件不生成**（命令静默失败、exit 0），PowerShell 里 `Invoke-RestMethod` 的双引号会被剥成 ParserError。稳妥姿势：写 .ps1/.cmd 脚本文件再执行；或用 executeCommandBackground 跑 mvn（自带超时钳制，见超时层级纪律）；查结果读 target/surefire-reports/*.txt 而非依赖管道 grep。
 
 ## 功能定案
@@ -33,7 +33,7 @@ HiMate（数字员工/智能助手）项目知识。构建红线见根目录 AGE
 - 【OUTPUT_TRUNCATED 输出截断自动续跑（2026-12-21，已提交 d606435）】HiMateService onCompleteResponse 抽出 finishComplete——finishReason=LENGTH 且正文非空发 error("OUTPUT_TRUNCATED") 带 autoResumeExtras；首段截断才自动续，续跑段再截断只发硬错误防无限接力；前端 useSSE 续跑白名单同 BUDGET_EXHAUSTED 档 20 段。streamToken 方法 300 行上限靠抽方法解决。
 - 【PLAN 双执行（2026-12-19）】①PlanArchiveService 回合收口 archiveIfPlan（plan 档+结束标记+≥200字+项目归属才落盘 docs/plans/），收口判定用 ChatModeService 回合模式快照防中途切档误判；②ChatResponse.builder 必须 aiMessage 非空；③MessageList 无静默自动回底，距底阈值 NEAR_BOTTOM_PX=64。
 - editFileBatch old_text 含「——」破折号时曾发生落盘拼接错乱（残渣混进 javadoc、选择器截断，CSS 容错不报错 build 照绿），改完必须读回复核落盘真实内容；大文件加代码先看 MethodLength 300 行上限。
-- 【桌面壳 WebKit 硬件加速定案（2026-12-26 修订）】策略=保持开启、不可用时自动降级。三端默认即 GPU 且引擎故障自动回退；唯一逻辑在 Linux main.rs——按 linux_render_node_available()（试 open /dev/dri/renderD*）分支：有→WEBKIT_FORCE_COMPOSITING_MODE=1，无→显式 WEBKIT_DISABLE_COMPOSITING_MODE=1 降级（两变量互斥）。探测须试 open，不能靠 stat mode 位。验证：Windows 目标 cargo check 0 错；Linux 实机未验，发版前过一遍。
+- 【桌面壳高 CPU 真因（2026-12-29 实测定案）】不是壳的问题：Tauri(WebKitGTK) 62%、Electron(Chromium) 53%，两个引擎烧掉几乎相同 CPU 指向病灶在渲染内容。真因是 `frontend/src/components/Chat/ChatWindow.scss` 里 `.chat-main` 的 `backdrop-filter: blur(16px)`——该元素是全屏主聊天区，背景是 body 上 `background-attachment: fixed` 的整屏极光，等于每帧对整屏做一次 16px 高斯模糊且无法复用。修法：移除该 blur，玻璃感由半透明底色 + 极光自身色彩承担。**教训：全屏/大面积元素禁用 backdrop-filter**，小面积浮层（弹层/遮罩）可用。Tauri 壳已彻底移除，现只有 Electron 壳。
 - 【lazy-init 对本项目不成立（2026-12-21 实测）】spring.main.lazy-initialization=true 无收益（无 lazy 14.4s vs 有 lazy 16.7s）。启动时间不在 bean 实例化，且 @Scheduled/@PostConstruct/ApplicationRunner/@EventListener 的 bean 在 lazy 下不自动饿加载，需显式 @Lazy(false) 白名单（本项目 6 个），白名单把依赖链拉回饿加载后净收益为负。结论：不要再试 lazy-init；桌面版启动优化靠 CDS。
 - 停止后仍被拉起修复（2026-12-21）：auto-resume 定时器不受停止控制——错误到达时定时器已排上，InputArea handler 无「已停止」检查直接重发。修法：错误到达记 errAt 随事件透传，handler 比对 dismissedStreams[sid]，stoppedAt >= errAt 即作废。注意区分设计内行为：停止时未送达插话自动补发、工具边界自杀——「立即拉起」若来自插话补发不是 bug。
 - 【并行会话仓库提交纪律（2026-12-22 实证踩坑）】`git add <指定文件> && git commit` 在本仓库不安全：暂存区里可能已有其他并行会话 `git add` 过的内容，commit 会把整个暂存区一起提交（曾把 12 个别人的文件混进一个主题修复 commit）。安全姿势：① 提交前先 `git status --short` 看暂存区是否已有他人条目；② 或用 gitCommit 传 paths 走隔离索引（不动用户真实暂存区）；③ 已误提交时用 `git reset --soft HEAD~1` + `git restore --staged <他人文件>` 修复——soft reset 只动 HEAD 与索引，不碰工作区。

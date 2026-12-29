@@ -1,30 +1,31 @@
 name: Desktop Build
 
-# PLAN-DESKTOP 阶段 2：三平台桌面构建（Tauri 2 壳 + Java sidecar）
+# 三平台桌面构建（Electron 壳 + Java sidecar）
 # v1 用 workflow_dispatch 手动触发；tag→release 自动化与签名/公证留阶段 3。
-# 流水线：前端构建产物拷进 jar 静态资源（jar+bat 打包链路已退役，此为唯一分发形态）。
+# 流水线：前端产物 → 拷进 jar 静态资源 → jlink 裁剪运行时 → electron-builder 打包。
+# 版本单一真源：desktop/package.json（安装包文件名/"关于"弹窗都看它）。
 on:
   workflow_dispatch:
 
-# 手动防双击：同分支重复触发时取消在跑的旧构建（三平台全量编译很重）
+# 手动防双击：同分支重复触发时取消在跑的旧构建（三平台全量很重）
 concurrency:
   group: desktop-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   build:
-    # 首跑无 Rust 缓存，全量编译 + jlink + WiX 都慢，显式上限防默认 6 小时空烧
+    # 首跑无 Electron 缓存，jlink + 各平台打包都慢，显式上限防默认 6 小时空烧
     timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: windows-latest
-            bundles: msi
+            platform: win
           - os: macos-latest
-            bundles: dmg
+            platform: mac
           - os: ubuntu-22.04
-            bundles: deb,appimage
+            platform: linux
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -38,18 +39,6 @@ jobs:
         with:
           node-version: '20'
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop/src-tauri
-
-      - name: 安装 Linux 依赖（WebKitGTK / GTK / 托盘指示器）
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev
-
       - name: 构建前端
         shell: bash
         run: |
@@ -57,7 +46,7 @@ jobs:
           npm ci --no-audit --no-fund
           npm run build
 
-      - name: 前端产物拷入后端静态资源（镜像 build-package.sh）
+      - name: 前端产物拷入后端静态资源（镜像 build-deb-electron.sh）
         shell: bash
         run: |
           rm -rf backend/src/main/resources/static
@@ -67,34 +56,33 @@ jobs:
       - name: 打包后端 jar（finalName=himate-app；注入桌面版本号）
         shell: bash
         run: |
-          # 版本单一真源：tauri.conf.json（安装包文件名/MajorUpgrade 都看它），界面"关于"显示同一值
-          VER=$(node -p "require('./desktop/src-tauri/tauri.conf.json').version")
+          # 版本单一真源：desktop/package.json（安装包文件名/界面"关于"显示同一值）
+          VER=$(node -p "require('./desktop/package.json').version")
           mvn -B -DskipTests -Dhimate.version="$VER" -f backend/pom.xml package
 
       - name: 组装桌面资源（jar + jlink 运行时）
         shell: bash
         run: |
-          mkdir -p desktop/src-tauri/resources
-          cp backend/target/himate-app.jar desktop/src-tauri/resources/himate-app.jar
+          mkdir -p desktop/resources
+          cp backend/target/himate-app.jar desktop/resources/himate-app.jar
           MODULES=$(java --list-modules | sed 's/@.*//' | paste -sd, -)
           # 不能加 --strip-native-commands：它会把 bin/java 启动器从镜像里剥掉，
           # 而壳靠 runtime/bin/java 拉起 sidecar（本机 JDK 21 实证过）
-          jlink --add-modules "$MODULES" --no-header-files --no-man-pages --compress zip-6 --output desktop/src-tauri/resources/runtime
+          jlink --add-modules "$MODULES" --no-header-files --no-man-pages --compress zip-6 --output desktop/resources/runtime
 
-      - name: 安装桌面 CLI（npm ci 按锁文件装，保证可复现）
+      - name: 安装桌面依赖（npm ci 按锁文件装，保证可复现）
         working-directory: desktop
         run: npm ci --no-audit --no-fund
 
-      - name: Tauri 构建
+      - name: Electron 构建
         working-directory: desktop
-        run: npx tauri build --bundles ${{ matrix.bundles }}
+        run: npx electron-builder --${{ matrix.platform }} --publish never
 
       - uses: actions/upload-artifact@v4
         with:
           name: himate-desktop-${{ matrix.os }}
           if-no-files-found: error
           path: |
-            desktop/src-tauri/target/release/bundle/**/*.msi
-            desktop/src-tauri/target/release/bundle/**/*.dmg
-            desktop/src-tauri/target/release/bundle/**/*.deb
-            desktop/src-tauri/target/release/bundle/**/*.AppImage
+            desktop/release/*.msi
+            desktop/release/*.dmg
+            desktop/release/*.deb

@@ -106,7 +106,7 @@ services:
 
 ### 4. 桌面版安装包（推荐分发形态，Windows / macOS / Linux）
 
-桌面版 = Tauri 壳 + 内置 JRE 的单体应用，装完双击图标即用，目标机器**无需 JDK/Node**；数据布局沿用 `~/.himate`（可用 desktop.env 指向既有数据目录），会话/设置/记忆随库保留。**桌面版是唯一分发形态**（jar+bat 打包链路已退役；已有旧安装可按下方「共存」条目迁移）。
+桌面版 = Electron 壳 + 内置 JRE 的单体应用，装完双击图标即用，目标机器**无需 JDK/Node**；数据布局沿用 `~/.himate`（可用 desktop.env 指向既有数据目录），会话/设置/记忆随库保留。**桌面版是唯一分发形态**（jar+bat 与 Tauri 打包链路均已退役；已有旧安装可按下方「共存」条目迁移）。
 
 **获取安装包**：v1 不走 Release 自动化，在仓库 Actions 页手动触发——「Desktop Build」→ Run workflow → 三平台矩阵构建完成后，在该次运行页底部 Artifacts 下载：
 

@@ -66,15 +66,17 @@ React 18 + Vite (5173)                Spring Boot 3.4 (8080)
       StreamHub(多窗口) · IntentTelemetry · DependencyHealthChecker · HookRegistry(hooks.json 策略闸)
 ```
 
-### 2.1 桌面形态（desktop/，Tauri 2 壳 + Java sidecar）
+### 2.1 桌面形态（desktop/，Electron 壳 + Java sidecar）
 
-桌面版不改变上图架构：Rust 壳（`desktop/src-tauri`）只负责窗口/托盘/单实例/sidecar 生命周期，窗口直接加载 Spring 伺服的 `http://127.0.0.1:<port>/`——UI 与 API 同源，Tauri IPC 不用，前端与后端代码零改动；数据布局 `~/.himate` 与既有安装共用。**点 X/Alt+F4 不退出**：窗口隐藏到系统托盘、后端继续在后台跑（首次隐藏弹一条系统通知提示），托盘左键单击恢复窗口、右键菜单可显示/退出（退出走 `RunEvent::Exit` 统一回收 sidecar）。决策记录见 `docs/plans/2026-12-05-PLAN-DESKTOP.md`。**jar+bat 打包链路（scripts/package + build-package.sh）已于 2026-12-05 退役，桌面版为唯一分发形态**；下文 config.bat/start.bat 指既有旧安装的文件，用于共存迁移语境。
+桌面版不改变上图架构：Electron 主进程（`desktop/electron`）只负责窗口/托盘/单实例/sidecar 生命周期，窗口直接加载 Spring 伺服的 `http://127.0.0.1:<port>/`——UI 与 API 同源，壳层 IPC 仅开两个口子（打开外链、另存为），前端与后端代码零改动；数据布局 `~/.himate` 与既有安装共用。**点 X/Alt+F4 不退出**：窗口隐藏到系统托盘、后端继续在后台跑（首次隐藏弹一条系统通知提示），托盘左键单击恢复窗口、右键菜单可显示/退出（退出统一回收 sidecar）。决策记录见 `docs/plans/PLAN-20261229-110347-Electron 外壳迁移计划.md`。**jar+bat 打包链路（scripts/package + build-package.sh）已于 2026-12-05 退役，桌面版为唯一分发形态**；下文 config.bat/start.bat 指既有旧安装的文件，用于共存迁移语境。
+
+> **壳史**：2026-12-29 之前为 Tauri 2（WebKitGTK），因 Linux/Wayland 下高 CPU 迁到 Electron。后经实测证实真因是前端 `.chat-main` 的**全屏 `backdrop-filter`**（每帧对整屏做 16px 高斯模糊，两套引擎都烧 50%+），迁移并未解决该问题；Tauri 壳已于同日**彻底移除**（代码留 git 历史与 `backup/tauri-main-20261229` 分支）。
 
 - **启动链路**：壳从固定端口 18089 起依次向上探测（18089–18098），首个可用即用——外部集成（A2A 协作 / metric 采集）按 18089 配置，冲突顺延仍落在可预期小范围（`0.0.0.0` wildcard 探测；段内全占则启动失败并弹系统通知，每次顺延留日志）→ 用内置 jlink 运行时拉起 `java -jar himate-app.jar --server.port=<p>`（stdout/stderr → `~/.himate/logs/desktop-sidecar.log`）→ 隐藏窗口先显示本地兜底页（`desktop/dist/index.html`）→ 裸 TCP 探测 `/api/v1/himate/runtime/ready`（120s 超时；sidecar 提前退出则带退出码快速失败）→ 就绪后导航主窗口。绑定范围（仅本机 `127.0.0.1` / 局域网 `0.0.0.0`）由后端「设置 → 运行环境 · 服务监听」管理：存 SQLite `app_config`（键 `server.network.mode`），`NetworkSettings`（`WebServerFactoryCustomizer`）在容器创建期套用、重启生效；回环过滤 `LocalOnlyFilter` 动态跟随该配置（切「仅本机」立即拒绝外部来源，切「局域网」待重启绑定放开后放行）
-- **停机语义**：spawn 后 sidecar 即入壳内 state，失败路径与 `RunEvent::Exit` 统一回收（kill + wait），不留孤儿 JVM；Windows 强杀不走 Spring shutdown hook，SQLite 可崩溃恢复，与「关掉 jar 控制台」同级容忍，优雅停机留阶段 3
-- **打包分发**：`.github/workflows/desktop.yml` 三平台矩阵（Windows MSI / macOS DMG / Linux deb+AppImage），流水线：前端构建 → 产物拷入 jar 静态资源 → fat jar → 全模块 jlink 运行时（**不能带 `--strip-native-commands`**，它会把 bin/java 启动器剥掉，sidecar 起不来）→ `npx tauri build`；`bundle.resources` 必须用**显式条目**（`resources/himate-app.jar`、`resources/runtime`——glob 形式会丢目录条目，非 glob 保留全相对布局，产物落 `<resource_dir>/resources/...`，壳内拼接需带前缀；tauri `resource_dir()` 返回 verbatim `\\?\` 路径，传给 java 前要剥前缀）；v1 不签名，SmartScreen/Gatekeeper 提示属预期
+- **停机语义**：spawn 后 sidecar 即入壳内 state，失败路径与窗口全关/退出统一回收（kill + wait），不留孤儿 JVM；启动前还会按 `--server.port` 扫描并清掉历史残留的孤儿 sidecar。Windows 强杀不走 Spring shutdown hook，SQLite 可崩溃恢复，与「关掉 jar 控制台」同级容忍，优雅停机留阶段 3
+- **打包分发**：`.github/workflows/desktop.yml` 三平台矩阵（Windows MSI / macOS DMG / Linux deb），流水线：前端构建 → 产物拷入 jar 静态资源 → fat jar → 全模块 jlink 运行时（**不能带 `--strip-native-commands`**，它会把 bin/java 启动器剥掉，sidecar 起不来）→ `electron-builder --<platform>`；`extraResources` 把 `resources/`（jar + jlink runtime）与 `build/icons/512x512.png` 打进产物，落 `<resourcesPath>/resources/...` 与 `<resourcesPath>/icon.png`；**版本单一真源为 `desktop/package.json`**（安装包命名/探活期望值/「关于」弹窗同源）；v1 不签名，SmartScreen/Gatekeeper 提示属预期
 - **实例配置（desktop.env）**：jar 旁可选 `resources/desktop.env`（对位 jar+bat 版 config.bat）——`KEY=VALUE` 注入 sidecar 环境变量（`HIMATE_DB_PATH`→`himate.db.path`、`STORAGE_LOCALPATH`、`HIMATE_MEMORYDIR`、`HIMATE_LOGDIR` 等 relaxed binding），`JAVA_ARGS=` 追加 JVM 参数（置于 -jar 前）；桌面版与 bat 版可共存同一安装目录、共用同一套 `data\`（同一数据库勿双实例同写）
-- **本机开发**：需 rustup + MSVC（VS Build Tools）；`desktop/src-tauri/resources/` 目录必须存在（tauri-build 在编译期校验 `resources/*` glob，空目录即可、已 gitignore；本地完整测试再组装 jar 与 jlink 运行时），然后 `HIMATE_DESKTOP_JAVA` / `HIMATE_DESKTOP_JAR` 指向本机 JDK 与后端 jar，在 `desktop/src-tauri` 下 `cargo run`（等同 tauri dev 且日志实时；`tauri dev` 失败后 watch 模式静默等变更，勿误判卡死）
+- **本机开发**：Node 18+ 即可，无需 Rust/MSVC；先组装 `desktop/resources/`（jar + jlink 运行时，`bash desktop/build-deb-electron.sh` 会自动做），再 `cd desktop && npm install && npm run electron`（打 `HIMATE_DESKTOP_JAVA` / `HIMATE_DESKTOP_JAR` 指向本机 JDK 与后端 jar）；打包装机 `bash desktop/build-deb-electron.sh --install`，一条龙见 `scripts/quick-deploy.sh`
 
 ## 3. 请求处理流程（流式链路为例）
 
