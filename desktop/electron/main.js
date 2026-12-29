@@ -379,6 +379,8 @@ let mainWindow = null
 let tray = null
 /** 真正退出标记：区分「点 X 隐藏」与「菜单退出」。 */
 let quitting = false
+/** minimized 启动（开机自启）：窗口不亮、就绪后只驻托盘。必须在 createWindow 之前定值。 */
+let minimizedStart = false
 
 const TRAY_HINT_SENTINEL = () => path.join(himateHome(), '.tray-hint-shown')
 
@@ -478,7 +480,11 @@ function createWindow() {
     minWidth: 960,
     minHeight: 640,
     title: 'HiMate',
-    show: false, // 就绪后再亮，避免白屏/连接拒绝闪现
+    // 立即显示：启动过渡页是用户对「点了图标有反应」的唯一反馈。
+    // 曾经 show:false + 等后端就绪才 show()，导致「不显示过渡页」（2026-12-29 实机反馈）——
+    // 其实创建窗口本身就在就绪之后，过渡页从未有过展示窗口（win32 直接加载主界面也一样）。
+    // minimized（开机自启）才保持隐藏，就绪后驻留托盘不扰人。
+    show: !minimizedStart,
     icon: loadIcon(512),
     webPreferences: {
       // 走 IPC 桥接层：页面里的 window.__TAURI__.core.invoke 由 preload 提供
@@ -491,9 +497,12 @@ function createWindow() {
   })
 
   // 兜底页：本地 dist/index.html（最小主题令牌集 + 主题化首帧）
+  // 注意用 __dirname 定位（打包后在 asar 内），不能依赖 cwd
   const fallback = path.join(__dirname, '..', 'dist', 'index.html')
   if (fs.existsSync(fallback)) {
     mainWindow.loadFile(fallback)
+  } else {
+    logLine(`警告：启动过渡页缺失 ${fallback}，窗口将短暂空白`)
   }
 
   // 点 X 不退出：隐藏到托盘，后端继续后台跑；真正退出走托盘菜单
@@ -509,6 +518,14 @@ function createWindow() {
   mainWindow.on('closed', () => {
     mainWindow = null
   })
+}
+
+/** 亮窗（唯一入口）：minimized 启动时只驻留托盘不亮窗。
+ *  各处（就绪/失败/定位失败）统一走这里，避免出现「一处 show 一处不 show」的不一致。 */
+function revealWindow() {
+  if (!mainWindow || minimizedStart) return
+  mainWindow.show()
+  mainWindow.focus()
 }
 
 // ==================== IPC（对应 Tauri 的两个 #[tauri::command]） ====================
@@ -545,7 +562,13 @@ ipcMain.handle('himate:save_file_as', async (_e, fileBase64, fileName) => {
 // ==================== 启动流程 ====================
 
 async function bootstrap(minimized) {
+  minimizedStart = !!minimized
   if (minimized) logLine('minimized start: 后端就绪前窗口保持隐藏，就绪后驻留托盘')
+
+  // 先把窗口和过渡页立起来：用户点图标后立刻有反应（此前窗口要等后端就绪才创建，
+  // 过渡页实际从未显示过 —— 2026-12-29 实机反馈「不显示过渡页面」的真因）。
+  createWindow()
+  setupTray()
 
   let java
   let jar
@@ -553,9 +576,6 @@ async function bootstrap(minimized) {
     ;({ java, jar } = locateBackend())
   } catch (e) {
     logLine(`定位后端失败: ${e.message}`)
-    createWindow()
-    setupTray()
-    mainWindow.show()
     dialog.showErrorBox('HiMate 启动失败', String(e.message))
     return
   }
@@ -568,9 +588,6 @@ async function bootstrap(minimized) {
     port = await pickPort()
   } catch (e) {
     logLine(`选端口失败: ${e.message}`)
-    createWindow()
-    setupTray()
-    mainWindow.show()
     dialog.showErrorBox('HiMate 启动失败', String(e.message))
     return
   }
@@ -580,26 +597,87 @@ async function bootstrap(minimized) {
 
   if (result.state === 'ready') {
     logLine(`后端就绪 port=${port}，导航主窗口`)
-    createWindow()
-    setupTray()
     await mainWindow.loadURL(`http://127.0.0.1:${port}`)
-    if (!minimized) {
-      mainWindow.show()
-      mainWindow.focus()
-    }
+    revealWindow()
   } else {
     const why = result.state === 'died'
       ? `后端进程提前退出（code=${result.code} signal=${result.signal}）`
       : `后端启动超时（${READY_TIMEOUT_MS / 1000}s）`
     logLine(`${why}，亮窗并提示（日志见 ${sidecarLogPath()}）`)
-    createWindow()
-    setupTray()
-    mainWindow.show()
+    revealWindow()
     dialog.showErrorBox('HiMate 启动失败', `${why}\n\n日志：${sidecarLogPath()}`)
   }
 }
 
 // ==================== 应用生命周期 ====================
+
+/** 中文应用菜单。
+ *
+ * 不设 setApplicationMenu 时 Electron 会装一份英文默认菜单（File/Edit/View/Window/Help），
+ * 系统 locale 为 en-US 时这就是用户看到的英文来源。菜单项走 role 让 Electron 自动接管
+ * 行为与快捷键（不手写 accelerator，避开各平台差异）。
+ * 桌面端主要靠页面内 UI 操作，菜单只保留基础能力与排查入口。
+ */
+function buildAppMenu() {
+  return Menu.buildFromTemplate([
+    {
+      label: '文件',
+      submenu: [{ role: 'quit', label: '退出 HiMate' }],
+    },
+    {
+      label: '编辑',
+      submenu: [
+        { role: 'undo', label: '撤销' },
+        { role: 'redo', label: '重做' },
+        { type: 'separator' },
+        { role: 'cut', label: '剪切' },
+        { role: 'copy', label: '复制' },
+        { role: 'paste', label: '粘贴' },
+        { role: 'selectAll', label: '全选' },
+      ],
+    },
+    {
+      label: '视图',
+      submenu: [
+        { role: 'reload', label: '重新加载' },
+        { role: 'forceReload', label: '强制重新加载' },
+        { type: 'separator' },
+        { role: 'resetZoom', label: '实际大小' },
+        { role: 'zoomIn', label: '放大' },
+        { role: 'zoomOut', label: '缩小' },
+        { type: 'separator' },
+        { role: 'togglefullscreen', label: '全屏' },
+        { role: 'toggleDevTools', label: '开发者工具' },
+      ],
+    },
+    {
+      label: '窗口',
+      submenu: [
+        { role: 'minimize', label: '最小化' },
+        { role: 'close', label: '关闭到托盘' },
+      ],
+    },
+    {
+      label: '帮助',
+      submenu: [
+        {
+          label: '显示数据目录',
+          click: () => {
+            shell.openPath(himateHome()).catch((e) => logLine(`打开数据目录失败: ${e.message}`))
+          },
+        },
+        {
+          label: '显示运行日志',
+          click: () => {
+            const log = path.join(himateHome(), 'logs', 'himate.log')
+            if (fs.existsSync(log)) shell.showItemInFolder(log)
+            else dialog.showMessageBox({ message: '日志文件尚未生成', detail: log, type: 'info' })
+          },
+        },
+      ],
+    },
+  ])
+}
 
 // 单实例：二次启动只亮已有窗口，不起第二套后端（否则端口段白耗一个）
 if (!app.requestSingleInstanceLock()) {
@@ -618,6 +696,12 @@ if (!app.requestSingleInstanceLock()) {
   if (process.platform === 'linux') {
     app.commandLine.appendSwitch('ozone-platform-hint', 'auto')
   }
+
+  // 界面语言固定中文：Chromium 默认按系统 locale 走 en-US，导致菜单等原生控件全英文
+  // （2026-12-29 实机反馈）。这里把 locale 钉到 zh-CN，并显式装一份中文菜单——
+  // 不依赖系统 locale，跨机行为一致。
+  app.commandLine.appendSwitch('lang', 'zh-CN')
+  Menu.setApplicationMenu(buildAppMenu())
 
   app.whenReady().then(() => {
     // 放行麦克风/摄像头这类不需要的权限，其余保持默认拒绝（页面只用 fetch 与 SSE）
