@@ -14,6 +14,7 @@ import top.dddpeter.himate.config.AgentTuningSettings;
 import top.dddpeter.himate.db.TodoStore;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -39,6 +40,9 @@ public class TodoTools {
     private static final int MAX_CONTENT_LEN = 1000;
     private static final Set<String> STATUSES = Set.of("pending", "in_progress", "completed");
     private static final Set<String> PRIORITIES = Set.of("high", "medium", "low");
+    /** TodoItem 的字段名集合：Java toString 解析时用于识别「下一个键的起点」。
+     *  按已知字段判定而不是「任意标识符」，否则内容里的 {@code a, b = c} 会被切断。 */
+    private static final Set<String> KNOWN_KEYS = Set.of("content", "id", "status", "priority", "todos");
 
     private final TodoStore store;
     private final ObjectMapper json;
@@ -415,7 +419,381 @@ public class TodoTools {
         // 层 5：尾逗号（[...,...,] —— Jackson 严格模式拒绝），同样叠加前两层修复
         r = tryRead(mapper, singleToDoubleQuotes(quoteBareKeys(stripped))
                 .replaceAll(",\\s*([\\]}])", "$1"));
-        return r;
+        if (r != null) {
+            return r;
+        }
+        // 层 6：Java toString 形态（2026-12-29 实锤根因）。
+        // 工具形参是 String todosJson，模型把 todos 传成 JSON 数组时框架做 JSON→Java 映射，
+        // 实际传进来的不是 JSON 而是 List.toString()：`[{content=…, status=completed}]`——
+        // 键值用等号、字符串不加引号。前面五层全指望冒号/引号/逗号，对这种形态一律无效。
+        // 放最后：只在所有 JSON 尝试都失败后才用，不影响任何既有成功路径。
+        if (looksLikeJavaToString(stripped)) {
+            return parseJavaToString(stripped);
+        }
+        return null;
+    }
+
+    /**
+     * 判定是否为 Java {@code toString()} 形态（如 {@code [{content=a, status=completed}]}）。
+     *
+     * <p>三个条件同时成立才算：以 {@code [} 或 {@code {} 开头；引号之外含 {@code =}；
+     * 引号之外不含 {@code ":}（JSON 的键值分隔符）。第三条是保险丝——合法 JSON 里
+     * 字符串值内部可能有 {@code =}（如 {@code "url":"a=1"}），但那种等号在引号内不算数，
+     * 而 JSON 的 {@code "key":} 一定在引号外出现。
+     */
+    private static boolean looksLikeJavaToString(String s) {
+        if (s == null || s.length() < 2) {
+            return false;
+        }
+        char first = s.charAt(0);
+        if (first != '[' && first != '{') {
+            return false;
+        }
+        boolean eqOutside = false;
+        boolean jsonPairOutside = false;
+        boolean inQuote = false;
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if (c == '"') {
+                inQuote = !inQuote;
+            } else if (!inQuote) {
+                if (c == '=') {
+                    eqOutside = true;
+                } else if (c == ':' && i > 0 && s.charAt(i - 1) == '"') {
+                    // JSON 的 "key": 一定在引号外出现。但值内部也可能有 "a":b 这种内容，
+                    // 所以只有「键位」才算——键位后面紧跟的不是值而是新的 {" 或 ," 结构。
+                    // 简化判据：出现过一对完整的 "…": 即视为 JSON（toString 的输出里
+                    // 键永远无引号、值用 = 连接，不会产生 "key": 形态）。
+                    jsonPairOutside = true;
+                }
+            }
+        }
+        if (jsonPairOutside) {
+            return false; // 有 JSON 键值对特征，不是 toString
+        }
+        return eqOutside;
+    }
+
+    /**
+     * 解析 Java {@code toString()} 形态为对象列表。
+     *
+     * <p>用递归下降而不是正则：content 里含逗号、等号、方括号都是常态
+     * （实测样本有 {@code "改 a,b = c，加 [x]"}），正则处理不了引号与嵌套。
+     *
+     * @return 解析出的列表；结构不对（顶层不是 List、元素不是 Map）返回 null
+     */
+    private static List<Map<String, Object>> parseJavaToString(String s) {
+        JavaToStringParser parser = new JavaToStringParser(s);
+        Object parsed = parser.parse();
+        if (!parser.isFullyConsumed()) {
+            return null; // 尾部有残留（如 "[]x"）——不是合法 toString，别硬认
+        }
+        List<?> list;
+        if (parsed instanceof List<?> asList) {
+            list = asList;
+        } else if (parsed instanceof Map<?, ?> outer && outer.get("todos") instanceof List<?> inner) {
+            // 顶层是 Map：取 todos 键的值（模型连参数名一起塞进来的形态）
+            list = inner;
+        } else {
+            return null;
+        }
+        List<Map<String, Object>> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            if (!(item instanceof Map<?, ?> map)) {
+                return null;
+            }
+            Map<String, Object> row = new LinkedHashMap<>();
+            for (Map.Entry<?, ?> e : map.entrySet()) {
+                row.put(String.valueOf(e.getKey()), e.getValue());
+            }
+            out.add(row);
+        }
+        return out;
+    }
+
+    /**
+     * Java {@code Map.toString()} / {@code List.toString()} 的最小递归下降解析器。
+     *
+     * <p>只认四种结构：List（{@code [..]}）、Map（{@code {k=v,..}}）、双引号字符串、
+     * 裸值（无引号，遇到顶层分隔符即止）。裸值原样保留为 String——不猜数字/布尔类型，
+     * 因为 TodoTools 后续都按 String 读（{@link #str}），转了反而多一层转换风险。
+     *
+     * <p>全程跟踪引号状态与括号深度，保证内容里的 {@code , = [ ] { }} 不被当结构字符。
+     */
+    private static final class JavaToStringParser {
+        private final String src;
+        private int pos;
+
+        JavaToStringParser(String src) {
+            this.src = src;
+            this.pos = 0;
+        }
+
+        Object parse() {
+            skipWs();
+            Object v = parseValue();
+            skipWs();
+            return v;
+        }
+
+        /** 整串是否被完整消费（尾部无残留）。{@code []x} 这类要判废。 */
+        boolean isFullyConsumed() {
+            return pos >= src.length();
+        }
+
+        private Object parseValue() {
+            skipWs();
+            if (pos >= src.length()) {
+                return null;
+            }
+            char c = src.charAt(pos);
+            if (c == '[' && looksLikeListStart()) {
+                return parseList();
+            }
+            if (c == '{' && looksLikeMapStart()) {
+                return parseMap();
+            }
+            if (c == '"') {
+                return parseQuoted();
+            }
+            return parseBare();
+        }
+
+        /** {@code [} 是否真的开启列表：后面（跳过空白）必须是 {@code { [ " ]} 之一。
+         *
+         *  <p>裸值里 {@code [受阻]} 这种方括号前缀很常见（项目约定的受阻标记），
+         *  见到 {@code [} 就进 parseList 会把内容当结构解析、整串失败。 */
+        private boolean looksLikeListStart() {
+            int i = pos + 1;
+            while (i < src.length() && Character.isWhitespace(src.charAt(i))) {
+                i++;
+            }
+            if (i >= src.length()) {
+                return false;
+            }
+            char c = src.charAt(i);
+            return c == '{' || c == '[' || c == '"' || c == ']';
+        }
+
+        /** {@code {} 是否真的开启 Map：后面（跳过空白）必须是 {@code 已知字段名=}、{@code "} 或 {@code }}。 */
+        private boolean looksLikeMapStart() {
+            int i = pos + 1;
+            while (i < src.length() && Character.isWhitespace(src.charAt(i))) {
+                i++;
+            }
+            if (i >= src.length()) {
+                return false;
+            }
+            char c = src.charAt(i);
+            if (c == '}' || c == '"') {
+                return true;
+            }
+            int keyStart = i;
+            while (i < src.length()) {
+                char k = src.charAt(i);
+                if (Character.isLetterOrDigit(k) || k == '_' || k == '$') {
+                    i++;
+                    continue;
+                }
+                break;
+            }
+            if (i == keyStart) {
+                return false;
+            }
+            if (!KNOWN_KEYS.contains(src.substring(keyStart, i))) {
+                return false;
+            }
+            while (i < src.length() && Character.isWhitespace(src.charAt(i))) {
+                i++;
+            }
+            return i < src.length() && src.charAt(i) == '=';
+        }
+
+        private List<Object> parseList() {
+            List<Object> list = new ArrayList<>();
+            pos++; // 吃掉 [
+            skipWs();
+            if (pos < src.length() && src.charAt(pos) == ']') {
+                pos++;
+                return list;
+            }
+            while (pos < src.length()) {
+                Object v = parseValue();
+                list.add(v);
+                skipWs();
+                if (pos >= src.length()) {
+                    break;
+                }
+                char c = src.charAt(pos);
+                if (c == ',') {
+                    pos++;
+                    skipWs();
+                    if (pos < src.length() && src.charAt(pos) == ']') { // 尾逗号
+                        pos++;
+                        break;
+                    }
+                    continue;
+                }
+                if (c == ']') {
+                    pos++;
+                    break;
+                }
+                break; // 结构异常，停止
+            }
+            return list;
+        }
+
+        private Map<String, Object> parseMap() {
+            Map<String, Object> map = new LinkedHashMap<>();
+            pos++; // 吃掉 {
+            skipWs();
+            if (pos < src.length() && src.charAt(pos) == '}') {
+                pos++;
+                return map;
+            }
+            while (pos < src.length()) {
+                skipWs();
+                String key = readKey();
+                skipWs();
+                if (pos >= src.length() || src.charAt(pos) != '=') {
+                    break; // 不是 k=v 结构
+                }
+                pos++; // 吃掉 =
+                Object v = parseValue();
+                map.put(key, v);
+                skipWs();
+                if (pos >= src.length()) {
+                    break;
+                }
+                char c = src.charAt(pos);
+                if (c == ',') {
+                    pos++;
+                    skipWs();
+                    if (pos < src.length() && src.charAt(pos) == '}') { // 尾逗号
+                        pos++;
+                        break;
+                    }
+                    continue;
+                }
+                if (c == '}') {
+                    pos++;
+                    break;
+                }
+                break;
+            }
+            return map;
+        }
+
+        /** 键：引号包裹则去引号，否则读到 = 为止（两侧去空白）。 */
+        private String readKey() {
+            if (pos < src.length() && src.charAt(pos) == '"') {
+                return parseQuoted();
+            }
+            int start = pos;
+            while (pos < src.length() && src.charAt(pos) != '=') {
+                pos++;
+            }
+            return src.substring(start, pos).strip();
+        }
+
+        private String parseQuoted() {
+            pos++; // 吃掉开引号
+            StringBuilder sb = new StringBuilder();
+            while (pos < src.length()) {
+                char c = src.charAt(pos);
+                if (c == '\\' && pos + 1 < src.length()) {
+                    sb.append(src.charAt(pos + 1));
+                    pos += 2;
+                    continue;
+                }
+                if (c == '"') {
+                    pos++;
+                    break;
+                }
+                sb.append(c);
+                pos++;
+            }
+            return sb.toString();
+        }
+
+        /** 裸值：读到「后面跟着已知字段=的顶层逗号」或外层结构闭合为止。
+         *
+         * <p>难点：真实 todo 内容里逗号、方括号、花括号都常见——实测样本有
+         * {@code content=[受阻] 静置 CPU 实测（基线 61.5%）}、{@code content=改 a,b = c，加 [x] 和 {y}}。
+         *
+         * <p>两条判据同时用：
+         * <ol>
+         *   <li><b>括号必须配对</b>：值内的 {@code [ ] { }} 计入深度，只有深度回到 0 时
+         *       遇到的闭合符才属于外层容器。不加深度跟踪会把 {@code {y}} 的 {@code }}
+         *       当成 map 结束，内容被截断。</li>
+         *   <li><b>逗号是否为分隔符</b>：逗号后（跳过空白）若是已知字段名 + 等号，
+         *       才是下一个键；否则是内容里的逗号，继续读。</li>
+         * </ol>
+         */
+        private String parseBare() {
+            int start = pos;
+            boolean inQuote = false;
+            int depth = 0;
+            while (pos < src.length()) {
+                char c = src.charAt(pos);
+                if (c == '"') {
+                    inQuote = !inQuote;
+                } else if (!inQuote) {
+                    if (c == '[' || c == '{') {
+                        depth++;
+                    } else if (c == ']' || c == '}') {
+                        if (depth == 0) {
+                            break; // 外层容器闭合
+                        }
+                        depth--;
+                    } else if (c == ',' && depth == 0 && startsNextEntry(pos + 1)) {
+                        break; // 下一个键的起点
+                    }
+                }
+                pos++;
+            }
+            return src.substring(start, pos).strip();
+        }
+
+        /** 逗号之后（跳过空白）是否为「已知字段名 + 等号」——Java toString 的下一个键。
+         *
+         * <p>不能用「任意标识符 + 等号」判定：{@code content=改 a, b = c} 里的 {@code b =}
+         * 长得跟键一模一样，会把内容切断。Java 的 toString 只会输出对象的真实字段，
+         * 而 TodoItem 的字段是有限集，故按已知字段名判定——内容里恰好出现
+         * {@code ", status="} 这种字面的概率极低，且真出现也只是多切一条，不会崩。
+         */
+        private boolean startsNextEntry(int from) {
+            int i = from;
+            while (i < src.length() && Character.isWhitespace(src.charAt(i))) {
+                i++;
+            }
+            int keyStart = i;
+            while (i < src.length()) {
+                char c = src.charAt(i);
+                if (Character.isLetterOrDigit(c) || c == '_' || c == '$') {
+                    i++;
+                    continue;
+                }
+                break;
+            }
+            if (i == keyStart) {
+                return false;
+            }
+            String key = src.substring(keyStart, i);
+            if (!KNOWN_KEYS.contains(key)) {
+                return false;
+            }
+            while (i < src.length() && Character.isWhitespace(src.charAt(i))) {
+                i++;
+            }
+            return i < src.length() && src.charAt(i) == '=';
+        }
+
+        private void skipWs() {
+            while (pos < src.length() && Character.isWhitespace(src.charAt(pos))) {
+                pos++;
+            }
+        }
     }
 
     /** markdown 代码围栏剥离：```json\n…\n``` 或 ```\n…\n```。 */
@@ -455,12 +833,34 @@ public class TodoTools {
         return s.replace('\'', '"');
     }
 
-    /** 尝试按 List<Map> 读 JSON；失败返回 null 不抛。 */
+    /** 尝试按 List<Map> 读 JSON；失败或尾部有残留（如 {@code []x}）返回 null 不抛。
+     *
+     * <p>尾部校验不可省：Jackson 的 {@code readValue("[]x", List)} 会返回空列表并且
+     * 不报错——它在解析完第一个值后就停，不检查剩余字符。不加校验的话，
+     * {@code "[]x"} 这种畸形串会被当成「清空清单」静默执行。
+     */
     private static List<Map<String, Object>> tryRead(ObjectMapper mapper, String s) {
         try {
-            return mapper.readValue(s, new TypeReference<>() {});
+            List<Map<String, Object>> r = mapper.readValue(s, new TypeReference<>() {});
+            if (!isFullyConsumedByJson(mapper, s)) {
+                return null;
+            }
+            return r;
         } catch (Exception e) {
             return null;
+        }
+    }
+
+    /** JSON 是否被完整消费：用流式解析确认第一个值之后没有非空白残留。 */
+    private static boolean isFullyConsumedByJson(ObjectMapper mapper, String s) {
+        try (var parser = mapper.getFactory().createParser(s)) {
+            if (parser.nextToken() == null) {
+                return false; // 空输入不算合法
+            }
+            parser.skipChildren(); // 跳过第一个完整值
+            return parser.nextToken() == null; // 后面不应再有值
+        } catch (Exception e) {
+            return false;
         }
     }
 

@@ -109,6 +109,78 @@ class TodoToolsTest {
                 "裸值（未加引号的中文字符串）各层都救不了，维持报错让模型自纠");
     }
 
+    // ============ 层 6：Java toString 形态（2026-12-29 实锤根因） ============
+    // 工具形参是 String todosJson，模型把 todos 传成 JSON 数组时框架做 JSON→Java 映射，
+    // 实际传进来的是 List.toString()：键值用等号、字符串不加引号。
+
+    @Test
+    void Java_List_toString形态宽容解析() {
+        List<TodoStore.TodoItem> items = parse(
+                "[{content=回退流光, id=f1, priority=high, status=completed}]");
+        assertEquals(1, items.size());
+        assertEquals("回退流光", items.get(0).content());
+        assertEquals("completed", items.get(0).status());
+    }
+
+    @Test
+    void Java_Map_toString形态宽容解析() {
+        // 外层 Map.toString（模型连参数名一起塞进数组映射时）
+        List<TodoStore.TodoItem> items = parse(
+                "{todos=[{content=a, status=pending}, {content=b, status=pending}]}");
+        assertEquals(2, items.size());
+        assertEquals("a", items.get(0).content());
+        assertEquals("b", items.get(1).content());
+    }
+
+    @Test
+    void Java_toString含逗号等号与括号的内容不误伤() {
+        // content 里含逗号、等号、方括号是常态——递归下降必须靠引号与深度切分
+        List<TodoStore.TodoItem> items = parse(
+                "[{content=改 a,b = c，加 [x] 和 {y}, status=pending}]");
+        assertEquals(1, items.size());
+        assertEquals("改 a,b = c，加 [x] 和 {y}", items.get(0).content());
+    }
+
+    @Test
+    void Java_toString多项嵌套与中文标点() {
+        List<TodoStore.TodoItem> items = parse(
+                "[{content=第一项：改样式, id=s1, priority=high, status=completed},"
+                        + " {content=第二项，含逗号, id=s2, priority=medium, status=pending},"
+                        + " {content=第三项 [嵌套] {也嵌套}, id=s3, status=in_progress}]");
+        assertEquals(3, items.size());
+        assertEquals("第一项：改样式", items.get(0).content());
+        assertEquals("第二项，含逗号", items.get(1).content());
+        assertEquals("第三项 [嵌套] {也嵌套}", items.get(2).content());
+        assertEquals("medium", items.get(1).priority());
+    }
+
+    @Test
+    void Java_toString形态仍受硬校验约束() {
+        assertThrows(IllegalArgumentException.class,
+                () -> parse("[{content=a, status=doing}]"),
+                "解析成功不放松 status 校验");
+        assertThrows(IllegalArgumentException.class,
+                () -> parse("[{status=pending}]"),
+                "解析成功不放松 content 必填");
+    }
+
+    @Test
+    void Java_toString_shapePrefixWithBrackets() {
+        // 真实场景：content 以 [受阻] 开头（项目约定的受阻标记），方括号是内容不是结构
+        List<TodoStore.TodoItem> items = parse(
+                "[{content=[受阻] 静置 CPU 实测（基线 61.5%）需用户装包后执行, id=s9, status=pending}]");
+        assertEquals(1, items.size());
+        assertEquals("[受阻] 静置 CPU 实测（基线 61.5%）需用户装包后执行", items.get(0).content());
+    }
+
+    @Test
+    void 非法JSON仍报参数错误() {
+        // 第 6 层只认带 = 的 toString 形态，无 = 的畸形串仍维持原报错
+        assertThrows(IllegalArgumentException.class, () -> parse("[{content 第一步}]"));
+        assertThrows(IllegalArgumentException.class, () -> parse("不是 JSON 也不是 toString"));
+        assertThrows(IllegalArgumentException.class, () -> parse("[]x"));
+    }
+
     @Test
     void 缺content或空content拒绝() {
         assertThrows(IllegalArgumentException.class, () -> parse("[{\"status\":\"pending\"}]"));
