@@ -1,11 +1,67 @@
 {
   "name": "himate-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.4.6",
+  "description": "HiMate 个人智能体桌面版",
+  "author": "Peter Lee <lijinde@hqins.cn>",
+  "homepage": "https://github.com/dddpeter/himate",
+  "main": "electron/main.js",
   "scripts": {
-    "tauri": "tauri"
+    "tauri": "tauri",
+    "electron": "electron .",
+    "electron:dist": "electron-builder --linux deb"
   },
   "devDependencies": {
-    "@tauri-apps/cli": "^2.8.0"
+    "@tauri-apps/cli": "^2.8.0",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8"
+  },
+  "build": {
+    "appId": "top.dddpeter.himate",
+    "productName": "HiMate",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "electron/**",
+      "dist/**"
+    ],
+    "extraResources": [
+      {
+        "from": "resources",
+        "to": "resources"
+      },
+      {
+        "from": "build/icons/512x512.png",
+        "to": "icon.png"
+      }
+    ],
+    "linux": {
+      "target": "deb",
+      "category": "Utility",
+      "icon": "build/icons",
+      "executableName": "himate",
+      "desktop": {
+        "Name": "HiMate",
+        "Comment": "HiMate 个人智能体",
+        "Icon": "himate",
+        "StartupWMClass": "HiMate",
+        "Categories": "Utility;Development;"
+      }
+    },
+    "deb": {
+      "packageName": "hi-mate",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libsecret-1-0"
+      ]
+    }
   }
 }
