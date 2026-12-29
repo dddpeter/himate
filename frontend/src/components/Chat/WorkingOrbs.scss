@@ -3,55 +3,55 @@
   width: 20px;
   height: 20px;
   flex-shrink: 0;
+  overflow: visible;
   display: block;
 }
 
 /* 「工作中」文字流光：4s 扫一道柔光后停顿（与 ZCode gradient-flow 同节奏）。
- * 实现改用「光带位移」而非 background-position 动画——后者不可合成，每帧重绘；
- * 这里把渐变放内层伪元素、只动 transform（可合成），峰值收益在流式高频重渲时体现。
- * 外层 text 仍走 background-clip 裁字。 */
+ *
+ * 为什么必须用 background-position 而不是 transform（2026-12-29 实证，勿再改）：
+ * 流光要「扫过字形」，光带就必须相对文字移动。transform 会连元素带文字一起挪，
+ * 两者同步位移等于没有动画；把渐变移到伪元素上又裁不到字——伪元素无文本，
+ * background-clip: text 无字可裁，结果是整块背景直接消失。
+ * 唯一可行的做法是让渐变铺在文字自身的 background 上做位移。
+ *
+ * 代价：background-position 不可合成、每帧重绘。可接受，因为本元素只在
+ * 「流式输出且正文为空」这个窄窗口挂载（MessageItem 的 message-typing-line），
+ * 不是常驻元凶——真正常驻且不可合成的是侧栏呼吸灯（见 Sidebar.scss rail-dot）。
+ */
 .working-shimmer {
-  position: relative;
   display: inline-block;
-  background: var(--color-primary);
+  background: linear-gradient(
+    90deg,
+    var(--color-primary) 0%,
+    var(--color-primary) 34%,
+    color-mix(in srgb, var(--color-primary) 28%, transparent) 50%,
+    var(--color-primary) 66%,
+    var(--color-primary) 100%
+  );
+  background-size: 300% 100%;
   background-clip: text;
   -webkit-background-clip: text;
   color: transparent;
   -webkit-text-fill-color: transparent;
-}
-.working-shimmer::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    transparent 34%,
-    color-mix(in srgb, var(--color-primary) 28%, transparent) 50%,
-    transparent 66%,
-    transparent 100%
-  );
-  will-change: transform;
   animation: working-gradient-flow 4s linear infinite;
-  pointer-events: none;
+  /* 提前提为合成层，减少动画期间的重排抖动（不影响 background-position 的重绘本质） */
+  transform: translateZ(0);
+  backface-visibility: hidden;
 }
 
-/* 只动 transform（可合成）：从右侧扫到左侧后停顿 */
 @keyframes working-gradient-flow {
-  0% { transform: translateX(100%); }
-  50% { transform: translateX(0%); }
-  100% { transform: translateX(0%); }
+  0% { background-position: 100% 0; }
+  50% { background-position: 0% 0; }
+  100% { background-position: 0% 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .working-shimmer {
+    animation: none;
     /* 文字本体走 transparent 靠渐变透出，关动画时必须显式恢复实色，防背景裁剪不生效导致字消失 */
     background: none;
     color: var(--color-primary);
     -webkit-text-fill-color: currentColor;
-  }
-  .working-shimmer::before {
-    animation: none;
-    display: none;
   }
 }

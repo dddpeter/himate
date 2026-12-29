@@ -162,13 +162,15 @@
 /* 呼吸灯：光环用伪元素单独承载，只动 transform+opacity（可合成，不触发重绘）。
  * 曾经直接在 .sidebar__rail-dot 上动画 box-shadow——该元素常驻且 box-shadow 不可合成，
  * 每帧强制重绘，实测 renderer 空转占 61.5%（主线程 41.2%，用户态 97%）。
- * 光环形态还原原 keyframes：3px→5px 扩散 + 渐隐。 */
+ * 光环用「空心环」（transparent + border）而不是实心填充：伪元素绘制在宿主背景之上，
+ * 实心填充会罩住 8px 圆点让状态色发糊。 */
 .sidebar__rail-dot::after {
   content: '';
   position: absolute;
   inset: -3px;
   border-radius: 50%;
-  background: var(--dot-soft);
+  background: transparent;
+  border: 2px solid var(--dot-soft);
   opacity: 0.9;
   will-change: transform, opacity;
   animation: rail-dot-breathe 2.2s ease-in-out infinite;
@@ -186,8 +188,11 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  /* 彻底不渲染：只写 animation:none 会留下一颗常驻的半透明雾球（无障碍回归）。
+   * 静态圆点本身就是完整的状态表达，光环纯属装饰。 */
   .sidebar__rail-dot::after {
     animation: none;
+    display: none;
   }
 }
 
