@@ -36,7 +36,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *   <li>仓库校验走 {@code rev-parse --show-toplevel}，以 toplevel 为 cwd，避免在上级目录扫全盘；</li>
  *   <li>允许目录复用 {@link ShellSettings#resolveCwd(String, String)}；</li>
  *   <li>commit/push 均免确认（2026-12-25 定案）：与 GitPanelService「按钮即确认闸」同口径，
- *       硬拒条件（敏感文件/大文件/二进制/空暂存区）保留；</li>
+ *       硬拒条件（敏感文件/超大文件/可执行物/空暂存区）保留；</li>
+ *   <li>文件类型门禁统一走 {@link BinaryGuard}（2026-12-29）：数据资产(图片/文档/字体)
+ *       按 10MB 上限放行，可执行物硬拒，未知类型回退 NUL 嗅探。通道 A 与通道 B 同口径；</li>
  *   <li>敏感文件（凭证/密钥类）在 stage 与 commit 都硬拒；</li>
  *   <li>{@code --force} / {@code --hard} / {@code --amend} 不进参数面。</li>
  * </ul>
@@ -59,8 +61,6 @@ public class GitTools {
     private static final int DEFAULT_LOG_LIMIT = 10;
     /** gitLog 条数硬上限。 */
     private static final int MAX_LOG_LIMIT = 100;
-    /** 单文件大小上限（字节）：超过不参与 stage/commit。 */
-    private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
 
     private final ShellSettings settings;
     private final SubprocessEnv subprocessEnv;
@@ -112,6 +112,7 @@ public class GitTools {
                 lock.unlock();
             }
             return "已暂存：" + String.join(" ", pathspecs)
+                    + stageWarning(repo, pathspecs)
                     + "\n下一步：调用不带 paths 的 gitCommit 提交暂存区；或继续 gitStage 补充。";
         } catch (IllegalArgumentException | IllegalStateException e) {
             return e.getMessage();
@@ -126,8 +127,11 @@ public class GitTools {
             + "（内部用隔离索引，用户自己 git add 过的东西不会被带走，也不会被清掉）。"
             + "提交后自动把真实索引里这些路径的暂存状态清掉（未暂存的改动保持未暂存）。\n"
             + "【通道 B】不传 paths：提交当前暂存区（先 gitStage 挑选后的内容），暂存区为空则拒绝。\n"
-            + "免确认直接提交（2026-12-25 定案，与 Git 面板同口径）；"
-            + "会自动排除敏感文件（.env / 密钥 / 凭证类）与超过 5MB 的文件。")
+            + "免确认直接提交（2026-12-25 定案，与 Git 面板同口径）。"
+            + "**任一路径命中以下任一条即整次拒绝，不会跳过该文件继续提交其余内容**："
+            + "敏感文件（.env / 密钥 / 凭证类）、可执行物（exe/so/class/jar/bin 等）、"
+            + "超过上限的文件（图片/文档/字体 10MB，其余 5MB）。"
+            + "被拒时按返回信息处理：把该文件移出暂存区后重试，或传 paths 只提交其余文件。")
     public String gitCommit(
             @P(value = "提交信息（中文 conventional commits，如 \"fix(tools): 修正超时强杀\"）",
                     name = "message", required = true) String message,
@@ -438,8 +442,45 @@ public class GitTools {
     }
 
     /**
+     * 暂存后的预告：哪些路径在 commit 时会被拦。
+     *
+     * <p>为什么 stage 不直接拒：stage 只动索引、随时可撤（{@code git restore --staged}），拦它收益小
+     * 风险大；但若静默放行，模型会先 add 成功、再 commit 被拒，卡在一个自己看不懂的状态里。预告一句
+     * 让它提前知道，且不改变 add 行为。回退的路径若不存在（paths 里有通配或目录），照常跳过。
+     */
+    private String stageWarning(Repo repo, String[] pathspecs) {
+        List<String> blocked = new ArrayList<>();
+        for (String spec : pathspecs) {
+            Path target = repo.toplevel().resolve(spec);
+            if (!Files.isDirectory(target)) {
+                String reason = BinaryGuard.review(target);
+                if (reason != null) {
+                    blocked.add(spec);
+                }
+                continue;
+            }
+            // 目录参数（"." 或 "src/"）展开成该目录下所有常规文件逐个判：add 会把它们全收进去
+            try (var walk = Files.walk(target)) {
+                walk.filter(Files::isRegularFile)
+                        .filter(f -> BinaryGuard.review(f) != null)
+                        .limit(5)
+                        .forEach(f -> blocked.add(repo.toplevel().relativize(f).toString()));
+            } catch (IOException e) {
+                log.debug("暂存预告路径遍历跳过：{}", target, e);
+            }
+        }
+        if (blocked.isEmpty()) {
+            return "";
+        }
+        return "\n注意：以下路径提交时会被拦（已暂存，但 gitCommit 会拒）——"
+                + String.join("、", blocked)
+                + "。要从暂存区移出：git restore --staged <路径>；"
+                + "或提交时传 paths 只提其余文件。";
+    }
+
+    /**
      * 通道 A 预检：用隔离索引算出「如果只提交这些 paths 会包含哪些文件、多少改动」。
-     * 同时把硬拒条件（无变更/大文件/二进制）提前拦下，避免提交到一半才失败。
+     * 同时把硬拒条件（无变更/超大文件/可执行物）提前拦下，避免提交到一半才失败。
      */
     private String previewByPaths(Repo repo, String[] pathspecs) throws IOException, InterruptedException {
         Path indexFile = isolatedIndex(repo, pathspecs, true);
@@ -451,9 +492,11 @@ public class GitTools {
     }
 
     /**
-     * 通道 B 预检：真实暂存区相对 HEAD 的差异；为空则拒。
-     * （确认卡移除后预检仍保留：commitStaged/commitByPaths 依赖同一套硬拒口径，
-     * 空暂存区在入口即报错并给出两条出路，而不是让 git 命令裸失败。）
+     * 通道 B 预检：真实暂存区相对 HEAD 的差异；为空则拒，并做与通道 A 相同的类型体检。
+     *
+     * <p><b>为什么这里也要体检</b>（2026-12-29 修）：此前通道 B 只判空暂存区就 {@code git commit}，
+     * 二进制/超大文件完全不查，而通道 A 与 Git 面板都查——同一份含 PNG 的暂存区，Agent 走通道 B
+     * 能提交成功、用户点面板却被拒。三个入口必须同口径，否则「安全闸」取决于从哪个门进。
      */
     private String previewStaged(Repo repo) throws IOException, InterruptedException {
         CmdResult result = exec(repo, List.of("diff", "--cached", "--name-status"), LOCAL_TIMEOUT_SECONDS);
@@ -466,9 +509,39 @@ public class GitTools {
                     + "（1）用 gitStage 挑选文件后再调用不带 paths 的 gitCommit；"
                     + "（2）直接给 gitCommit 传 paths 走通道 A。";
         }
+        String blocked = checkStagedFiles(repo, out);
+        if (blocked != null) {
+            return REJECT_PREFIX + blocked;
+        }
         CmdResult stat = exec(repo, List.of("diff", "--cached", "--stat"), LOCAL_TIMEOUT_SECONDS);
         return "【通道 B：提交暂存区】\n文件清单：\n" + out
                 + (stat.stdout().isBlank() ? "" : "\n改动统计：\n" + stat.stdout().strip());
+    }
+
+    /**
+     * 对 {@code diff --cached --name-status} 的输出逐行体检。
+     *
+     * <p>每行形如 {@code M\tpath} / {@code A\tpath} / {@code R100\told\tnew}——重命名行有两列路径，
+     * 取<b>最后一列</b>（新路径）作为体检对象；删除了的路径由 {@code BinaryGuard.review} 判放行。
+     */
+    private String checkStagedFiles(Repo repo, String nameStatusOutput) {
+        for (String line : nameStatusOutput.split("\n")) {
+            String stripped = line.strip();
+            if (stripped.isEmpty()) {
+                continue;
+            }
+            String[] columns = stripped.split("\t");
+            String path = columns[columns.length - 1].strip();
+            if (path.isEmpty()) {
+                continue;
+            }
+            String blocked = BinaryGuard.review(repo.toplevel().resolve(path));
+            if (blocked != null) {
+                return blocked + "\n出路：把该文件移出暂存区后重试（git restore --staged " + path
+                        + "），或改用 gitCommit 传 paths 只提交其余文件。";
+            }
+        }
+        return null;
     }
 
     /** 从隔离索引读 diff 摘要（含文件清单与改动统计）。 */
@@ -530,7 +603,12 @@ public class GitTools {
         return tmp;
     }
 
-    /** 提交前体检：大文件与二进制不进提交（体积会把仓库拖垮，且不该由 agent 自主决定）。 */
+    /**
+     * 提交前体检：文件类型与体积门禁，判定统一交给 {@link BinaryGuard}。
+     *
+     * <p>只对「索引里相对 HEAD 有变化的路径」逐个体检，目录/符号链接/已删除路径由
+     * {@code BinaryGuard.review} 自身判为放行。
+     */
     private String checkBigOrBinary(Repo repo, Path indexFile, String[] pathspecs)
             throws IOException, InterruptedException {
         Map<String, String> env = Map.of("GIT_INDEX_FILE", indexFile.toString());
@@ -546,37 +624,12 @@ public class GitTools {
             if (file.isEmpty()) {
                 continue;
             }
-            Path target = repo.toplevel().resolve(file);
-            if (!Files.isRegularFile(target)) {
-                continue;
-            }
-            long size = Files.size(target);
-            if (size > MAX_FILE_BYTES) {
-                return "拒绝提交：" + file + " 有 " + (size / 1024 / 1024) + "MB，超过 "
-                        + (MAX_FILE_BYTES / 1024 / 1024) + "MB 上限。大文件请用户自行决定是否提交"
-                        + "（大文件进历史难以清除）。";
-            }
-            if (looksBinary(target)) {
-                return "拒绝提交：" + file + " 看起来是二进制文件，agent 不自主提交二进制。"
-                        + "如确实需要，请用户手动 git add/commit。";
+            String blocked = BinaryGuard.review(repo.toplevel().resolve(file));
+            if (blocked != null) {
+                return blocked;
             }
         }
         return null;
-    }
-
-    /** 二进制嗅探：前 8KB 里出现 NUL 即判定二进制（与 git 自身口径一致）。 */
-    private static boolean looksBinary(Path file) {
-        try (InputStream in = Files.newInputStream(file)) {
-            byte[] head = in.readNBytes(8192);
-            for (byte b : head) {
-                if (b == 0) {
-                    return true;
-                }
-            }
-            return false;
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     /**

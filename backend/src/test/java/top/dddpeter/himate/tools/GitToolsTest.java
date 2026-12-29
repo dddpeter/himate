@@ -436,6 +436,58 @@ class GitToolsTest {
         assertTrue(out.contains("二进制"), out);
     }
 
+    /** PNG 是数据资产，不是可执行物：通道 A（传 paths）应放行（PLAN-GIT-BINARY-POLICY）。 */
+    @Test
+    void commitAllowsPngViaChannelA() throws Exception {
+        commitFile("a.txt", "1\n", "init");
+        // PNG 头部含 NUL，旧口径会被判二进制；新口径按扩展名归入数据资产
+        Files.write(repo.resolve("icon.png"), new byte[] {(byte) 0x89, 'P', 'N', 'G', 0, 0, 0, 0});
+
+        String out = tools.gitCommit("feat: icon", "icon.png", repo.toString(), "s1");
+        assertTrue(out.contains("已提交"), out);
+        assertFalse(out.contains("拒绝"), out);
+    }
+
+    /** 同一份 PNG 走通道 B（先 gitStage 再提交暂存区）也必须放行，口径与通道 A 一致。 */
+    @Test
+    void commitAllowsPngViaChannelB() throws Exception {
+        commitFile("a.txt", "1\n", "init");
+        Files.write(repo.resolve("icon.png"), new byte[] {(byte) 0x89, 'P', 'N', 'G', 0, 0, 0, 0});
+        tools.gitStage("icon.png", repo.toString(), "s1");
+
+        String out = tools.gitCommit("feat: icon", null, repo.toString(), "s1");
+        assertTrue(out.contains("已提交"), out);
+        assertFalse(out.contains("拒绝"), out);
+    }
+
+    /**
+     * 通道 B 曾完全不查二进制（只有通道 A 与 Git 面板查），本次补上：
+     * 暂存区里有 .bin 时提交必须被拒，且给出「移出暂存区」的出路。
+     */
+    @Test
+    void channelBRejectsBinaryInStage() throws Exception {
+        commitFile("a.txt", "1\n", "init");
+        Files.write(repo.resolve("blob.bin"), new byte[] {0x00, 0x01, 0x02, 0x03});
+        tools.gitStage("blob.bin", repo.toString(), "s1");
+
+        String out = tools.gitCommit("chore: bin", null, repo.toString(), "s1");
+        assertTrue(out.contains("二进制"), out);
+        assertTrue(out.contains("restore --staged"), out);
+    }
+
+    /** stage 不拦截，但要预告「提交时会被拦」，避免模型 add 成功后被 commit 拒得莫名其妙。 */
+    @Test
+    void stageWarnsAboutFileBlockedAtCommit() throws Exception {
+        commitFile("a.txt", "1\n", "init");
+        Files.write(repo.resolve("blob.bin"), new byte[] {0x00, 0x01, 0x02, 0x03});
+
+        String out = tools.gitStage("blob.bin", repo.toString(), "s1");
+        assertTrue(out.contains("已暂存"), out);
+        assertTrue(out.contains("提交时会被拦"), out);
+        // 只预告不拦：文件确实进了暂存区
+        assertTrue(gitOut(repo, "diff", "--cached", "--name-only").contains("blob.bin"));
+    }
+
     @Test
     void commitWithNoActualChangeIsRejected() throws Exception {
         commitFile("a.txt", "1\n", "init");

@@ -450,6 +450,17 @@ class GitPanelServiceTest {
         assertTrue(String.valueOf(out.get("error")).contains("二进制"), out.toString());
     }
 
+    /** PNG 是数据资产，面板提交应放行（PLAN-GIT-BINARY-POLICY，与 Agent 工具同口径）。 */
+    @Test
+    void commitAllowsPngFile() throws Exception {
+        // 真实 PNG 头部含 NUL：旧口径必被拒，新口径按扩展名归入数据资产放行
+        byte[] png = new byte[] {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0};
+        Files.write(repo.resolve("icon.png"), png);
+        git(repo, "add", "-f", "icon.png");
+        Map<String, Object> out = service.commit(repo.toString(), null, "feat: icon");
+        assertEquals(true, out.get("ok"), out.toString());
+    }
+
     @Test
     void commitRejectsOversizedFile() throws Exception {
         // 6MB > 5MB 上限

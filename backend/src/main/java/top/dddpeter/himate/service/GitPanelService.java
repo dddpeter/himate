@@ -4,13 +4,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import top.dddpeter.himate.runtime.SubprocessEnv;
+import top.dddpeter.himate.tools.BinaryGuard;
 import top.dddpeter.himate.tools.FileTools;
 import top.dddpeter.himate.tools.ShellSettings;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -27,7 +27,11 @@ import java.util.concurrent.TimeUnit;
  * <p><b>写</b>：{@link #stage} / {@link #commit} / {@link #push} 三条通道，由用户在界面模态窗口里
  * 亲手触发。<b>为什么不弹确认卡</b>：面板那条路的「按钮」就是确认闸；Agent 侧的
  * {@code gitCommit} 也已同口径免确认（2026-12-25 定案）。但硬拒条件一条不少——
- * 敏感文件、超 5MB、二进制、空暂存区、路径穿越都在这里拦。
+ * 敏感文件、超大文件、可执行物、空暂存区、路径穿越都在这里拦。
+ *
+ * <p><b>文件类型门禁统一走 {@link BinaryGuard}</b>（2026-12-29）：数据资产（图片/文档/字体）
+ * 按 10MB 上限放行，可执行物硬拒，未知类型回退 NUL 嗅探。此前三处各写一份嗅探、口径已漂移，
+ * 现在面板与 Agent 工具调同一个方法。
  *
  * <p>为什么不直接复用 {@code GitTools}：那是个 1093 行的 LangChain4j 工具类，方法签名带
  * {@code @ToolMemoryId}、返回渲染好的中文文本。面板要的是结构化 JSON，且不该被工具类的
@@ -52,8 +56,6 @@ public class GitPanelService {
     private static final int MAX_DIFF_CHARS = 200_000;
     /** status 单组文件清单上限（极端脏仓库防爆响应）。 */
     private static final int MAX_STATUS_ITEMS = 500;
-    /** 单文件大小上限（字节）：超过不参与提交（与 Agent 侧同口径）。 */
-    private static final long MAX_FILE_BYTES = 5L * 1024 * 1024;
     /** 推送独立超时：走代理时首推大仓库 300s 才够（与 Agent 侧同口径）。 */
     private static final int PUSH_TIMEOUT_SECONDS = 300;
 
@@ -445,7 +447,7 @@ public class GitPanelService {
         return null;
     }
 
-    /** 提交前体检：敏感文件、大文件、二进制不进提交（口径与 Agent 侧一致）。 */
+    /** 提交前体检：敏感文件、超大文件、可执行物不进提交（判定统一走 {@link BinaryGuard}）。 */
     private String vetStaged(Path repo, List<String> files) throws IOException {
         for (String file : files) {
             // 敏感名必须在这里也查一遍：stage 通道查了，但暂存区可能是别的工具/手工 git add 填进来的，
@@ -454,38 +456,16 @@ public class GitPanelService {
             String fileName = namePath.getFileName() == null ? "" : namePath.getFileName().toString();
             if (FileTools.isSensitiveName(fileName)) {
                 return "拒绝提交：" + file + " 是敏感文件（密钥/凭证类），不允许进入提交历史。"
-                        + "请先 git restore --staged 移出暂存区；确实需要提交请手动执行 git commit。";
+                        + "出路：先 git restore --staged " + file + " 移出暂存区；"
+                        + "确实需要提交请手动执行 git commit。";
             }
-            Path target = repo.resolve(file);
-            if (!Files.isRegularFile(target)) {
-                continue;
-            }
-            long size = Files.size(target);
-            if (size > MAX_FILE_BYTES) {
-                return "拒绝提交：" + file + " 有 " + (size / 1024 / 1024) + "MB，超过 "
-                        + (MAX_FILE_BYTES / 1024 / 1024) + "MB 上限。大文件请自行决定是否提交。";
-            }
-            if (looksBinary(target)) {
-                return "拒绝提交：" + file + " 看起来是二进制文件，面板不代提交二进制。"
-                        + "如确实需要，请手动 git add/commit。";
+            String blocked = BinaryGuard.review(repo.resolve(file));
+            if (blocked != null) {
+                return blocked + "\n出路：先把该文件移出暂存区（git restore --staged "
+                        + file + "）再提交其余内容。";
             }
         }
         return null;
-    }
-
-    /** 二进制嗅探：前 8KB 出现 NUL 即判定二进制（与 git 自身口径一致）。 */
-    private static boolean looksBinary(Path file) {
-        try (InputStream in = Files.newInputStream(file)) {
-            byte[] head = in.readNBytes(8192);
-            for (byte b : head) {
-                if (b == 0) {
-                    return true;
-                }
-            }
-            return false;
-        } catch (IOException e) {
-            return false;
-        }
     }
 
     /** 当前分支名；detached HEAD 返回 null。 */
