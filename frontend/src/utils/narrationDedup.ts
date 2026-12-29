@@ -28,15 +28,39 @@ export function stripNarration(content: string, timeline?: TurnSegment[]): strin
     .filter((text) => text.length > 0)
     .sort((a, b) => b.length - a.length)
   if (!narrations.length) return content ?? ''
-  let rest = content
-  let stripped = false
+  // 记录要删的区间，最后一次拼接重建（2026-12-29）：原实现在循环里逐段 slice 拼接，
+  // 每段都复制一遍整串 → O(段数×正文长)。流式期间按 delta 调用，长回复旁白多时是热点。
+  // 行为完全等价：仍按长度降序、每段只删第一次出现、找不到就跳过。
+  const cuts: { start: number; end: number }[] = []
   for (const narration of narrations) {
-    const at = rest.indexOf(narration)
+    const at = findFreeSlot(content, cuts, narration)
     if (at < 0) continue
-    rest = rest.slice(0, at) + rest.slice(at + narration.length)
-    stripped = true
+    cuts.push({ start: at, end: at + narration.length })
   }
-  return stripped ? rest.trim() : content
+  if (!cuts.length) return content
+  cuts.sort((a, b) => a.start - b.start)
+  let out = ''
+  let cursor = 0
+  for (const cut of cuts) {
+    out += content.slice(cursor, cut.start)
+    cursor = cut.end
+  }
+  return (out + content.slice(cursor)).trim()
+}
+
+/** 在 content 里找一段尚未被其它删除区间占用的匹配位置；无可用位置返回 -1。
+ *  重叠判定保证「同一段文本不会被两段旁白各删一次」。 */
+function findFreeSlot(content: string, cuts: { start: number; end: number }[], narration: string): number {
+  let from = 0
+  while (from <= content.length - narration.length) {
+    const at = content.indexOf(narration, from)
+    if (at < 0) return -1
+    const end = at + narration.length
+    const overlaps = cuts.some((cut) => at < cut.end && end > cut.start)
+    if (!overlaps) return at
+    from = at + 1
+  }
+  return -1
 }
 
 /** 同一 id 的段只留一条（时间线写入侧已按 id 幂等，这里兜住库内历史脏数据） */

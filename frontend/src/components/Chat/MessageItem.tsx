@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useMemo, useState } from 'react'
 import type { Message } from '../../types'
 import { openFilePreview } from '../../stores/previewStore'
 import { useUiStore } from '../../stores/uiStore'
@@ -318,8 +318,13 @@ const MessageItem = memo(function MessageItem({ message, onRetry, onRetryStopped
   const isUser = message.role === 'user'
   const [preview, setPreview] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
-  // assistant 正文 = 原文剥掉已进时间线的旁白前缀（旁白只在过程区显示一次；timeline 缺失时原样返回）
-  const body = isUser ? message.content : stripNarration(message.content ?? '', message.timeline)
+  // assistant 正文 = 原文剥掉已进时间线的旁白前缀（旁白只在过程区显示一次；timeline 缺失时原样返回）。
+  // useMemo：stripNarration 对每段旁白都做一次 indexOf+整串重建（O(段数×正文长)），
+  // 流式期间每个 delta 都换新 message 对象、content 又持续增长，不缓存则每个 token 全量重算一遍。
+  const body = useMemo(
+    () => (isUser ? message.content : stripNarration(message.content ?? '', message.timeline)),
+    [isUser, message.content, message.timeline],
+  )
 
   /** 复制气泡正文（旁白已剥离，只复制最终回答）：成功后短暂显示「已复制」反馈 */
   const copyBubble = async () => {

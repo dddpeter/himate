@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
 import type { Message, SubagentRun, ToolCall, TurnSegment } from '../../types'
 import { formatToolDuration, summarizeToolCall, toolDisplayName } from '../../utils/toolSummary'
@@ -35,35 +35,42 @@ import './TurnProcess.scss';
 /** 连续工具段达到此数即折叠成一行摘要（门槛 3：2 个仍平铺） */
 const TOOL_GROUP_MIN = 3
 
-export default function TurnProcess({ message }: { message: Message }) {
-  const streaming = !!message.isStreaming
-  // 流式中的秒级计时（完成后的耗时以 usage.durationMs 为权威值，随消息持久化）。
-  // 页面隐藏时停跳：计时展示无人看，Interval 照跑会让长 timeline 气泡每秒全量
-  // 重渲染（空闲 CPU 燃烧源）；隐藏期间 tick 归零无影响，回到前台计时器继续
-  const [, setTick] = useState(0)
-  useEffect(() => {
-    if (!streaming || document.visibilityState !== 'visible') return
-    const tick = () => setTick((v) => v + 1)
-    const timer = setInterval(tick, 1000)
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') tick()
-    }
-    document.addEventListener('visibilitychange', onVisible)
-    return () => {
-      clearInterval(timer)
-      document.removeEventListener('visibilitychange', onVisible)
-    }
-  }, [streaming])
+/** 只比较本组件真正读取的字段：流式 delta 每次都换新 message 对象（updateMessage 的
+ *  map+spread），默认浅比较会全失效，过程区随之每帧重算。正文 content 不在其中——
+ *  正文本就渲染在组外（MessageItem 负责），正文滚动不该拖过程区一起重渲染。 */
+function sameProcessProps(prev: { message: Message }, next: { message: Message }): boolean {
+  const a = prev.message
+  const b = next.message
+  return (
+    a.id === b.id &&
+    a.timeline === b.timeline &&
+    a.toolCalls === b.toolCalls &&
+    a.thinking === b.thinking &&
+    a.skillsLoaded === b.skillsLoaded &&
+    a.subagents === b.subagents &&
+    a.progress === b.progress &&
+    a.usage === b.usage &&
+    a.timestamp === b.timestamp &&
+    a.isStreaming === b.isStreaming &&
+    a.stopped === b.stopped &&
+    a.error === b.error
+  )
+}
 
-  const segments = resolveTimeline(message)
+const TurnProcess = memo(function TurnProcess({ message }: { message: Message }) {
+  const streaming = !!message.isStreaming
+
+  // 派生段序列按字段引用缓存：流式 delta 每次都换新 message 对象（updateMessage 的
+  // map+spread），但 timeline/toolCalls 引用不变，此时跳过 resolveTimeline 的去重扫描。
+  const segments = useMemo(
+    () => resolveTimeline(message),
+    [message.id, message.timeline, message.thinking, message.toolCalls, message.skillsLoaded],
+  )
   /** 已展开的工具组（key = 组首段 id）：默认收起，点击摘要行展开 */
   const [openGroups, setOpenGroups] = useState<Set<string>>(() => new Set())
   // 流式中即使还没有任何事件也渲染状态行（「正在处理」是唯一的活跃信号）
   if (!segments.length && !streaming) return null
 
-  const elapsedText = streaming
-    ? formatElapsedShort(Math.max(0, Date.now() - message.timestamp))
-    : formatElapsedSentence(message.usage?.durationMs)
   // 停止收尾（stopped）优先于错误：用户主动停不是失败；无 usage 时耗时无权威值，不再估
   const stateText = streaming
     ? '正在处理'
@@ -89,7 +96,7 @@ export default function TurnProcess({ message }: { message: Message }) {
         {streaming && <span className="turn-process__dot" aria-hidden />}
         <span className="turn-process__state">
           {stateText}
-          {elapsedText && `，用时 ${elapsedText}`}
+          <ElapsedText streaming={streaming} timestamp={message.timestamp} durationMs={message.usage?.durationMs} />
         </span>
         {streaming && <ProgressChips message={message} />}
         {streaming && <CurrentTaskLabel message={message} segments={segments} />}
@@ -100,6 +107,43 @@ export default function TurnProcess({ message }: { message: Message }) {
       </div>
     </div>
   )
+}, sameProcessProps)
+
+export default TurnProcess
+
+/** 状态行的耗时文本：流式中每秒自增。
+ *  单独成组件是流式卡顿治理的关键（2026-12-29）——此前秒级 tick 挂在 TurnProcess 上，
+ *  每秒触发整棵过程区（思考块/工具行/旁白 MarkdownContent）重渲染，几十行工具时人眼可感。
+ *  现在 tick 只落在本组件内，父组件与段流不参与。 */
+function ElapsedText({
+  streaming,
+  timestamp,
+  durationMs,
+}: {
+  streaming: boolean
+  timestamp: number
+  durationMs?: number
+}) {
+  const [, setTick] = useState(0)
+  useEffect(() => {
+    if (!streaming || document.visibilityState !== 'visible') return
+    const tick = () => setTick((v) => v + 1)
+    const timer = setInterval(tick, 1000)
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [streaming])
+
+  const text = streaming
+    ? formatElapsedShort(Math.max(0, Date.now() - timestamp))
+    : formatElapsedSentence(durationMs)
+  // 前半角逗号与文案同色，不该单独占位：无耗时时不渲染任何内容
+  return text ? <>{`，用时 ${text}`}</> : null
 }
 
 /** 把段序列渲染成块流：连续 ≥TOOL_GROUP_MIN 个工具段并成一组折叠（展开态逐行平铺），
