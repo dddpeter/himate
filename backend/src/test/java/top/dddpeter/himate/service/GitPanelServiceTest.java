@@ -397,6 +397,51 @@ class GitPanelServiceTest {
         assertTrue(String.valueOf(folded.get("error")).contains("穿越"), folded.toString());
     }
 
+    // ==================== 非 ASCII 路径（core.quotePath） ====================
+
+    /**
+     * 回归：中文/全角文件名必须能从面板清单一路进到暂存区。
+     *
+     * <p>曾经失败的原因不是路径校验，而是 git 默认 {@code core.quotePath=true}——{@code status}
+     * 把非 ASCII 路径输出成 {@code "docs/\357\274\232.md"} 这类八进制转义，面板把这份转义串原样
+     * 回传给 {@code git add}，git 找不到文件，前端表现就是「这个文件点不进暂存区」。
+     * 修法是在 git 调用层统一 {@code -c core.quotePath=false}。
+     */
+    @Test
+    void 中文路径可从面板清单进入暂存区() throws Exception {
+        // 全角冒号 + 中文：正是触发转义的最典型组合
+        String name = "docs/PLAN-20261229-测试：门禁.md";
+        write(repo.resolve(name), "# 计划\n");
+
+        Map<String, Object> panel = service.panel(repo.toString(), null, null);
+        @SuppressWarnings("unchecked")
+        List<String> untracked = (List<String>) panel.get("untracked");
+        assertTrue(untracked.contains(name), "面板清单应给出原始中文路径，实际：" + untracked);
+
+        // 拿清单里的路径原样回传：这就是前端勾选后走的同一条路
+        Map<String, Object> staged = service.stage(repo.toString(), null, List.of(name), true);
+        assertEquals(true, staged.get("ok"), staged.toString());
+        // 校验时也要关掉转义，否则 git 自己输出的又是八进制形式（这正是本 bug 的根源）
+        assertTrue(gitOut(repo, "-c", "core.quotePath=false", "diff", "--cached", "--name-only")
+                .contains(name));
+    }
+
+    /** 已跟踪的中文文件改名/修改后同样要能正常解析（status 的 1/2 行解析不能因转义错位）。 */
+    @Test
+    void 已跟踪中文文件名在面板状态里正确显示() throws Exception {
+        String name = "文档/说明.md";
+        write(repo.resolve(name), "v1\n");
+        git(repo, "add", "-A");
+        git(repo, "commit", "-q", "-m", "init");
+        write(repo.resolve(name), "v2\n");
+
+        Map<String, Object> panel = service.panel(repo.toString(), null, null);
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> unstaged = (List<Map<String, Object>>) panel.get("unstaged");
+        assertTrue(unstaged.stream().anyMatch(e -> name.equals(e.get("path"))),
+                "未暂存清单应含原始中文路径，实际：" + unstaged);
+    }
+
     // ==================== 写：commit ====================
 
     @Test

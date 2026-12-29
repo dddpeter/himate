@@ -821,11 +821,18 @@ public class GitTools {
      * 直接调 git 可执行文件（不经 shell）：免去引号转义，也避免 shell 注入面。
      * 环境用 {@link SubprocessEnv#forShell} 装配——git 需要 HOME/USERPROFILE 找全局配置，
      * 也需要 PATH 找凭证助手。
+     *
+     * <p>统一加 {@code -c core.quotePath=false}：git 默认把非 ASCII 路径输出成八进制转义
+     * （{@code "docs/\346\226\207.md"}），我们把这份清单原样回传给 git 就找不到文件——
+     * 表现为「中文/全角文件名在界面上点不进暂存区」。放在这层而不是逐个调用点加，
+     * 是为了让 status / diff / ls-files / ls-tree 共用同一份路径输出约定。
      */
     private CmdResult execRaw(Path cwd, List<String> args, int timeoutSeconds, Map<String, String> extraEnv)
             throws IOException, InterruptedException {
         List<String> command = new ArrayList<>();
         command.add("git");
+        command.add("-c");
+        command.add("core.quotePath=false");
         command.addAll(args);
         ProcessBuilder pb = new ProcessBuilder(command).directory(cwd.toFile());
         pb.environment().clear();

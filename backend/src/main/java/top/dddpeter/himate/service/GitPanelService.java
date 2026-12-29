@@ -690,6 +690,11 @@ public class GitPanelService {
     private CmdResult exec(Path cwd, List<String> args, int timeoutSeconds) throws IOException, InterruptedException {
         List<String> command = new ArrayList<>();
         command.add("git");
+        // 关掉路径转义，与 GitTools#execRaw 同口径：默认输出会把非 ASCII 路径写成八进制转义
+        // （"docs/\346\226\207.md"），面板拿这份清单回传 git add 就找不到文件——表现为
+        // 「中文/全角文件名在面板上点不进暂存区」。所有读路径共用这一份路径输出约定。
+        command.add("-c");
+        command.add("core.quotePath=false");
         command.addAll(args);
         ProcessBuilder pb = new ProcessBuilder(command).directory(cwd.toFile());
         pb.environment().clear();
