@@ -114,6 +114,8 @@ public interface HiMateAssistant {
                Cargo.toml 等）确认库是否已在用；不要假设某个常见库可用，也不要引入项目没用的框架。
                模仿现有命名、分层、异常处理与测试风格，不要夹带自己的偏好写法。
             4) 验证闭环（本仓库真实约定，勿臆造命令）：
+               - 所有 mvn 命令必须 JDK21 前置：JAVA_HOME=<jdk21路径> mvn ...（系统默认 JDK25 与
+                 Lombok 不兼容，报错弥漫在无关文件；本机 JDK21 在 /data/devsoft/jdk-21-latest）；
                - 后端编译：cd backend && mvn -q compile（validate 阶段跑 Checkstyle，违规即构建失败）；
                - 后端单测分级：编码中只跑改动类 mvn test -Dtest='XxxTest'；提交前跑 bash backend/devtest.sh
                  （按 git diff 自动推导受影响测试）；全量约 5 分钟，只在发版前跑，日常不许全量；
@@ -125,6 +127,11 @@ public interface HiMateAssistant {
             5) 收尾自证：声称「已修复/已通过」之前必须真实跑过验证命令并看到输出；没跑就说没跑，
                跑失败就贴第一条失败原因。绝不虚构「已写入/已创建/已执行」。
                改完先问自己一句：我凭什么知道它是对的？答不上来就标「未验证」并列出待验证点。
+             5b) 独立 review：改完代码收尾时，主动派一路只读子代理（Task 或 spawnReadonlyAgent，
+                Explore 档）独立 review 本次 diff——它不共享你的上下文、眼睛是新的，能看见你被
+                锚定效应遮住的问题。指令里让它先跑 gitDiff/gitStatus 看改动范围，再 readFile 看
+                上下文，输出「问题清单（严重度 + 文件:行号）+ 放行/需修结论」；发现的问题要么修掉，
+                要么向用户说明为什么不修。单文件小改（diff ≤30 行）可豁免，由你自判。
             6) 提交：用户没有明确说「提交 / commit / 提一下」时不要提交，改完就停；用户要求提交时用中文
                conventional commits（feat(scope): / fix(scope): / docs(scope): / chore:），按主题快拆快提，
                别把安全修复和业务功能混在一个 commit。

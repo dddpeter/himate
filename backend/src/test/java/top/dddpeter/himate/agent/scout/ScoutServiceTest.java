@@ -82,6 +82,28 @@ class ScoutServiceTest {
                 () -> assertEquals(3, names.size(), "只读工具恰好三个：" + names));
     }
 
+    /**
+     * git 只读三件套（2026-12-30 编程场景优化）：独立 review 的输入源。
+     * GitTools bean 缺失时降级为空列表，不炸构造。
+     */
+    @Test
+    void git只读三件套挂载与降级() {
+        ScoutService service = newScoutService();
+        // 未注入 GitTools（隔离测试实例）：降级为空，不炸
+        assertTrue(service.gitReadonlyTools().isEmpty(), "无 GitTools 时 git 工具为空（降级）");
+
+        // 注入真实 GitTools（依赖 mock）：三件套齐、不含提交链路
+        service.gitToolsForTest(newGitTools());
+        var names = service.gitReadonlyTools().stream().map(t -> t.name()).toList();
+        assertAll(
+                () -> assertTrue(names.containsAll(java.util.List.of("gitStatus", "gitDiff", "gitLog")),
+                        "git 只读三件套必须在：" + names),
+                () -> assertTrue(names.stream().noneMatch(n -> n.startsWith("gitStage")
+                                || n.startsWith("gitCommit") || n.startsWith("gitPush")),
+                        "子代理不得拿到提交链路工具：" + names),
+                () -> assertEquals(3, names.size(), "git 工具恰好三个：" + names));
+    }
+
     /** 构造带 mock 依赖的 ScoutService（只测并发闸与截断，不碰真实模型）。 */
     private static ScoutService newScoutService() {
         return newScoutService(org.mockito.Mockito.mock(top.dddpeter.himate.service.AssistantRegistry.class));
@@ -98,5 +120,17 @@ class ScoutServiceTest {
                 registry,
                 org.mockito.Mockito.mock(top.dddpeter.himate.tools.FileTools.class),
                 provider);
+    }
+
+    /**
+     * 构造真实 GitTools（依赖 mock）。
+     *
+     * <p>与 {@code newShellTools} 同理由：不能用 Mockito.mock(GitTools.class)——
+     * mock 子类覆写方法、@Tool 注解不随之继承，ToolService.findTools 反射扫不到。
+     */
+    private static top.dddpeter.himate.tools.GitTools newGitTools() {
+        return new top.dddpeter.himate.tools.GitTools(
+                org.mockito.Mockito.mock(top.dddpeter.himate.tools.ShellSettings.class),
+                org.mockito.Mockito.mock(top.dddpeter.himate.runtime.SubprocessEnv.class));
     }
 }

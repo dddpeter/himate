@@ -107,6 +107,14 @@ public class ScoutService {
      */
     static final java.util.Set<String> WRITABLE_SHELL_TOOLS = java.util.Set.of(
             "executeCommand", "executeCommandBackground", "checkJob");
+    /**
+     * 两档都可见的 GitTools 只读方法白名单（2026-12-30 编程场景优化）：
+     * 独立 review 的输入源——子代理自己跑 gitStatus/gitDiff/gitLog 看本次改动，
+     * 不依赖主 agent 把 diff 贴进 prompt。gitStage/gitCommit/gitPush 不在名单内，
+     * 子代理不碰提交链路（提交纪律归主 agent，见 CODING_GUIDE 第 6 条）。
+     */
+    static final java.util.Set<String> GIT_READONLY_TOOLS = java.util.Set.of(
+            "gitStatus", "gitDiff", "gitLog");
 
     /**
      * 子代理档位。
@@ -217,6 +225,11 @@ public class ScoutService {
      */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     private top.dddpeter.himate.tools.ShellTools shellTools;
+    /**
+     * Git 工具（两档只读三件套用）。字段注入同上；缺失时降级不挂 git 工具（隔离测试实例）。
+     */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    private top.dddpeter.himate.tools.GitTools gitTools;
     /**
      * 对话模式服务（可写档派发前查主会话是否只读档）。字段注入同上。
      */
@@ -469,6 +482,13 @@ public class ScoutService {
     }
 
     /**
+     * 测试入口：注入 GitTools（同 {@link #shellToolsForTest} 的缝）。
+     */
+    void gitToolsForTest(top.dddpeter.himate.tools.GitTools tools) {
+        this.gitTools = tools;
+    }
+
+    /**
      * 熔断升级判定（与 {@code HiMateService.isRepeatLoopAborted} 同口径：类名后缀 + cause 链）。
      * 按类名匹配而非 instanceof，避免对异常类型的编译期耦合。
      */
@@ -639,6 +659,12 @@ public class ScoutService {
         builder.tools(tools.toArray())
                 .toolProvider(readonlyFileProvider)
                 .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("scout"));
+        // git 只读三件套（独立 review 的输入源）：GitTools bean 缺失时静默不挂，行为退回现状
+        List<AiServiceTool> gitReadonly = gitReadonlyTools(bridge);
+        if (!gitReadonly.isEmpty()) {
+            builder.toolProvider(request -> ToolProviderResult.builder()
+                    .addAll(gitReadonly).build());
+        }
         return builder.build();
     }
 
@@ -651,6 +677,25 @@ public class ScoutService {
     List<AiServiceTool> readonlyFileTools(top.dddpeter.himate.service.SubagentEventBridge bridge) {
         return ToolService.findTools(fileTools).stream()
                 .filter(t -> READONLY_FILE_TOOLS.contains(t.name()))
+                .map(t -> withForward(t, bridge))
+                .toList();
+    }
+
+    /**
+     * 从 GitTools bean 解析出只读三件套（按 {@link #GIT_READONLY_TOOLS} 过滤）。
+     * GitTools bean 缺失时返回空列表（降级：子代理看不到 git 工具，其余照旧）。
+     */
+    List<AiServiceTool> gitReadonlyTools() {
+        return gitReadonlyTools(null);
+    }
+
+    /** 带事件桥的重载：git 只读调用也转发到主会话 SSE。 */
+    List<AiServiceTool> gitReadonlyTools(top.dddpeter.himate.service.SubagentEventBridge bridge) {
+        if (gitTools == null) {
+            return List.of();
+        }
+        return ToolService.findTools(gitTools).stream()
+                .filter(t -> GIT_READONLY_TOOLS.contains(t.name()))
                 .map(t -> withForward(t, bridge))
                 .toList();
     }
@@ -708,6 +753,12 @@ public class ScoutService {
         if (!shellToolsList.isEmpty()) {
             builder.toolProvider(request -> ToolProviderResult.builder()
                     .addAll(shellToolsList).build());
+        }
+        // git 只读三件套（自验时看自己刚改的 diff）：与只读档同一白名单与包装口径
+        List<AiServiceTool> gitReadonly = gitReadonlyTools(bridge);
+        if (!gitReadonly.isEmpty()) {
+            builder.toolProvider(request -> ToolProviderResult.builder()
+                    .addAll(gitReadonly).build());
         }
         builder.tools(tools.toArray())
                 .maxToolCallingRoundTrips(tuningSettings.roundTripsFor("worker"));

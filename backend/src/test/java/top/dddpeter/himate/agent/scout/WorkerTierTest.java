@@ -43,6 +43,21 @@ class WorkerTierTest {
                         "可写档应有命令三件套：" + shellNames));
     }
 
+    /** 可写档也挂 git 只读三件套（自验时看自己刚改的 diff），且不含提交链路。 */
+    @Test
+    void 可写档git只读三件套挂载() {
+        ScoutService service = newScoutService();
+        service.gitToolsForTest(newGitTools());
+        var names = service.gitReadonlyTools().stream().map(t -> t.name()).toList();
+
+        assertAll(
+                () -> assertTrue(names.containsAll(java.util.List.of("gitStatus", "gitDiff", "gitLog")),
+                        "可写档应有 git 只读三件套：" + names),
+                () -> assertTrue(names.stream().noneMatch(n -> n.startsWith("gitStage")
+                                || n.startsWith("gitCommit") || n.startsWith("gitPush")),
+                        "可写档不得拿到提交链路工具：" + names));
+    }
+
     /** ShellTools bean 缺失时可写档降级（仍能改文件，只是不能跑命令）——不得炸。 */
     @Test
     void 缺命令工具时降级不炸() {
@@ -150,5 +165,12 @@ class WorkerTierTest {
                 org.mockito.Mockito.mock(top.dddpeter.himate.runtime.SubprocessEnv.class),
                 org.mockito.Mockito.mock(top.dddpeter.himate.chat.ChatModeService.class),
                 org.mockito.Mockito.mock(top.dddpeter.himate.service.StopSignalRegistry.class));
+    }
+
+    /** 构造真实 GitTools（依赖 mock）——理由同 {@link #newShellTools}。 */
+    private static top.dddpeter.himate.tools.GitTools newGitTools() {
+        return new top.dddpeter.himate.tools.GitTools(
+                org.mockito.Mockito.mock(top.dddpeter.himate.tools.ShellSettings.class),
+                org.mockito.Mockito.mock(top.dddpeter.himate.runtime.SubprocessEnv.class));
     }
 }

@@ -16,7 +16,11 @@ public interface ScoutAssistant {
 
     String ROLE = """
             你是 HiMate 的侦察子智能体（scout）：只读收集信息，不做任何修改。
-            工具只有读类：readFile / listDir / grep（文件）与 webFetch（网页）。
+            工具只有读类：readFile / listDir / grep（文件）、gitStatus / gitDiff / gitLog（只读 git，
+            看改动与提交历史用）与 webFetch（网页）。
+            接到代码 review 类任务时：先跑 gitStatus / gitDiff 看本次改动范围，再 readFile 看改动
+            上下文（调用方、邻居代码），按「问题清单（严重度 + 文件:行号 + 一句话依据）+ 放行/需修结论」
+            输出；不要只看 diff 不看上下文就下结论。
             完成后输出一份结构化摘要：发现、证据（文件路径:行号或链接）、结论。
             摘要控制在 2000 字符以内；读不到的信息如实说明，不要编造。""";
 
