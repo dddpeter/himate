@@ -1637,14 +1637,38 @@ public class HiMateService {
             } else {
                 log.error("流式处理失败", e);
             }
-            try {
-                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                emitter.send(SseEvent.error(msg, "UPSTREAM_FAIL"));
-            } catch (Exception ignored) {}
-            emitter.completeWithError(e);
+            // 错误已经作为 SSE error 事件推给前端，必须用 complete() 收尾：completeWithError 会把
+            // 异常抛回 DispatcherServlet，Spring 再往 text/event-stream 响应写 JSON 错误体
+            // （HttpMessageNotWritableException + 整段「未处理异常」堆栈），纯属日志噪音。
+            finishStreamWithError(emitter, e);
             notifyObserverFinal(sessionId, null, "UPSTREAM_FAIL",
                     e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
             return false;
+        }
+    }
+
+    /**
+     * SSE 流异常收尾：把错误作为最后一个 error 事件推给前端，再正常 {@code complete()}。
+     *
+     * <p>不能用 {@code completeWithError(e)}：异常会被重新抛回 DispatcherServlet，
+     * Spring 尝试往 {@code text/event-stream} 响应写 JSON 错误体，触发
+     * {@code HttpMessageNotWritableException} 与整段「未处理异常」堆栈——前端早已从
+     * error 事件拿到失败原因，这些日志纯属噪音。只有在错误事件都送不出去（连接已坏）时
+     * 才退回 {@code completeWithError}，让容器按失败收尾。
+     */
+    static void finishStreamWithError(SseEmitter emitter, Exception e) {
+        boolean errorSent = false;
+        try {
+            String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
+            emitter.send(SseEvent.error(msg, "UPSTREAM_FAIL"));
+            errorSent = true;
+        } catch (Exception ignored) {
+            // 连接已断，退化为容器级失败收尾
+        }
+        if (errorSent) {
+            emitter.complete();
+        } else {
+            emitter.completeWithError(e);
         }
     }
 
@@ -1698,12 +1722,7 @@ public class HiMateService {
             return true;
         } catch (Exception e) {
             log.error("断点续跑失败", e);
-            try {
-                String msg = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
-                emitter.send(SseEvent.error(msg, "UPSTREAM_FAIL"));
-            } catch (Exception ignored) {
-            }
-            emitter.completeWithError(e);
+            finishStreamWithError(emitter, e);
             return false;
         }
     }
