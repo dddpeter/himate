@@ -193,7 +193,14 @@ class FeishuCardStreamerTest {
         TimeUnit.MILLISECONDS.sleep(FeishuCardStreamer.ANSWER_FLUSH_MS + 30);
         s.onToken("3");
         List<Integer> seqs = api.byOp("elementContent").stream().map(FakeCardApi.Call::seq).toList();
-        assertEquals(List.of(1, 2, 3), seqs);
+        assertEquals(3, seqs.size());
+        // 严格递增即可：正文首帧会插入一次面板整卡刷新（summary），seq 不再连续
+        assertTrue(seqs.get(0) < seqs.get(1) && seqs.get(1) < seqs.get(2), "seq 严格递增: " + seqs);
+        List<Integer> allSeqs = api.calls.stream()
+                .filter(c -> c.seq() != null).map(FakeCardApi.Call::seq).toList();
+        for (int i = 1; i < allSeqs.size(); i++) {
+            assertTrue(allSeqs.get(i - 1) < allSeqs.get(i), "全链路 seq 严格递增: " + allSeqs);
+        }
     }
 
     // ==================== 200850 降级链 ====================
@@ -422,6 +429,104 @@ class FeishuCardStreamerTest {
         assertTrue(only.a().contains("⏳ `shell`（运行中）"), only.a());
     }
 
+    // ==================== 动态 summary 与双路队列（2026-12-31） ====================
+
+    @Test
+    void 正文首行成为会话列表summary() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onThinking("先想一想");
+        s.onToken("这是答案的第一行\n第二行");
+        FakeCardApi.Call panel = api.lastOp("updateCard");
+        assertNotNull(panel, "正文到达应触发面板刷新");
+        assertTrue(panel.a().contains("\"summary\""), panel.a());
+        assertTrue(panel.a().contains("这是答案的第一行"), "summary 跟随正文首行: " + panel.a());
+        assertFalse(panel.a().contains("正在思考…"), "不再是恒定「正在思考…」: " + panel.a());
+    }
+
+    @Test
+    void 正文为空时summary回退正在思考() {
+        FakeCardApi api = new FakeCardApi();
+        FeishuCardStreamer s = newStreamer(api);
+        s.onThinking("还没产出正文");
+        FakeCardApi.Call panel = api.lastOp("updateCard");
+        assertNotNull(panel);
+        assertTrue(panel.a().contains("正在思考…"), "无正文时 summary 回退: " + panel.a());
+    }
+
+    @Test
+    void 正文与面板分属两条队列互不阻塞() {
+        FakeCardApi api = new FakeCardApi();
+        QueuedExecutor panelExec = new QueuedExecutor();
+        QueuedExecutor answerExec = new QueuedExecutor();
+        FeishuCardStreamer s = new FeishuCardStreamer(api, "oc_chat", "om_trigger", "card_1", "om_1",
+                () -> {
+                }, panelExec, answerExec);
+        s.onToken("正文");
+        assertEquals(1, answerExec.tasks.size(), "正文写投递到正文路");
+        assertEquals(1, panelExec.tasks.size(), "首帧另刷一次面板（会话列表 summary 取自整卡 config）");
+        answerExec.drain();
+        panelExec.drain();
+
+        s.onToolCall("id1", "readFile", "p", 1);
+        assertEquals(1, panelExec.tasks.size(), "面板刷新投递到面板路");
+        assertEquals(0, answerExec.tasks.size(), "面板刷新不占正文路");
+    }
+
+    @Test
+    void seq在提交时刻分配而非执行时刻() {
+        FakeCardApi api = new FakeCardApi();
+        QueuedExecutor panelExec = new QueuedExecutor();
+        QueuedExecutor answerExec = new QueuedExecutor();
+        FeishuCardStreamer s = new FeishuCardStreamer(api, "oc_chat", "om_trigger", "card_1", "om_1",
+                () -> {
+                }, panelExec, answerExec);
+        // onToken 首帧：正文元素写（seq1）与面板刷新（seq2）都在锁内分配完，尚未执行
+        s.onToken("第一段");
+        assertEquals(1, answerExec.tasks.size(), "正文字任务已排队");
+        assertEquals(1, panelExec.tasks.size(), "面板任务已排队（正文首帧刷 summary）");
+        // 两个任务都还没执行就已经把 seq 定死——证明分配在提交时刻，不依赖执行序
+        answerExec.drain();
+        panelExec.drain();
+        assertEquals(1, api.byOp("elementContent").get(0).seq(), "正文帧拿到 seq1");
+        assertEquals(2, api.byOp("updateCard").get(0).seq(), "面板拿到 seq2");
+
+        // 第二帧正文：seq 继续自增，且面板不再重复入队（phase 未变）
+        try {
+            Thread.sleep(FeishuCardStreamer.ANSWER_FLUSH_MS + 30);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        s.onToken("第二段");
+        assertEquals(1, answerExec.tasks.size());
+        assertEquals(0, panelExec.tasks.size(), "正文阶段不重复刷面板");
+        answerExec.drain();
+        assertEquals(3, api.byOp("elementContent").get(1).seq(), "第二帧 seq3");
+    }
+
+    @Test
+    void 封卡排在在途面板刷新之后() {
+        FakeCardApi api = new FakeCardApi();
+        QueuedExecutor panelExec = new QueuedExecutor();
+        QueuedExecutor answerExec = new QueuedExecutor();
+        FeishuCardStreamer s = new FeishuCardStreamer(api, "oc_chat", "om_trigger", "card_1", "om_1",
+                () -> {
+                }, panelExec, answerExec);
+        s.onThinking("先想");                        // 首个思考穿透节流 → 面板刷新入队
+        assertEquals(1, panelExec.tasks.size(), "首个思考即入队");
+        s.onToolCall("id1", "readFile", "p", 1);     // 已有刷新排队 → 合并（执行时取最新快照）
+        assertEquals(1, panelExec.tasks.size(), "排队期间的刷新合并，不额外占队列");
+        s.onToken("答案");                            // 正文首帧 + 正文元素写
+        s.onFinal(null, null, null);                  // 封卡入队（面板路尾）
+        assertEquals(2, panelExec.tasks.size(), "在途刷新 + 封卡都在面板路排队");
+        assertEquals(1, answerExec.tasks.size(), "正文元素写在正文路，不被面板阻塞");
+        panelExec.drain();
+        List<FakeCardApi.Call> updates = api.byOp("updateCard");
+        // 封卡已把 done 置位：排在它前面的在途刷新执行时直接丢弃（避免封卡后被旧卡覆盖）
+        assertEquals(1, updates.size(), "在途刷新被 done 拦下，只发封卡");
+        assertTrue(updates.get(0).a().contains("\"streaming_mode\":false"), "唯一一张是封卡");
+    }
+
     // ==================== 封卡三兜底 ====================
 
     @Test
@@ -503,11 +608,12 @@ class FeishuCardStreamerTest {
         FakeCardApi api = new FakeCardApi();
         FeishuCardStreamer s = newStreamer(api);
         s.onToken("正常答案");
-        api.updateFailCodes.add(999);
+        api.updateFailCodes.add(999); // 首个失败码被封卡（final）消费；首帧面板刷新已在上面同步执行完
         s.onFinal(null, null, null);
         List<FakeCardApi.Call> updates = api.byOp("updateCard");
-        assertEquals(2, updates.size(), "final 失败后重试 minimal");
-        assertFalse(updates.get(1).a().contains("collapsible_panel"), "minimal 卡无面板");
+        FakeCardApi.Call last = updates.get(updates.size() - 1);
+        assertFalse(last.a().contains("collapsible_panel"), "final 失败后落 minimal 卡（无面板）");
+        assertTrue(last.a().contains("正常答案"), last.a());
     }
 
     @Test
@@ -535,6 +641,24 @@ class FeishuCardStreamerTest {
         // fake 的 ok("om_1") 即生产契约镜像——此前生产 ok(null) 时撤回必失败、卡永久残留）
         assertEquals("om_1", api.lastOp("deleteMessage").a(), "撤回携带卡片消息 id");
         assertTrue(api.byOp("sendText").isEmpty(), "停止已有命令回执，不重复发文案");
+    }
+
+    @Test
+    void 空卡撤回失败改写终态卡兜底() {
+        FakeCardApi api = new FakeCardApi() {
+            @Override
+            public ApiResult deleteMessage(String messageId) {
+                calls.add(new Call("deleteMessage", messageId, null, null, null));
+                return ApiResult.fail(230002, "message not found");
+            }
+        };
+        FeishuCardStreamer s = newStreamer(api);
+        s.onFinal(null, "USER_STOPPED", null);
+        FakeCardApi.Call settled = api.lastOp("updateCard");
+        assertNotNull(settled, "撤回失败必须补终态改写，否则卡片永久停在「正在思考…」");
+        assertTrue(settled.a().contains("\"streaming_mode\":false"), settled.a());
+        assertTrue(settled.a().contains("没有产出可见回复"), settled.a());
+        assertTrue(api.byOp("sendText").isEmpty(), "卡面已承载文案，不再补发文本（避免结果出现两次）");
     }
 
     @Test
@@ -567,7 +691,9 @@ class FeishuCardStreamerTest {
         s.onFinal(null, null, null);
         s.onFinal(null, "USER_STOPPED", null);
         s.onFinal(null, "SESSION_BUSY", null);
-        assertEquals(1, api.byOp("updateCard").size(), "多次 onFinal 只封一次卡");
+        long seals = api.byOp("updateCard").stream()
+                .filter(c -> c.a().contains("\"streaming_mode\":false")).count();
+        assertEquals(1, seals, "多次 onFinal 只封一次卡");
         assertEquals(1, doneCount.get());
     }
 }

@@ -34,8 +34,14 @@ final class FeishuCardJson {
     static final int ANSWER_CARD_BUDGET = 24 * 1024;
     /** 封卡彻底失败后的 minimal 卡硬预算。 */
     static final int MINIMAL_BUDGET = 12 * 1024;
-    /** 刷新卡 answer 快照预算（纯显示层，打字机元素仍收全文，picoclaw 口径）。 */
-    static final int REFRESH_SNAPSHOT_BUDGET = 12 * 1024;
+    /**
+     * 刷新卡 answer 快照预算（纯显示层，打字机元素仍收全文，picoclaw 口径）。
+     * 整卡刷新会连带重写 answer 元素，故快照截断会覆盖掉打字机已显示的正文：预算过小
+     * （曾为 12KB）时，正文一旦跨过该值，每次面板刷新都把可见回答截成「…（内容过长已省略）」，
+     * 下一次元素写再补回全量——用户看到的就是正文反复闪断。取 20KB 与封卡口径（24KB）
+     * 对齐到同一数量级，同时给面板与 JSON 转义留出约 9KB 余量（硬限 29.5KB）。
+     */
+    static final int REFRESH_SNAPSHOT_BUDGET = 20 * 1024;
     /** 刷新/封卡全卡 JSON 本地预检上限（飞书硬限 30KB）。 */
     static final int CARD_JSON_BUDGET = 29_500;
     /** 推理轮/工具步骤展示条数上限（单行摘要后元素极轻，条数放宽）。 */
@@ -107,6 +113,20 @@ final class FeishuCardJson {
      * （刷新卡/初始卡同源产出，不可能漏）；官方建议流式全程参数不变，故固定为静态常量口径。
      */
     static Map<String, Object> streamingConfig() {
+        return streamingConfig(null);
+    }
+
+    /**
+     * 流式配置（可带会话列表 summary）。
+     *
+     * <p>summary 是会话列表的预览文案，属可变字段——官方「流式全程参数不变」的约束针对
+     * {@code streaming_config}（print_step/print_frequency_ms 等 pacing 参数），不含 summary。
+     * 整卡刷新时 config 本就全量下发，故换 summary <b>不需要额外的 settings 调用</b>：
+     * 长回合期间会话列表不再恒显示「正在思考…」。
+     *
+     * @param summary 非空则用作 summary（调用方已截断）；null/空白回退「正在思考…」
+     */
+    static Map<String, Object> streamingConfig(String summary) {
         Map<String, Object> streaming = new LinkedHashMap<>();
         streaming.put("print_frequency_ms", Map.of("default", 50));
         streaming.put("print_step", Map.of("default", 8));
@@ -116,7 +136,8 @@ final class FeishuCardJson {
         config.put("streaming_mode", true);
         config.put("streaming_config", streaming);
         config.put("locales", List.of("zh_cn", "en_us"));
-        config.put("summary", i18n("正在思考…", "Processing…"));
+        config.put("summary", summary == null || summary.isBlank()
+                ? i18n("正在思考…", "Processing…") : i18n(summary, summary));
         return config;
     }
 
@@ -308,18 +329,27 @@ final class FeishuCardJson {
      */
     static String refreshCard(String phase, String header, PanelState state, String answerSnapshot,
                               boolean streamingLost) {
-        return cardWithinSize(
-                budget -> refreshCardBudget(phase, header, state, answerSnapshot, streamingLost, budget));
+        return refreshCard(phase, header, state, answerSnapshot, streamingLost, null);
+    }
+
+    /**
+     * 刷新卡（带会话列表 summary）：{@code summary} 非空则写进 config，让长回合期间的
+     * 会话列表预览跟随正文首行，而不是恒为「正在思考…」。
+     */
+    static String refreshCard(String phase, String header, PanelState state, String answerSnapshot,
+                              boolean streamingLost, String summary) {
+        return cardWithinSize(budget -> refreshCardBudget(phase, header, state, answerSnapshot,
+                streamingLost, summary, budget));
     }
 
     private static String refreshCardBudget(String phase, String header, PanelState state, String answerSnapshot,
-                                            boolean streamingLost, int panelBudget) {
+                                            boolean streamingLost, String summary, int panelBudget) {
         List<Object> elements = new ArrayList<>();
         elements.add(panel(header, panelChildren(state, panelBudget), true));
         elements.add(markdownElement(ANSWER_ELEMENT_ID, clamp(answerSnapshot, REFRESH_SNAPSHOT_BUDGET,
                 "\n\n…（内容过长已省略，完成后见下文）")));
         elements.add(loadingElement(phase));
-        return write(card(streamingLost ? degradedConfig() : streamingConfig(), elements));
+        return write(card(streamingLost ? degradedConfig() : streamingConfig(summary), elements));
     }
 
     /**
@@ -339,6 +369,18 @@ final class FeishuCardJson {
         elements.add(markdownElement(ANSWER_ELEMENT_ID, answer));
         elements.add(notationMd(footer));
         return write(card(sealedConfig(summaryOf(answer)), elements));
+    }
+
+    /**
+     * 空卡终态卡（撤回失败的兜底）：无面板、无过程行，只有一句占位与 footer。
+     * 撤回（deleteMessage）在超时限/已被撤回/权限不足时会失败，此时若不动卡，
+     * 消息会永久停在「正在思考…」的流式态——这里用一次整卡改写把它钉成终态。
+     */
+    static String emptyFinalCard(String footer) {
+        List<Object> elements = new ArrayList<>();
+        elements.add(markdownElement(ANSWER_ELEMENT_ID, "（本轮没有产出可见回复）"));
+        elements.add(notationMd(footer == null ? "" : footer));
+        return write(card(sealedConfig("已完成"), elements));
     }
 
     /** minimal 封卡（final 被拒的兜底）：无面板，answer 由调用方 clamp 到 {@link #MINIMAL_BUDGET}。 */
@@ -415,7 +457,9 @@ final class FeishuCardJson {
         while (ri < rounds.size() || ti < tools.size()) {
             if (ti >= tools.size() || (ri < rounds.size() && rounds.get(ri).seq() <= tools.get(ti).seq())) {
                 ReasoningRound r = rounds.get(ri);
-                children.add(reasoningRoundTitle(ri + 1, r.durationMs(), true, r.text()));
+                // 轮次序号按「含被折叠的早期轮」计：ri 是截断后的局部下标，直接 +1 会
+                // 让「⚡ 已折叠：N 轮」下方的第一条又标回「第 1 轮推理」
+                children.add(reasoningRoundTitle(ri + 1 + trimmedRounds, r.durationMs(), true, r.text()));
                 ri++;
             } else {
                 // 连续工具段：≥TOOL_GROUP_MIN 折叠成一行组摘要，否则逐条单行
@@ -435,7 +479,7 @@ final class FeishuCardJson {
         }
         String cur = state.curThinking() == null ? "" : state.curThinking().strip();
         if (!cur.isEmpty()) {
-            children.add(reasoningRoundTitle(rounds.size() + 1, 0, false, cur));
+            children.add(reasoningRoundTitle(trimmedRounds + rounds.size() + 1, 0, false, cur));
         }
         if (state.runningToolName() != null) {
             children.addAll(runningToolElements(state.runningToolName(), state.runningToolArgs()));
@@ -529,7 +573,6 @@ final class FeishuCardJson {
         return out;
     }
 
-    /**
     /**
      * 面板文本预算：单行摘要后时间线本身很小（预览 ≤40 字/轮、摘要 ≤80 字/步），预算按
      * <b>实际渲染字节</b>计（预览+摘要），超限先把最旧条目的预览/摘要压为「…」，再清空。
@@ -792,7 +835,9 @@ final class FeishuCardJson {
             if (outputTokens != null) {
                 t += " ↓" + formatCount(outputTokens);
             }
-            if (cachedTokens != null && cachedTokens > 0) {
+            // inputTokens 需 > 0：部分网关首跳返回 0，除以 0 得 Infinity，Math.round 溢出成
+            // Long.MAX_VALUE，卡面会出现「缓存 9223372036854775807%」
+            if (cachedTokens != null && cachedTokens > 0 && inputTokens > 0) {
                 // 缓存命中比例 = 省钱程度，绿色点亮（与「✓ 已完成」同正面语义族）
                 long pct = Math.round(cachedTokens * 100.0 / inputTokens);
                 t += "（<font color='green'>缓存 " + pct + "%</font>）";

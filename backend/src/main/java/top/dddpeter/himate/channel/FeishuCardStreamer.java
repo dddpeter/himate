@@ -65,9 +65,16 @@ class FeishuCardStreamer implements StreamCardObserver {
     private final String chatId;
     private final String triggerMsgId;
     private final Runnable onDone;
-    private final ExecutorService sendExecutor;
+    /** 面板/封卡链路（整卡写、settings、撤回）：严格 FIFO，封卡恒排在在途刷新之后。 */
+    private final ExecutorService panelExecutor;
+    /** 正文打字机链路（elementContent）：与面板路隔离，面板整卡往返期间打字机不停摆。 */
+    private final ExecutorService answerExecutor;
     private final Object lock = new Object();
-    /** seq 在执行时刻分配（executor 单线程 FIFO：执行序==分配序，严格递增不乱序）。 */
+    /**
+     * seq 在<b>锁内取快照时</b>分配，随任务携带——两路 executor 拆分后
+     * 「执行序 == 分配序」不再成立，改由「分配序 == 内容新旧序」保证正确性：
+     * 飞书按 sequence 严格递增应用更新，内容更旧的更新携带更小的 seq，乱序到达也会被服务端丢弃。
+     */
     private final AtomicInteger seqCounter = new AtomicInteger();
     /** 面板刷新排队标记：全卡写只允许一个在排队（思考流每 token 都会请求刷新）。 */
     private final java.util.concurrent.atomic.AtomicBoolean panelScheduled =
@@ -127,22 +134,34 @@ class FeishuCardStreamer implements StreamCardObserver {
     private FeishuCardStreamer(FeishuCardApi api, String chatId, String triggerMsgId,
                                String cardId, String cardMsgId, Runnable onDone) {
         this(api, chatId, triggerMsgId, cardId, cardMsgId, onDone,
-                Executors.newSingleThreadExecutor(Thread.ofVirtual().name("feishu-card-", 0).factory()));
+                Executors.newSingleThreadExecutor(Thread.ofVirtual().name("feishu-panel-", 0).factory()),
+                Executors.newSingleThreadExecutor(Thread.ofVirtual().name("feishu-answer-", 0).factory()));
     }
 
-    /** 测试缝：注入同步 executor 使网络调用在调用线程内联执行，调用序列完全确定（PLAN §3.6）。 */
+    /**
+     * 测试缝（单 executor 口径）：两条链路共用同一 executor，退化为串行——
+     * 既有单测注入同步 executor 时调用序列完全确定（PLAN §3.6）。
+     */
     FeishuCardStreamer(FeishuCardApi api, String chatId, String triggerMsgId,
                        String cardId, String cardMsgId, Runnable onDone, ExecutorService sendExecutor) {
+        this(api, chatId, triggerMsgId, cardId, cardMsgId, onDone, sendExecutor, sendExecutor);
+    }
+
+    /** 生产/双路测试缝：面板路与正文路各一个 executor。 */
+    FeishuCardStreamer(FeishuCardApi api, String chatId, String triggerMsgId,
+                       String cardId, String cardMsgId, Runnable onDone,
+                       ExecutorService panelExecutor, ExecutorService answerExecutor) {
         this.api = api;
         this.chatId = chatId;
         this.triggerMsgId = triggerMsgId;
         this.cardId = cardId;
         this.cardMsgId = cardMsgId;
         this.onDone = onDone;
-        this.sendExecutor = sendExecutor;
+        this.panelExecutor = panelExecutor;
+        this.answerExecutor = answerExecutor;
     }
 
-    /** seq 在执行时刻分配（单线程 FIFO：执行序==分配序，严格递增不乱序）。 */
+    /** seq 分配（调用点恒在锁内取快照处，见 {@link #seqCounter} 注释）。 */
     private int nextSeq() {
         return seqCounter.incrementAndGet();
     }
@@ -172,6 +191,8 @@ class FeishuCardStreamer implements StreamCardObserver {
 
     @Override
     public void onToken(String token) {
+        boolean flushPanelNow = false;
+        boolean degraded;
         synchronized (lock) {
             if (done) {
                 return;
@@ -185,21 +206,28 @@ class FeishuCardStreamer implements StreamCardObserver {
                 panelDirty = true;
                 answerSentAt = Long.MIN_VALUE / 4; // 首个正文 token 立即写穿
             }
-            if (!streamingLost) {
+            degraded = streamingLost;
+            if (!degraded) {
                 long now = System.currentTimeMillis();
-                if (now - answerSentAt < answerFlushIntervalFor(answerBytes)) {
-                    return;
+                if (now - answerSentAt >= answerFlushIntervalFor(answerBytes)) {
+                    answerSentAt = now;
+                    String content = FeishuCardJson.sanitizeImages(fullText.toString());
+                    String card = cardId;
+                    // seq 锁内分配：分配序 == 内容新旧序（正文路与面板路并发时靠它保单调）
+                    int seq = nextSeq();
+                    submitAnswer(() -> writeAnswerElement(card, content, seq));
                 }
-                answerSentAt = now;
-                String content = FeishuCardJson.sanitizeImages(fullText.toString());
-                String card = cardId;
-                submit(() -> writeAnswerElement(card, content));
-                return;
+                // 正文阶段不变更面板，但首帧仍要刷一次：会话列表 summary 取自整卡 config，
+                // 正文首行要进 summary 必须有整卡写（此后由 800ms 节流克制，不会每 token 刷）
+                flushPanelNow = phaseChanged;
+            } else {
+                // streamingLost：answer 改由全卡刷新承载
+                panelDirty = true;
             }
-            // streamingLost：answer 改由全卡刷新承载
-            panelDirty = true;
         }
-        flushPanel(false);
+        if (flushPanelNow || degraded) {
+            flushPanel(false);
+        }
     }
 
     private static long answerFlushIntervalFor(int answerBytes) {
@@ -571,7 +599,8 @@ class FeishuCardStreamer implements StreamCardObserver {
             log.info("流式卡片收口: chat={} code={} chars={}", chatId, errorCode == null ? "ok" : errorCode, answer.length());
         }
         try {
-            sendExecutor.execute(() -> sealTask(card, msgId, answer, header, state, footer, empty, fallbackText));
+            panelExecutor.execute(() -> sealTask(card, msgId, answer, header, state, footer,
+                    empty, fallbackText));
         } catch (Exception e) {
             // executor 已不可用（理论不应发生）：同步兜底推进游标，卡片留在最后状态
             log.warn("封卡任务提交失败（游标就地推进）: {}", e.getMessage());
@@ -598,10 +627,21 @@ class FeishuCardStreamer implements StreamCardObserver {
             if (empty) {
                 // 空卡：撤回代替封板（中断卡刷屏事故教训），按 errorCode 决定兜底文案
                 FeishuCardApi.ApiResult del = api.deleteMessage(msgId);
+                boolean cardCarriesText = false;
                 if (!del.ok()) {
-                    log.warn("空卡撤回失败（卡片保留）: code={} msg={}", del.code(), del.msg());
+                    // 撤回失败（超撤回时限 / 已被撤回 / 权限不足）时卡片会永久停在
+                    // 「正在思考…」——必须补一级终态改写，不能只留日志
+                    log.warn("空卡撤回失败，改写终态卡兜底: code={} msg={}", del.code(), del.msg());
+                    FeishuCardApi.ApiResult settled = api.updateCard(card,
+                            FeishuCardJson.emptyFinalCard(fallbackText), nextSeq());
+                    cardCarriesText = settled.ok();
+                    if (!cardCarriesText) {
+                        log.warn("空卡终态改写也失败（卡片可能残留旧状态）: code={} msg={}",
+                                settled.code(), settled.msg());
+                    }
                 }
-                if (fallbackText != null) {
+                // 卡面已承载文案时不再补发文本（否则同一条结果出现两次）
+                if (fallbackText != null && !cardCarriesText) {
                     api.sendTextMessage(chatId, triggerMsgId, fallbackText);
                 }
                 return;
@@ -650,7 +690,11 @@ class FeishuCardStreamer implements StreamCardObserver {
             }
         } finally {
             safeRunDone();
-            sendExecutor.shutdown();
+            // 两路都收：面板路在封卡后无后续写；正文路可能还有末尾元素写在途中
+            panelExecutor.shutdown();
+            if (answerExecutor != panelExecutor) {
+                answerExecutor.shutdown();
+            }
         }
     }
 
@@ -666,8 +710,8 @@ class FeishuCardStreamer implements StreamCardObserver {
 
     // ==================== 流式更新（executor 线程） ====================
 
-    private void writeAnswerElement(String card, String content) {
-        FeishuCardApi.ApiResult r = api.elementContent(card, FeishuCardJson.ANSWER_ELEMENT_ID, content, nextSeq());
+    private void writeAnswerElement(String card, String content, int seq) {
+        FeishuCardApi.ApiResult r = api.elementContent(card, FeishuCardJson.ANSWER_ELEMENT_ID, content, seq);
         if (r.ok()) {
             return;
         }
@@ -675,9 +719,9 @@ class FeishuCardStreamer implements StreamCardObserver {
             return;
         }
         if (r.code() == STREAMING_CLOSED_CODE) {
-            // 200850：重开流式（settings API）→ 重试一次 → 仍败则降级
-            FeishuCardApi.ApiResult reopen = api.cardSettings(card,
-                    FeishuCardJson.settingsPayload(true, null), nextSeq());
+            // 200850：重开流式（settings API）→ 重试一次 → 仍败则降级。
+            // reopen 走面板路：settings 与整卡写同属卡片元数据变更，串行执行避免互相覆盖
+            FeishuCardApi.ApiResult reopen = reopenStreaming(card);
             if (reopen.ok()) {
                 FeishuCardApi.ApiResult retry = api.elementContent(card,
                         FeishuCardJson.ANSWER_ELEMENT_ID, content, nextSeq());
@@ -734,27 +778,37 @@ class FeishuCardStreamer implements StreamCardObserver {
         if (!panelScheduled.compareAndSet(false, true)) {
             return; // 已有刷新在排队：它执行时取最新快照，本次状态不丢
         }
-        if (!submit(this::runPanelUpdate)) {
+        if (!submitPanel(this::runPanelUpdate)) {
             panelScheduled.set(false);
+            // executor 已 shutdown：上面已把 panelDirty 清成 false，不回滚则面板停在旧快照
+            // 且不再触发刷新（封卡前的最后一次状态会静默丢失）
+            synchronized (lock) {
+                panelDirty = true;
+            }
         }
     }
 
-    /** executor 线程：取最新快照（排队期间并入的新状态）→ 整卡写。 */
+    /** executor 线程：取最新快照（排队期间并入的新状态）→ 整卡写。seq 与快照同刻在锁内分配。 */
     private void runPanelUpdate() {
         panelScheduled.set(false); // 先放开：本次网络期间的新事件可再排一次
         final String card;
         final String json;
+        final int seq;
         synchronized (lock) {
             if (done || cardId == null) {
                 return;
             }
             card = cardId;
+            String answerSnapshot = FeishuCardJson.sanitizeImages(fullText.toString());
+            // summary 跟随正文首行（正文为空时 summaryOf 返回「已完成」以外的空态由配置回退处理）
+            String summary = answerSnapshot.isBlank() ? null : FeishuCardJson.summaryOf(answerSnapshot);
             json = FeishuCardJson.refreshCard(phase, FeishuCardJson.panelHeader(roundCount,
                     doneTools.size() + pendingTools.size(),
                     System.currentTimeMillis() - startAt),
-                    panelStateLocked(), FeishuCardJson.sanitizeImages(fullText.toString()), streamingLost);
+                    panelStateLocked(), answerSnapshot, streamingLost, summary);
+            seq = nextSeq();
         }
-        FeishuCardApi.ApiResult r = api.updateCard(card, json, nextSeq());
+        FeishuCardApi.ApiResult r = api.updateCard(card, json, seq);
         log.info("面板刷新结果: code={} ok={} msg={} hasConfirm={}", r.code(), r.ok(), r.msg(),
                 json.contains("himateConfirmId"));
         if (!r.ok() && r.code() != ALREADY_SEALED_CODE) {
@@ -817,15 +871,37 @@ class FeishuCardStreamer implements StreamCardObserver {
 
     // ==================== 基础设施 ====================
 
-    /** 提交到单线程 executor；拒绝（已 shutdown）时返回 false（中间更新自愈，终态路径另有同步兜底）。 */
-    private boolean submit(Runnable task) {
+    /** 提交到面板路；拒绝（已 shutdown）时返回 false（中间更新自愈，终态路径另有同步兜底）。 */
+    private boolean submitPanel(Runnable task) {
         try {
-            sendExecutor.execute(task);
+            panelExecutor.execute(task);
             return true;
         } catch (Exception e) {
-            log.warn("卡片任务提交失败（丢弃）: {}", e.getMessage());
+            log.warn("面板任务提交失败（丢弃）: {}", e.getMessage());
             return false;
         }
+    }
+
+    /** 提交到正文路；拒绝时返回 false（打字机中间帧丢弃无害，封卡会补全量）。 */
+    private boolean submitAnswer(Runnable task) {
+        try {
+            answerExecutor.execute(task);
+            return true;
+        } catch (Exception e) {
+            log.warn("正文写任务提交失败（丢弃）: {}", e.getMessage());
+            return false;
+        }
+    }
+
+    /**
+     * 重开流式模式（200850 恢复）：直接在正文路 executor 线程上同步执行。
+     *
+     * <p>不投递到面板路再等待——两路共用一个 executor 的测试缝下会自我死锁。
+     * 调用点本身已在 executor 线程上（绝不占 token 回调线程），同步等待无副作用；
+     * token 与整卡写即便交错，config 恒携带 streaming_mode=true，不会把流式再关回去。
+     */
+    private FeishuCardApi.ApiResult reopenStreaming(String card) {
+        return api.cardSettings(card, FeishuCardJson.settingsPayload(true, null), nextSeq());
     }
 
     private void safeRunDone() {

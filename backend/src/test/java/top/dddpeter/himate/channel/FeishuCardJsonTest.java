@@ -227,6 +227,57 @@ class FeishuCardJsonTest {
     }
 
     @Test
+    void 折叠早期轮后轮次序号仍连续正确() throws Exception {
+        // 25 轮（上限 20）→ 折叠最旧 5 轮；保留段第 1 条应标「第 6 轮」而非「第 1 轮」
+        List<FeishuCardJson.ReasoningRound> rounds = new ArrayList<>();
+        for (int i = 1; i <= FeishuCardJson.MAX_REASONING_ROUNDS + 5; i++) {
+            rounds.add(new FeishuCardJson.ReasoningRound("思考" + i, 100, i));
+        }
+        List<Object> children = FeishuCardJson.panelChildren(state(rounds, List.of()),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("⚡ 已折叠：5 轮早期推理"), flat);
+        assertTrue(flat.contains("第 6 轮推理"), "保留段首条按含折叠轮计序:\n" + flat);
+        assertFalse(flat.contains("第 1 轮推理"), "不应回退到局部下标编号:\n" + flat);
+        assertTrue(flat.contains("第 " + (FeishuCardJson.MAX_REASONING_ROUNDS + 5) + " 轮推理"), flat);
+    }
+
+    @Test
+    void 折叠后现场思考轮序号接在保留段之后() throws Exception {
+        List<FeishuCardJson.ReasoningRound> rounds = new ArrayList<>();
+        for (int i = 1; i <= FeishuCardJson.MAX_REASONING_ROUNDS + 2; i++) {
+            rounds.add(new FeishuCardJson.ReasoningRound("思考" + i, 100, i));
+        }
+        List<Object> children = FeishuCardJson.panelChildren(
+                new FeishuCardJson.PanelState(rounds, List.of(), null, null, "现场思考", false,
+                        null, null, List.of()),
+                FeishuCardJson.PANEL_TEXT_BUDGET);
+        String flat = flat(children);
+        assertTrue(flat.contains("▸ 第 " + (FeishuCardJson.MAX_REASONING_ROUNDS + 3) + " 轮推理"),
+                "折叠 2 轮 + 保留 20 轮 → 现场轮 = 23:\n" + flat);
+    }
+
+    @Test
+    void 缓存比例在输入token为0时不溢出() {
+        // 部分网关首跳 inputTokens=0：除零得 Infinity → Math.round 溢出成 Long.MAX_VALUE
+        String zero = FeishuCardJson.usageStats(null, null, 0L, 10L, 500L, null, null);
+        assertFalse(zero.contains("缓存"), "除零不显示缓存段: " + zero);
+        assertFalse(zero.contains("9223372036854775807"), "不得溢出: " + zero);
+        assertTrue(zero.contains("↑0 ↓10"), zero);
+    }
+
+    @Test
+    void 空卡终态卡无面板且关流式() throws Exception {
+        JsonNode card = parse(FeishuCardJson.emptyFinalCard("⚠ 已停止"));
+        assertFalse(card.path("config").path("streaming_mode").asBoolean(), "终态卡必须关流式");
+        assertEquals("已完成", card.path("config").path("summary").path("content").asText());
+        var elements = card.path("body").path("elements");
+        assertEquals(2, elements.size(), "占位 + footer，无面板");
+        assertTrue(elements.get(0).path("content").asText().contains("没有产出可见回复"));
+        assertEquals("⚠ 已停止", elements.get(1).path("content").asText());
+    }
+
+    @Test
     void 文本预算超限先压最旧条目预览() {
         List<FeishuCardJson.ReasoningRound> rounds = new ArrayList<>();
         for (int i = 1; i <= 5; i++) {
