@@ -52,7 +52,7 @@
     },
     "win": {
       "target": [
-        "msi"
+        "nsis"
       ],
       "icon": "build/icons/icon.ico"
     },
